@@ -445,18 +445,22 @@ fn property_strings(v: &serde_json::Value) -> Vec<String> {
     }
 }
 
-/// A web clipping: `source`/`url` property with an http(s) URL, or a body that is mostly quoted page text
-/// (callouts do not count).
+/// A web clipping: any property whose value is a web address (`source`, `url`, `link`, `fonte`, `origem`… in any
+/// case, `http://` or `https://` in any case), or a body that is mostly quoted page text (callouts do not count).
 fn is_web_clipping(text: &str, fm: &Frontmatter) -> bool {
-    for k in ["source", "url"] {
-        if let Some(v) = fm.get(k) {
-            if property_strings(&v.value)
-                .iter()
-                .any(|s| s.starts_with("http://") || s.starts_with("https://"))
-            {
-                return true;
-            }
-        }
+    let is_url = |s: &str| {
+        let l = s
+            .trim()
+            .trim_matches(['"', '\'', '<', '>'])
+            .to_ascii_lowercase();
+        l.starts_with("http://") || l.starts_with("https://")
+    };
+    if fm
+        .props
+        .iter()
+        .any(|p| property_strings(&p.value).iter().any(|s| is_url(s)))
+    {
+        return true;
     }
     let (mut quoted, mut total) = (0usize, 0usize);
     let mut in_callout = false;

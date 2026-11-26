@@ -202,3 +202,34 @@ fn secrets_in_a_note_never_reach_the_database() {
         .unwrap()
         .contains(pw));
 }
+
+#[test]
+fn clippings_are_recognized_by_any_url_property_in_any_case() {
+    let (_d, root) = vault();
+    for (name, fm) in [
+        ("Maiusculas", "Link: HTTPS://exemplo.invalid/artigo"),
+        ("Fonte", "fonte:\n  - https://exemplo.invalid/a"),
+        ("Origem", "origem: \"http://exemplo.invalid/b\""),
+        ("Qualquer", "visto_em: https://exemplo.invalid/c"),
+    ] {
+        std::fs::write(
+            root.join(format!("Notas/{name}.md")),
+            format!("---\n{fm}\n---\n# {name}\n\nTexto.\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.join("Notas/Sem URL.md"),
+        "---\nfonte: livro da biblioteca\n---\n# x\n",
+    )
+    .unwrap();
+    let s = know_vault::scan(&root, &know_vault::ScanOptions::new(INSTANCE)).unwrap();
+    for name in ["Maiusculas", "Fonte", "Origem", "Qualquer"] {
+        let a = s.file(&format!("Notas/{name}.md")).unwrap();
+        assert_eq!(a.provenance.to_string(), "external:web", "{name}");
+    }
+    assert_eq!(
+        s.file("Notas/Sem URL.md").unwrap().provenance.to_string(),
+        "vault:own"
+    );
+}
