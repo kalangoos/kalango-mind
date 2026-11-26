@@ -20,6 +20,7 @@
 //! ```
 
 pub mod forget;
+pub mod memory;
 mod records;
 pub mod retention;
 pub mod search;
@@ -730,6 +731,31 @@ impl Tx<'_> {
             )?;
         }
         Ok(id)
+    }
+
+    /// A text unit that belongs to no vault document (a statement, an imported memory).
+    pub fn insert_unit(
+        &self,
+        u: &NewUnit,
+        scope: &know_core::Scope,
+        provenance: Provenance,
+        taint: Taint,
+    ) -> Result<i64> {
+        self.conn().execute(
+            "INSERT INTO units(document_id, block_ref, title, body, scope, sensitivity, taint, provenance, in_facts,
+                created_ns) VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8)",
+            params![
+                u.block_ref,
+                self.clean(&u.title)?,
+                self.clean(&u.body)?,
+                scope.to_string(),
+                u.sensitivity.level(),
+                taint.bits() as i64,
+                provenance.to_string(),
+                now_ns()
+            ],
+        )?;
+        Ok(self.conn().last_insert_rowid())
     }
 
     pub fn set_document_entity(&self, doc_id: i64, entity_id: &str) -> Result<()> {

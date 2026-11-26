@@ -1,0 +1,112 @@
+//! Import of the agent's memoria.json (invented memories).
+
+mod common;
+
+use common::*;
+use know_core::{Scope, ScopeFilter, Status};
+use know_store::memory::{self, Memory};
+use know_store::NodeRef;
+
+const JSON: &str = r#"{"proximo": 4, "ajustes": {"ligada": true},
+  "lembrancas": [
+    {"id": 1, "texto": "Prefere receber relatórios em PDF", "categoria": "preferencias", "origem": "voce",
+     "criado": 1763000000, "atualizado": 1763000000},
+    {"id": 2, "texto": "Abre o terminal toda manhã às 9h", "categoria": "rotinas", "origem": "observado",
+     "criado": 1763100000, "atualizado": 1763100000, "chave": "abre_terminal"},
+    {"id": 3, "texto": "Projeto Orla com a Cooperativa Maré", "categoria": "projetos", "origem": "voce",
+     "criado": 1763200000, "atualizado": 1763200000, "espaco": "trabalho"}
+  ]}"#;
+
+fn list(s: &str) -> Vec<Memory> {
+    memory::parse(&serde_json::from_str(s).unwrap())
+}
+
+#[test]
+fn memories_become_records_with_tool_local_provenance_idempotently() {
+    let (_d, mut s) = store();
+    let r = s.import_memories(&list(JSON)).unwrap();
+    assert_eq!((r.added, r.unchanged), (3, 0));
+    let st = s.stats().unwrap();
+    assert_eq!((st.records, st.confirmed, st.facts), (3, 0, 0));
+    let ev_prov: Vec<String> = {
+        let mut q = s.conn().prepare("SELECT provenance FROM evidence").unwrap();
+        q.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert!(ev_prov.iter().all(|p| p == "tool_local"));
+    // searchable, and the space keeps its scope
+    let person = ScopeFilter::person(vec![Scope::Personal]);
+    assert_eq!(
+        s.search("PDF", &person, 5).unwrap()[0].provenance,
+        "tool_local"
+    );
+    assert!(s.search("Cooperativa", &person, 5).unwrap().is_empty());
+    let work = ScopeFilter::person(vec![Scope::Personal, Scope::Space("trabalho".into())]);
+    assert_eq!(s.search("Cooperativa", &work, 5).unwrap().len(), 1);
+    // again: nothing changes
+    let r = s.import_memories(&list(JSON)).unwrap();
+    assert_eq!((r.added, r.updated, r.unchanged, r.removed), (0, 0, 3, 0));
+    assert_eq!(s.stats().unwrap().assertions, 3);
+    // edited, deleted
+    let edited = JSON.replace("às 9h", "às 8h").replace(
+        r#",
+    {"id": 3, "texto": "Projeto Orla com a Cooperativa Maré", "categoria": "projetos", "origem": "voce",
+     "criado": 1763200000, "atualizado": 1763200000, "espaco": "trabalho"}"#,
+        "",
+    );
+    let r = s.import_memories(&list(&edited)).unwrap();
+    assert_eq!((r.updated, r.removed, r.unchanged), (1, 1, 1));
+    assert!(s.search("9h", &person, 5).unwrap().is_empty());
+    assert_eq!(s.search("8h", &person, 5).unwrap().len(), 1);
+    assert!(s.search("Cooperativa", &work, 5).unwrap().is_empty());
+    // a memory the person forgot in the Mind is not learned again
+    let id: String = s
+        .conn()
+        .query_row(
+            "SELECT id FROM assertions WHERE text LIKE 'Prefere%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(s.assertion(&id).unwrap().status, Status::Record);
+    s.forget(&NodeRef::Assertion(id)).unwrap();
+    assert!(
+        s.search("PDF", &person, 5).unwrap().is_empty(),
+        "its unit went with it"
+    );
+    let r = s.import_memories(&list(&edited)).unwrap();
+    assert_eq!(r.skipped_forgotten, 1);
+    assert!(s.search("PDF", &person, 5).unwrap().is_empty());
+}
+
+#[test]
+fn reads_plain_and_encrypted_files() {
+    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
+    let d = tempfile::tempdir().unwrap();
+    assert!(
+        memory::read_dir(d.path()).unwrap().is_empty(),
+        "no Memória yet"
+    );
+    std::fs::write(d.path().join("memoria.json"), JSON).unwrap();
+    assert_eq!(memory::read_dir(d.path()).unwrap().len(), 3);
+    // the agent's encryption: nonce || seal(json)
+    let key = [7u8; 32];
+    let k = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &key).unwrap());
+    let nonce = [3u8; 12];
+    let mut buf = JSON.as_bytes().to_vec();
+    k.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut buf)
+        .unwrap();
+    let blob = [&nonce[..], &buf].concat();
+    let clear = memory::decrypt(&key, &blob).unwrap();
+    assert_eq!(
+        memory::parse(&serde_json::from_slice(&clear).unwrap()).len(),
+        3
+    );
+    assert!(memory::decrypt(&[8u8; 32], &blob).is_none());
+    // without a keyring the encrypted file is refused, never read as empty
+    std::fs::write(d.path().join("memoria.bin"), &blob).unwrap();
+    std::env::set_var("KALANGO_MEMORIA_CHAVEIRO", "nao");
+    assert!(memory::read_dir(d.path()).is_err());
+}
