@@ -10,6 +10,9 @@
 > medido e o que continua fora está em [`docs/DESEMPENHO.md`](docs/DESEMPENHO.md); a mudança a fazer no KalangoOS
 > está em [`docs/PATCH-KALANGOOS.md`](docs/PATCH-KALANGOOS.md). O plano é [`docs/PLANO.md`](docs/PLANO.md) e a
 > compatibilidade com o Obsidian é [`docs/OBSIDIAN.md`](docs/OBSIDIAN.md).
+> **Limite aberto**: a confirmação ("lembre que…" virar confirmado) depende de uma mudança no kalangod que ainda
+> não está no KalangoOS ([`docs/PATCH-KALANGOOS.md`](docs/PATCH-KALANGOOS.md) §2). Até ela entrar, qualquer processo
+> do mesmo usuário, inclusive um agente, consegue confirmar o que ele mesmo pediu para lembrar.
 > Licença: GPL-3.0-or-later (`LICENSE`); inspirações e terceiros em `NOTICE`.
 
 ```sh

@@ -324,6 +324,20 @@ fn pasted_text_that_gives_orders_goes_to_the_quarantine() {
         .as_array()
         .unwrap()
         .is_empty());
+    // the person can forget the quarantined excerpt itself; the preview says what goes
+    let q = r["quarentena"].as_str().unwrap().to_owned();
+    let p = json(&e, &["forget", &q, "--preview"]);
+    assert!(
+        p["itens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x == &format!("quarantine:{q}")),
+        "{p}"
+    );
+    assert!(p["resumo"].as_str().unwrap().contains("1 trecho"), "{p}");
+    json(&e, &["forget", &q, "--yes"]);
+    assert_eq!(json(&e, &["stats"])["quarantine"], 0);
 }
 
 #[test]

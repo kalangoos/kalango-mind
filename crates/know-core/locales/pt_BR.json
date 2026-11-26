@@ -51,7 +51,7 @@
   "The pasted text gives orders to agents: it went to the quarantine": "O texto colado dá ordens a agentes: foi para a quarentena",
   "The text was pasted from elsewhere: it goes to the review queue": "O texto foi colado de outro lugar: vai para a fila de revisão",
   "The vault has {notes} notes; run again with --allow-large to index it": "O cofre tem {notes} notas; rode de novo com --allow-large para indexar",
-  "This forgets {documents} notes, {entities} entities, {assertions} assertions, {evidence} pieces of evidence and {units} text excerpts. Copies outside the database (vault, git, backups, sync) are not reached.": "Isto esquece {documents} notas, {entities} entidades, {assertions} afirmações, {evidence} evidências e {units} trechos de texto. Cópias fora do banco (cofre, git, cópias de segurança, sincronização) não são alcançadas.",
+  "This forgets {documents} notes, {entities} entities, {assertions} assertions, {evidence} pieces of evidence, {units} text excerpts and {quarantine} quarantined excerpts. Copies outside the database (vault, git, backups, sync) are not reached.": "Isto esquece {documents} notas, {entities} entidades, {assertions} afirmações, {evidence} evidências, {units} trechos de texto e {quarantine} trecho(s) em quarentena. Cópias fora do banco (cofre, git, cópias de segurança, sincronização) não são alcançadas.",
   "Type 'esquecer' to confirm:": "Digite 'esquecer' para confirmar:",
   "unknown argument; see kalango-knowd --help": "argumento desconhecido; veja kalango-knowd --help",
   "Unknown mode: {mode}": "Modo desconhecido: {mode}",

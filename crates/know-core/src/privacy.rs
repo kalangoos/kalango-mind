@@ -3,8 +3,8 @@
 //! [`redact_secrets`] applies **the same rules** as Kalango Train's `train-ingest::redact` (the same prefix lists,
 //! keywords, PEM and JWT shapes and length thresholds, read at kalango-train 7b18a46), reimplemented here because the
 //! Train crate pulls its OTLP receiver along. Both are to move to the shared crate `kalango-privacidade` (decision
-//! of 2026-11-26, §2); this module is the stand-in until then and must not grow rules of its own that the Train
-//! lacks without adding them there too.
+//! of 2026-11-26, §2); this module is the stand-in until then. One rule here is not in the Train yet (secrets introduced by a
+//! keyword, [`keyword_led`]); it goes into the shared crate with the rest (docs/DEFESA.md).
 
 use crate::sensitivity::Sensitivity;
 
@@ -134,7 +134,113 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
 }
 
 /// `Some((text, n))` when something was replaced by [`MARK`]; `None` when the text is unchanged.
+/// `Some((text, n))` when something was replaced by [`MARK`]: the Train's rules, then secrets introduced by a
+/// keyword (see [`keyword_led`]).
 pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
+    let (first, n1) = shaped_secrets(s).unwrap_or_else(|| (s.to_owned(), 0));
+    let (second, n2) = keyword_led(&first).unwrap_or((first, 0));
+    (n1 + n2 > 0).then_some((second, n1 + n2))
+}
+
+/// Words that introduce a secret, and words that link it to its value ("a senha do banco **é** X",
+/// "my password **is** X", "chave do wifi**:** X").
+const LEAD_KEYWORDS: &[&str] = &[
+    "senha",
+    "senhas",
+    "password",
+    "passwd",
+    "passphrase",
+    "pin",
+    "token",
+    "chave",
+    "secret",
+    "segredo",
+    "pwd",
+];
+const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", ":"];
+
+/// A value that looks like a secret: at least 4 characters with a digit, mixed case or a symbol (so "a senha é
+/// segredo" or "o token é renovado" stay as they are). This is a pattern: a secret written as a plain word
+/// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
+fn looks_secret(v: &str) -> bool {
+    let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
+    if v.chars().count() < 4 || v == MARK {
+        return false;
+    }
+    let digit = v.chars().any(|c| c.is_ascii_digit());
+    let mixed = v.chars().any(|c| c.is_uppercase()) && v.chars().any(|c| c.is_lowercase());
+    let symbol = v.chars().any(|c| "-_!@#$%&*+=/?.".contains(c));
+    digit
+        || (mixed && symbol)
+        || (mixed && v.chars().count() >= 8 && v.chars().skip(1).any(|c| c.is_uppercase()))
+}
+
+/// Secrets introduced by a keyword: "senha/password/token/chave/PIN … é/is/: <value>". Kept in this crate until the
+/// shared `kalango-privacidade` exists (the Train is to get the same rule there).
+fn keyword_led(s: &str) -> Option<(String, u32)> {
+    // byte spans of the words
+    let mut spans = Vec::new();
+    let mut start = None;
+    for (i, c) in s.char_indices() {
+        match (c.is_whitespace(), start) {
+            (true, Some(a)) => {
+                spans.push((a, i));
+                start = None;
+            }
+            (false, None) => start = Some(i),
+            _ => {}
+        }
+    }
+    if let Some(a) = start {
+        spans.push((a, s.len()));
+    }
+    let word = |k: usize| s[spans[k].0..spans[k].1].to_lowercase();
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    for i in 0..spans.len() {
+        let w = word(i);
+        let key = w.trim_end_matches(':');
+        if !LEAD_KEYWORDS.contains(&key) {
+            continue;
+        }
+        // the keyword itself may end with ':' ("senha: X"), or a link word follows within 4 words
+        let mut value = if w.ends_with(':') { Some(i + 1) } else { None };
+        if value.is_none() {
+            for k in i + 1..(i + 5).min(spans.len()) {
+                let x = word(k);
+                if LINK_WORDS.contains(&x.as_str()) {
+                    value = Some(k + 1);
+                    break;
+                }
+                if x.ends_with(':') {
+                    value = Some(k + 1);
+                    break;
+                }
+            }
+        }
+        if let Some(v) = value.filter(|v| *v < spans.len()) {
+            let (a, b) = spans[v];
+            if looks_secret(&s[a..b]) {
+                let b = a + s[a..b].trim_end_matches(['.', ',', ';']).len();
+                cuts.push((a, b));
+            }
+        }
+    }
+    if cuts.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0;
+    for (a, b) in &cuts {
+        out.push_str(&s[last..*a]);
+        out.push_str(MARK);
+        last = *b;
+    }
+    out.push_str(&s[last..]);
+    Some((out, cuts.len() as u32))
+}
+
+/// The Train's rules (prefixes, keywords with `:`/`=`, PEM, JWT).
+fn shaped_secrets(s: &str) -> Option<(String, u32)> {
     let quick = s.contains("-----BEGIN")
         || s.contains("eyJ")
         || PREFIXES.iter().chain(DISTINCT).any(|p| s.contains(p))
@@ -354,6 +460,33 @@ mod tests {
             "eyJ curto",
         ] {
             assert_eq!(r(s), s, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn keyword_led_secrets() {
+        assert_eq!(
+            r("a senha do banco é Hunter2-Inventada-Banco"),
+            "a senha do banco é [REDACTED]"
+        );
+        assert_eq!(
+            r("my password is Tr0ub4dor-e-3 ok"),
+            "my password is [REDACTED] ok"
+        );
+        assert_eq!(
+            r("chave do wifi: Xq9-cavalo-bateria"),
+            "chave do wifi: [REDACTED]"
+        );
+        assert_eq!(r("o PIN do cartão é 4821"), "o PIN do cartão é [REDACTED]");
+        // ordinary sentences stay
+        for s in [
+            "a senha é segredo",
+            "a chave do armário é na portaria",
+            "a senha do wifi está no papel da geladeira",
+            "o token é renovado toda semana",
+            "my password is long",
+        ] {
+            assert_eq!(r(s), s, "{s}");
         }
     }
 

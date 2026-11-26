@@ -148,6 +148,9 @@ const MAX_REQUEST: u64 = 64 * 1024;
 /// Time for a whole request line to arrive.
 const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 
+/// Time for the first byte of a request.
+const FIRST_BYTE: Duration = Duration::from_secs(1);
+
 fn read_request(
     mut s: UnixStream,
     agent_slice: &str,
@@ -168,6 +171,11 @@ fn read_request(
     let mut chunk = [0u8; 4096];
     loop {
         use std::io::Read;
+        // a connection that sends nothing in its first second is dropped: idle connections cannot hold the
+        // reading slots (a real client writes its request right after connecting)
+        if buf.is_empty() && std::time::Instant::now() + REQUEST_DEADLINE - deadline > FIRST_BYTE {
+            return;
+        }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             refused(&mut s, "request took too long");

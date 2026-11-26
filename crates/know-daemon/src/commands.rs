@@ -421,13 +421,14 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             let preview = st.forget_preview(&node).map_err(err)?;
             let count = |k: &str| preview.iter().filter(|n| n.kind() == k).count();
             let summary = trf(
-                "This forgets {documents} notes, {entities} entities, {assertions} assertions, {evidence} pieces of evidence and {units} text excerpts. Copies outside the database (vault, git, backups, sync) are not reached.",
+                "This forgets {documents} notes, {entities} entities, {assertions} assertions, {evidence} pieces of evidence, {units} text excerpts and {quarantine} quarantined excerpts. Copies outside the database (vault, git, backups, sync) are not reached.",
                 &[
                     ("documents", count("document").to_string()),
                     ("entities", count("entity").to_string()),
                     ("assertions", count("assertion").to_string()),
                     ("evidence", count("evidence").to_string()),
                     ("units", count("unit").to_string()),
+                    ("quarantine", count("quarantine").to_string()),
                 ],
             );
             if *show_only {

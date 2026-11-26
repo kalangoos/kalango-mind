@@ -642,7 +642,12 @@ fn read_tomb_key(db: &Path) -> Result<Option<Vec<u8>>> {
         .open(&p)
     {
         Ok(mut f) => {
-            if !f.metadata()?.is_file() {
+            let m = f.metadata()?;
+            // a key readable by others is tightened through the open file (never through a path)
+            if m.is_file() && m.permissions().mode() & 0o077 != 0 {
+                f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+            if !m.is_file() {
                 return Err(StoreError::Refused(format!(
                     "{} is not a regular file",
                     p.display()

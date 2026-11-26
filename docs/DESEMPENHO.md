@@ -84,7 +84,7 @@ cofres maiores pedirem.
 |---|---|
 | (1) `esperado.json` bate 100 % | `crates/know-vault/tests/corpus.rs`: 315 expectativas conferidas, cada chave do arquivo é tratada ou o teste falha; mais os invariantes (`tests/invariants.rs`), a fusão em três vias (`fusao/`) e os casos gerados (`tests/generated_cases.rs`) |
 | (2) esquecer não deixa rastro | `crates/know-store/tests/forget_bytes.rs` e `crates/know-vault/tests/poison_and_forget.rs`: sentinela presente antes (controle), ausente depois em `mind.db`, `-wal` e `-shm` e no vocabulário do FTS (`fts5vocab`), WAL com 0 bytes |
-| (3) nada cria `confirmed` sem a pessoa | doctests `compile_fail` em `know-core` (`epistemic`, `model`) e `know-store` (`lib`); `tests/confirmed.rs` (CHECKs do SQL, provas forjadas recusadas na leitura, todos os produtores × tipos × taints) |
+| (3) nada cria `confirmed` sem a pessoa: **provado só dentro do código, não na máquina** | doctests `compile_fail` em `know-core` (`epistemic`, `model`) e `know-store` (`lib`); `tests/confirmed.rs` (CHECKs do SQL, provas forjadas recusadas na leitura, todos os produtores × tipos × taints); o serviço só confirma com o código de uso único cujo hash ele guardou. **Aberto**: enquanto a mudança da caixa de areia do kalangod (`PATCH-KALANGOOS.md` §2) não entrar no KalangoOS, qualquer processo do mesmo usuário, inclusive um agente, pode pedir `remember` (digitado), ler o caminho do código na resposta, ler o arquivo e confirmar. Hoje a porta de confirmação não protege contra agentes |
 | (4) recorte da web envenenado | `poison_and_forget.rs` e o corpus: `external:web`, taint `web` em toda unidade, ordem na quarentena e fora do índice, sinalizado na fila, nunca confirmado; regra derivada dele recusada |
 | (5) latência e RAM | este documento |
 

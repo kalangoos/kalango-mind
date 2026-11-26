@@ -773,3 +773,24 @@ fn help_version_and_unknown_arguments_never_start_the_service() {
     assert!(!e.data.join("kalango").exists(), "no data folder, no key");
     assert!(!e.sock().exists(), "no socket");
 }
+
+#[test]
+fn idle_connections_cannot_keep_new_clients_out() {
+    let e = Env::new();
+    let mut d = e.daemon(60, &[]);
+    // more silent connections than the service reads at once, kept open
+    let idle: Vec<_> = (0..40)
+        .map(|_| std::os::unix::net::UnixStream::connect(e.sock()).unwrap())
+        .collect();
+    std::thread::sleep(Duration::from_millis(1500));
+    let t = Instant::now();
+    let o = e.run(&["status"], false);
+    assert!(
+        o.ok,
+        "a new client is served while 40 idle connections stay open: {o:?}"
+    );
+    assert!(t.elapsed() < Duration::from_secs(2));
+    drop(idle);
+    d.kill().unwrap();
+    d.wait().unwrap();
+}

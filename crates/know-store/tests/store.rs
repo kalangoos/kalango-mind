@@ -771,3 +771,67 @@ fn tombstones_ignore_whitespace_only_differences() {
         "runs of spaces and tabs fold"
     );
 }
+
+#[test]
+fn a_loosened_tombstone_key_is_tightened_to_0600() {
+    let (d, s) = store();
+    drop(s);
+    let keyf = d.path().join("kalango/mind/mind.db.tombkey");
+    std::fs::set_permissions(&keyf, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _s = Store::open(&d.path().join("kalango/mind/mind.db")).unwrap();
+    assert_eq!(mode(&keyf), 0o600);
+}
+
+#[test]
+fn keyword_led_secrets_without_a_known_shape_are_not_stored() {
+    let (_d, mut s) = store();
+    let secrets = [
+        "Hunter2-Inventada-Banco",
+        "Tr0ub4dor-e-3",
+        "Xq9-cavalo-bateria",
+    ];
+    s.tx(|tx| {
+        entity(tx, "ent-s", "Banco", Scope::Personal);
+        assertion(
+            tx,
+            "ent-s",
+            None,
+            &format!("a senha do banco é {}", secrets[0]),
+            AssertionKind::Fact,
+            Unconfirmed::Fact,
+            Taint::NONE,
+            "p",
+            &[],
+        );
+        assertion(
+            tx,
+            "ent-s",
+            None,
+            &format!("my password is {}", secrets[1]),
+            AssertionKind::Fact,
+            Unconfirmed::Fact,
+            Taint::NONE,
+            "p",
+            &[],
+        );
+        assertion(
+            tx,
+            "ent-s",
+            None,
+            &format!("chave do wifi: {}", secrets[2]),
+            AssertionKind::Fact,
+            Unconfirmed::Fact,
+            Taint::NONE,
+            "p",
+            &[],
+        );
+        Ok(())
+    })
+    .unwrap();
+    s.checkpoint_truncate().unwrap();
+    for (f, b) in db_bytes(&s) {
+        for x in secrets {
+            assert!(!contains(&b, x.as_bytes()), "{x} in {f}");
+        }
+    }
+}
