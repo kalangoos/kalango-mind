@@ -165,7 +165,10 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
                 end = run(b, q, is_tok);
             }
         }
-        if end - st >= 6 && !s[st..end].starts_with(MARK) {
+        let v = &s[st..end];
+        // `token: "refresh"` is not a secret: a token needs a value with the look of one (or a long one)
+        let weak_token = *k == "token" && !looks_secret(v) && v.len() < 20;
+        if end - st >= 6 && !v.starts_with(MARK) && !code_or_path(v) && !weak_token {
             return Some((st, end));
         }
         return None;
@@ -297,7 +300,16 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             })
         };
         let v = &s[st..end];
-        if v.len() >= 4 && !v.starts_with(MARK) && (passphrase || looks_secret(v) || v.len() >= 8) {
+        // a `token` key needs a value that looks like a secret; for other names a long word is enough
+        let long = if key.to_ascii_lowercase().contains("token") {
+            20
+        } else {
+            8
+        };
+        if v.len() >= 4
+            && !v.starts_with(MARK)
+            && (passphrase || looks_secret(v) || v.len() >= long && !code_or_path(v))
+        {
             cuts.push((st, end));
             j = end;
         } else {
@@ -369,14 +381,33 @@ const LEAD_KEYWORDS: &[&str] = &[
     "recuperacao",
     "recovery",
 ];
+/// Words that break the search for the value: "a chave **com** ssh-keygen -t ed25519" is no secret.
+const STOP_WORDS: &[&str] = &["com", "with", "using", "usando", "via"];
 const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", ":"];
+
+/// A value that is code or a file name, not a secret: a call (`lexer.next_token()`, `Field(min_length=8)`) or a path
+/// (`~/.ssh/id_ed25519.pub`, `./config.toml`, `/run/secrets/db`).
+fn code_or_path(v: &str) -> bool {
+    const EXTENSIONS: &[&str] = &[
+        ".pub", ".pem", ".crt", ".txt", ".md", ".json", ".toml", ".yaml", ".yml", ".rs", ".py",
+        ".sh", ".log", ".conf", ".cfg",
+    ];
+    let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')'));
+    v.contains('(')
+        || v.starts_with(['~', '/'])
+        || v.starts_with("./")
+        || v.starts_with("../")
+        || EXTENSIONS
+            .iter()
+            .any(|e| v.len() > e.len() && v.to_ascii_lowercase().ends_with(e))
+}
 
 /// A value that looks like a secret: at least 4 characters with a digit, mixed case or a symbol (so "a senha é
 /// segredo" or "o token é renovado" stay as they are). This is a pattern: a secret written as a plain word
 /// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
 fn looks_secret(v: &str) -> bool {
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
-    if v.chars().count() < 4 || v.contains(MARK) {
+    if v.chars().count() < 4 || v.contains(MARK) || code_or_path(v) {
         return false;
     }
     let digit = v.chars().any(|c| c.is_ascii_digit());
@@ -544,10 +575,12 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
         // the value is the first secret-looking word after the link (or after the keyword when there is none),
         // within four words: "credenciais: admin / P@ss…", "pass Xy9…", "senha do cartão 1234 5678 …"
         let from = value.unwrap_or(i + 1);
-        let found = (from..(from + 4).min(spans.len())).find(|&k| {
-            let (a, b) = spans[k];
-            looks_secret(&s[a..b])
-        });
+        let found = (from..(from + 4).min(spans.len()))
+            .take_while(|&k| !STOP_WORDS.contains(&word(k).as_str()))
+            .find(|&k| {
+                let (a, b) = spans[k];
+                looks_secret(&s[a..b])
+            });
         if let Some(v) = found {
             let (a, mut b) = spans[v];
             if cuts.last().is_some_and(|c| c.1 > a) {
@@ -1007,6 +1040,38 @@ mod tests {
         ] {
             assert_eq!(r(keep), keep, "{keep}");
         }
+    }
+
+    #[test]
+    fn ordinary_code_and_paths_stay() {
+        for keep in [
+            "O servidor guarda a chave pública em ~/.ssh/id_ed25519.pub; copie-a com cat ~/.ssh/id_ed25519.pub",
+            "Gere a chave com ssh-keygen -t ed25519 e envie a pública com ssh-copy-id usuario@servidor",
+            "Generate the key using ssh-keygen -t ed25519 -C ana",
+            "password: str = Field(min_length=8)",
+            "token = lexer.next_token()",
+            "password = get_password(user)",
+            "token: \"refresh\" é o tipo do grant",
+            "token_type=refresh_token",
+            "private_key_path: ~/.ssh/id_rsa",
+            "secret_file = ./secrets/db.json",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+        // the same keys with a real value are still caught
+        assert_eq!(r("token = \"Zq8kLm2pQ7xy\""), "token = \"[REDACTED]\"");
+        assert_eq!(
+            r("token: ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+            "token: [REDACTED]"
+        );
+        assert_eq!(
+            r("API_TOKEN=abcdefghijklmnopqrstuvwxyz"),
+            "API_TOKEN=[REDACTED]"
+        );
+        assert_eq!(
+            r("a chave do wifi é Zq8kLm2pQ7"),
+            "a chave do wifi é [REDACTED]"
+        );
     }
 
     #[test]
