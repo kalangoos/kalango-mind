@@ -229,11 +229,13 @@ fn every_user_string_is_in_the_catalog() {
     let mut ids = std::collections::BTreeSet::new();
     for c in std::fs::read_dir(&root).unwrap() {
         let src = c.unwrap().path().join("src");
-        let Ok(rd) = std::fs::read_dir(&src) else {
-            continue;
-        };
-        for f in rd {
-            let p = f.unwrap().path();
+        let mut files = Vec::new();
+        for dir in [src.clone(), src.join("bin")] {
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                files.extend(rd.map(|f| f.unwrap().path()));
+            }
+        }
+        for p in files {
             if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("i18n.rs") {
                 let t = std::fs::read_to_string(&p).unwrap();
                 for start in ["tr(", "trf("] {

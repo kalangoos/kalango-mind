@@ -746,3 +746,30 @@ fn a_client_that_trickles_bytes_hits_a_total_deadline() {
     d.kill().unwrap();
     d.wait().unwrap();
 }
+
+#[test]
+fn help_version_and_unknown_arguments_never_start_the_service() {
+    let e = Env::new();
+    let run = |arg: &str| {
+        Command::new(env!("CARGO_BIN_EXE_kalango-knowd"))
+            .arg(arg)
+            .env_clear()
+            .env("HOME", &e.home)
+            .env("XDG_DATA_HOME", &e.data)
+            .env("XDG_RUNTIME_DIR", &e.run)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let h = run("--help");
+    assert!(h.status.success());
+    assert!(String::from_utf8_lossy(&h.stdout).contains("kalango-knowd"));
+    let v = run("--version");
+    assert!(v.status.success());
+    assert!(String::from_utf8_lossy(&v.stdout).contains(env!("CARGO_PKG_VERSION")));
+    let x = run("--nao-existe");
+    assert!(!x.status.success());
+    assert!(!e.db().exists(), "no database created");
+    assert!(!e.data.join("kalango").exists(), "no data folder, no key");
+    assert!(!e.sock().exists(), "no socket");
+}
