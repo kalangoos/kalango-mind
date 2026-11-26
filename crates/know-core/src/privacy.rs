@@ -186,6 +186,7 @@ pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
         shaped_secrets,
         key_value_secrets,
         uri_password,
+        card_numbers,
         cli_flags,
         keyword_led,
     ] {
@@ -484,6 +485,87 @@ fn word_spans(s: &str) -> Vec<(usize, usize)> {
         spans.push((a, s.len()));
     }
     spans
+}
+
+/// Card number shapes (brand prefix and length), so that a long number with a valid Luhn digit that is not a card
+/// (a timestamp, an order id) is left alone.
+fn card_shape(d: &[u8]) -> bool {
+    let n = d.len();
+    let p2 = d[0] * 10 + d[1];
+    let p4 =
+        u32::from(d[0]) * 1000 + u32::from(d[1]) * 100 + u32::from(d[2]) * 10 + u32::from(d[3]);
+    match d[0] {
+        4 => matches!(n, 13 | 16 | 19),
+        5 if (51..=55).contains(&p2) => n == 16,
+        2 if (2221..=2720).contains(&p4) => n == 16,
+        3 if matches!(p2, 34 | 37) => n == 15,
+        3 if p2 == 35 => (16..=19).contains(&n),
+        3 if matches!(p2, 30 | 36 | 38) => n == 14,
+        6 if p2 == 62 || p2 == 65 || p4 == 6011 => (16..=19).contains(&n),
+        _ => false,
+    }
+}
+
+/// A card number with a valid Luhn digit and a known brand shape, with or without a word before it:
+/// `4539148803436467`, `4539 1488 0343 6467`, `4539-1488-0343-6467`, `4 5 3 9 …`.
+fn card_numbers(s: &str) -> Option<(String, u32)> {
+    let b = s.as_bytes();
+    let mut cuts = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if !b[i].is_ascii_digit()
+            || i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'.'))
+        {
+            i += 1;
+            continue;
+        }
+        // groups of digits separated by one space or dash
+        let mut groups: Vec<(usize, usize)> = Vec::new();
+        let mut j = i;
+        loop {
+            let e = run(b, j, |c| c.is_ascii_digit());
+            groups.push((j, e));
+            j = e;
+            if j + 1 < b.len()
+                && matches!(b[j], b' ' | b'-')
+                && b[j + 1].is_ascii_digit()
+                && groups.len() < 20
+            {
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        // the longest run of groups that is a card number
+        let mut best = None;
+        let mut total = 0;
+        for (x, y) in &groups {
+            total += y - x;
+            let end = *y;
+            let next_ok = !b
+                .get(end)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                && !(b.get(end) == Some(&b'.') && b.get(end + 1).is_some_and(u8::is_ascii_digit));
+            if (13..=19).contains(&total) && next_ok {
+                let d: Vec<u8> = s[i..end]
+                    .bytes()
+                    .filter(u8::is_ascii_digit)
+                    .map(|c| c - b'0')
+                    .collect();
+                if card_shape(&d) && luhn(&d) {
+                    best = Some(end);
+                }
+            }
+        }
+        match best {
+            Some(end) => {
+                cuts.push((i, end));
+                i = end;
+            }
+            None => i = groups[0].1.max(i + 1),
+        }
+    }
+    splice(s, &cuts)
 }
 
 /// Command-line flags that carry a password: `curl -u user:pw`, `sshpass -p pw`, `mysql -ppw`, `openssl -k pw`.
@@ -1178,6 +1260,43 @@ mod tests {
             "UTF-8-SIG",
             "recovery key: AB-CD-EF-GH",
             "recovery key: UNIVERSITYOFX-NOTHING-ABCDEFGHIJ",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn card_numbers_with_luhn() {
+        for (input, want) in [
+            ("Cartão: 4539148803436467", "Cartão: [REDACTED]"),
+            (
+                "Cartão Visa 4539-1488-0343-6467 val 12/28",
+                "Cartão Visa [REDACTED] val 12/28",
+            ),
+            ("cartao 4539 1488 0343 6467", "cartao [REDACTED]"),
+            ("4 5 3 9 1 4 8 8 0 3 4 3 6 4 6 7", "[REDACTED]"),
+            (
+                "O cartão 4111 1111 1111 1111 vence 12/29",
+                "O cartão [REDACTED] vence 12/29",
+            ),
+            ("pague com 5500005555555559.", "pague com [REDACTED]."),
+            ("amex 378282246310005", "amex [REDACTED]"),
+            ("visa antigo 4222222222222", "visa antigo [REDACTED]"),
+            ("4111 1111 1111 1111 12", "[REDACTED] 12"),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // numbers that are not cards stay: wrong Luhn, unknown prefix, glued to a word, decimals, dates
+        for keep in [
+            "pedido 4539148803436468",
+            "timestamp 1700000000003",
+            "ordem 1234567890123452",
+            "isbn 9780306406157",
+            "id_4539148803436467",
+            "valor 4539148803436467.50",
+            "uuid 4539148803436467abc",
+            "4111-1111-1111-1112",
+            "em 2026-11-26 às 10:30",
         ] {
             assert_eq!(r(keep), keep, "{keep}");
         }
