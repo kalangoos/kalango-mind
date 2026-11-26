@@ -67,7 +67,7 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             for (root, path, sha) in store.mirror_writes(e)? {
                 if gone_mirrors
                     .iter()
-                    .any(|m| m.path == path && m.root == PathBuf::from(&root))
+                    .any(|m| m.path == path && m.root.as_path() == std::path::Path::new(&root))
                 {
                     continue;
                 }
