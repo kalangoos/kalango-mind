@@ -126,6 +126,7 @@ fn main() {
                         body: body.join(" "),
                         sensitivity: Sensitivity::Common,
                         span: None,
+                        taint: Taint::NONE,
                     }
                 })
                 .collect();

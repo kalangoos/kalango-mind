@@ -43,7 +43,8 @@ pub enum ExportError {
 
 const NOTE_KINDS: &[&str] = &["nota", "anexo", "quadro", "desenho"];
 
-fn claim_id(assertion_id: &str) -> String {
+/// The `^c-…` block id of an assertion in a generated note.
+pub fn claim_id(assertion_id: &str) -> String {
     format!("c-{}", &know_core::sha256_hex(assertion_id.as_bytes())[..6])
 }
 

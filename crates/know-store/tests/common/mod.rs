@@ -48,6 +48,7 @@ pub fn doc(vault_id: i64, path: &str, units: &[&str], scope: Scope, taint: Taint
                 body: (*b).into(),
                 sensitivity: know_core::privacy::detect(b).sensitivity,
                 span: None,
+                taint: Taint::NONE,
             })
             .collect(),
         quarantine: vec![],

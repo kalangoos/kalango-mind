@@ -86,6 +86,8 @@ pub struct NewUnit {
     pub body: String,
     pub sensitivity: Sensitivity,
     pub span: Option<(usize, usize)>,
+    /// Taint of this unit on top of its document's (a mirror line carries its claim's).
+    pub taint: Taint,
 }
 
 #[derive(Clone, Debug)]

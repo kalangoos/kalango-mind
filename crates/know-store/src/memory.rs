@@ -303,6 +303,7 @@ impl Store {
                         body: m.text.clone(),
                         sensitivity,
                         span: None,
+                        taint: Taint::NONE,
                     },
                     &scope,
                     Provenance::ToolLocal,

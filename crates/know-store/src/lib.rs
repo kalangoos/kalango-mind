@@ -728,7 +728,7 @@ impl Tx<'_> {
                     self.clean(&u.body)?,
                     d.scope.to_string(),
                     u.sensitivity.raise(d.sensitivity).level(),
-                    d.taint.bits() as i64,
+                    d.taint.union(u.taint).bits() as i64,
                     d.provenance.to_string(),
                     d.in_facts,
                     u.span.map(|s| s.0 as i64),

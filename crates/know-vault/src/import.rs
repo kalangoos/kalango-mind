@@ -101,7 +101,13 @@ fn all_links(a: &Analysis) -> impl Iterator<Item = (Option<&str>, &ResolvedLink)
         .chain(a.field_links.iter().map(|(k, l)| (Some(k.as_str()), l)))
 }
 
-fn to_document(a: &Analysis, vault_id: i64, scope: &Scope) -> NewDocument {
+/// `claims`: for a generated mirror of this installation, the taint of each claim it may show (by `^c-` id).
+fn to_document(
+    a: &Analysis,
+    vault_id: i64,
+    scope: &Scope,
+    claims: Option<&HashMap<String, know_core::Taint>>,
+) -> NewDocument {
     let fm = a.frontmatter.as_ref();
     NewDocument {
         vault_id,
@@ -174,12 +180,21 @@ fn to_document(a: &Analysis, vault_id: i64, scope: &Scope) -> NewDocument {
         units: a
             .units
             .iter()
-            .map(|u| NewUnit {
-                block_ref: u.block_ref.clone(),
-                title: u.title.clone(),
-                body: u.body.clone(),
-                sensitivity: u.sensitivity,
-                span: u.span,
+            .filter_map(|u| {
+                // a mirror's claim line carries its claim's taint; a claim id the database does not know is not
+                // indexed (it could be anything, written by anyone)
+                let taint = match (claims, u.block_ref.as_deref()) {
+                    (Some(m), Some(b)) if b.starts_with("c-") => *m.get(b)?,
+                    _ => know_core::Taint::NONE,
+                };
+                Some(NewUnit {
+                    block_ref: u.block_ref.clone(),
+                    title: u.title.clone(),
+                    body: u.body.clone(),
+                    sensitivity: u.sensitivity,
+                    span: u.span,
+                    taint,
+                })
             })
             .collect(),
         quarantine: a
@@ -326,6 +341,25 @@ pub fn import(
             }
         }
     }
+    // mirrors of this installation: the taint of every claim their entity has
+    let mut claim_taints: HashMap<String, HashMap<String, know_core::Taint>> = HashMap::new();
+    for a in &todo {
+        let Some(k) = a
+            .generated
+            .as_ref()
+            .filter(|g| g.own)
+            .and_then(|g| g.kalango_id.clone())
+        else {
+            continue;
+        };
+        let mut m = HashMap::new();
+        for aid in store.assertions_about(&k)? {
+            if let Ok(x) = store.assertion(&aid) {
+                m.insert(crate::export::claim_id(&x.id), x.taint);
+            }
+        }
+        claim_taints.insert(a.path.clone(), m);
+    }
     let root_path = scan.root.clone();
     store.tx(|tx| {
         tx.query_conn()
@@ -352,7 +386,7 @@ pub fn import(
                     [old.to_string()],
                 )?;
             }
-            let id = tx.put_document(&to_document(a, vault_id, &opts.scope))?;
+            let id = tx.put_document(&to_document(a, vault_id, &opts.scope, claim_taints.get(&a.path)))?;
             doc_ids.insert(a.path.as_str(), id);
             rep.quarantined += a.quarantine.len();
             if let Some(kind) = entity_kind(a.kind) {
