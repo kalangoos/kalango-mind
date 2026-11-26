@@ -326,3 +326,26 @@ fn orders_in_the_name_aliases_properties_and_split_headings_of_external_notes_ne
     assert!(!st.search("Parágrafo debaixo", &all, 5).unwrap().is_empty());
     assert!(!st.search("Corpo comum", &all, 5).unwrap().is_empty());
 }
+
+#[test]
+fn a_forgotten_quarantine_excerpt_of_a_clipping_does_not_come_back_on_rescan() {
+    let (d, root) = vault();
+    let mut st = store(d.path());
+    let (so, io) = (know_vault::ScanOptions::new(INSTANCE), import_opts());
+    know_vault::sync::sync(&mut st, &root, &so, &io).unwrap();
+    let q = st.quarantine().unwrap();
+    assert_eq!(q.len(), 1, "the corpus clipping");
+    st.forget(&know_store::NodeRef::Quarantine(q[0].id.clone()))
+        .unwrap();
+    // the clipping changes elsewhere, so it is read again
+    let p = root.join("Notas/Recorte da web.md");
+    let mut t = std::fs::read_to_string(&p).unwrap();
+    t.push_str("\nMais uma linha.\n");
+    std::fs::write(&p, t).unwrap();
+    let r = know_vault::sync::sync(&mut st, &root, &so, &io).unwrap();
+    assert_eq!(r.import.changed, 1);
+    assert!(
+        st.quarantine().unwrap().is_empty(),
+        "the forgotten excerpt is not stored again"
+    );
+}

@@ -891,6 +891,10 @@ impl Tx<'_> {
         }
         for q in &d.quarantine {
             let ex = self.clean(&q.excerpt)?;
+            // an excerpt the person forgot is not kept again
+            if self.is_tombstoned("quarantine", &know_core::norm(&ex))? {
+                continue;
+            }
             self.conn().execute(
                 "INSERT INTO quarantine(id, document_id, source_ref, reason, excerpt_sha256, excerpt, created_ns)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",

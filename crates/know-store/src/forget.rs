@@ -160,7 +160,13 @@ fn tombstone_for(conn: &Connection, n: &NodeRef) -> Result<Option<(String, Strin
             })
             .optional()?
             .map(|s| ("unit".to_owned(), know_core::norm(&s))),
-        NodeRef::Evidence(_) | NodeRef::Quarantine(_) => None,
+        NodeRef::Quarantine(q) => conn
+            .query_row("SELECT excerpt FROM quarantine WHERE id = ?1", [q], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .map(|s| ("quarantine".to_owned(), know_core::norm(&s))),
+        NodeRef::Evidence(_) => None,
     })
 }
 

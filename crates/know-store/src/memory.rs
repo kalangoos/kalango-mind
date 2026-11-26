@@ -279,7 +279,9 @@ impl Store {
                         .query_row("SELECT 1 FROM quarantine WHERE source_ref = ?1", [&src], |_| Ok(()))
                         .optional()?
                         .is_some();
-                    if !seen {
+                    let (clean_text, _) = know_core::privacy::clean_for_storage(&m.text);
+                    let forgotten = tx.is_tombstoned("quarantine", &know_core::norm(&clean_text))?;
+                    if !seen && !forgotten {
                         tx.add_quarantine(None, &src, "ordem_escondida", &m.text)?;
                         rep.quarantined += 1;
                     }
