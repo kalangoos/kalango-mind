@@ -104,8 +104,12 @@ cofres maiores pedirem.
 - **Registro de escritas de agentes do `kalangod`** (procedência `vault:agent`): o tipo existe, a fonte não (depende
   do kalangod guardar o hash do que um agente escreve, não conferido).
 - **Conferir o corpus num Obsidian real** (`conferido_no_obsidian` continua `false`).
-- **O pedido `typed` vem do cliente**: o serviço confia na CLI sobre "a pessoa digitou num terminal" (o que torna o
-  "lembre que" confirmado). Qualquer processo do mesmo usuário fora da fatia dos agentes pode dizer isso; é o limite
-  do modelo de ameaças (§14.10), o mesmo do restante do sistema.
+- **Confirmação**: o serviço não confia no chamador (nem num campo `typed`, nem num terminal, nem no cgroup, que um
+  processo do mesmo usuário consegue trocar); lembrar cria item pendente e confirmar exige o código de uso único de
+  `mind-confirm/`. A tela da pessoa que mostra o item e usa o código é da P6 (o app GTK); até lá o código é lido do
+  arquivo. A caixa de areia que nega essa pasta aos agentes é uma mudança no kalangod (`PATCH-KALANGOOS.md`).
+- **Mutantes M05, M12, M20 e M23** do crítico: a mensagem nomeou só M02 (taint dos pais, corrigido e testado) e M13
+  (renomear pela política de escrita, corrigido e testado); os outros quatro não vieram descritos, então não há teste
+  feito de propósito para eles.
 - Os crates compartilhados `kalango-procedencia` e `kalango-privacidade`: o redator e as regras de ordens escondidas
   são cópias das regras do Train e do `kalango-agente` (ver NOTICE), a mudar para lá.

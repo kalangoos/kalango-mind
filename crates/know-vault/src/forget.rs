@@ -24,8 +24,6 @@ struct Mirror {
     root: PathBuf,
     path: String,
     sha: String,
-    vault_id: i64,
-    instance: String,
     mode: String,
 }
 
@@ -47,8 +45,6 @@ fn mirrors(store: &Store, docs: &BTreeSet<i64>) -> Result<Vec<Mirror>, StoreErro
             path: doc.path.clone(),
             // only what the engine itself wrote last may be removed
             sha: base.map(|b| know_core::sha256_hex(&b)).unwrap_or_default(),
-            vault_id: v.id,
-            instance: v.instance_id.clone(),
             mode: v.mode.clone(),
         });
     }
@@ -102,7 +98,6 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             Ok(()) => rep.files_removed.push(m.path),
             Err(_) => rep.files_kept.push(m.path),
         }
-        let _ = (m.vault_id, &m.instance);
     }
     for vid in touched_vaults {
         let Some(v) = store.vaults()?.into_iter().find(|v| v.id == vid) else {

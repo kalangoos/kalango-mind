@@ -14,7 +14,10 @@ Em `crates/kalangod/src/policy.rs`, na constante `KALANGO_PROTECTED`, ao lado da
     // conhecimento.* tools; a file tool that could read it would bypass scopes and grants, one that could write
     // it could plant "confirmed" knowledge
     "~/.local/share/kalango/mind",
-    // the service and the CLI themselves: an agent that could swap them would answer every query
+    // the service and the CLI themselves (installed by the package; ~/.local/bin for development installs): an
+    // agent that could swap them would answer every query
+    "/usr/bin/kalango-knowd",
+    "/usr/bin/kalango-mind",
     "~/.local/bin/kalango-knowd",
     "~/.local/bin/kalango-mind",
 ```
@@ -32,14 +35,34 @@ precisa da forma resolvida.
 Teste a acrescentar no kalangod (ao lado dos que já existem para `memoria.json`): uma ferramenta de arquivo de agente
 que tenta ler e outra que tenta escrever `~/.local/share/kalango/mind/mind.db` são recusadas.
 
-## 2. Unidades do serviço
+## 2. O que a caixa de areia dos agentes precisa negar (a confirmação depende disto)
+
+O `kalango-knowd` **não** confia no que o chamador diz para confirmar: nem um campo do pedido, nem um terminal
+(`isatty` se finge com `script -qc`), nem o cgroup (um processo do mesmo usuário cria uma pasta em
+`/sys/fs/cgroup/.../user@1000.service/app.slice/` e escreve o próprio pid em `cgroup.procs`, sem root). Lembrar cria
+um item **pendente** e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/<revisão>.token` (pasta
+0700, arquivo 0600); só quem lê esse arquivo confirma (`kalango-mind confirmar <revisão> --token …`), e quem deve
+lê-lo é a sessão da pessoa (o shell ou o app, que mostram o item). O que impede um agente de confirmar é a caixa de
+areia, por isso o kalangod precisa negar aos processos de `kalango-agentes.slice`:
+
+| O quê | Por quê |
+|---|---|
+| `%t/kalango/mind-confirm/` (leitura e escrita) | é a capacidade da pessoa |
+| escrita em `/sys/fs/cgroup` | mover-se para fora da fatia dos agentes (o serviço ainda confere o cgroup como dica) |
+| o D-Bus do gerenciador de usuário do systemd (`org.freedesktop.systemd1` no barramento de sessão) e `systemd-run` | criar uma unidade fora da caixa de areia que roda como a pessoa |
+| `~/.local/share/kalango/mind` (item 1) | ler ou escrever o banco por baixo das ferramentas |
+
+Testes a acrescentar no kalangod: uma ferramenta de agente que tenta ler um arquivo de `mind-confirm/`, escrever em
+`cgroup.procs`, chamar `StartTransientUnit` pelo D-Bus ou rodar `systemd-run --user` é recusada.
+
+## 3. Unidades do serviço
 
 `dist/systemd/kalango-knowd.socket` e `kalango-knowd.service` deste repositório vão para
-`/usr/lib/systemd/user/` no pacote, com `systemctl --user enable kalango-knowd.socket` na preparação da sessão
+`/usr/lib/systemd/user/` no pacote (o `ExecStart` é `/usr/bin/kalango-knowd`), com `systemctl --user enable kalango-knowd.socket` na preparação da sessão
 (onde o KalangoOS já habilita os outros serviços de usuário). O serviço declara `Slice=app.slice`: ele não pode
 viver em `kalango-agentes.slice`.
 
-## 3. O que fica para a P2
+## 4. O que fica para a P2
 
 As ferramentas `conhecimento.*` no kalangod (com o escopo do chamador) e os nomes antigos `memoria.*` servidos pelo
 Mind. Até lá o `kalango-agente` continua lendo a `memoria.json` sozinho; o Mind a importa como registros
