@@ -263,7 +263,11 @@ Pego (testes em `privacy.rs`: `round5_secret_shapes`, `keyword_led_secrets`, `co
 `SECRET_KEY = os.environ["SECRET_KEY"]`, `secret: ${X}`, `PASSWORD=$X`, `token: {{ vault_token }}` (chamada,
 subscrito, referência de shell/modelo, o valor que repete o nome da chave, e identificador sem aspas como
 `refresh_token`/`config.secret_name`/`getToken`); **uma string entre aspas continua sendo segredo**, qualquer que seja a
-forma. Mais: um valor que é chamada de função
+forma. Também ficam (rodada 8): placeholders (`<your-key>`, `your-api-key-here`, `put-yours-here`, `changeme`,
+`xxxxxxxx`, `$VAR`, `${PASSWORD:-changeme}`), PINs de exemplo de quatro algarismos iguais ou `1234`/`0000`, argumentos nomeados
+de chamada (`algorithm="HS256"`), `curl -u "$USER:$PASS"`, e sequências longas de algarismos que não são senha (chave de
+NF-e de 44 dígitos, mesmo precedida de "Chave de acesso:"). Uma senha fraca de verdade (`senha=123456`) continua apagada.
+Mais: um valor que é chamada de função
 (`lexer.next_token()`, `Field(min_length=8)`) ou caminho de arquivo (`~/.ssh/id_ed25519.pub`, `./config.toml`,
 `/run/secrets/db`, `*.pub`, `*.pem`…) não é segredo; "com/with/using/usando/via" interrompem a busca do valor
 ("gere a chave com ssh-keygen -t ed25519"); uma chave `token` só vale com valor que pareça segredo ou tenha 20
@@ -294,8 +298,10 @@ nos falsos positivos, texto normal que o apagador altera.
 | `sec7.tsv` (segredos, rodada 7) | 88 | 1 vaza + 2 parciais (97%) | **0 (100%)** |
 | `benign_s.tsv` (texto normal) | 87 | 0 apagados | **0** |
 | `ben7.tsv` (texto normal, rodada 7) | 104 | 14 apagados (13,5%) | **1 apagado (1,0%)** |
+| `sec8.tsv` (segredos, rodada 8) | 80 | 1 vaza | **0** |
+| `ben8.tsv` (texto normal, rodada 8) | 111 | 8 apagados (7,2%) | **0** |
 
-O que sobra em `ben7`: "O número 4242424242424242 é um cartão de teste do Stripe." (tem "cartão" ao lado, é de fato
+Da rodada 8 (HEAD 4dbd944 → esta branch): `debit 6011111111111117` e "Código de verificação: 482913" (quatro a oito algarismos depois de verificação/verification) agora são apagados; os que seguem passando em `sec8`/`card` são de propósito: número só de algarismos sem palavra de cartão (`4111111111111111`, `Pedido 4111…`, `id: 4111…`), chave de NF-e e protocolos, telefone e o código Pix copia e cola. Falsos positivos simples que ficam, se aparecerem: um valor sem aspas que seja uma palavra que parece segredo mas é exemplo fora da lista de placeholders. O que sobra em `ben7`: "O número 4242424242424242 é um cartão de teste do Stripe." (tem "cartão" ao lado, é de fato
 um número de cartão). Em `sec`/`sec2` vazam os 9 do parágrafo "O que passa". Nenhuma linha que era apagada deixou de ser.
 Em `sec2` uma linha mudou de forma: `"Authorization": "Bearer X"` entre aspas agora apaga também a palavra `Bearer`
 (o valor entre aspas inteiro). Os corpora são do mesmo crítico que escolheu os casos que motivaram as regras: a taxa é

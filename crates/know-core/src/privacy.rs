@@ -159,6 +159,18 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         if !lower[i..].starts_with(k.as_bytes()) {
             continue;
         }
+        // `${DB_PASSWORD:-changeme}`: walk back over the name to see the `${`
+        // (at most 64 bytes back, so `password_password_…` stays linear)
+        let mut name_start = i;
+        while name_start > 0
+            && i - name_start < 64
+            && (b[name_start - 1].is_ascii_alphanumeric() || b[name_start - 1] == b'_')
+        {
+            name_start -= 1;
+        }
+        if shell_default(b, name_start) {
+            return None;
+        }
         let quote_or_space = |c: u8| matches!(c, b'"' | b'\'' | b' ');
         let j = run(b, i + k.len(), quote_or_space);
         if j >= b.len() || !matches!(b[j], b':' | b'=') {
@@ -177,7 +189,8 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         let v = &s[st..end];
         // `token: "refresh"` is not a secret: a token needs a value with the look of one (or a long one)
         let weak_token = *k == "token" && !looks_secret(v) && v.len() < 20;
-        let code = code_or_path(v) || !quoted && identifier_like(v) || echoes_key(k, v);
+        let code =
+            code_or_path(v) || !quoted && identifier_like(v) || echoes_key(k, v) || placeholder(v);
         if end - st >= 6 && !v.starts_with(MARK) && !code && !weak_token {
             return Some((st, end));
         }
@@ -276,6 +289,11 @@ fn secret_key_name(key: &str) -> bool {
             && parts.iter().any(|p| KEY_QUALIFIERS.contains(&p.as_str())))
 }
 
+/// Whether the name starting at `ks` sits inside `${NAME:-default}`: the default is no `NAME: value`.
+fn shell_default(b: &[u8], ks: usize) -> bool {
+    ks >= 2 && b[ks - 1] == b'{' && b[ks - 2] == b'$'
+}
+
 /// Whether `s` starts with `name=` (a query-string or form key), used to tell a `&` that separates fields from a `&`
 /// inside a secret.
 fn starts_key_eq(s: &str) -> bool {
@@ -298,9 +316,12 @@ fn value_span(s: &str, from: usize) -> (usize, usize, bool) {
         st += 1;
     }
     if let Some(&q) = b.get(st).filter(|c| matches!(c, b'"' | b'\'')) {
-        let line_end = s[st + 1..].find('\n').map_or(s.len(), |k| st + 1 + k);
-        if let Some(k) = s[st + 1..line_end].find(q as char) {
-            return (st + 1, st + 1 + k, true);
+        // one forward scan that stops at the closing quote or the end of the line (never to the end of the text:
+        // that made a line of many `password="a" ` quadratic)
+        if let Some(k) = b[st + 1..].iter().position(|&c| c == q || c == b'\n') {
+            if b[st + 1 + k] == q {
+                return (st + 1, st + 1 + k, true);
+            }
         }
         st += 1; // unterminated: the rest of the word
     }
@@ -346,7 +367,12 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             ks -= 1;
         }
         let key = &s[ks..ke];
-        if key.is_empty() || !secret_key_name(key) || cuts.last().is_some_and(|c| c.1 > ks) {
+        let in_default = shell_default(b, ks);
+        if key.is_empty()
+            || in_default
+            || !secret_key_name(key)
+            || cuts.last().is_some_and(|c| c.1 > ks)
+        {
             j += 1;
             continue;
         }
@@ -367,6 +393,7 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         if v.len() >= 4
             && !v.starts_with(MARK)
             && !echoes_key(key, v)
+            && !placeholder(v)
             && (passphrase
                 || looks_secret(v)
                 || v.len() >= long && !code_or_path(v) && (quoted || !identifier_like(v)))
@@ -459,6 +486,9 @@ const LEAD_KEYWORDS: &[&str] = &[
     "codes",
     "códigos",
     "codigos",
+    "verificação",
+    "verificacao",
+    "verification",
 ];
 /// Lead words whose secret is a list: every following code-like word belongs to it ("backup codes: A1B2-C3D4 …").
 const LIST_KEYWORDS: &[&str] = &[
@@ -470,6 +500,8 @@ const LIST_KEYWORDS: &[&str] = &[
     "recuperacao",
     "senhas",
 ];
+/// Words that introduce a one-time numeric code: only four to eight digits count ("Código de verificação: 482913").
+const NUMERIC_CODE_WORDS: &[&str] = &["verificação", "verificacao", "verification"];
 /// Card security codes: three or four digits are enough.
 const CVV_WORDS: &[&str] = &["cvv", "cvc"];
 /// Words that break the search for the value: "a chave **com** ssh-keygen -t ed25519" is no secret.
@@ -500,6 +532,36 @@ fn code_or_path(v: &str) -> bool {
             .any(|e| v.len() > e.len() && v.to_ascii_lowercase().ends_with(e))
 }
 
+/// A placeholder or example value, not a secret: `<your-key>`, `your-api-key-here`, `changeme`, `xxxxxxxx`, `$VAR`,
+/// and the obvious example PINs (`1234`, `0000`).
+fn placeholder(v: &str) -> bool {
+    let t = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
+    let l = t.to_ascii_lowercase();
+    let digits = !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
+    t.starts_with('<') && t.ends_with('>')
+        || t.starts_with('$')
+        || l.starts_with("your-")
+        || l.starts_with("your_")
+        || l.ends_with("-here")
+        || l.ends_with("_here")
+        || matches!(
+            l.as_str(),
+            "changeme" | "change-me" | "placeholder" | "example" | "password"
+        )
+        || t.len() >= 3 && t.chars().all(|c| matches!(c, 'x' | 'X' | '*' | '•'))
+        // example PINs only: a longer run (`senha=123456`) is a real, if weak, password
+        || digits && t.len() == 4 && (t.bytes().all(|c| c == t.as_bytes()[0]) || t == "1234")
+}
+
+/// `algorithm="HS256"`: a keyword argument in a call, not a value.
+fn kwarg(v: &str) -> bool {
+    v.split_once('=').is_some_and(|(n, rest)| {
+        n.starts_with(|c: char| c.is_ascii_alphabetic())
+            && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && rest.starts_with(['"', '\''])
+    })
+}
+
 /// An identifier written in code, not a secret: letters only, with `_` or `.` inside (`self.password`,
 /// `refresh_token`) or camel case starting in lower case (`getToken`). Not applied to quoted strings.
 fn identifier_like(v: &str) -> bool {
@@ -523,7 +585,7 @@ fn echoes_key(key: &str, v: &str) -> bool {
 /// segredo" or "o token é renovado" stay as they are). This is a pattern: a secret written as a plain word
 /// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
 fn looks_secret(v: &str) -> bool {
-    if code_or_path(v) || identifier_like(v) {
+    if code_or_path(v) || identifier_like(v) || placeholder(v) || kwarg(v) {
         return false;
     }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
@@ -608,6 +670,8 @@ const CARD_WORDS: &[&str] = &[
     "credito",
     "débito",
     "debito",
+    "debit",
+    "credit",
     "cvv",
 ];
 const NOT_CARD_WORDS: &[&str] = &[
@@ -809,7 +873,11 @@ fn cli_flags(s: &str) -> Option<(String, u32)> {
             };
             if let Some(d) = drop_to {
                 va += d;
-                if vb > va && vb - va >= 3 && !s[va..vb].starts_with(MARK) {
+                if vb > va
+                    && vb - va >= 3
+                    && !s[va..vb].starts_with(MARK)
+                    && !placeholder(&s[va..vb])
+                {
                     cuts.push((va, vb));
                 }
             }
@@ -860,11 +928,15 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
         // within four words: "credenciais: admin / P@ss…", "pass Xy9…", "senha do cartão 1234 5678 …"
         let from = value.unwrap_or(i + 1);
         let cvv = CVV_WORDS.contains(&key);
+        let numeric_code = NUMERIC_CODE_WORDS.contains(&key);
         let found = (from..(from + 4).min(spans.len()))
             .take_while(|&k| !STOP_WORDS.contains(&word(k).as_str()))
             .find(|&k| {
                 let (a, b) = spans[k];
                 let v = s[a..b].trim_end_matches(['.', ',', ';']);
+                if numeric_code {
+                    return (5..=8).contains(&v.len()) && v.bytes().all(|c| c.is_ascii_digit());
+                }
                 looks_secret(v)
                     || cvv && (3..=4).contains(&v.len()) && v.bytes().all(|c| c.is_ascii_digit())
             });
@@ -902,6 +974,12 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
                 }
             }
             let b = a + s[a..b].trim_end_matches(['.', ',', ';']).len();
+            // a very long run of digits is a fiscal key, a barcode or a protocol, not a secret
+            let long_number = s[a..b].bytes().filter(u8::is_ascii_digit).count() >= 25
+                && s[a..b].bytes().all(|c| c.is_ascii_digit() || c == b' ');
+            if long_number {
+                continue;
+            }
             cuts.push((a, b));
         }
     }
@@ -1542,6 +1620,85 @@ mod tests {
             "token = \"[REDACTED]\""
         );
         assert_eq!(r("password: Zq8kLm2pQ7&x"), "password: [REDACTED]");
+    }
+
+    /// Pathological single-line inputs of about 1 MB must redact in linear time (the note ceiling is 2 MiB).
+    #[test]
+    fn linear_time_on_pathological_lines() {
+        let cases: [(&str, usize); 6] = [
+            ("password=\"a\" ", 70_000),
+            ("\"password\":\"a\",", 60_000),
+            ("password=\"", 100_000),
+            ("token='x password=\"y ", 40_000),
+            ("password_", 150_000),
+            ("a_token", 150_000),
+        ];
+        for (unit, n) in cases {
+            let text = unit.repeat(n);
+            let t = std::time::Instant::now();
+            let _ = redact_secrets(&text);
+            let took = t.elapsed();
+            assert!(
+                took < std::time::Duration::from_secs(8),
+                "{unit:?} x {n} ({} bytes) took {took:?}",
+                text.len()
+            );
+        }
+    }
+
+    #[test]
+    fn placeholders_examples_and_call_arguments_stay() {
+        for keep in [
+            "PASSWORD=${DB_PASSWORD:-changeme}",
+            "API_KEY=your-api-key-here",
+            "API_KEY=<your-key>",
+            "API_KEY=your-key",
+            "API_KEY=your_key",
+            "API_KEY=put-yours-here",
+            "API_KEY=put-1-here",
+            "password: <password>",
+            "SECRET=xxxxxxxx",
+            "curl -u \"$USER:$PASS\" https://api.example.org",
+            "curl -u ana:$SENHA https://api.example.org",
+            "Chave de acesso: 3524 1112 3456 7800 0190 5500 1000 0012 3410 0001 2345",
+            "chave 35241112345678000190550010000012341000012345",
+            "token = jwt.encode(payload, key, algorithm=\"HS256\")",
+            "PIN: 1234 (exemplo de teste)",
+            "PIN: 0000",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+        // a real value in the same places is still caught
+        assert_eq!(r("PIN: 4821"), "PIN: [REDACTED]");
+        assert_eq!(r("senha=123456"), "senha=[REDACTED]");
+        assert_eq!(
+            r("usuário joao, senha 12345678"),
+            "usuário joao, senha [REDACTED]"
+        );
+        assert_eq!(
+            r("curl -u ana:Zq8kLm2pQ7 http://e"),
+            "curl -u ana:[REDACTED] http://e"
+        );
+    }
+
+    #[test]
+    fn card_words_in_english_and_verification_codes() {
+        assert_eq!(r("debit 6011111111111117"), "debit [REDACTED]");
+        assert_eq!(r("credit card 4539148803436467"), "credit card [REDACTED]");
+        assert_eq!(
+            r("Código de verificação: 482913"),
+            "Código de verificação: [REDACTED]"
+        );
+        assert_eq!(
+            r("verification code is 482913"),
+            "verification code is [REDACTED]"
+        );
+        // a year or a word after the label is no code
+        assert_eq!(
+            r("verificação concluída em 2025"),
+            "verificação concluída em 2025"
+        );
+        assert_eq!(r("verificação: feita"), "verificação: feita");
     }
 
     #[test]
