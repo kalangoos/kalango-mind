@@ -9,8 +9,9 @@
 //! ```
 //!
 //! Each memory becomes a **record** (what the Memória held, not a confirmed fact about the world: confirming stays
-//! with the person, in the review queue) with provenance `tool_local`, an evidence pointing at `memoria.json#<id>`,
-//! and a searchable text unit derived from it. Re-importing is idempotent: unchanged memories are skipped, edited
+//! with the person, in the review queue) with provenance `tool_local` (`arquivo` memories keep their file as an
+//! external source: `external:file`, tainted), an evidence pointing at `memoria.json#<id>`,
+//! and a searchable text unit derived from it. Re-importing is idempotent (an observed memory is identified by its `chave`, §17): unchanged memories are skipped, edited
 //! ones are replaced, deleted ones leave the database, and what the person forgot in the Mind is not learned again.
 
 use crate::{forget, tombstone_key, NodeRef, Result, Store, StoreError};
@@ -32,6 +33,8 @@ pub struct Memory {
     pub created_s: i64,
     pub updated_s: i64,
     pub space: Option<String>,
+    /// Observed facts: the same key replaces the old version (§17).
+    pub key: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -70,6 +73,10 @@ pub fn parse(v: &Value) -> Vec<Memory> {
                 created_s: l["criado"].as_i64().unwrap_or(0),
                 updated_s: l["atualizado"].as_i64().unwrap_or(0),
                 space: l["espaco"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+                key: l["chave"]
                     .as_str()
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned),
@@ -180,8 +187,22 @@ pub fn read_dir(dir: &Path) -> Result<Vec<Memory>> {
     }
 }
 
+/// Identity of a memory across imports: its `chave` when it has one (observed facts, §17), else id + creation.
 fn source_key(m: &Memory) -> String {
-    format!("memoria:{}:{}", m.id, m.created_s)
+    match &m.key {
+        Some(k) => format!("memoria:chave:{k}:{}", m.space.as_deref().unwrap_or("")),
+        None => format!("memoria:{}:{}", m.id, m.created_s),
+    }
+}
+
+/// `arquivo` memories came from a file the agent read: external content, with the file as the source.
+fn origin_of(m: &Memory) -> (Provenance, Taint) {
+    if m.origin == "arquivo" {
+        let p = Provenance::External(know_core::ExternalKind::File);
+        (p, p.taint())
+    } else {
+        (Provenance::ToolLocal, Taint::NONE)
+    }
 }
 
 fn content_sha(m: &Memory) -> String {
@@ -265,6 +286,7 @@ impl Store {
                     },
                 )?;
                 let sensitivity = know_core::privacy::detect(&m.text).sensitivity;
+                let (provenance, taint) = origin_of(m);
                 let created = m.created_s.saturating_mul(1_000_000_000);
                 let aid = tx.insert_assertion(
                     &NewAssertion {
@@ -281,15 +303,22 @@ impl Store {
                         },
                         scope: scope.clone(),
                         sensitivity,
-                        taint: Taint::NONE,
+                        taint,
                     },
                     &[NewEvidence {
-                        source_kind: SourceKind::SystemObservation,
-                        source_ref: format!("memoria.json#{}", m.id),
+                        source_kind: if m.origin == "arquivo" {
+                            SourceKind::FileRange
+                        } else {
+                            SourceKind::SystemObservation
+                        },
+                        source_ref: match &m.source {
+                            Some(f) if m.origin == "arquivo" => format!("memoria.json#{} ← {f}", m.id),
+                            _ => format!("memoria.json#{}", m.id),
+                        },
                         quote: m.text.clone(),
                         source_sha256: sha.clone(),
-                        provenance: Provenance::ToolLocal,
-                        taint: Taint::NONE,
+                        provenance,
+                        taint,
                         captured_ns: now,
                         expires_ns: None,
                         support: 1.0,
@@ -306,8 +335,8 @@ impl Store {
                         taint: Taint::NONE,
                     },
                     &scope,
-                    Provenance::ToolLocal,
-                    Taint::NONE,
+                    provenance,
+                    taint,
                 )?;
                 tx.add_derivation(&NodeRef::Unit(uid), &NodeRef::Assertion(aid.clone()))?;
                 c.execute(

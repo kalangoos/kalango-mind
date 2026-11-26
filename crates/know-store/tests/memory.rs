@@ -110,3 +110,51 @@ fn reads_plain_and_encrypted_files() {
     std::env::set_var("KALANGO_MEMORIA_CHAVEIRO", "nao");
     assert!(memory::read_dir(d.path()).is_err());
 }
+
+#[test]
+fn observed_memories_keep_their_key_and_file_memories_stay_external() {
+    let (_d, mut s) = store();
+    let v1 = r#"{"lembrancas": [
+        {"id": 5, "texto": "Abre o terminal às 9h", "categoria": "rotinas", "origem": "observado", "criado": 1, "chave": "abre_terminal"},
+        {"id": 6, "texto": "O orçamento do Orla é 48 mil", "categoria": "projetos", "origem": "arquivo", "criado": 2,
+         "fonte": "~/Documentos/Orla/orcamento.ods"}]}"#;
+    let r = s.import_memories(&list(v1)).unwrap();
+    assert_eq!(r.added, 2);
+    // the shell observed the habit again: new id, same key; the old version is replaced, not duplicated
+    let v2 = v1.replace(
+        r#""id": 5, "texto": "Abre o terminal às 9h""#,
+        r#""id": 9, "texto": "Abre o terminal às 8h""#,
+    );
+    let r = s.import_memories(&list(&v2)).unwrap();
+    assert_eq!(
+        (r.added, r.updated, r.removed, r.unchanged),
+        (0, 1, 0, 1),
+        "{r:?}"
+    );
+    let n: i64 = s
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM assertions WHERE text LIKE 'Abre o terminal%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+    // a memory that came from a file keeps that file as an external source
+    let (prov, taint, src): (String, i64, String) = s
+        .conn()
+        .query_row(
+            "SELECT e.provenance, a.taint, e.source_ref FROM evidence e JOIN assertions a ON a.id = e.assertion_id
+             WHERE a.text LIKE 'O orçamento%'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(prov, "external:file");
+    assert!(know_core::Taint::from_bits(taint as u8).contains(know_core::ExternalKind::File));
+    assert!(src.contains("orcamento.ods"), "{src}");
+    let f = ScopeFilter::person(vec![Scope::Personal]);
+    assert!(s.search("orçamento", &f, 5).unwrap()[0]
+        .taint
+        .contains(know_core::ExternalKind::File));
+}
