@@ -191,10 +191,8 @@ fn forgetting_the_memoria_entity_stops_relearning_it() {
         .unwrap();
     s.forget(&NodeRef::Entity(ent)).unwrap();
     let r = s.import_memories(&list(JSON)).unwrap();
-    assert_eq!(
-        r.added, 1,
-        "only the memory of the other scope (espaco:trabalho) comes back: {r:?}"
-    );
+    // the memory of the other scope (espaco:trabalho) belongs to another entity and stays as it was
+    assert_eq!((r.added, r.unchanged), (0, 1), "{r:?}");
     assert_eq!(r.skipped_forgotten, 2);
     let f = ScopeFilter::person(vec![Scope::Personal]);
     assert!(s.search("PDF", &f, 5).unwrap().is_empty());
