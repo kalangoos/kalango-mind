@@ -1,0 +1,17 @@
+[package]
+name = "know-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Kalango Mind: tipos do conhecimento (estado epistêmico, validade bitemporal, evidência, confiança, procedência, escopos)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,342 @@
+//! Secrets are never stored; personal data is classified (docs/PLANO.md §6.5, §14.7, §14.8).
+//!
+//! [`redact_secrets`] applies **the same rules** as Kalango Train's `train-ingest::redact` (the same prefix lists,
+//! keywords, PEM and JWT shapes and length thresholds, read at kalango-train 7b18a46), reimplemented here because the
+//! Train crate pulls its OTLP receiver along. Both are to move to the shared crate `kalango-privacidade` (decision
+//! of 2026-11-26, §2); this module is the stand-in until then and must not grow rules of its own that the Train
+//! lacks without adding them there too.
+
+use crate::sensitivity::Sensitivity;
+
+pub const MARK: &str = "[REDACTED]";
+
+/// Generic prefixes: only at the start of a word (avoids `task-…`).
+const PREFIXES: &[&str] = &["sk-", "hf_", "AIza", "AKIA", "ASIA"];
+/// Unmistakable prefixes: valid even glued to other characters.
+const DISTINCT: &[&str] = &[
+    "sk_live_", "sk_test_", "pk_live_", "rk_live_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xoxb-",
+    "xoxp-", "xoxa-", "glpat-",
+];
+const KEYWORDS: &[&str] = &[
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "api-key",
+    "authorization",
+    "private_key",
+];
+
+fn is_tok(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'=' | b'/' | b'+')
+}
+
+fn word_start(b: &[u8], i: usize) -> bool {
+    i == 0 || !b[i - 1].is_ascii_alphanumeric()
+}
+
+fn run(b: &[u8], mut j: usize, f: impl Fn(u8) -> bool) -> usize {
+    while j < b.len() && f(b[j]) {
+        j += 1;
+    }
+    j
+}
+
+/// Finds the secret starting at `i`, returning the byte range to replace.
+fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
+    let b = s.as_bytes();
+    let rest = &s[i..];
+    if rest.starts_with("-----BEGIN") {
+        let after = i + 10;
+        let end = match s[after..].find("-----END") {
+            Some(k) => {
+                let e = after + k + 8;
+                s[e..].find("-----").map_or(s.len(), |z| e + z + 5)
+            }
+            None => s.len(),
+        };
+        return Some((i, end));
+    }
+    if rest.starts_with("eyJ") && word_start(b, i) {
+        let j = run(b, i, |c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'));
+        if s[i..j].matches('.').count() == 2 && j - i >= 30 {
+            return Some((i, j));
+        }
+    }
+    if let Some(p) = DISTINCT.iter().find(|p| rest.starts_with(**p)) {
+        let j = run(b, i + p.len(), is_tok);
+        if j - (i + p.len()) >= 16 {
+            return Some((i, j));
+        }
+    }
+    if !word_start(b, i) {
+        return None;
+    }
+    if let Some(p) = PREFIXES.iter().find(|p| rest.starts_with(**p)) {
+        let j = run(b, i + p.len(), is_tok);
+        let aws = matches!(*p, "AKIA" | "ASIA");
+        if j - (i + p.len()) >= 16 || aws && j - i >= 20 {
+            return Some((i, j));
+        }
+    }
+    if lower[i..].starts_with(b"bearer ") {
+        let st = i + 7;
+        let j = run(b, st, is_tok);
+        if j - st >= 12 {
+            return Some((st, j));
+        }
+    }
+    for k in KEYWORDS {
+        if !lower[i..].starts_with(k.as_bytes()) {
+            continue;
+        }
+        let quote_or_space = |c: u8| matches!(c, b'"' | b'\'' | b' ');
+        let mut j = run(b, i + k.len(), quote_or_space);
+        if j >= b.len() || !matches!(b[j], b':' | b'=') {
+            return None;
+        }
+        j = run(b, j + 1, quote_or_space);
+        let mut st = j;
+        let mut end = run(b, j, |c| !c.is_ascii_whitespace() && !matches!(c, b'"' | b'\'' | b',' | b'}' | b';' | b'&'));
+        // authorization scheme: keep "Bearer"/"Basic" and redact only the credential
+        let scheme = &lower[st..end];
+        if scheme == b"bearer" || scheme == b"basic" {
+            let q = run(b, end, |c| c == b' ');
+            if q > end && q < b.len() {
+                st = q;
+                end = run(b, q, is_tok);
+            }
+        }
+        if end - st >= 6 && !s[st..end].starts_with(MARK) {
+            return Some((st, end));
+        }
+        return None;
+    }
+    None
+}
+
+/// `Some((text, n))` when something was replaced by [`MARK`]; `None` when the text is unchanged.
+pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
+    let quick = s.contains("-----BEGIN")
+        || s.contains("eyJ")
+        || PREFIXES.iter().chain(DISTINCT).any(|p| s.contains(p))
+        || {
+            let l = s.to_ascii_lowercase();
+            KEYWORDS.iter().any(|k| l.contains(k)) || l.contains("bearer ")
+        };
+    if !quick {
+        return None;
+    }
+    let lower = s.to_ascii_lowercase();
+    let lb = lower.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let (mut i, mut last, mut n) = (0usize, 0usize, 0u32);
+    while i < s.len() {
+        if !s.is_char_boundary(i) {
+            i += 1;
+            continue;
+        }
+        match secret_at(s, lb, i) {
+            Some((st, end)) if end > st => {
+                out.push_str(&s[last..st]);
+                out.push_str(MARK);
+                n += 1;
+                last = end;
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    out.push_str(&s[last..]);
+    Some((out, n))
+}
+
+/// Text ready to be written: secrets replaced, with the count (the store keeps only the count).
+pub fn clean_for_storage(s: &str) -> (String, u32) {
+    redact_secrets(s).unwrap_or_else(|| (s.to_owned(), 0))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Detection {
+    pub sensitivity: Sensitivity,
+    pub findings: Vec<&'static str>,
+}
+
+fn digits_ok_cpf(d: &[u8]) -> bool {
+    if d.len() != 11 || d.iter().all(|&x| x == d[0]) {
+        return false;
+    }
+    let dv = |n: usize| {
+        let s: u32 = (0..n).map(|k| d[k] as u32 * (n as u32 + 1 - k as u32)).sum();
+        let r = (s * 10) % 11;
+        if r == 10 {
+            0
+        } else {
+            r as u8
+        }
+    };
+    dv(9) == d[9] && dv(10) == d[10]
+}
+
+fn digits_ok_cnpj(d: &[u8]) -> bool {
+    if d.len() != 14 || d.iter().all(|&x| x == d[0]) {
+        return false;
+    }
+    let w1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    let w2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    let dv = |w: &[u32]| {
+        let s: u32 = w.iter().enumerate().map(|(k, x)| d[k] as u32 * x).sum();
+        let r = s % 11;
+        if r < 2 {
+            0
+        } else {
+            (11 - r) as u8
+        }
+    };
+    dv(&w1) == d[12] && dv(&w2) == d[13]
+}
+
+fn luhn(d: &[u8]) -> bool {
+    let mut sum = 0u32;
+    for (k, &x) in d.iter().rev().enumerate() {
+        let mut v = x as u32;
+        if k % 2 == 1 {
+            v *= 2;
+            if v > 9 {
+                v -= 9;
+            }
+        }
+        sum += v;
+    }
+    sum % 10 == 0
+}
+
+const RESIDENCE_CUES: &[&str] = &["mora em", "moro em", "reside em", "endereço", "endereco", "residente"];
+
+/// Deterministic detectors (same family as the Train's): e-mail, phone, CPF/CNPJ with check digits, card by Luhn,
+/// residence cues. They only raise the sensitivity.
+pub fn detect(s: &str) -> Detection {
+    let mut d = Detection::default();
+    let hit = |name: &'static str, sens: Sensitivity, d: &mut Detection| {
+        if !d.findings.contains(&name) {
+            d.findings.push(name);
+        }
+        d.sensitivity = d.sensitivity.raise(sens);
+    };
+    // e-mail: local@domain.tld
+    for w in s.split(|c: char| c.is_whitespace() || "<>()[],;\"'".contains(c)) {
+        if let Some((l, dom)) = w.split_once('@') {
+            let dom = dom.trim_end_matches('.');
+            if !l.is_empty() && dom.contains('.') && !dom.starts_with('.') && !dom.contains('@') {
+                hit("email", Sensitivity::Personal, &mut d);
+            }
+        }
+    }
+    // runs of digits with separators
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if !b[i].is_ascii_digit() && b[i] != b'+' && b[i] != b'(' {
+            i += 1;
+            continue;
+        }
+        let st = i;
+        let mut digits = Vec::new();
+        while i < b.len() && (b[i].is_ascii_digit() || matches!(b[i], b'.' | b'-' | b'/' | b' ' | b'(' | b')' | b'+')) {
+            if b[i].is_ascii_digit() {
+                digits.push(b[i] - b'0');
+            }
+            i += 1;
+        }
+        let raw = &s[st..i];
+        let has_sep = raw.contains(['-', '.', ' ', '(', ')', '/']);
+        match digits.len() {
+            11 if digits_ok_cpf(&digits) => hit("cpf", Sensitivity::Sensitive, &mut d),
+            14 if digits_ok_cnpj(&digits) => hit("cnpj", Sensitivity::Sensitive, &mut d),
+            13..=19 if luhn(&digits) && !raw.contains('/') => hit("card", Sensitivity::Sensitive, &mut d),
+            10..=12 if has_sep && (raw.contains('(') || raw.starts_with('+') || raw.contains('-')) && !raw.contains(['/', '.']) => {
+                // dates (2026-11-28) have 8 digits and never reach here
+                hit("phone", Sensitivity::Personal, &mut d)
+            }
+            _ => {}
+        }
+        if i == st {
+            i += 1;
+        }
+    }
+    let lower = crate::norm(s);
+    if RESIDENCE_CUES.iter().any(|c| lower.contains(c)) {
+        hit("residence", Sensitivity::Personal, &mut d);
+    }
+    d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(s: &str) -> String {
+        redact_secrets(s).map(|x| x.0).unwrap_or_else(|| s.to_owned())
+    }
+
+    #[test]
+    fn same_cases_as_train() {
+        // the Train's own test vectors (train-ingest/src/redact.rs)
+        assert_eq!(r("use sk-abcdefghijklmnopqrstuvwx ok"), "use [REDACTED] ok");
+        assert_eq!(r("hf_AAAAAAAAAAAAAAAAAAAAAAAAAAAA"), "[REDACTED]");
+        assert_eq!(r("id AKIAIOSFODNN7EXAMPLE fim"), "id [REDACTED] fim");
+        assert_eq!(r("Authorization: Bearer abcdefghijklmnopqrstu"), "Authorization: Bearer [REDACTED]");
+        assert_eq!(
+            r(r#"{"password":"hunter2hunter2","user":"ana"}"#),
+            r#"{"password":"[REDACTED]","user":"ana"}"#
+        );
+        assert_eq!(r("token=abcdef123456&x=1"), "token=[REDACTED]&x=1");
+        assert!(r("-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\nresto").ends_with("[REDACTED]\nresto"));
+        assert_eq!(r("-----BEGIN RSA PRIVATE KEY-----\nsem fim"), "[REDACTED]");
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk";
+        assert_eq!(r(&format!("jwt {jwt}")), "jwt [REDACTED]");
+        assert_eq!(r("x ghp_abcdefghijklmnopqrstuv"), "x [REDACTED]");
+        for s in ["", "olá mundo", "sk-curto", "a senha é segredo", "hf_ curto", "token=", "tokens são úteis", "eyJ curto"] {
+            assert_eq!(r(s), s, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn never_panics_on_hostile_text() {
+        let alphabet = ["sk-", "eyJ", "-----BEGIN", "token=", "é", "\u{1F600}", "Bearer ", "AKIA", "\"", " ", "a", "9", ".", "password:", "ghp_"];
+        let mut seed = 12345u64;
+        for _ in 0..3000 {
+            let mut s = String::new();
+            for _ in 0..(seed % 20) {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                s.push_str(alphabet[(seed % alphabet.len() as u64) as usize]);
+            }
+            let _ = redact_secrets(&s);
+            let _ = detect(&s);
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+        }
+    }
+
+    #[test]
+    fn detectors() {
+        // invented values; the CPF and CNPJ have valid check digits
+        assert_eq!(detect("CPF 529.982.247-25").sensitivity, Sensitivity::Sensitive);
+        assert_eq!(detect("CPF 529.982.247-24").findings, Vec::<&str>::new());
+        assert_eq!(detect("CNPJ 11.222.333/0001-81").sensitivity, Sensitivity::Sensitive);
+        assert_eq!(detect("cartão 4111 1111 1111 1111").findings, vec!["card"]);
+        assert_eq!(detect("fale com ana@exemplo.com.br").findings, vec!["email"]);
+        assert_eq!(detect("ligue (81) 99999-0000").findings, vec!["phone"]);
+        assert_eq!(detect("Mora em Recife desde 2025").sensitivity, Sensitivity::Personal);
+        assert_eq!(detect("Prazo final em 2026-12-12.").sensitivity, Sensitivity::Common);
+        assert_eq!(detect("orçamento 48000").sensitivity, Sensitivity::Common);
+    }
+}
