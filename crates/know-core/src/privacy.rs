@@ -164,7 +164,7 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         if j >= b.len() || !matches!(b[j], b':' | b'=') {
             return None;
         }
-        let (mut st, mut end, _) = value_span(s, j + 1);
+        let (mut st, mut end, quoted) = value_span(s, j + 1);
         // authorization scheme: keep "Bearer"/"Basic" and redact only the credential
         let scheme = &lower[st..end];
         if scheme == b"bearer" || scheme == b"basic" {
@@ -177,7 +177,8 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         let v = &s[st..end];
         // `token: "refresh"` is not a secret: a token needs a value with the look of one (or a long one)
         let weak_token = *k == "token" && !looks_secret(v) && v.len() < 20;
-        if end - st >= 6 && !v.starts_with(MARK) && !code_or_path(v) && !weak_token {
+        let code = code_or_path(v) || !quoted && identifier_like(v) || echoes_key(k, v);
+        if end - st >= 6 && !v.starts_with(MARK) && !code && !weak_token {
             return Some((st, end));
         }
         return None;
@@ -349,7 +350,7 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             j += 1;
             continue;
         }
-        let (st, vend, _) = value_span(s, j + 1);
+        let (st, vend, quoted) = value_span(s, j + 1);
         let passphrase = key.to_ascii_lowercase().contains("passphrase");
         let end = if passphrase {
             s[st..].find('\n').map_or(s.len(), |k| st + k)
@@ -365,7 +366,10 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         };
         if v.len() >= 4
             && !v.starts_with(MARK)
-            && (passphrase || looks_secret(v) || v.len() >= long && !code_or_path(v))
+            && !echoes_key(key, v)
+            && (passphrase
+                || looks_secret(v)
+                || v.len() >= long && !code_or_path(v) && (quoted || !identifier_like(v)))
         {
             cuts.push((st, end));
             j = end;
@@ -479,9 +483,12 @@ fn code_or_path(v: &str) -> bool {
         ".pub", ".pem", ".crt", ".txt", ".md", ".json", ".toml", ".yaml", ".yml", ".rs", ".py",
         ".sh", ".log", ".conf", ".cfg",
     ];
+    // calls, subscripts, shell/template references: `getToken()`, `os.environ["X"]`, `${X}`, `$(cmd)`, `{{ x }}`
+    if v.contains(['(', '[', '`']) || v.contains("${") || v.contains("{{") || v.starts_with('$') {
+        return true;
+    }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')'));
-    v.contains('(')
-        || v.starts_with(['~', '/'])
+    v.starts_with(['~', '/'])
         || v.starts_with("./")
         || v.starts_with("../")
         || EXTENSIONS
@@ -489,12 +496,34 @@ fn code_or_path(v: &str) -> bool {
             .any(|e| v.len() > e.len() && v.to_ascii_lowercase().ends_with(e))
 }
 
+/// An identifier written in code, not a secret: letters only, with `_` or `.` inside (`self.password`,
+/// `refresh_token`) or camel case starting in lower case (`getToken`). Not applied to quoted strings.
+fn identifier_like(v: &str) -> bool {
+    let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | '('));
+    v.starts_with(|c: char| c.is_ascii_alphabetic())
+        && v.chars()
+            .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.'))
+        && (v.contains(['_', '.'])
+            || v.starts_with(|c: char| c.is_ascii_lowercase())
+                && v.chars().any(|c| c.is_ascii_uppercase()))
+}
+
+/// The value is just the name of the key (`self.password = password`, `token: token`).
+fn echoes_key(key: &str, v: &str) -> bool {
+    key.split(['_', '-', '.'])
+        .any(|p| !p.is_empty() && p.eq_ignore_ascii_case(v))
+        || key.eq_ignore_ascii_case(v)
+}
+
 /// A value that looks like a secret: at least 4 characters with a digit, mixed case or a symbol (so "a senha é
 /// segredo" or "o token é renovado" stay as they are). This is a pattern: a secret written as a plain word
 /// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
 fn looks_secret(v: &str) -> bool {
+    if code_or_path(v) || identifier_like(v) {
+        return false;
+    }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
-    if v.chars().count() < 4 || v.contains(MARK) || code_or_path(v) {
+    if v.chars().count() < 4 || v.contains(MARK) {
         return false;
     }
     // recovery-key shape: three or more groups of capitals/digits ("ABCD-EFGH-JKLM-NPQR")
@@ -1378,6 +1407,37 @@ mod tests {
         ] {
             assert_eq!(r(input), want, "{input}");
         }
+    }
+
+    #[test]
+    fn code_that_mentions_secrets_stays() {
+        for keep in [
+            "const token = await getToken();",
+            "self.password = password",
+            "SECRET_KEY = os.environ[\"SECRET_KEY\"]",
+            "secret: ${SECRET_VALUE}",
+            "API_KEY=${API_KEY}",
+            "password = getpass.getpass()",
+            "token = refresh_token",
+            "secret = config.secret_name",
+            "PASSWORD=$DB_PASSWORD",
+            "token: {{ vault_token }}",
+            "token: {{vault_token}}",
+            "PASSWORD=pre${DB_PW}x",
+            "const token = await getToken",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+        // quoted strings are literals: still secrets, whatever they look like
+        assert_eq!(
+            r("password = \"correct_horse_battery\""),
+            "password = \"[REDACTED]\""
+        );
+        assert_eq!(
+            r("token = \"abcdefghijklmnopqrstuvwxyz\""),
+            "token = \"[REDACTED]\""
+        );
+        assert_eq!(r("password: Zq8kLm2pQ7&x"), "password: [REDACTED]");
     }
 
     #[test]
