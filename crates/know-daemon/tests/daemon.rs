@@ -308,3 +308,47 @@ fn only_the_person_held_token_confirms_whatever_the_caller_claims() {
     d.kill().unwrap();
     d.wait().unwrap();
 }
+
+#[test]
+fn activation_variables_without_a_socket_at_fd_3_close_nothing_and_bind_normally() {
+    let e = Env::new();
+    // LISTEN_PID is the daemon itself (exec keeps the pid) but fd 3 is not a listening socket
+    let mut c = Command::new("sh");
+    c.env_clear()
+        .env("HOME", &e.home)
+        .env("XDG_DATA_HOME", &e.data)
+        .env("XDG_RUNTIME_DIR", &e.run)
+        .env("KALANGO_KNOWD_IDLE_SECS", "30")
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .arg("-c")
+        // fd 3 is an ordinary file the service does not own (not a listening socket)
+        .arg(format!(
+            "exec 3</dev/null; LISTEN_PID=$$ LISTEN_FDS=1 exec {}",
+            env!("CARGO_BIN_EXE_kalango-knowd")
+        ))
+        .stdin(Stdio::null());
+    let mut d = c.spawn().unwrap();
+    wait_for(|| e.sock().exists(), "socket bound by the service itself");
+    assert_eq!(e.json(&["status"], false)["via"], "kalango-knowd");
+    // fd 3 is left alone, and the database lock was not closed by mistake
+    assert_eq!(
+        std::fs::read_link(format!("/proc/{}/fd/3", d.id())).unwrap(),
+        PathBuf::from("/dev/null"),
+        "a descriptor the service does not own is never closed"
+    );
+    let lock = know_daemon::lock::lock_path(&e.db());
+    let fds: Vec<PathBuf> = std::fs::read_dir(format!("/proc/{}/fd", d.id()))
+        .unwrap()
+        .filter_map(|f| std::fs::read_link(f.ok()?.path()).ok())
+        .collect();
+    assert!(
+        fds.contains(&lock),
+        "the lock file is still open in the service: {fds:?}"
+    );
+    let db = e.db().to_string_lossy().into_owned();
+    let busy = e.run(&["--db", &db, "stats"], false);
+    assert!(!busy.ok, "the lock must still be held: {busy:?}");
+    assert_eq!(e.json(&["stats"], false)["documents"], 0);
+    d.kill().unwrap();
+    d.wait().unwrap();
+}

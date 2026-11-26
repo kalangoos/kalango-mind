@@ -47,24 +47,34 @@ impl Config {
     }
 }
 
-/// The listening socket systemd passed (socket activation: `LISTEN_PID` is us, `LISTEN_FDS` is 1, fd 3).
+/// The listening socket systemd passed (socket activation: `LISTEN_PID` is us, `LISTEN_FDS` is 1, fd 3). Called
+/// first thing, before the service opens anything, so fd 3 can only be what the parent passed. fd 3 is adopted
+/// only after it is checked, through a borrow that never closes it, to be a socket in the listening state;
+/// otherwise it is left exactly as it is (it is not ours).
 #[allow(unsafe_code)]
 fn activated_listener() -> Option<UnixListener> {
-    use std::os::fd::FromRawFd;
+    use std::os::fd::{BorrowedFd, FromRawFd};
     let pid: u32 = std::env::var("LISTEN_PID").ok()?.parse().ok()?;
-    if pid != std::process::id() || std::env::var("LISTEN_FDS").ok()? != "1" {
-        return None;
-    }
-    // SAFETY: systemd's socket-activation protocol hands this process (LISTEN_PID matches) exactly one descriptor
-    // (LISTEN_FDS=1) at fd 3 (SD_LISTEN_FDS_START), open and owned by nobody else in this process; ownership moves
-    // into the listener here, once (the variables are removed so nothing adopts it twice). That it really is a Unix
-    // listening socket is checked right after with local_addr.
-    let l = unsafe { UnixListener::from_raw_fd(3) };
+    let fds = std::env::var("LISTEN_FDS").ok()?;
     std::env::remove_var("LISTEN_PID");
     std::env::remove_var("LISTEN_FDS");
     std::env::remove_var("LISTEN_FDNAMES");
-    l.local_addr().ok()?;
-    Some(l)
+    if pid != std::process::id() || fds != "1" {
+        return None;
+    }
+    // SAFETY: borrow_raw only requires fd 3 to stay open while the borrow lives; the borrow is used for two
+    // syscalls right here, nothing in this process closes fd 3 meanwhile (no other thread exists yet), and a
+    // borrowed fd is never closed on drop. If fd 3 is not open, fstat fails with EBADF and nothing else happens.
+    let fd = unsafe { BorrowedFd::borrow_raw(3) };
+    let st = rustix::fs::fstat(fd).ok()?;
+    let is_socket = rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::Socket;
+    if !is_socket || !rustix::net::sockopt::socket_acceptconn(fd).ok()? {
+        return None;
+    }
+    // SAFETY: fd 3 is open, is a listening socket (checked above), and was handed to this process by the socket
+    // activation protocol for it to own (LISTEN_PID is us, LISTEN_FDS=1, the variables are now removed so nothing
+    // adopts it twice); nothing else in the process refers to it.
+    Some(unsafe { UnixListener::from_raw_fd(3) })
 }
 
 fn bind(path: &Path) -> std::io::Result<UnixListener> {
@@ -210,11 +220,13 @@ fn spawn_watchers(
 
 /// Runs the service until it has been idle for `cfg.idle`.
 pub fn serve(cfg: Config) -> Result<(), String> {
+    // before anything is opened: fd 3 may only be what the activator passed
+    let activated = activated_listener();
     let _lock = lock::try_lock(&cfg.db)
         .map_err(|e| e.to_string())?
         .ok_or("another process is using the database (kalango-mind or kalango-knowd)")?;
     let mut store = Store::open(&cfg.db).map_err(|e| e.to_string())?;
-    let (listener, bound) = match activated_listener() {
+    let (listener, bound) = match activated {
         Some(l) => (l, false),
         None => (bind(&cfg.socket).map_err(|e| e.to_string())?, true),
     };
