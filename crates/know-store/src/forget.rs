@@ -310,11 +310,18 @@ impl Store {
     /// retrying while a reader holds old frames (up to ~2 s). `Ok(false)` leaves the cleanup pending (recorded in
     /// `meta`, retried by the service and by the next forget); the deleted rows are gone either way.
     pub fn finish_cleanup(&mut self) -> Result<bool> {
+        // `optimize` alone is a no-op on an index that is already one segment, and secure-delete leaves that
+        // segment's page keys (`*_idx`, prefixes of the deleted terms) in place. A one-term row at rowid -1 makes a
+        // second segment, so `optimize` really rewrites the index; the row is then deleted again.
         let mut done = self
             .conn()
             .execute_batch(
-                "INSERT INTO text_fts(text_fts) VALUES ('optimize');
-                 INSERT INTO name_fts(name_fts) VALUES ('optimize');",
+                "INSERT INTO text_fts(rowid, title, body) VALUES (-1, '', 'kalangoreescrita');
+                 INSERT INTO text_fts(text_fts) VALUES ('optimize');
+                 INSERT INTO text_fts(text_fts, rowid, title, body) VALUES ('delete', -1, '', 'kalangoreescrita');
+                 INSERT INTO name_fts(rowid, names) VALUES (-1, 'kalangoreescrita');
+                 INSERT INTO name_fts(name_fts) VALUES ('optimize');
+                 INSERT INTO name_fts(name_fts, rowid, names) VALUES ('delete', -1, 'kalangoreescrita');",
             )
             .is_ok();
         if done {

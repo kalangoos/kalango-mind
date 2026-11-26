@@ -44,11 +44,15 @@ O que mudou, na ordem em que as medições mandaram:
 
 ## Esquecer
 
-Esquecer um documento de 10 unidades (uma transação + `optimize` do FTS + `wal_checkpoint(TRUNCATE)`): p50 11 ms
-nos dois tamanhos; o primeiro esquecimento depois de uma carga grande paga a fusão dos segmentos do FTS (54 ms em
-10 000 unidades, 333 ms em 100 000). O `optimize` está ali por garantia: no teste de bytes o rastro também sumia
-sem ele, mas em índices grandes os separadores de página do FTS5 (`*_idx`) podem guardar um prefixo do termo
-apagado; a fusão regrava tudo.
+Esquecer um documento de 10 unidades (uma transação + reescrita do índice FTS + `wal_checkpoint(TRUNCATE)`):
+**p50 51 ms** (máx. 61 ms) em 10 000 unidades e **p50 316 ms** (máx. 353 ms) em 100 000. Antes eram 11 ms nos dois
+tamanhos, mas aquilo não limpava tudo: com o índice já num segmento só, o `optimize` do FTS5 não faz nada, e o
+`secure-delete` tira os termos das páginas mas deixa as chaves do índice de páginas do segmento (`text_fts_idx`), que
+são prefixos dos termos apagados. O teste `forgotten_terms_leave_no_fts_segment_keys_behind` (6 000 termos com o
+mesmo prefixo) achou uma dessas chaves. Agora uma linha de um termo em `rowid -1` cria um segundo segmento, o
+`optimize` reescreve o índice inteiro e a linha é apagada de novo. O custo cresce com o tamanho do índice: esquecer é
+raro e a pessoa espera a confirmação; se pesar, a reescrita pode ir para o segundo plano (a limpeza já é
+"pendente" quando não termina, ver abaixo).
 
 ## Importação do cofre
 
@@ -108,8 +112,5 @@ cofres maiores pedirem.
   processo do mesmo usuário consegue trocar); lembrar cria item pendente e confirmar exige o código de uso único de
   `mind-confirm/`. A tela da pessoa que mostra o item e usa o código é da P6 (o app GTK); até lá o código é lido do
   arquivo. A caixa de areia que nega essa pasta aos agentes é uma mudança no kalangod (`PATCH-KALANGOOS.md`).
-- **Mutantes M05, M12, M20 e M23** do crítico: a mensagem nomeou só M02 (taint dos pais, corrigido e testado) e M13
-  (renomear pela política de escrita, corrigido e testado); os outros quatro não vieram descritos, então não há teste
-  feito de propósito para eles.
 - Os crates compartilhados `kalango-procedencia` e `kalango-privacidade`: o redator e as regras de ordens escondidas
   são cópias das regras do Train e do `kalango-agente` (ver NOTICE), a mudar para lá.

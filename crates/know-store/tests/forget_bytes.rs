@@ -321,3 +321,59 @@ fn a_reader_holding_the_wal_does_not_turn_a_committed_forget_into_an_error() {
     let found = scan(&s, &[SENTINEL_2]);
     assert!(found.is_empty(), "traces left: {found:?}");
 }
+
+#[test]
+fn forgotten_terms_leave_no_fts_segment_keys_behind() {
+    // thousands of distinct terms that share the forgotten prefix fill several FTS leaf pages, so the segment
+    // index (`text_fts_idx`) keys and the leaf pages hold that prefix; only rewriting the segments removes them
+    let (_d, mut s) = store();
+    let prefix = "quasimodoxa";
+    let body: String = (0..6000).map(|i| format!("{prefix}{i:05} ")).collect();
+    let doc_id = s
+        .tx(|tx| {
+            let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+            for i in 0..50 {
+                tx.put_document(&doc(
+                    v,
+                    &format!("o{i}.md"),
+                    &[&filler(i)],
+                    Scope::Personal,
+                    Taint::NONE,
+                ))?;
+            }
+            tx.put_document(&doc(
+                v,
+                "segredo.md",
+                &[&body],
+                Scope::Personal,
+                Taint::NONE,
+            ))
+        })
+        .unwrap();
+    s.checkpoint_truncate().unwrap();
+    let idx_before: i64 = s
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM text_fts_idx WHERE term LIKE '%' || ?1 || '%'",
+            [prefix],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        idx_before > 0,
+        "control: the prefix is in the segment index"
+    );
+    let rep = s.forget(&NodeRef::Document(doc_id)).unwrap();
+    assert!(!rep.cleanup_pending);
+    let idx_after: i64 = s
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM text_fts_idx WHERE term LIKE '%' || ?1 || '%'",
+            [prefix],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(idx_after, 0, "segment index keys with the forgotten prefix");
+    let found = scan(&s, &[prefix]);
+    assert!(found.is_empty(), "traces left: {found:?}");
+}
