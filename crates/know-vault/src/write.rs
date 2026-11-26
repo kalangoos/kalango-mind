@@ -298,3 +298,33 @@ pub fn safe_remove(root: &Path, rel: &str, sha: &str) -> Result<(), WriteError> 
         _ => Err(WriteError::Changed),
     }
 }
+
+/// Writes the delimited section of a person's note (mode `notas_da_pessoa` only), through the safe swap: the plan is
+/// made from the bytes analyzed (`a.sha256`), so a note changed since then is not touched.
+pub fn write_person_section(
+    root: &Path,
+    a: &Analysis,
+    lines: &[String],
+    had_section: bool,
+    policy: &WritePolicy,
+    now_ns: i64,
+) -> Result<String, WriteError> {
+    if policy.mode != VaultMode::PersonNotes {
+        return Err(WriteError::Refused("notas_da_pessoa_desligado"));
+    }
+    check(policy, &a.path, Some(a), true, now_ns)?;
+    let text = std::fs::read_to_string(root.join(&a.path))?;
+    if know_core::sha256_hex(text.as_bytes()) != a.sha256 {
+        return Err(WriteError::Changed);
+    }
+    let new = crate::generate::set_kalango_section(&text, lines, had_section)
+        .map_err(|_| WriteError::Refused("marcador_removido"))?;
+    safe_write(
+        root,
+        &a.path,
+        new.as_bytes(),
+        &Expect::Same(a.sha256.clone()),
+        &WriteHooks::default(),
+    )?;
+    Ok(new)
+}

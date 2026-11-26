@@ -168,6 +168,10 @@ pub enum EditError {
         "the properties block cannot be edited safely ({0}): the engine does not edit it and warns"
     )]
     NotEditable(&'static str),
+    #[error(
+        "the person removed a kalango marker: the engine stops writing in this note and warns"
+    )]
+    MarkerRemoved,
 }
 
 /// Sets `key` (a `kalango-*` key) to `value` (one YAML value, already formatted) by swapping only that key's lines;
@@ -212,6 +216,106 @@ pub fn rehash(text: &str) -> Result<String, EditError> {
     let fm = frontmatter::parse(text, 0, &Default::default());
     let h = know_core::sha256_hex(&text.as_bytes()[fm.body_start..]);
     set_kalango_property(text, "kalango-hash", &h)
+}
+
+/// Opening marker of the delimited section (an Obsidian comment, hidden in reading view).
+pub const SECTION_START: &str =
+    "%% kalango:inicio — gerado pelo Kalango Mind; edições aqui viram pedidos na fila %%";
+pub const SECTION_END: &str = "%% kalango:fim %%";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Absent,
+    /// Byte range of the lines between the markers (after the start line's break, up to the end line).
+    Present {
+        inner: (usize, usize),
+    },
+    /// Only one marker is there, or they are out of order.
+    Broken,
+}
+
+/// Finds the delimited section (docs/OBSIDIAN.md §4.3) outside code.
+pub fn find_section(text: &str) -> Section {
+    let lines = frontmatter::lines(text, 0);
+    let mut start = None;
+    let mut end = None;
+    let mut fence = false;
+    for (s, e, br) in lines {
+        let l = text[s..e].trim_end();
+        if l.starts_with("```") || l.starts_with("~~~") {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        if l.starts_with("%% kalango:inicio") && l.ends_with("%%") {
+            if start.is_some() {
+                return Section::Broken;
+            }
+            start = Some(br);
+        } else if l == SECTION_END {
+            if end.is_some() || start.is_none() {
+                return Section::Broken;
+            }
+            end = Some(s);
+        }
+    }
+    match (start, end) {
+        (None, None) => Section::Absent,
+        (Some(a), Some(b)) => Section::Present { inner: (a, b) },
+        _ => Section::Broken,
+    }
+}
+
+/// The text between the markers.
+pub fn section_text(text: &str) -> Option<&str> {
+    match find_section(text) {
+        Section::Present { inner } => Some(&text[inner.0..inner.1]),
+        _ => None,
+    }
+}
+
+/// Writes `lines` as the delimited section of a person's note: only the bytes between the markers change. A note
+/// without the section gets it at the end, once: if the person removed a marker (or both, after the engine had
+/// written it, `had_section`), the engine refuses and never recreates it on its own.
+pub fn set_kalango_section(
+    text: &str,
+    lines: &[String],
+    had_section: bool,
+) -> Result<String, EditError> {
+    let nl = if text.contains("\r\n")
+        && text.matches("\r\n").count() * 2 >= text.matches('\n').count()
+    {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let body: String = lines
+        .iter()
+        .map(|l| format!("{}{nl}", l.replace(['\r', '\n'], " ")))
+        .collect();
+    match find_section(text) {
+        Section::Present { inner } => Ok(format!("{}{body}{}", &text[..inner.0], &text[inner.1..])),
+        Section::Broken => Err(EditError::MarkerRemoved),
+        Section::Absent if had_section => Err(EditError::MarkerRemoved),
+        Section::Absent => {
+            let mut out = text.to_owned();
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push_str(nl);
+            }
+            if !out.is_empty() && !out.ends_with(&format!("{nl}{nl}")) {
+                out.push_str(nl);
+            }
+            Ok(format!("{out}{SECTION_START}{nl}{body}{SECTION_END}{nl}"))
+        }
+    }
+}
+
+/// Requests from the person's edits inside the section (`base` = what the engine wrote there last).
+pub fn section_requests(base_inner: &str, disk: &str) -> Result<Vec<String>, EditError> {
+    let now = section_text(disk).ok_or(EditError::MarkerRemoved)?;
+    Ok(crate::merge::person_requests(base_inner, now))
 }
 
 #[cfg(test)]
@@ -286,5 +390,89 @@ mod tests {
         );
         assert!(set_kalango_property("---\na: &x 1\n---\n", "kalango-id", "e").is_err());
         assert!(set_kalango_property("---\na: 1\n", "kalango-id", "e").is_err());
+    }
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+
+    fn lines() -> Vec<String> {
+        vec!["- Ligado a [[Ana Tavares]] (confirmado) ^c-1a2b3c".into()]
+    }
+
+    #[test]
+    fn section_is_added_once_and_replaced_in_place() {
+        let t = "# Nota\n\nTexto da pessoa.   \n";
+        let a = set_kalango_section(t, &lines(), false).unwrap();
+        assert!(a.starts_with(t), "the person's bytes stay as they are");
+        assert!(a.ends_with(&format!(
+            "\n{SECTION_START}\n- Ligado a [[Ana Tavares]] (confirmado) ^c-1a2b3c\n{SECTION_END}\n"
+        )));
+        let b = set_kalango_section(&a, &["- outra linha ^c-000001".into()], true).unwrap();
+        assert_eq!(
+            b,
+            a.replace(
+                "- Ligado a [[Ana Tavares]] (confirmado) ^c-1a2b3c",
+                "- outra linha ^c-000001"
+            )
+        );
+        // a person's text after the section keeps its bytes
+        let c = format!("{a}\nEscrevi depois.\n");
+        let d = set_kalango_section(&c, &[], true).unwrap();
+        assert!(d.ends_with(&format!(
+            "{SECTION_START}\n{SECTION_END}\n\nEscrevi depois.\n"
+        )));
+        // CRLF notes get CRLF lines; no final newline is handled
+        let crlf = set_kalango_section("# A\r\n\r\nx", &lines(), false).unwrap();
+        assert!(
+            crlf.starts_with("# A\r\n\r\nx\r\n\r\n%% kalango:inicio")
+                && !crlf.replace("\r\n", "").contains('\n')
+        );
+    }
+
+    #[test]
+    fn removed_markers_stop_the_engine() {
+        let a = set_kalango_section("# N\n", &lines(), false).unwrap();
+        let no_end = a.replace(&format!("{SECTION_END}\n"), "");
+        assert_eq!(
+            set_kalango_section(&no_end, &lines(), true),
+            Err(EditError::MarkerRemoved)
+        );
+        let no_start = a.replace(&format!("{SECTION_START}\n"), "");
+        assert_eq!(
+            set_kalango_section(&no_start, &lines(), true),
+            Err(EditError::MarkerRemoved)
+        );
+        let none = no_start.replace(&format!("{SECTION_END}\n"), "");
+        assert_eq!(
+            set_kalango_section(&none, &lines(), true),
+            Err(EditError::MarkerRemoved),
+            "never recreated"
+        );
+        // markers inside code do not count
+        assert_eq!(
+            find_section(&format!("```\n{SECTION_START}\n```\n")),
+            Section::Absent
+        );
+    }
+
+    #[test]
+    fn edits_inside_the_section_become_requests() {
+        let a = set_kalango_section("# N\n", &lines(), false).unwrap();
+        let base = section_text(&a).unwrap().to_owned();
+        let edited = a.replace("(confirmado)", "(errado!)");
+        assert_eq!(
+            section_requests(&base, &edited).unwrap(),
+            vec!["correcao_da_pessoa:c-1a2b3c"]
+        );
+        let deleted = a.replace("- Ligado a [[Ana Tavares]] (confirmado) ^c-1a2b3c\n", "");
+        assert_eq!(
+            section_requests(&base, &deleted).unwrap(),
+            vec!["esquecer_tambem:c-1a2b3c"]
+        );
+        // the section's links are visible text (the markers close their comments on their own lines)
+        let b = crate::body::parse(&a, 0);
+        assert_eq!(b.links.len(), 1);
     }
 }

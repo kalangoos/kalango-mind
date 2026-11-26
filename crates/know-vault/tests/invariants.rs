@@ -412,3 +412,45 @@ fn kalango_estado_on_disk_never_changes_the_database() {
         FileKind::Generated
     );
 }
+
+#[test]
+fn delimited_section_only_with_the_option_and_only_between_markers() {
+    let (_d, root) = vault();
+    let s = know_vault::scan(&root, &know_vault::ScanOptions::new(INSTANCE)).unwrap();
+    let a = s.file("Pessoas/Bruno Siqueira.md").unwrap();
+    let before = std::fs::read_to_string(root.join(&a.path)).unwrap();
+    let lines = vec!["- Ligado a [[Projetos/Orla]] (fato) ^c-9f9f9f".to_owned()];
+    let mut pol = WritePolicy::new(VaultMode::KalangoFolder, Default::default());
+    pol.quiet_ns = 0;
+    // default mode: refused
+    assert!(matches!(
+        write::write_person_section(&root, a, &lines, false, &pol, i64::MAX),
+        Err(WriteError::Refused(_))
+    ));
+    assert_eq!(std::fs::read_to_string(root.join(&a.path)).unwrap(), before);
+    pol.mode = VaultMode::PersonNotes;
+    let new = write::write_person_section(&root, a, &lines, false, &pol, i64::MAX).unwrap();
+    assert!(new.starts_with(&before));
+    assert_eq!(std::fs::read_to_string(root.join(&a.path)).unwrap(), new);
+    // a plan from the old bytes is refused: the note changed
+    assert!(matches!(
+        write::write_person_section(&root, a, &lines, true, &pol, i64::MAX),
+        Err(WriteError::Changed)
+    ));
+    // the person deletes the end marker: the engine stops
+    let broken = new.replace("%% kalango:fim %%\n", "");
+    std::fs::write(root.join(&a.path), &broken).unwrap();
+    let s = know_vault::scan(&root, &know_vault::ScanOptions::new(INSTANCE)).unwrap();
+    let a = s.file("Pessoas/Bruno Siqueira.md").unwrap();
+    assert!(matches!(
+        write::write_person_section(&root, a, &lines, true, &pol, i64::MAX),
+        Err(WriteError::Refused("marcador_removido"))
+    ));
+    assert_eq!(std::fs::read_to_string(root.join(&a.path)).unwrap(), broken);
+    // notes the engine must never write stay refused even with the option on
+    let m = s.file("Notas/Marcadores de merge.md").unwrap();
+    assert!(matches!(
+        write::write_person_section(&root, m, &lines, false, &pol, i64::MAX),
+        Err(WriteError::Refused(_))
+    ));
+}
