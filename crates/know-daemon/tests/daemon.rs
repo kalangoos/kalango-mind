@@ -806,3 +806,28 @@ fn idle_connections_cannot_keep_new_clients_out() {
     d.kill().unwrap();
     d.wait().unwrap();
 }
+
+#[test]
+fn half_sent_requests_from_one_process_cannot_keep_others_out() {
+    use std::io::Write;
+    let e = Env::new();
+    let mut d = e.daemon(60, &[]);
+    // one process starts more requests than there are reading slots and never finishes them (one byte each)
+    let held: Vec<_> = (0..33)
+        .map(|_| {
+            let mut c = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+            let _ = c.write_all(b"{");
+            c
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(150));
+    for _ in 0..3 {
+        let t = Instant::now();
+        let o = e.run(&["status"], false);
+        assert!(o.ok, "another process is served while 33 half-sent requests stay open: {o:?}");
+        assert!(t.elapsed() < Duration::from_millis(1500), "{:?}", t.elapsed());
+    }
+    drop(held);
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
