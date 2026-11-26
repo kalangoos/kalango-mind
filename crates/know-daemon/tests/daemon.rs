@@ -583,8 +583,12 @@ fn connections_are_capped_and_requests_are_size_limited() {
     use std::io::{BufRead, Write};
     let e = Env::new();
     let mut d = e.daemon(30, &[("KALANGO_KNOWD_MAX_CONN", "2")]);
-    let _a = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
-    let _b = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    // two requests started and never finished hold the two reading slots (silent connections do not: see
+    // idle_connections_cannot_keep_new_clients_out)
+    let mut _a = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    let mut _b = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    _a.write_all(b"{").unwrap();
+    _b.write_all(b"{").unwrap();
     std::thread::sleep(Duration::from_millis(300));
     let busy = e.run(&["status"], false);
     assert!(
@@ -782,14 +786,22 @@ fn idle_connections_cannot_keep_new_clients_out() {
     let idle: Vec<_> = (0..40)
         .map(|_| std::os::unix::net::UnixStream::connect(e.sock()).unwrap())
         .collect();
-    std::thread::sleep(Duration::from_millis(1500));
-    let t = Instant::now();
-    let o = e.run(&["status"], false);
-    assert!(
-        o.ok,
-        "a new client is served while 40 idle connections stay open: {o:?}"
-    );
-    assert!(t.elapsed() < Duration::from_secs(2));
+    std::thread::sleep(Duration::from_millis(100));
+    // right away, not after the idle ones were dropped: a client that writes its request is never kept waiting
+    // behind silent ones
+    for _ in 0..3 {
+        let t = Instant::now();
+        let o = e.run(&["status"], false);
+        assert!(
+            o.ok,
+            "a new client is served while 40 idle connections stay open: {o:?}"
+        );
+        assert!(
+            t.elapsed() < Duration::from_millis(900),
+            "{:?}",
+            t.elapsed()
+        );
+    }
     drop(idle);
     d.kill().unwrap();
     d.wait().unwrap();

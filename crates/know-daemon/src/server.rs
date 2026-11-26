@@ -148,14 +148,35 @@ const MAX_REQUEST: u64 = 64 * 1024;
 /// Time for a whole request line to arrive.
 const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 
-/// Time for the first byte of a request.
-const FIRST_BYTE: Duration = Duration::from_secs(1);
+/// Time for the first byte of a request (a real client writes its request right after connecting).
+const FIRST_BYTE: Duration = Duration::from_millis(250);
+
+/// Connections waiting for their first byte, and requests being read after it, counted apart: silent connections
+/// only fill the first pool (`4 × max_connections`, each held for at most [`FIRST_BYTE`]); a client that writes its
+/// request goes to the second (`max_connections`), so idle connections never keep it out.
+struct Slots {
+    waiting: std::sync::atomic::AtomicUsize,
+    reading: std::sync::atomic::AtomicUsize,
+    max: usize,
+}
+
+/// Gives a slot back when dropped.
+struct Held<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 fn read_request(
     mut s: UnixStream,
     agent_slice: &str,
     tx: &std::sync::mpsc::Sender<(Request, UnixStream)>,
+    slots: &Slots,
 ) {
+    let mut waiting = Some(Held(&slots.waiting));
+    let mut reading: Option<Held> = None;
     let _ = s.set_nonblocking(false);
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
@@ -185,6 +206,18 @@ fn read_request(
         match (&s).read(&mut chunk) {
             Ok(0) => return,
             Ok(n) => {
+                if reading.is_none() {
+                    drop(waiting.take());
+                    if slots.reading.fetch_add(1, Ordering::SeqCst) >= slots.max {
+                        slots.reading.fetch_sub(1, Ordering::SeqCst);
+                        refused(
+                            &mut s,
+                            "kalango-knowd is busy (too many open requests); try again",
+                        );
+                        return;
+                    }
+                    reading = Some(Held(&slots.reading));
+                }
                 buf.extend_from_slice(&chunk[..n]);
                 if buf.contains(&b'\n') {
                     break;
@@ -364,15 +397,19 @@ pub fn serve(cfg: Config) -> Result<(), String> {
     let mut watchers = HashMap::new();
     spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
     let mut last_upkeep = now_s();
-    let reading = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let slots = Arc::new(Slots {
+        waiting: std::sync::atomic::AtomicUsize::new(0),
+        reading: std::sync::atomic::AtomicUsize::new(0),
+        max: cfg.max_connections,
+    });
     loop {
         let mut idle_tick = true;
         match listener.accept() {
             Ok((s, _)) => {
                 idle_tick = false;
                 activity.store(now_s(), Ordering::Relaxed);
-                // at most `max_connections` requests being read at once: silent clients cannot pile up threads
-                if reading.load(Ordering::SeqCst) >= cfg.max_connections {
+                // bounded threads: silent clients cannot pile them up (see `Slots`)
+                if slots.waiting.load(Ordering::SeqCst) >= 4 * slots.max {
                     let mut s = s;
                     let _ = s.set_nonblocking(false);
                     let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
@@ -381,13 +418,10 @@ pub fn serve(cfg: Config) -> Result<(), String> {
                         "kalango-knowd is busy (too many open requests); try again",
                     );
                 } else {
-                    reading.fetch_add(1, Ordering::SeqCst);
-                    let (tx, slice, reading) =
-                        (jobs_tx.clone(), cfg.agent_slice.clone(), reading.clone());
-                    std::thread::spawn(move || {
-                        read_request(s, &slice, &tx);
-                        reading.fetch_sub(1, Ordering::SeqCst);
-                    });
+                    slots.waiting.fetch_add(1, Ordering::SeqCst);
+                    let (tx, slice, slots) =
+                        (jobs_tx.clone(), cfg.agent_slice.clone(), slots.clone());
+                    std::thread::spawn(move || read_request(s, &slice, &tx, &slots));
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
