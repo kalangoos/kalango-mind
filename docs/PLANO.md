@@ -30,6 +30,20 @@ renomear código; as ferramentas MCP ficam em `conhecimento.*` (o padrão `memor
 
 ## 2. Decisões e suposições
 
+### Decididas em 2026-11-26 (o mantenedor delegou: "o melhor app, Rust sempre que possível, performático e embutido, nada espalhado")
+
+| Pergunta | Decisão | Por quê |
+|---|---|---|
+| Nome | **Kalango Mind** | Escolha do mantenedor |
+| Cofre padrão | Um cofre novo em `~/Documentos/Kalango Mind`; a pessoa pode apontar para um cofre do Obsidian que já tem, e o motor escreve só em `Kalango/` dentro dele | Um lugar legível e versionável para o que é texto; o resto (grafo, vetores, índice) fica num único arquivo em `$XDG_DATA_HOME/kalango/mind/`, nada espalhado |
+| Aprender do texto dos rastros | Exige o modo `content` do Train **e** o interruptor "Aprender com o texto das conversas" do Mind; os dois ficam **no mesmo cartão** de Ajustes › Privacidade (um lugar só na interface) | A pessoa pode querer gravar para treinar e não querer extração de fatos (ou o contrário); dois efeitos diferentes, uma tela só |
+| "Lembre que…" dito pela pessoa | **Digitado** pela pessoa: vira confirmado na hora, com aviso e desfazer (como hoje); **colado ou ditado com conteúdo externo** (`external:paste`/taint): vai para a fila de revisão | A palavra da pessoa é a fonte mais confiável; o que ela colou de fora carrega o risco de envenenamento |
+| Criptografia em repouso | Sem criptografia própria do aplicativo nesta versão: **disco cifrado** (o instalador oferece LUKS), pasta protegida pelo `kalangod` (agentes só chegam ao banco pelas ferramentas `conhecimento.*`), `secure-delete` no SQLite. SQLCipher fica de fora (C/OpenSSL, mais peso) | Menos peças, mais desempenho, nada fora do Rust; a proteção real contra outro processo é a pasta protegida; contra roubo do disco, a criptografia do disco |
+| Procedência, taint e detectores | **Dois crates compartilhados no repositório do KalangoOS**: `kalango-procedencia` (tipos de procedência e taint) e `kalango-privacidade` (detectores de dados pessoais e segredos, redator); o produtor (`kalango-agente`), o Train e o Mind dependem deles (o Train e o Mind por dependência git com commit fixado) | Uma regra, um código: o E2E do Train mostrou o que acontece quando dois lados interpretam a mesma coisa de jeitos diferentes |
+| Rust | Tudo o que é nosso em Rust (núcleo, armazém, índice, vetores com `sqlite-vec` no mesmo arquivo, ferramentas, interface GTK); modelos na GPU pelo `llama.cpp` | Desempenho e um processo só; Rust é preferência, a GPU vem primeiro quando não houver pilha Rust compatível |
+
+### Suposições anteriores
+
 | Decisão | Efeito no plano |
 |---|---|
 | Não é um clone do Obsidian: é memória para agentes que **fala o formato** do Obsidian | O cofre é uma das fontes e um dos espelhos; o estado epistêmico (fato/hipótese/confirmado), a evidência e as permissões moram no banco do motor, nunca no cofre (seção 12) |
