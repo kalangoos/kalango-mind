@@ -474,6 +474,10 @@ const LIST_KEYWORDS: &[&str] = &[
 const CVV_WORDS: &[&str] = &["cvv", "cvc"];
 /// Words that break the search for the value: "a chave **com** ssh-keygen -t ed25519" is no secret.
 const STOP_WORDS: &[&str] = &["com", "with", "using", "usando", "via"];
+/// Words that make a "chave" a fiscal document key (44 digits), not a secret.
+const FISCAL_WORDS: &[&str] = &[
+    "nf-e", "nfe", "nf", "nfs-e", "nota", "fiscal", "danfe", "cte", "ct-e",
+];
 const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", ":"];
 
 /// A value that is code or a file name, not a secret: a call (`lexer.next_token()`, `Field(min_length=8)`) or a path
@@ -580,8 +584,74 @@ fn card_shape(d: &[u8]) -> bool {
         3 if p2 == 35 => (16..=19).contains(&n),
         3 if matches!(p2, 30 | 36 | 38) => n == 14,
         6 if p2 == 62 || p2 == 65 || p4 == 6011 => (16..=19).contains(&n),
+        // Elo and Hipercard
+        5 if matches!(p4, 5041 | 5066 | 5067) || p2 == 50 && d[2] == 9 => n == 16,
+        6 if matches!(p4, 6062 | 6363 | 6277) => matches!(n, 16 | 19),
         _ => false,
     }
+}
+
+/// Words that say a number is a payment card, and words that say it is an order, protocol or the like.
+const CARD_WORDS: &[&str] = &[
+    "cartão",
+    "cartao",
+    "cartões",
+    "cartoes",
+    "card",
+    "cc",
+    "visa",
+    "mastercard",
+    "amex",
+    "elo",
+    "hipercard",
+    "crédito",
+    "credito",
+    "débito",
+    "debito",
+    "cvv",
+];
+const NOT_CARD_WORDS: &[&str] = &[
+    "pedido",
+    "protocolo",
+    "id",
+    "ref",
+    "tracking",
+    "transação",
+    "transacao",
+    "nf",
+    "nfe",
+    "nf-e",
+    "chave",
+    "rastreio",
+    "ordem",
+    "order",
+    "fatura",
+    "boleto",
+    "nota",
+    "ticket",
+    "sku",
+    "lote",
+];
+
+/// Whether the number `s[st..end]` reads as a payment card: a card word in the four words before or after it, or,
+/// for a number written in groups, no order/protocol word in the three words before. A bare run of digits with no card
+/// word is not taken for a card, because roughly one in ten order numbers passes Luhn.
+fn card_context(s: &str, st: usize, end: usize, grouped: bool) -> bool {
+    let norm = |w: &str| {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let before: Vec<String> = s[..st].split_whitespace().rev().take(4).map(norm).collect();
+    let after: Vec<String> = s[end..].split_whitespace().take(4).map(norm).collect();
+    let card_word = |w: &String| CARD_WORDS.contains(&w.as_str());
+    if before.iter().any(card_word) || after.iter().any(card_word) {
+        return true;
+    }
+    grouped
+        && !before
+            .iter()
+            .take(3)
+            .any(|w| NOT_CARD_WORDS.contains(&w.as_str()))
 }
 
 /// A card number with a valid Luhn digit and a known brand shape, with or without a word before it:
@@ -593,6 +663,8 @@ fn card_numbers(s: &str) -> Option<(String, u32)> {
     while i < b.len() {
         if !b[i].is_ascii_digit()
             || i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'.'))
+            // the middle of a longer number written in groups
+            || i > 1 && matches!(b[i - 1], b' ' | b'-') && b[i - 2].is_ascii_digit()
         {
             i += 1;
             continue;
@@ -617,7 +689,7 @@ fn card_numbers(s: &str) -> Option<(String, u32)> {
         // the longest run of groups that is a card number
         let mut best = None;
         let mut total = 0;
-        for (x, y) in &groups {
+        for (g, (x, y)) in groups.iter().enumerate() {
             total += y - x;
             let end = *y;
             let next_ok = !b
@@ -630,7 +702,11 @@ fn card_numbers(s: &str) -> Option<(String, u32)> {
                     .filter(u8::is_ascii_digit)
                     .map(|c| c - b'0')
                     .collect();
-                if card_shape(&d) && luhn(&d) {
+                // what follows must not be more of the same number: NF-e keys (44 digits) and protocols
+                // are long runs of groups; only a short group (an expiry year, a CVV) may trail
+                let rest = &groups[g + 1..];
+                let tail_ok = rest.len() <= 1 && rest.iter().all(|(a, z)| z - a <= 3);
+                if tail_ok && card_shape(&d) && luhn(&d) && card_context(s, i, end, g > 0) {
                     best = Some(end);
                 }
             }
@@ -795,6 +871,10 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
         if let Some(v) = found {
             let (a, mut b) = spans[v];
             if cuts.last().is_some_and(|c| c.1 > a) {
+                continue;
+            }
+            // "chave de acesso da NF-e: 3521 …" is a fiscal document key, not a secret
+            if (i..v).any(|k| FISCAL_WORDS.contains(&word(k).trim_end_matches(':'))) {
                 continue;
             }
             // a card number written in groups
@@ -1359,7 +1439,17 @@ mod tests {
                 "O cartão 4111 1111 1111 1111 vence 12/29",
                 "O cartão [REDACTED] vence 12/29",
             ),
-            ("pague com 5500005555555559.", "pague com [REDACTED]."),
+            (
+                "pague com cartão 5500005555555559.",
+                "pague com cartão [REDACTED].",
+            ),
+            ("5500005555555559 é o cartão", "[REDACTED] é o cartão"),
+            (
+                "O número 4242424242424242 é um cartão de teste",
+                "O número [REDACTED] é um cartão de teste",
+            ),
+            ("elo 5067 0000 0000 0009", "elo [REDACTED]"),
+            ("hipercard 6062820000000003", "hipercard [REDACTED]"),
             ("amex 378282246310005", "amex [REDACTED]"),
             ("visa antigo 4222222222222", "visa antigo [REDACTED]"),
             ("4111 1111 1111 1111 12", "[REDACTED] 12"),
@@ -1377,6 +1467,20 @@ mod tests {
             "uuid 4539148803436467abc",
             "4111-1111-1111-1112",
             "em 2026-11-26 às 10:30",
+            // Luhn-valid but not cards: orders, protocols, transactions, NF-e keys
+            "Pedido nº 4111111111111111 enviado hoje",
+            "Número do pedido: 5500005555555559",
+            "Protocolo de atendimento 4916338506082832",
+            "ID da transação 4539578763621486 aprovada em 12/03",
+            "Pedido 4111 1111 1111 1111 enviado",
+            "Ref: 378282246310005 (documento 2024)",
+            "tracking 6011111111111117 shipped",
+            "Chave de acesso da NF-e: 3521 0112 3456 7800 0190 5500 1000 0012 3410 0001 2345",
+            "NFe 35210112345678000190550010000123410001234567",
+            "4111 1111 1111 1111 1111 1111",
+            "cartão 1111 4111 1111 1111 1111",
+            "cartão 4111 1111 1111 1111 1234",
+            "cartão 4111 1111 1111 1111 12 34",
         ] {
             assert_eq!(r(keep), keep, "{keep}");
         }
