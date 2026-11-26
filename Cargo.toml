@@ -4,7 +4,7 @@ members = [
     "crates/know-core",
     "crates/know-store",
     "crates/know-vault",
-#    "crates/know-cli",
+    "crates/know-cli",
 ]
 
 [workspace.package]

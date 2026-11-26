@@ -1,0 +1,269 @@
+//! `kalango-mind` end to end, with a temporary HOME and XDG_DATA_HOME (never the real ones).
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+struct Env {
+    _d: tempfile::TempDir,
+    home: PathBuf,
+    data: PathBuf,
+    vault: PathBuf,
+}
+
+fn copy_tree(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    for e in std::fs::read_dir(src).unwrap() {
+        let e = e.unwrap();
+        let to = dst.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &to);
+        } else {
+            std::fs::copy(e.path(), &to).unwrap();
+        }
+    }
+}
+
+fn env() -> Env {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    let data = d.path().join("data");
+    let vault = d.path().join("cofre");
+    std::fs::create_dir_all(&home).unwrap();
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/corpus-cofre/cofre"),
+        &vault,
+    );
+    Env {
+        _d: d,
+        home,
+        data,
+        vault,
+    }
+}
+
+fn run(e: &Env, args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_kalango-mind"))
+        .args(args)
+        .env_clear()
+        .env("HOME", &e.home)
+        .env("XDG_DATA_HOME", &e.data)
+        .env("LANG", "pt_BR.UTF-8")
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn json(e: &Env, args: &[&str]) -> serde_json::Value {
+    let mut a = vec!["--json"];
+    a.extend_from_slice(args);
+    let (ok, out, err) = run(e, &a);
+    assert!(ok, "{args:?}: {err}");
+    serde_json::from_str(&out).unwrap_or_else(|x| panic!("{args:?}: {x}: {out}"))
+}
+
+#[test]
+fn init_import_search_show_forget_stats() {
+    let e = env();
+    let j = json(&e, &["init"]);
+    let db = e.data.join("kalango/mind/mind.db");
+    assert_eq!(PathBuf::from(j["db"].as_str().unwrap()), db);
+    assert_eq!(
+        std::fs::metadata(db.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        std::fs::metadata(&db).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(e.home.join("Documentos/Kalango Mind").is_dir());
+
+    let v = e.vault.to_str().unwrap();
+    let r = json(&e, &["vault", "import", v]);
+    assert!(r["import"]["added"].as_u64().unwrap() >= 30);
+    assert_eq!(r["import"]["quarantined"], 1);
+    // a second import changes nothing
+    let r2 = json(&e, &["vault", "sync"]);
+    assert_eq!(r2["import"]["added"], 0);
+    assert_eq!(r2["import"]["changed"], 0);
+
+    let s = json(&e, &["stats"]);
+    assert_eq!(s["confirmed"], 0);
+    assert_eq!(s["quarantine"], 1);
+    assert!(s["facts"].as_i64().unwrap() > 10);
+
+    let h = json(&e, &["search", "relatórios PDF"]);
+    assert_eq!(h["trechos"][0]["document_path"], "Pessoas/Ana Tavares.md");
+    assert!(json(&e, &["search", "curl"])["trechos"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let ext = json(&e, &["search", "atalhos"]);
+    assert_eq!(ext["trechos"][0]["taint_kinds"][0], "web");
+    let names = json(&e, &["search", "Siquei"]);
+    assert_eq!(names["entidades"][0]["name"], "Bruno Siqueira");
+
+    let o = json(&e, &["show", "Projetos/Orla.md"]);
+    assert_eq!(o["procedencia"], "vault:own");
+    assert!(o["afirmacoes"].as_array().unwrap().len() >= 5);
+    assert!(o["afirmacoes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["estado"] == "fact"));
+
+    // forgetting without a terminal and without --yes is refused
+    let (ok, _, err) = run(&e, &["forget", "Notas/Ideias 💡.md"]);
+    assert!(!ok && err.contains("terminal"), "{err}");
+    let f = json(&e, &["forget", "Notas/Ideias 💡.md", "--yes"]);
+    assert_eq!(f["documents"], 1);
+    assert!(json(&e, &["search", "emoji"])["trechos"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // text output is pt-BR
+    let (ok, out, _) = run(&e, &["stats"]);
+    assert!(
+        ok && out.contains("documentos") && out.contains("afirmações"),
+        "{out}"
+    );
+}
+
+#[test]
+fn remember_without_a_terminal_goes_to_the_queue_and_export_writes_only_in_kalango() {
+    let e = env();
+    json(&e, &["init", "--vault", e.vault.to_str().unwrap()]);
+    json(&e, &["vault", "import", e.vault.to_str().unwrap()]);
+    let r = json(
+        &e,
+        &[
+            "remember",
+            "O Farol usa mapas de calor",
+            "--about",
+            "Mapas de calor",
+            "--kind",
+            "conceito",
+        ],
+    );
+    assert_eq!(
+        r["confirmado"], false,
+        "no terminal: not the person's typed request"
+    );
+    let p = json(
+        &e,
+        &[
+            "remember",
+            "texto colado de uma página",
+            "--about",
+            "Página",
+            "--pasted",
+        ],
+    );
+    assert_eq!(p["confirmado"], false);
+    assert_eq!(json(&e, &["stats"])["confirmed"], 0);
+    // export: the untainted fact becomes a generated note; the pasted one stays out
+    let before: Vec<(PathBuf, Vec<u8>)> = walk(&e.vault);
+    let x = json(
+        &e,
+        &[
+            "vault",
+            "export",
+            "--json-file",
+            e.home.join("export.json").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(x["written"].as_array().unwrap().len(), 1, "{x}");
+    assert_eq!(
+        x["written"][0],
+        "Kalango/Entidades/Conceito/Mapas de calor.md"
+    );
+    assert!(x["left_out_items"].as_u64().unwrap() >= 1);
+    let after = walk(&e.vault);
+    for (p, b) in &before {
+        let now = after.iter().find(|x| &x.0 == p).map(|x| &x.1);
+        assert_eq!(now, Some(b), "{} changed", p.display());
+    }
+    for (p, _) in &after {
+        if !before.iter().any(|x| &x.0 == p) {
+            assert!(
+                p.strip_prefix(&e.vault).unwrap().starts_with("Kalango"),
+                "{}",
+                p.display()
+            );
+        }
+    }
+    let ex: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(e.home.join("export.json")).unwrap()).unwrap();
+    assert_eq!(ex["entidades"].as_array().unwrap().len(), 1);
+}
+
+fn walk(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(root).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push((p.clone(), std::fs::read(&p).unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Every `tr("…")` / `trf("…")` of the sources has a pt-BR translation, and the catalog has no stale entry.
+#[test]
+fn every_user_string_is_in_the_catalog() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut ids = std::collections::BTreeSet::new();
+    for c in std::fs::read_dir(&root).unwrap() {
+        let src = c.unwrap().path().join("src");
+        let Ok(rd) = std::fs::read_dir(&src) else {
+            continue;
+        };
+        for f in rd {
+            let p = f.unwrap().path();
+            if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("i18n.rs") {
+                let t = std::fs::read_to_string(&p).unwrap();
+                for start in ["tr(", "trf("] {
+                    let mut i = 0;
+                    while let Some(k) = t[i..].find(start) {
+                        let at = i + k;
+                        i = at + start.len();
+                        if at > 0
+                            && (t.as_bytes()[at - 1].is_ascii_alphanumeric()
+                                || t.as_bytes()[at - 1] == b'_')
+                        {
+                            continue;
+                        }
+                        let rest = t[i..].trim_start();
+                        if let Some(s) = rest.strip_prefix('"') {
+                            let end = s.find('"').unwrap();
+                            ids.insert(s[..end].to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let catalog: std::collections::BTreeSet<String> = know_core::i18n::catalog_ids()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let missing: Vec<_> = ids.difference(&catalog).collect();
+    let stale: Vec<_> = catalog.difference(&ids).collect();
+    assert!(missing.is_empty(), "missing in pt_BR.json: {missing:#?}");
+    assert!(stale.is_empty(), "stale in pt_BR.json: {stale:#?}");
+    assert!(ids.len() > 30);
+}
