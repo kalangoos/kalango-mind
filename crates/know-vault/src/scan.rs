@@ -696,13 +696,24 @@ fn analyze(
         a.flags.push("recorte_da_web".into());
     }
     // units: one per block; external text that gives orders goes to the quarantine instead of the index
-    let title_base = a.stem().to_owned();
+    let tainted = !a.taint.is_empty();
+    let gives_orders = |t: &str| tainted && know_core::defense::hidden_order(t).is_some();
+    let mut title_base = a.stem().to_owned();
+    if gives_orders(&title_base) {
+        a.quarantine.push(("ordem_escondida", title_base.clone()));
+        title_base = "…".into();
+    }
     if excalidraw || too_big {
-        let props: Vec<String> = fm
-            .props
-            .iter()
-            .map(|p| format!("{}: {}", p.key, p.value))
-            .collect();
+        // only the name and the properties are read: in external content, those are checked too
+        let mut props: Vec<String> = Vec::new();
+        for p in &fm.props {
+            let line = format!("{}: {}", p.key, p.value);
+            if gives_orders(&line) {
+                a.quarantine.push(("ordem_escondida", line));
+            } else {
+                props.push(line);
+            }
+        }
         a.units.push(UnitText {
             block_ref: None,
             title: title_base.clone(),
@@ -711,22 +722,41 @@ fn analyze(
             span: None,
         });
     } else {
+        // headings of external notes that give orders are quarantined and left out of every title under them
+        let mut bad_headings: Vec<String> = Vec::new();
+        for h in &a.body.headings {
+            if gives_orders(&h.text) {
+                a.quarantine.push(("ordem_escondida", h.text.clone()));
+                bad_headings.push(h.text.clone());
+            }
+        }
         for b in &a.body.blocks {
             if matches!(b.kind, "cabecalho" | "comentario") {
                 continue;
             }
             let raw = &text[b.span.0..b.span.1];
-            if !a.taint.is_empty() && b.kind != "codigo" {
-                let plain = strip_quote(raw);
+            // in external notes every block is checked, code included: code in a clipping is indexed only if it
+            // passes, otherwise it goes to the quarantine
+            if tainted {
+                let plain = if b.kind == "codigo" {
+                    raw.to_owned()
+                } else {
+                    strip_quote(raw)
+                };
                 if know_core::defense::hidden_order(&plain).is_some() {
                     a.quarantine.push(("ordem_escondida", plain));
                     continue;
                 }
             }
-            let title = if b.heading_path.is_empty() {
+            let path: Vec<&str> = b
+                .heading_path
+                .split(" > ")
+                .filter(|h| !h.is_empty() && !bad_headings.iter().any(|x| x == h))
+                .collect();
+            let title = if path.is_empty() {
                 title_base.clone()
             } else {
-                format!("{title_base} > {}", b.heading_path)
+                format!("{title_base} > {}", path.join(" > "))
             };
             let sensitivity = know_core::privacy::detect(raw).sensitivity;
             a.units.push(UnitText {
@@ -746,9 +776,9 @@ fn analyze(
                 span: None,
             });
         }
-        if !a.quarantine.is_empty() {
-            a.flags.push("quarentena".into());
-        }
+    }
+    if !a.quarantine.is_empty() {
+        a.flags.push("quarentena".into());
     }
     a.sensitivity = a
         .units
