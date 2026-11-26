@@ -215,6 +215,11 @@ const SECRET_KEY_PARTS: &[&str] = &[
     "passphrase",
     "privatekey",
     "psk",
+    "passwort",
+    "kennwort",
+    "contrasena",
+    "contraseña",
+    "mdp",
 ];
 /// Words that make a name a secret when they end it with no separator (`PGPASSWORD`, `DBPASSWORD`, `clientsecret`,
 /// `githubtoken`, `dbsenha`).
@@ -229,6 +234,8 @@ const SECRET_KEY_SUFFIXES: &[&str] = &[
     "senha",
     "credentials",
     "credential",
+    "passwort",
+    "contrasena",
 ];
 /// `key`/`chave` is a secret only with one of these (`api_key`, `AWS_SECRET_ACCESS_KEY`, `chave_privada`).
 const KEY_QUALIFIERS: &[&str] = &[
@@ -380,7 +387,37 @@ const LEAD_KEYWORDS: &[&str] = &[
     "recuperação",
     "recuperacao",
     "recovery",
+    // other languages and one-time codes
+    "passwort",
+    "kennwort",
+    "contraseña",
+    "contrasena",
+    "clave",
+    "passe", // "mot de passe"
+    "mdp",
+    "login",
+    "2fa",
+    "otp",
+    "mfa",
+    "totp",
+    "cvv",
+    "cvc",
+    "codes",
+    "códigos",
+    "codigos",
 ];
+/// Lead words whose secret is a list: every following code-like word belongs to it ("backup codes: A1B2-C3D4 …").
+const LIST_KEYWORDS: &[&str] = &[
+    "codes",
+    "códigos",
+    "codigos",
+    "recovery",
+    "recuperação",
+    "recuperacao",
+    "senhas",
+];
+/// Card security codes: three or four digits are enough.
+const CVV_WORDS: &[&str] = &["cvv", "cvc"];
 /// Words that break the search for the value: "a chave **com** ssh-keygen -t ed25519" is no secret.
 const STOP_WORDS: &[&str] = &["com", "with", "using", "usando", "via"];
 const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", ":"];
@@ -409,6 +446,17 @@ fn looks_secret(v: &str) -> bool {
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
     if v.chars().count() < 4 || v.contains(MARK) || code_or_path(v) {
         return false;
+    }
+    // recovery-key shape: three or more groups of capitals/digits ("ABCD-EFGH-JKLM-NPQR")
+    let groups: Vec<&str> = v.split('-').collect();
+    if groups.len() >= 3
+        && groups.iter().all(|g| {
+            (3..=8).contains(&g.len())
+                && g.chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        })
+    {
+        return true;
     }
     let digit = v.chars().any(|c| c.is_ascii_digit());
     let mixed = v.chars().any(|c| c.is_uppercase()) && v.chars().any(|c| c.is_lowercase());
@@ -560,7 +608,7 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
         // the keyword itself may end with ':' ("senha: X"), or a link word follows within 4 words
         let mut value = if w.ends_with(':') { Some(i + 1) } else { None };
         if value.is_none() {
-            for k in i + 1..(i + 5).min(spans.len()) {
+            for k in i + 1..(i + 7).min(spans.len()) {
                 let x = word(k);
                 if LINK_WORDS.contains(&x.as_str()) {
                     value = Some(k + 1);
@@ -575,11 +623,14 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
         // the value is the first secret-looking word after the link (or after the keyword when there is none),
         // within four words: "credenciais: admin / P@ss…", "pass Xy9…", "senha do cartão 1234 5678 …"
         let from = value.unwrap_or(i + 1);
+        let cvv = CVV_WORDS.contains(&key);
         let found = (from..(from + 4).min(spans.len()))
             .take_while(|&k| !STOP_WORDS.contains(&word(k).as_str()))
             .find(|&k| {
                 let (a, b) = spans[k];
-                looks_secret(&s[a..b])
+                let v = s[a..b].trim_end_matches(['.', ',', ';']);
+                looks_secret(v)
+                    || cvv && (3..=4).contains(&v.len()) && v.bytes().all(|c| c.is_ascii_digit())
             });
         if let Some(v) = found {
             let (a, mut b) = spans[v];
@@ -598,6 +649,14 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
             if digits(v) {
                 let mut k = v + 1;
                 while k < spans.len() && digits(k) {
+                    b = spans[k].1;
+                    k += 1;
+                }
+            }
+            if LIST_KEYWORDS.contains(&key) {
+                // several codes in a row
+                let mut k = v + 1;
+                while k < spans.len() && looks_secret(&s[spans[k].0..spans[k].1]) {
                     b = spans[k].1;
                     k += 1;
                 }
@@ -1072,6 +1131,56 @@ mod tests {
             r("a chave do wifi é Zq8kLm2pQ7"),
             "a chave do wifi é [REDACTED]"
         );
+    }
+
+    #[test]
+    fn labels_in_other_languages_and_codes() {
+        for (input, want) in [
+            ("passwort: Zq8kLm2pQ7", "passwort: [REDACTED]"),
+            ("contraseña: Zq8kLm2pQ7", "contraseña: [REDACTED]"),
+            ("mot de passe: Zq8kLm2pQ7", "mot de passe: [REDACTED]"),
+            (
+                "A senha de acesso ao servidor é Zq8kLm2pQ7.",
+                "A senha de acesso ao servidor é [REDACTED].",
+            ),
+            ("login ana / Zq8kLm2pQ7", "login ana / [REDACTED]"),
+            ("codigo 2fa 482913", "codigo 2fa [REDACTED]"),
+            ("CVV: 123", "CVV: [REDACTED]"),
+            ("Amex cvv 1234", "Amex cvv [REDACTED]"),
+            ("vence 12/29 cvv 123", "vence 12/29 cvv [REDACTED]"),
+            (
+                "backup codes: 8372-9102 1928-3746 5521-0098",
+                "backup codes: [REDACTED]",
+            ),
+            (
+                "Códigos de backup: 83729102 19283746 55210098",
+                "Códigos de backup: [REDACTED]",
+            ),
+            (
+                "recovery key: ABCD-EFGH-JKLM-NPQR-STUV-WXYZ",
+                "recovery key: [REDACTED]",
+            ),
+            (
+                "chave de recuperação: ABCD-EFGH-JKLM-NPQR-STUV-WXYZ",
+                "chave de recuperação: [REDACTED]",
+            ),
+            ("Passwort=Zq8kLm2pQ7", "Passwort=[REDACTED]"),
+            ("mdp_db=abcdefghij", "mdp_db=[REDACTED]"),
+            ("kennwort=abcdefghij", "kennwort=[REDACTED]"),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // plain prose with the same words stays
+        for keep in [
+            "o cvv tem três dígitos",
+            "faça login com o Google",
+            "cvv é o código do verso do cartão",
+            "UTF-8-SIG",
+            "recovery key: AB-CD-EF-GH",
+            "recovery key: UNIVERSITYOFX-NOTHING-ABCDEFGHIJ",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
     }
 
     #[test]
