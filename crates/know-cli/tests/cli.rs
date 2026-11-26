@@ -350,3 +350,52 @@ fn the_json_export_is_written_privately_and_never_through_a_symlink() {
     assert!(!ok, "{err}");
     assert_eq!(std::fs::read(&target).unwrap(), b"meu arquivo");
 }
+
+fn run_with(e: &Env, args: &[&str], runtime: &Path, stdin: &str) -> (bool, String, String) {
+    use std::io::Write;
+    let mut c = Command::new(env!("CARGO_BIN_EXE_kalango-mind"))
+        .args(args)
+        .env_clear()
+        .env("HOME", &e.home)
+        .env("XDG_DATA_HOME", &e.data)
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("LANG", "pt_BR.UTF-8")
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    let out = c.wait_with_output().unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn the_confirmation_token_is_read_from_stdin_whatever_the_global_flags() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    let rt = e.home.join("run");
+    std::fs::create_dir_all(&rt).unwrap();
+    std::fs::set_permissions(&rt, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let db = e.data.join("kalango/mind/mind.db");
+    let db = db.to_str().unwrap();
+    for globals in [vec!["--json"], vec!["--db", db, "--json"]] {
+        let mut a = globals.clone();
+        a.extend(["remember", "Prefere café sem açúcar", "--about", "Café"]);
+        let (ok, out, err) = run_with(&e, &a, &rt, "");
+        assert!(ok, "{err}");
+        let r: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let review = r["revisao"].as_str().unwrap().to_owned();
+        let token = std::fs::read_to_string(r["token"].as_str().unwrap()).unwrap();
+        let mut c = globals.clone();
+        c.extend(["confirmar", &review]);
+        let (ok, out, err) = run_with(&e, &c, &rt, &format!("{token}\n"));
+        assert!(ok, "{globals:?}: {err}");
+        assert!(out.contains("\"confirmado\": true"), "{globals:?}: {out}");
+    }
+}

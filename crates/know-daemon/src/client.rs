@@ -122,3 +122,14 @@ pub fn run(
     }
     dispatch(&cli, args, sock)
 }
+
+/// `confirmar` without `--token`, wherever the global flags (`--json`, `--db X`) are: the token comes on stdin.
+pub fn wants_token_from_stdin(args: &[String]) -> bool {
+    matches!(
+        parse(args),
+        Ok(Cli {
+            cmd: Cmd::Confirmar { token: None, .. },
+            ..
+        })
+    )
+}

@@ -41,7 +41,7 @@ O `kalango-knowd` **não** confia no que o chamador diz para confirmar: nem um c
 (`isatty` se finge com `script -qc`), nem o cgroup (um processo do mesmo usuário cria uma pasta em
 `/sys/fs/cgroup/.../user@1000.service/app.slice/` e escreve o próprio pid em `cgroup.procs`, sem root). Lembrar cria
 um item **pendente** e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/<revisão>.token` (pasta
-0700, arquivo 0600); só quem lê esse arquivo confirma (`kalango-mind confirmar <revisão> --token …`), e quem deve
+0700, arquivo 0600); só quem lê esse arquivo confirma (o código vai pela entrada padrão, nunca na linha de comando, que o `ps` mostra: `kalango-mind [--json] [--db …] confirmar <revisão> < arquivo-do-código`); o serviço confere contra o hash que guardou ao emitir, não contra o arquivo, e quem deve
 lê-lo é a sessão da pessoa (o shell ou o app, que mostram o item). O que impede um agente de confirmar é a caixa de
 areia, por isso o kalangod precisa negar aos processos de `kalango-agentes.slice`:
 

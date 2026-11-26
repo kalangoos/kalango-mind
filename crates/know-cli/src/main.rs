@@ -10,9 +10,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // the confirmation token comes on stdin (never on the command line, where `ps` shows it)
-    if args.first().map(String::as_str) == Some("confirmar")
-        && !args.iter().any(|a| a.starts_with("--token"))
-    {
+    if know_daemon::client::wants_token_from_stdin(&args) {
         let mut t = String::new();
         if std::io::stdin().read_line(&mut t).is_ok() && !t.trim().is_empty() {
             args.push(format!("--token={}", t.trim()));
