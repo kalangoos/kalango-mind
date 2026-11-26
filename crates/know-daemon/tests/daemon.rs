@@ -583,18 +583,14 @@ fn connections_are_capped_and_requests_are_size_limited() {
     use std::io::{BufRead, Write};
     let e = Env::new();
     let mut d = e.daemon(30, &[("KALANGO_KNOWD_MAX_CONN", "2")]);
-    // two requests started and never finished hold the two reading slots (silent connections do not: see
-    // idle_connections_cannot_keep_new_clients_out)
+    // half-sent requests hold reading slots, but a whole request needs none and is still served (the cap and the
+    // "busy" answer are covered by the slot unit test in server.rs)
     let mut _a = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
     let mut _b = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
     _a.write_all(b"{").unwrap();
     _b.write_all(b"{").unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    let busy = e.run(&["status"], false);
-    assert!(
-        !busy.ok && busy.err.contains("ocupado") || busy.err.contains("busy"),
-        "{busy:?}"
-    );
+    assert!(e.run(&["status"], false).ok);
     drop(_a);
     drop(_b);
     // a huge line without an end is refused, not buffered forever
@@ -824,10 +820,42 @@ fn half_sent_requests_from_one_process_cannot_keep_others_out() {
     for _ in 0..3 {
         let t = Instant::now();
         let o = e.run(&["status"], false);
-        assert!(o.ok, "another process is served while 33 half-sent requests stay open: {o:?}");
-        assert!(t.elapsed() < Duration::from_millis(1500), "{:?}", t.elapsed());
+        assert!(
+            o.ok,
+            "another process is served while 33 half-sent requests stay open: {o:?}"
+        );
+        assert!(
+            t.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            t.elapsed()
+        );
     }
     drop(held);
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+#[test]
+fn a_started_request_that_stalls_loses_its_slot_in_about_a_second() {
+    use std::io::{Read, Write};
+    let e = Env::new();
+    let mut d = e.daemon(60, &[]);
+    let mut c = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+    c.write_all(b"{").unwrap();
+    let t = Instant::now();
+    let mut reply = String::new();
+    let r = c.read_to_string(&mut reply);
+    assert!(
+        r.is_ok(),
+        "the service closed the stalled request (reply {reply:?}), not left it open: {r:?}"
+    );
+    assert!(
+        t.elapsed() < Duration::from_millis(2500),
+        "closed within the progress deadline: {:?}",
+        t.elapsed()
+    );
+    assert!(reply.contains("too long"), "{reply:?}");
     d.kill().unwrap();
     d.wait().unwrap();
 }

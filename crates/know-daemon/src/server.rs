@@ -145,22 +145,80 @@ pub(crate) fn with_watchers_paused<T>(
 /// Largest request line accepted (a command line is a few hundred bytes).
 const MAX_REQUEST: u64 = 64 * 1024;
 
-/// Time for a whole request line to arrive.
-const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
+/// Progress deadline: once a request has started (first byte in), the whole line must arrive within this time or
+/// the connection loses its reading slot. A real client writes the line in one go; this is not a patience limit.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(1);
 
 /// Time for the first byte of a request (a real client writes its request right after connecting).
 const FIRST_BYTE: Duration = Duration::from_millis(250);
 
+/// How long a request that already started waits for a free reading slot before the service answers "busy".
+const SLOT_WAIT: Duration = Duration::from_secs(1);
+
 /// Connections waiting for their first byte, and requests being read after it, counted apart: silent connections
 /// only fill the first pool (`4 × max_connections`, each held for at most [`FIRST_BYTE`]); a client that writes its
-/// request goes to the second (`max_connections`), so idle connections never keep it out.
+/// request goes to the second (`max_connections`), so idle connections never keep it out. In the second pool one
+/// process (pid from `SO_PEERCRED`) holds at most a quarter of the slots, so half-sent requests from a single
+/// process cannot take them all.
 struct Slots {
     waiting: std::sync::atomic::AtomicUsize,
-    reading: std::sync::atomic::AtomicUsize,
+    reading: std::sync::Mutex<std::collections::HashMap<u32, usize>>,
     max: usize,
 }
 
-/// Gives a slot back when dropped.
+impl Slots {
+    fn new(max: usize) -> Self {
+        Slots {
+            waiting: std::sync::atomic::AtomicUsize::new(0),
+            reading: std::sync::Mutex::new(std::collections::HashMap::new()),
+            max,
+        }
+    }
+
+    fn per_process(&self) -> usize {
+        (self.max / 4).max(1)
+    }
+
+    /// A reading slot for `pid`, waiting up to `SLOT_WAIT` for one to free up.
+    fn acquire(&self, pid: u32) -> Option<Reading<'_>> {
+        let until = std::time::Instant::now() + SLOT_WAIT;
+        loop {
+            {
+                let mut m = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+                let total: usize = m.values().sum();
+                let mine = m.get(&pid).copied().unwrap_or(0);
+                if total < self.max && mine < self.per_process() {
+                    *m.entry(pid).or_insert(0) += 1;
+                    return Some(Reading { slots: self, pid });
+                }
+            }
+            if std::time::Instant::now() >= until {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// A reading slot, given back when dropped.
+struct Reading<'a> {
+    slots: &'a Slots,
+    pid: u32,
+}
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        let mut m = self.slots.reading.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.pid) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.pid);
+            }
+        }
+    }
+}
+
+/// Gives a waiting slot back when dropped.
 struct Held<'a>(&'a std::sync::atomic::AtomicUsize);
 
 impl Drop for Held<'_> {
@@ -176,51 +234,56 @@ fn read_request(
     slots: &Slots,
 ) {
     let mut waiting = Some(Held(&slots.waiting));
-    let mut reading: Option<Held> = None;
+    let mut reading: Option<Reading> = None;
     let _ = s.set_nonblocking(false);
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
-    if let Err(e) = peer::check(&s, agent_slice) {
-        eprintln!("kalango-knowd: {e}");
-        refused(&mut s, &e.to_string());
-        return;
-    }
-    // the whole request line must arrive within REQUEST_DEADLINE (not each read: a client trickling one byte at
-    // a time would otherwise hold a reader forever)
-    let deadline = std::time::Instant::now() + REQUEST_DEADLINE;
+    let pid = match peer::check(&s, agent_slice) {
+        Ok(pid) => pid,
+        Err(e) => {
+            eprintln!("kalango-knowd: {e}");
+            refused(&mut s, &e.to_string());
+            return;
+        }
+    };
+    // before the first byte only FIRST_BYTE counts; once it arrives (and a slot is held) the whole line must come
+    // within REQUEST_DEADLINE (not each read: a client trickling one byte at a time would otherwise hold a reader)
+    let mut deadline = std::time::Instant::now() + FIRST_BYTE;
     let mut buf: Vec<u8> = Vec::with_capacity(512);
     let mut chunk = [0u8; 4096];
     loop {
         use std::io::Read;
-        // a connection that sends nothing in its first second is dropped: idle connections cannot hold the
-        // reading slots (a real client writes its request right after connecting)
-        if buf.is_empty() && std::time::Instant::now() + REQUEST_DEADLINE - deadline > FIRST_BYTE {
-            return;
-        }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
-            refused(&mut s, "request took too long");
+            // a connection that sends nothing right away is dropped quietly; one that started and stalled is told
+            if !buf.is_empty() {
+                refused(&mut s, "request took too long");
+            }
             return;
         }
         let _ = s.set_read_timeout(Some(left.min(Duration::from_millis(500))));
         match (&s).read(&mut chunk) {
             Ok(0) => return,
             Ok(n) => {
-                if reading.is_none() {
-                    drop(waiting.take());
-                    if slots.reading.fetch_add(1, Ordering::SeqCst) >= slots.max {
-                        slots.reading.fetch_sub(1, Ordering::SeqCst);
-                        refused(
-                            &mut s,
-                            "kalango-knowd is busy (too many open requests); try again",
-                        );
-                        return;
-                    }
-                    reading = Some(Held(&slots.reading));
-                }
                 buf.extend_from_slice(&chunk[..n]);
                 if buf.contains(&b'\n') {
                     break;
+                }
+                // only a request still incomplete after its first bytes needs a reading slot: a whole line that
+                // arrived at once (every real client) is already in memory and never waits behind half-sent ones
+                if reading.is_none() {
+                    reading = match slots.acquire(pid) {
+                        Some(r) => Some(r),
+                        None => {
+                            refused(
+                                &mut s,
+                                "kalango-knowd is busy (too many open requests); try again",
+                            );
+                            return;
+                        }
+                    };
+                    drop(waiting.take());
+                    deadline = std::time::Instant::now() + REQUEST_DEADLINE;
                 }
                 if buf.len() as u64 >= MAX_REQUEST {
                     refused(&mut s, "request too long");
@@ -239,6 +302,7 @@ fn read_request(
     }
     let end = buf.iter().position(|&b| b == b'\n').unwrap_or(buf.len());
     let line = String::from_utf8_lossy(&buf[..end]).into_owned();
+    drop(reading);
     match serde_json::from_str::<Request>(&line) {
         Ok(req) => {
             let _ = tx.send((req, s));
@@ -397,11 +461,7 @@ pub fn serve(cfg: Config) -> Result<(), String> {
     let mut watchers = HashMap::new();
     spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
     let mut last_upkeep = now_s();
-    let slots = Arc::new(Slots {
-        waiting: std::sync::atomic::AtomicUsize::new(0),
-        reading: std::sync::atomic::AtomicUsize::new(0),
-        max: cfg.max_connections,
-    });
+    let slots = Arc::new(Slots::new(cfg.max_connections));
     loop {
         let mut idle_tick = true;
         match listener.accept() {
@@ -473,5 +533,22 @@ mod tests {
             super::with_watchers_paused(&gate, std::time::Duration::from_millis(50), || 1),
             Some(1)
         );
+    }
+
+    #[test]
+    fn one_process_cannot_take_every_reading_slot() {
+        let slots = super::Slots::new(8);
+        let mine: Vec<_> = (0..2)
+            .map(|_| slots.acquire(1).expect("own share"))
+            .collect();
+        let t = std::time::Instant::now();
+        assert!(
+            slots.acquire(1).is_none(),
+            "a third slot for the same pid is refused after the short wait"
+        );
+        assert!(t.elapsed() >= super::SLOT_WAIT, "it waited for one first");
+        assert!(slots.acquire(2).is_some(), "another process still gets one");
+        drop(mine);
+        assert!(slots.acquire(1).is_some(), "slots come back when dropped");
     }
 }
