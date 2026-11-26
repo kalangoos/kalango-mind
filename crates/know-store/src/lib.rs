@@ -60,6 +60,7 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_entity_names.sql")),
+    (3, include_str!("../migrations/0003_fk_indexes.sql")),
 ];
 
 /// `$XDG_DATA_HOME/kalango/mind/mind.db` (falls back to `~/.local/share`).
