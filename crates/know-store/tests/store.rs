@@ -748,3 +748,15 @@ fn a_fresh_database_gets_its_own_random_key() {
     std::fs::remove_file(d1.path().join("kalango/mind/mind.db.tombkey")).unwrap();
     assert!(Store::open(&d1.path().join("kalango/mind/mind.db")).is_ok());
 }
+
+#[test]
+fn a_tombstone_key_of_the_wrong_length_is_refused_even_on_a_new_database() {
+    // M8b on its own: no tombstones and no check value yet, so only the length rule can refuse it
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("mind");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("mind.db.tombkey"), [1u8; 31]).unwrap();
+    assert!(Store::open(&dir.join("mind.db")).is_err());
+    std::fs::write(dir.join("mind.db.tombkey"), [1u8; 33]).unwrap();
+    assert!(Store::open(&dir.join("mind.db")).is_err());
+}
