@@ -63,6 +63,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (2, include_str!("../migrations/0002_entity_names.sql")),
     (3, include_str!("../migrations/0003_fk_indexes.sql")),
     (4, include_str!("../migrations/0004_vocab_memory.sql")),
+    (
+        5,
+        include_str!("../migrations/0005_review_token_mirror_entity.sql"),
+    ),
 ];
 
 /// `$XDG_DATA_HOME/kalango/mind/mind.db` (falls back to `~/.local/share`).
@@ -404,6 +408,31 @@ impl Store {
                 },
             )
             .optional()?)
+    }
+
+    /// The token hash recorded for a review, if the service issued one.
+    pub fn review_token_sha(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT token_sha256 FROM reviews WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// Generated notes the engine wrote for an entity: `(vault root, path, sha256 of what it wrote)`.
+    pub fn mirror_writes(&self, entity_id: &str) -> Result<Vec<(String, String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT v.root, w.path, w.base_sha256 FROM vault_writes w JOIN vaults v ON v.id = w.vault_id
+             WHERE w.entity_id = ?1",
+        )?;
+        let r = st
+            .query_map([entity_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(r)
     }
 
     pub fn quarantine(&self) -> Result<Vec<QuarantineRow>> {
@@ -1046,6 +1075,24 @@ impl Tx<'_> {
             params![id, kind, self.clean(reference)?, self.clean(&detail.to_string())?, now_ns()],
         )?;
         Ok(id)
+    }
+
+    /// Records the SHA-256 of the confirmation token issued for a review (`None` clears it once used).
+    pub fn set_review_token(&self, id: &str, token_sha256: Option<&str>) -> Result<()> {
+        self.conn().execute(
+            "UPDATE reviews SET token_sha256 = ?2 WHERE id = ?1",
+            params![id, token_sha256],
+        )?;
+        Ok(())
+    }
+
+    /// The entity a generated note written by the engine shows.
+    pub fn set_vault_write_entity(&self, vault_id: i64, path: &str, entity_id: &str) -> Result<()> {
+        self.conn().execute(
+            "UPDATE vault_writes SET entity_id = ?3 WHERE vault_id = ?1 AND path = ?2",
+            params![vault_id, path, entity_id],
+        )?;
+        Ok(())
     }
 
     pub fn decide_review(&self, id: &str, decision: &str) -> Result<()> {

@@ -438,3 +438,141 @@ fn the_service_refuses_a_request_that_names_another_database() {
     d.kill().unwrap();
     d.wait().unwrap();
 }
+
+fn remember(e: &Env, text: &str, pasted: bool) -> serde_json::Value {
+    let mut a = vec!["remember", text, "--about", "Regra"];
+    if pasted {
+        a.push("--pasted");
+    }
+    e.json(&a, false)
+}
+
+#[test]
+fn a_token_the_service_did_not_issue_never_confirms() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new();
+    let mut d = e.daemon(30, &[]);
+    let dir = e.run.join("kalango/mind-confirm");
+    // a pasted item gets no token at all (M05)
+    let p = remember(&e, "texto colado de uma página", true);
+    let pasted_review = p["revisao"].as_str().unwrap().to_owned();
+    assert!(p["token"].is_null(), "{p}");
+    assert!(!dir.join(format!("{pasted_review}.token")).exists());
+    // a planted 64-hex 0600 file for it does not confirm it (any planted file, any mode: M02)
+    std::fs::create_dir_all(&dir).unwrap();
+    let planted = "ab".repeat(32);
+    for mode in [0o600, 0o644] {
+        let f = dir.join(format!("{pasted_review}.token"));
+        std::fs::write(&f, &planted).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+        assert!(
+            !e.run(&["confirmar", &pasted_review, "--token", &planted], false)
+                .ok,
+            "mode {mode:o}"
+        );
+        std::fs::remove_file(&f).unwrap();
+    }
+    // a typed item: the real token is the one recorded at issue time, not whatever the file holds
+    let r = remember(&e, "Prefere PDF", false);
+    let review = r["revisao"].as_str().unwrap().to_owned();
+    let tf = dir.join(format!("{review}.token"));
+    let real = std::fs::read_to_string(&tf).unwrap();
+    // same length, wrong content (M01)
+    let wrong: String = real
+        .chars()
+        .map(|c| if c == 'a' { 'b' } else { 'a' })
+        .collect();
+    assert_eq!(wrong.len(), real.len());
+    assert!(!e.run(&["confirmar", &review, "--token", &wrong], false).ok);
+    // replacing the file (or a symlink to a file the attacker controls: M03) changes nothing
+    std::fs::remove_file(&tf).unwrap();
+    let outside = e.home.join("plantado");
+    std::fs::write(&outside, &planted).unwrap();
+    std::os::unix::fs::symlink(&outside, &tf).unwrap();
+    assert!(
+        !e.run(&["confirmar", &review, "--token", &planted], false)
+            .ok
+    );
+    // a review of another kind is never confirmable (M04)
+    let s = know_store::Store::open(&e.db()).unwrap();
+    let other: String = s
+        .conn()
+        .query_row(
+            "SELECT id FROM reviews WHERE kind <> 'fato' LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+    drop(s);
+    if !other.is_empty() {
+        assert!(!e.run(&["confirmar", &other, "--token", &real], false).ok);
+    }
+    assert!(
+        !e.run(&["confirmar", &pasted_review, "--token", &real], false)
+            .ok
+    );
+    assert_eq!(e.json(&["stats"], false)["confirmed"], 0);
+    // the real token, given by the person, confirms
+    assert_eq!(
+        e.json(&["confirmar", &review, "--token", &real], false)["confirmado"],
+        true
+    );
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+#[test]
+fn symlinked_runtime_folders_are_refused_and_nothing_outside_is_touched() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new();
+    let outside = e.home.join("fora");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // mind-confirm is a symlink to a folder outside
+    std::fs::create_dir_all(e.run.join("kalango")).unwrap();
+    std::fs::set_permissions(
+        e.run.join("kalango"),
+        std::fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&outside, e.run.join("kalango/mind-confirm")).unwrap();
+    let mut d = e.daemon(30, &[]);
+    let r = remember(&e, "Prefere PDF", false);
+    assert!(
+        r["token"].is_null(),
+        "no token written through a symlink: {r}"
+    );
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777,
+        0o755,
+        "not chmodded"
+    );
+    d.kill().unwrap();
+    d.wait().unwrap();
+    // %t/kalango itself a symlink: the service does not start there, and the target is not chmodded
+    let e2 = Env::new();
+    let out2 = e2.home.join("fora2");
+    std::fs::create_dir_all(&out2).unwrap();
+    std::fs::set_permissions(&out2, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(&out2, e2.run.join("kalango")).unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_kalango-knowd"));
+    let st = c
+        .env_clear()
+        .env("HOME", &e2.home)
+        .env("XDG_DATA_HOME", &e2.data)
+        .env("XDG_RUNTIME_DIR", &e2.run)
+        .env("KALANGO_KNOWD_IDLE_SECS", "2")
+        .stdin(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(
+        !st.success(),
+        "refused to run with a symlinked runtime folder"
+    );
+    assert_eq!(
+        std::fs::metadata(&out2).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    assert_eq!(std::fs::read_dir(&out2).unwrap().count(), 0);
+}

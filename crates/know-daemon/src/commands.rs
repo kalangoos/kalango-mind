@@ -62,8 +62,9 @@ pub enum Cmd {
     #[command(about = tr("Confirm an item with the token the app shows you"))]
     Confirmar {
         review: String,
-        #[arg(long, help = tr("One-time token from the person's session"))]
-        token: String,
+        /// Read from stdin by `kalango-mind` (the flag is for the person's session and for tests).
+        #[arg(long, hide = true, help = tr("One-time token from the person's session"))]
+        token: Option<String>,
     },
     #[command(about = tr("Remember something (it waits for your confirmation in the app)"))]
     Remember {
@@ -577,10 +578,23 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                     Ok((id, r))
                 })
                 .map_err(err)?;
+            // only the person's own typed request gets a token; the service keeps its hash, the file only delivers it
             let token_file = if *pasted {
                 None
             } else {
-                crate::confirm::dir().and_then(|d| crate::confirm::issue(&d, &review).ok())
+                match crate::confirm::confirm_dir() {
+                    Ok((fd, path)) => match crate::confirm::issue(&fd, &review) {
+                        Ok(t) => {
+                            st.tx(|tx| {
+                                tx.set_review_token(&review, Some(&crate::confirm::token_sha(&t)))
+                            })
+                            .map_err(err)?;
+                            Some(path.join(format!("{review}.token")))
+                        }
+                        Err(_) => None,
+                    },
+                    Err(_) => None,
+                }
             };
             print(
                 cli,
@@ -593,18 +607,31 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
         }
         Cmd::Confirmar { review, token } => {
             let st = &mut *store;
+            let token = token.clone().unwrap_or_default();
             let row = st.review(review).map_err(err)?;
-            let pending = row
-                .as_ref()
-                .is_some_and(|r| r.kind == "fato" && r.state == "pendente");
-            let dir = crate::confirm::dir();
-            let redeemed = pending
-                && dir
-                    .as_deref()
-                    .is_some_and(|d| crate::confirm::redeem(d, review, token));
-            let Some(row) = row.filter(|_| redeemed) else {
+            // only a pending remember request the person typed (not pasted, not tainted), and only with the token
+            // whose hash the service recorded when it issued it
+            let eligible = match &row {
+                Some(r) if r.kind == "fato" && r.state == "pendente" => {
+                    let detail: serde_json::Value =
+                        serde_json::from_str(&r.detail_json).unwrap_or_default();
+                    let clean = st
+                        .assertion(&r.reference)
+                        .map(|a| a.taint.is_empty() && a.status == know_core::Status::Fact)
+                        .unwrap_or(false);
+                    detail["motivo"] == "lembrar" && clean
+                }
+                _ => false,
+            };
+            let recorded = st.review_token_sha(review).map_err(err)?;
+            let Some(row) =
+                row.filter(|_| eligible && crate::confirm::matches(recorded.as_deref(), &token))
+            else {
                 return Err(tr("Not confirmed: unknown item or wrong token").into());
             };
+            if let Ok((fd, _)) = crate::confirm::confirm_dir() {
+                crate::confirm::burn(&fd, review);
+            }
             let user = std::env::var("USER").unwrap_or_else(|_| "pessoa".into());
             st.tx(|tx| {
                 let (_, _, _, text) = tx.candidate_parts(&row.reference)?;
@@ -614,6 +641,7 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                     know_core::ActionOrigin::Ui,
                 )?;
                 tx.approve(&row.reference, know_core::Approval::new(action, &text))?;
+                tx.set_review_token(&row.id, None)?;
                 tx.decide_review(&row.id, "aprovado")
             })
             .map_err(err)?;

@@ -8,7 +8,16 @@ use std::io::IsTerminal;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // the confirmation token comes on stdin (never on the command line, where `ps` shows it)
+    if args.first().map(String::as_str) == Some("confirmar")
+        && !args.iter().any(|a| a.starts_with("--token"))
+    {
+        let mut t = String::new();
+        if std::io::stdin().read_line(&mut t).is_ok() && !t.trim().is_empty() {
+            args.push(format!("--token={}", t.trim()));
+        }
+    }
     // only for the forget prompt: a terminal is never proof of a person (see know_daemon::confirm)
     let interactive = std::io::stdin().is_terminal();
     let sock = know_daemon::socket_path();

@@ -78,11 +78,13 @@ fn activated_listener() -> Option<UnixListener> {
 }
 
 fn bind(path: &Path) -> std::io::Result<UnixListener> {
-    let dir = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("socket without a folder"))?;
-    std::fs::create_dir_all(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    // %t/kalango is opened without following symlinks, must be ours and 0700 (nothing outside is chmodded)
+    let (_dir, dir_path) = crate::confirm::kalango_runtime_dir()?;
+    if path.parent() != Some(dir_path.as_path()) {
+        return Err(std::io::Error::other(
+            "the socket must live in $XDG_RUNTIME_DIR/kalango",
+        ));
+    }
     if path.exists() {
         // a socket left by a service that died: nobody answers it
         if UnixStream::connect(path).is_ok() {
