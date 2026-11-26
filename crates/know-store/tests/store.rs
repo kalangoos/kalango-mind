@@ -451,3 +451,80 @@ fn secrets_in_paths_headings_tags_and_refs_are_never_stored() {
         assert!(!contains(&b, pw.as_bytes()), "password in {f}");
     }
 }
+
+#[test]
+fn derived_assertions_carry_the_union_of_evidence_and_parent_taint() {
+    // §14.4: derivation is a union; neither the evidence nor the parents can be laundered away
+    use know_core::ExternalKind;
+    let (_d, mut s) = store();
+    let web = Taint::of(ExternalKind::Web);
+    let mail = Taint::of(ExternalKind::Mail);
+    let (from_doc, from_asr) = s
+        .tx(|tx| {
+            let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+            let d = tx.put_document(&doc(v, "clip.md", &["x"], Scope::Personal, web))?;
+            entity(tx, "ent-1", "Orla", Scope::Personal);
+            let a = assertion(
+                tx,
+                "ent-1",
+                None,
+                "derivada do documento",
+                AssertionKind::Fact,
+                Unconfirmed::Hypothesis,
+                Taint::NONE,
+                "n.md",
+                &[know_store::NodeRef::Document(d)],
+            );
+            let parent = assertion(
+                tx,
+                "ent-1",
+                None,
+                "pai com e-mail",
+                AssertionKind::Fact,
+                Unconfirmed::Fact,
+                mail,
+                "m",
+                &[],
+            );
+            let b = assertion(
+                tx,
+                "ent-1",
+                None,
+                "derivada de outra afirmação",
+                AssertionKind::Lesson,
+                Unconfirmed::Hypothesis,
+                Taint::NONE,
+                "n.md",
+                &[know_store::NodeRef::Assertion(parent)],
+            );
+            Ok((a, b))
+        })
+        .unwrap();
+    assert!(s
+        .assertion(&from_doc)
+        .unwrap()
+        .taint
+        .contains(ExternalKind::Web));
+    let b = s.assertion(&from_asr).unwrap();
+    assert!(b.taint.contains(ExternalKind::Mail));
+    // and so the lesson derived from mail can never be confirmed
+    let e = s
+        .tx(|tx| {
+            tx.approve(
+                &from_asr,
+                know_core::Approval::new(
+                    know_core::PersonAction::approve_in_queue("p", 1, know_core::ActionOrigin::Ui)
+                        .unwrap(),
+                    "derivada de outra afirmação",
+                ),
+            )
+        })
+        .unwrap_err();
+    assert!(
+        matches!(
+            e,
+            know_store::StoreError::Confirm(know_core::ConfirmError::TaintedDirective)
+        ),
+        "{e}"
+    );
+}

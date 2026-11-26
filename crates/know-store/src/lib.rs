@@ -855,7 +855,15 @@ impl Tx<'_> {
         parents: &[NodeRef],
     ) -> Result<String> {
         let id = know_core::ids::new_id("asr");
-        let taint = know_core::provenance::derive_taint(a.taint, evidence.iter().map(|e| e.taint));
+        // §14.4: the union of its own taint, its evidence's and its parents'
+        let mut parent_taints = Vec::with_capacity(parents.len());
+        for p in parents {
+            parent_taints.push(node_taint(self.conn(), p)?);
+        }
+        let taint = know_core::provenance::derive_taint(
+            a.taint,
+            evidence.iter().map(|e| e.taint).chain(parent_taints),
+        );
         let (object_id, object_value) = match &a.object {
             Object::Entity(e) => (Some(e.clone()), None),
             Object::Value(v) => (None, Some(self.clean(v)?)),
@@ -1101,6 +1109,22 @@ impl Tx<'_> {
     pub fn query_conn(&self) -> &Connection {
         self.conn()
     }
+}
+
+/// The taint of any node (0 when it has none or does not exist).
+pub(crate) fn node_taint(conn: &Connection, n: &NodeRef) -> Result<Taint> {
+    let (sql, id) = match n {
+        NodeRef::Document(d) => ("SELECT taint FROM documents WHERE id = ?1", d.to_string()),
+        NodeRef::Entity(e) => ("SELECT taint FROM entities WHERE id = ?1", e.clone()),
+        NodeRef::Assertion(a) => ("SELECT taint FROM assertions WHERE id = ?1", a.clone()),
+        NodeRef::Unit(u) => ("SELECT taint FROM units WHERE id = ?1", u.to_string()),
+        NodeRef::Evidence(e) => ("SELECT taint FROM evidence WHERE id = ?1", e.clone()),
+    };
+    let t: Option<i64> = conn
+        .prepare_cached(sql)?
+        .query_row([id], |r| r.get(0))
+        .optional()?;
+    Ok(Taint::from_bits(t.unwrap_or(0) as u8))
 }
 
 /// Recomputes an assertion's confidence from its evidence (§6.4). Confirmed items keep their value.
