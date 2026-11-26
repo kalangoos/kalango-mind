@@ -14,8 +14,7 @@
 use crate::scan::{Analysis, KALANGO_DIR};
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum VaultMode {
@@ -139,6 +138,8 @@ pub enum Expect {
 /// Test seam: runs between the comparison of step 1 and the re-check of step 4.
 #[derive(Default)]
 pub struct WriteHooks<'a> {
+    /// After the folders were walked and checked, before the original is read.
+    pub after_walk: Option<&'a dyn Fn()>,
     pub before_rename: Option<&'a dyn Fn()>,
 }
 
@@ -148,64 +149,90 @@ pub struct WriteOutcome {
     pub previous: Option<Vec<u8>>,
 }
 
-fn nofollow() -> i32 {
-    libc::O_NOFOLLOW
+use rustix::fs::{AtFlags, Mode, OFlags};
+use std::os::fd::OwnedFd;
+
+fn errno(e: rustix::io::Errno, what: &str) -> WriteError {
+    if e == rustix::io::Errno::LOOP || e == rustix::io::Errno::NOTDIR {
+        WriteError::Unsafe(format!("{what} is a symlink or not a folder"))
+    } else {
+        WriteError::Io(e.into())
+    }
 }
 
-/// Makes sure every folder of `rel` under `root` exists and none is a symlink.
-fn safe_parent(root: &Path, rel: &str) -> Result<PathBuf, WriteError> {
-    let mut cur = root.to_path_buf();
-    let comps: Vec<_> = Path::new(rel).components().collect();
-    for c in &comps[..comps.len().saturating_sub(1)] {
-        cur.push(c.as_os_str());
-        match std::fs::symlink_metadata(&cur) {
-            Ok(m) if m.file_type().is_symlink() => {
-                return Err(WriteError::Unsafe(format!(
-                    "{} is a symlink",
-                    cur.display()
-                )))
+/// Opens the folder of `rel` by walking from the vault root with `openat(O_DIRECTORY | O_NOFOLLOW)`, creating
+/// missing folders with `mkdirat`. Every later step works on this handle, so swapping a folder of the path for a
+/// symlink after the walk cannot redirect the write: it lands (or fails) in the folder that was checked.
+fn open_parent(root: &Path, rel: &str) -> Result<(OwnedFd, String), WriteError> {
+    check_rel(rel)?;
+    let dirflags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut dir =
+        rustix::fs::open(root, dirflags, Mode::empty()).map_err(|e| errno(e, "the vault root"))?;
+    let comps: Vec<String> = Path::new(rel)
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let (name, folders) = comps
+        .split_last()
+        .ok_or_else(|| WriteError::Unsafe(rel.to_owned()))?;
+    for c in folders {
+        let next = match rustix::fs::openat(&dir, c.as_str(), dirflags, Mode::empty()) {
+            Ok(fd) => fd,
+            Err(e) if e == rustix::io::Errno::NOENT => {
+                rustix::fs::mkdirat(&dir, c.as_str(), Mode::from_raw_mode(0o755))
+                    .map_err(|e| errno(e, c))?;
+                rustix::fs::openat(&dir, c.as_str(), dirflags, Mode::empty())
+                    .map_err(|e| errno(e, c))?
             }
-            Ok(m) if !m.is_dir() => {
-                return Err(WriteError::Unsafe(format!(
-                    "{} is not a folder",
-                    cur.display()
-                )))
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(&cur)?,
-            Err(e) => return Err(e.into()),
-        }
+            Err(e) => return Err(errno(e, c)),
+        };
+        dir = next;
     }
-    Ok(cur)
+    Ok((dir, name.clone()))
 }
 
 type Stamp = (u64, i64, i64, u64);
 
-fn stamp(m: &std::fs::Metadata) -> Stamp {
-    (m.ino(), m.mtime(), m.mtime_nsec(), m.len())
+fn stamp(st: &rustix::fs::Stat) -> Stamp {
+    (
+        st.st_ino,
+        st.st_mtime,
+        st.st_mtime_nsec as i64,
+        st.st_size as u64,
+    )
 }
 
-fn read_nofollow(p: &Path) -> std::io::Result<Option<(Vec<u8>, Stamp)>> {
-    match std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(nofollow())
-        .open(p)
-    {
-        Ok(mut f) => {
-            let m = f.metadata()?;
-            if !m.is_file() {
-                return Err(std::io::Error::other("not a regular file"));
-            }
-            let mut b = Vec::new();
-            f.read_to_end(&mut b)?;
-            Ok(Some((b, stamp(&m))))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
+/// Reads `name` in `dir` without following a symlink; `None` when it does not exist.
+fn read_at(dir: &OwnedFd, name: &str) -> Result<Option<(Vec<u8>, Stamp)>, WriteError> {
+    let fd = match rustix::fs::openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(e) if e == rustix::io::Errno::NOENT => return Ok(None),
+        Err(e) => return Err(errno(e, name)),
+    };
+    let st = rustix::fs::fstat(&fd).map_err(|e| errno(e, name))?;
+    if rustix::fs::FileType::from_raw_mode(st.st_mode) != rustix::fs::FileType::RegularFile {
+        return Err(WriteError::Unsafe(format!("{name} is not a regular file")));
+    }
+    let mut f = std::fs::File::from(fd);
+    let mut b = Vec::new();
+    f.read_to_end(&mut b)?;
+    Ok(Some((b, stamp(&st))))
+}
+
+fn stat_at(dir: &OwnedFd, name: &str) -> Result<Option<rustix::fs::Stat>, WriteError> {
+    match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(st) => Ok(Some(st)),
+        Err(e) if e == rustix::io::Errno::NOENT => Ok(None),
+        Err(e) => Err(errno(e, name)),
     }
 }
 
-/// The atomic swap with comparison.
+/// The atomic swap with comparison, on a handle of the target's folder.
 pub fn safe_write(
     root: &Path,
     rel: &str,
@@ -213,69 +240,62 @@ pub fn safe_write(
     expect: &Expect,
     hooks: &WriteHooks<'_>,
 ) -> Result<WriteOutcome, WriteError> {
-    check_rel(rel)?;
-    let dir = safe_parent(root, rel)?;
-    let name = Path::new(rel)
-        .file_name()
-        .ok_or_else(|| WriteError::Unsafe(rel.to_owned()))?
-        .to_string_lossy()
-        .into_owned();
-    let target = dir.join(&name);
+    let (dir, name) = open_parent(root, rel)?;
+    if let Some(h) = hooks.after_walk {
+        h();
+    }
     // (1) read and compare
-    let original = read_nofollow(&target).map_err(|e| match e.raw_os_error() {
-        Some(libc::ELOOP) => WriteError::Unsafe(format!("{} is a symlink", target.display())),
-        _ => WriteError::Io(e),
-    })?;
+    let original = read_at(&dir, &name)?;
     match (expect, &original) {
         (Expect::Absent, None) => {}
         (Expect::Same(sha), Some((b, _))) if &know_core::sha256_hex(b) == sha => {}
         _ => return Err(WriteError::Changed),
     }
-    let mode = original
-        .as_ref()
-        .and_then(|_| std::fs::metadata(&target).ok())
-        .map(|m| m.mode() & 0o777)
-        .unwrap_or(0o644);
+    let mode = match &original {
+        Some(_) => stat_at(&dir, &name)?
+            .map(|st| st.st_mode & 0o777)
+            .unwrap_or(0o644),
+        None => 0o644,
+    };
     // (3) temp file next to it
-    let tmp = dir.join(format!(".{name}.kalango-tmp"));
-    let _ = std::fs::remove_file(&tmp);
+    let tmp = format!(".{name}.kalango-tmp");
+    let _ = rustix::fs::unlinkat(&dir, tmp.as_str(), AtFlags::empty());
     {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .custom_flags(nofollow())
-            .open(&tmp)?;
+        let fd = rustix::fs::openat(
+            &dir,
+            tmp.as_str(),
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_raw_mode(mode),
+        )
+        .map_err(|e| errno(e, &tmp))?;
+        let mut f = std::fs::File::from(fd);
         f.write_all(bytes)?;
         f.sync_all()?;
     }
+    let cleanup = |e: WriteError| {
+        let _ = rustix::fs::unlinkat(&dir, tmp.as_str(), AtFlags::empty());
+        e
+    };
     if let Some(h) = hooks.before_rename {
         h();
     }
-    // (4) compare again
-    let now = match std::fs::symlink_metadata(&target) {
-        Ok(m) if m.file_type().is_symlink() => {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(WriteError::Unsafe(format!(
-                "{} became a symlink",
-                target.display()
-            )));
+    // (4) compare again (the entry itself must not have become a symlink)
+    let now = stat_at(&dir, &name).map_err(cleanup)?;
+    if let Some(st) = &now {
+        if rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::Symlink {
+            return Err(cleanup(WriteError::Unsafe(format!(
+                "{name} became a symlink"
+            ))));
         }
-        Ok(m) => Some(stamp(&m)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e.into());
-        }
-    };
-    if now != original.as_ref().map(|o| o.1) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(WriteError::Changed);
     }
-    // (5) swap, (6) fsync the folder, (7) read back
-    std::fs::rename(&tmp, &target)?;
-    std::fs::File::open(&dir)?.sync_all()?;
-    match read_nofollow(&target)? {
+    if now.as_ref().map(stamp) != original.as_ref().map(|o| o.1) {
+        return Err(cleanup(WriteError::Changed));
+    }
+    // (5) swap inside the same folder handle, (6) fsync the folder, (7) read back
+    rustix::fs::renameat(&dir, tmp.as_str(), &dir, name.as_str())
+        .map_err(|e| cleanup(errno(e, &name)))?;
+    rustix::fs::fsync(&dir).map_err(|e| errno(e, "the folder"))?;
+    match read_at(&dir, &name)? {
         Some((b, _)) if b == bytes => {}
         _ => return Err(WriteError::Changed),
     }
@@ -284,15 +304,14 @@ pub fn safe_write(
     })
 }
 
-/// Removes a file the engine owns after checking it still has the expected content.
+/// Removes a file the engine owns after checking, on the folder handle, that it still has the expected content.
 pub fn safe_remove(root: &Path, rel: &str, sha: &str) -> Result<(), WriteError> {
-    check_rel(rel)?;
-    let dir = safe_parent(root, rel)?;
-    let target = dir.join(Path::new(rel).file_name().unwrap_or_default());
-    match read_nofollow(&target)? {
+    let (dir, name) = open_parent(root, rel)?;
+    match read_at(&dir, &name)? {
         Some((b, _)) if know_core::sha256_hex(&b) == sha => {
-            std::fs::remove_file(&target)?;
-            std::fs::File::open(&dir)?.sync_all()?;
+            rustix::fs::unlinkat(&dir, name.as_str(), AtFlags::empty())
+                .map_err(|e| errno(e, &name))?;
+            rustix::fs::fsync(&dir).map_err(|e| errno(e, "the folder"))?;
             Ok(())
         }
         _ => Err(WriteError::Changed),

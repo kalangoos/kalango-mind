@@ -180,6 +180,7 @@ fn e_swap_aborts_when_the_file_changes_in_the_middle() {
         &Expect::Same(sha.clone()),
         &WriteHooks {
             before_rename: Some(&hook),
+            ..Default::default()
         },
     );
     assert!(fired.get());
@@ -453,4 +454,39 @@ fn delimited_section_only_with_the_option_and_only_between_markers() {
         write::write_person_section(&root, m, &lines, false, &pol, i64::MAX),
         Err(WriteError::Refused(_))
     ));
+}
+
+#[test]
+fn a_folder_swapped_for_a_symlink_mid_write_never_sends_the_write_outside() {
+    let (d, root) = vault();
+    let outside = d.path().join("fora");
+    std::fs::create_dir_all(&outside).unwrap();
+    let rel = "Kalango/Entidades/Projeto/Orla (Kalango).md";
+    let orig = std::fs::read(root.join(rel)).unwrap();
+    // the attacker prepares the same bytes outside so a path-based plan would match
+    std::fs::write(outside.join("Orla (Kalango).md"), &orig).unwrap();
+    let folder = root.join("Kalango/Entidades/Projeto");
+    let hook = || {
+        std::fs::rename(&folder, root.join("Kalango/Entidades/Projeto.antes")).unwrap();
+        std::os::unix::fs::symlink(&outside, &folder).unwrap();
+    };
+    let r = write::safe_write(
+        &root,
+        rel,
+        b"nova versao do motor\n",
+        &Expect::Same(know_core::sha256_hex(&orig)),
+        &WriteHooks {
+            after_walk: Some(&hook),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        std::fs::read(outside.join("Orla (Kalango).md")).unwrap(),
+        orig,
+        "nothing written outside: {r:?}"
+    );
+    assert!(
+        std::fs::read_dir(&outside).unwrap().count() == 1,
+        "no temp file left outside"
+    );
 }
