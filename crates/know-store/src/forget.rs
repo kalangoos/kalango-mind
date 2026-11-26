@@ -134,6 +134,32 @@ pub fn closure(conn: &Connection, roots: &[NodeRef]) -> Result<BTreeSet<NodeRef>
     Ok(removed)
 }
 
+/// What else identifies a forgotten root, so an edited copy is not learned back: a note's place in its vault,
+/// an entity's aliases.
+fn identity_tombstones(conn: &Connection, n: &NodeRef) -> Result<Vec<(String, String)>> {
+    Ok(match n {
+        NodeRef::Document(d) => conn
+            .query_row(
+                "SELECT vault_id, path_norm FROM documents WHERE id = ?1",
+                [d],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?
+            .map(|(v, p)| vec![("document_path".to_owned(), format!("{v}:{p}"))])
+            .unwrap_or_default(),
+        NodeRef::Entity(e) => {
+            let mut st = conn.prepare_cached("SELECT alias FROM aliases WHERE entity_id = ?1")?;
+            let v = st
+                .query_map([e], |r| r.get::<_, String>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            v.into_iter()
+                .map(|a| ("alias".to_owned(), know_core::norm(&a)))
+                .collect()
+        }
+        _ => Vec::new(),
+    })
+}
+
 fn tombstone_for(conn: &Connection, n: &NodeRef) -> Result<Option<(String, String)>> {
     Ok(match n {
         NodeRef::Document(d) => conn
@@ -186,6 +212,7 @@ pub fn cascade(
             if let Some(k) = tombstone_for(conn, r)? {
                 keys.push(k);
             }
+            keys.extend(identity_tombstones(conn, r)?);
         }
         for (k, v) in keys {
             rep.tombstones += conn.execute(

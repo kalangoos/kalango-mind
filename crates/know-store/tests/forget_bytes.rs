@@ -187,8 +187,8 @@ fn forgetting_a_note_leaves_no_bytes_behind() {
         "the shared assertion lost evidence and is recomputed: {rep:?}"
     );
     assert_eq!(
-        rep.tombstones, 5,
-        "the document, its two units and the two assertions that went"
+        rep.tombstones, 6,
+        "the document (content and place), its two units and the two assertions that went"
     );
 
     // the other note and the shared assertion survive

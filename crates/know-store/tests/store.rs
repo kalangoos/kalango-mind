@@ -760,3 +760,14 @@ fn a_tombstone_key_of_the_wrong_length_is_refused_even_on_a_new_database() {
     std::fs::write(dir.join("mind.db.tombkey"), [1u8; 33]).unwrap();
     assert!(Store::open(&dir.join("mind.db")).is_err());
 }
+
+#[test]
+fn tombstones_ignore_whitespace_only_differences() {
+    let (_d, mut s) = store();
+    forget_something(&mut s);
+    assert!(s.is_tombstoned("entity", "algo esquecido").unwrap());
+    assert!(
+        s.is_tombstoned("entity", "  algo \t esquecido\n").unwrap(),
+        "runs of spaces and tabs fold"
+    );
+}

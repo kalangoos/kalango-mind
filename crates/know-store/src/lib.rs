@@ -618,6 +618,8 @@ pub(crate) fn tombstone_key(conn: &Connection, kind: &str, key: &str) -> Result<
     let k: Vec<u8> = conn
         .prepare_cached("SELECT k FROM temp.kalango_tomb_key")?
         .query_row([], |r| r.get(0))?;
+    // whitespace-only edits do not bring forgotten text back: runs of spaces fold to one, ends trimmed
+    let key = key.split_whitespace().collect::<Vec<_>>().join(" ");
     Ok(know_core::hmac_sha256_hex(
         &k,
         format!("{kind}:{key}").as_bytes(),

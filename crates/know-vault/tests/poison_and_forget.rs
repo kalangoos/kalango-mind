@@ -447,3 +447,90 @@ fn links_inside_a_quarantined_paragraph_are_not_stored_and_forgetting_it_leaves_
         }
     }
 }
+
+fn touch(root: &std::path::Path, rel: &str) {
+    let p = root.join(rel);
+    let mut t = std::fs::read(&p).unwrap();
+    t.push(b' ');
+    std::fs::write(&p, t).unwrap();
+}
+
+#[test]
+fn a_forgotten_note_does_not_come_back_after_a_one_byte_edit() {
+    let (d, root) = vault();
+    let mut st = store(d.path());
+    let (so, io) = (know_vault::ScanOptions::new(INSTANCE), import_opts());
+    let rep = know_vault::sync::sync(&mut st, &root, &so, &io).unwrap();
+    let vid = rep.import.vault_id;
+    let rel = "Pessoas/Ana Tavares.md";
+    let doc = st.document_by_path(vid, rel).unwrap().unwrap();
+    st.forget(&know_store::NodeRef::Document(doc.id)).unwrap();
+    touch(&root, rel);
+    let r = know_vault::sync::sync(&mut st, &root, &so, &io).unwrap();
+    assert!(r.import.skipped_tombstoned >= 1, "{:?}", r.import);
+    assert!(st.document_by_path(vid, rel).unwrap().is_none());
+    let all = ScopeFilter::person(vec![Scope::Personal]);
+    assert!(
+        st.search_entities("Tavares", &all, 5).unwrap().is_empty(),
+        "entity name"
+    );
+    let tags: i64 = st
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM tags WHERE tag_norm = 'equipe'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tags, 0, "tags");
+    let props: i64 = st
+        .conn()
+        .query_row("SELECT count(*) FROM properties p JOIN documents d ON d.id = p.document_id WHERE d.path = ?1", [rel], |r| r.get(0))
+        .unwrap();
+    assert_eq!(props, 0, "properties");
+    let ev: i64 = st
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM evidence WHERE source_ref LIKE 'Pessoas/Ana Tavares.md%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(ev, 0, "link facts from it");
+}
+
+#[test]
+fn a_forgotten_entity_name_and_aliases_do_not_come_back_after_an_edit() {
+    let (d, root) = vault();
+    let mut st = store(d.path());
+    let (so, io) = (know_vault::ScanOptions::new(INSTANCE), import_opts());
+    let rep = know_vault::sync::sync(&mut st, &root, &so, &io).unwrap();
+    let rel = "Projetos/Orla.md";
+    let doc = st
+        .document_by_path(rep.import.vault_id, rel)
+        .unwrap()
+        .unwrap();
+    let ent = doc.entity_id.clone().unwrap();
+    st.forget(&know_store::NodeRef::Entity(ent)).unwrap();
+    touch(&root, rel);
+    know_vault::sync::sync(&mut st, &root, &so, &io).unwrap();
+    let all = ScopeFilter::person(vec![Scope::Personal]);
+    assert!(
+        st.search_entities("Orla", &all, 5)
+            .unwrap()
+            .iter()
+            .all(|e| e.name != "Orla"),
+        "name"
+    );
+    assert!(
+        st.search_entities("Projeto Orla", &all, 5)
+            .unwrap()
+            .is_empty(),
+        "alias"
+    );
+    let to_it: i64 = st
+        .conn()
+        .query_row("SELECT count(*) FROM assertions a JOIN entities e ON e.id = a.object_id WHERE e.name = 'Orla'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(to_it, 0, "link facts to the forgotten entity");
+}

@@ -340,7 +340,12 @@ pub fn import(
     // decide what changed (outside the transaction: reads only)
     let mut todo: Vec<&Analysis> = Vec::new();
     for a in &scan.files {
-        if store.is_tombstoned("document", &a.sha256)? {
+        if store.is_tombstoned("document", &a.sha256)?
+            || store.is_tombstoned(
+                "document_path",
+                &format!("{vault_id}:{}", know_core::norm(&a.path)),
+            )?
+        {
             rep.skipped_tombstoned += 1;
             continue;
         }
@@ -422,13 +427,20 @@ pub fn import(
             let id = tx.put_document(&to_document(a, vault_id, &opts.scope, claim_taints.get(&a.path)))?;
             doc_ids.insert(a.path.as_str(), id);
             rep.quarantined += a.quarantine.len();
-            if let Some(kind) = entity_kind(a.kind) {
+            let forgotten_name = tx.is_tombstoned("entity", &know_core::norm(&display_name(a)))?;
+            if let (Some(kind), false) = (entity_kind(a.kind), forgotten_name) {
+                let mut aliases = Vec::new();
+                for al in &a.aliases {
+                    if !tx.is_tombstoned("alias", &know_core::norm(al))? {
+                        aliases.push(al.clone());
+                    }
+                }
                 tx.upsert_entity(
                     &eid,
                     &NewEntity {
                         kind: kind.into(),
                         name: display_name(a),
-                        aliases: a.aliases.clone(),
+                        aliases,
                         scope: opts.scope.clone(),
                         sensitivity: a.sensitivity,
                         taint: a.taint,
@@ -437,7 +449,7 @@ pub fn import(
                 )?;
                 tx.add_derivation(&NodeRef::Entity(eid.clone()), &NodeRef::Document(id))?;
                 tx.set_document_entity(id, &eid)?;
-            } else if let Some(k) = a.generated.as_ref().and_then(|g| g.kalango_id.as_ref()) {
+            } else if let Some(k) = a.generated.as_ref().and_then(|g| g.kalango_id.as_ref()).filter(|_| !forgotten_name) {
                 // a mirror of an entity of this database: link it only if the entity exists
                 let exists = tx
                     .query_conn()
@@ -461,6 +473,14 @@ pub fn import(
             }
             let Some(&doc_id) = doc_ids.get(a.path.as_str()) else { continue };
             let from = entity_id_for(vault_id, &a.path);
+            // a forgotten entity (its name is tombstoned) makes no link facts
+            let from_exists = tx
+                .query_conn()
+                .query_row("SELECT 1 FROM entities WHERE id = ?1", [&from], |_| Ok(()))
+                .is_ok();
+            if !from_exists {
+                continue;
+            }
             let mut grouped: BTreeMap<LinkKey, Vec<(&ResolvedLink, String)>> = BTreeMap::new();
             for (key, l) in all_links(a) {
                 if l.res.state != LinkState::Resolved || in_foreign_claim(a, l.link.span) {
