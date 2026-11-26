@@ -130,10 +130,19 @@ por perífrase ou partido entre linhas distantes. Valores com algarismo perto de
 segredos no cofre do kalangod, que nunca é fonte do Mind. As regras novas valem aqui até existir o crate
 compartilhado `kalango-privacidade`; o Train recebe as mesmas regras lá.
 
-## Serviço: conexões ociosas
+## Serviço: conexões ociosas e pedidos pela metade
 
-Conexões que ainda não mandaram nada e pedidos em leitura contam em vagas separadas: as caladas ocupam só a primeira
-(até 4 × `KALANGO_KNOWD_MAX_CONN`, cada uma por no máximo 250 ms); quem manda o pedido passa para a segunda. O teste
-`idle_connections_cannot_keep_new_clients_out` abre 40 conexões caladas e mede três pedidos logo em seguida, cada um
-abaixo de 0,9 s. **Limite**: um processo do mesmo usuário que abra mais de 128 conexões caladas a cada 250 ms ainda
-consegue negar o serviço; o serviço é do usuário e só responde a ele mesmo (`SO_PEERCRED`).
+Há dois tipos de espera, com vagas separadas. Conexões que ainda não mandaram nada ocupam só a primeira reserva (até
+4 × `KALANGO_KNOWD_MAX_CONN`, cada uma por no máximo 250 ms). Um pedido que chega inteiro na primeira leitura (todo
+cliente real) não precisa de vaga de leitura e é atendido logo. Um pedido que começou e ainda está incompleto (por
+exemplo só o `{`) precisa de uma vaga de leitura (`KALANGO_KNOWD_MAX_CONN`, padrão 32) e tem **1 s** para completar a
+linha; passado isso a conexão é fechada com "request took too long" e a vaga volta (o prazo antigo era 10 s: 33
+conexões com 1 byte bastavam para o serviço responder "busy" por 10 s). Cada processo (pid de `SO_PEERCRED`) segura no
+máximo um quarto das vagas de leitura, e quem não acha vaga espera até 1 s por uma livre antes de receber "busy".
+
+Testes: `idle_connections_cannot_keep_new_clients_out` (40 caladas), `half_sent_requests_from_one_process_cannot_keep_others_out`
+(33 pedidos com 1 byte; três `status` seguintes respondem em menos de 1,5 s), `a_started_request_that_stalls_loses_its_slot_in_about_a_second`
+(volta ao prazo de 10 s faz falhar) e `one_process_cannot_take_every_reading_slot`. **Limite**: o mesmo usuário ainda
+pode abrir até 4 × `KALANGO_KNOWD_MAX_CONN` conexões e renovar os pedidos pela metade a cada segundo, atrasando (não
+impedindo) os demais; pids diferentes do mesmo usuário somam, então vários processos de propósito ocupam as vagas. O
+serviço é do usuário e só responde a ele mesmo (`SO_PEERCRED`), de modo que isso é negação de serviço contra si mesmo.
