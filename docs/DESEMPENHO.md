@@ -144,7 +144,7 @@ cofres maiores pedirem.
   cirílicas e gregas que imitam latinas, mais variantes em inglês e exfiltração por e-mail; em notas externas também o
   nome do arquivo, os aliases, as etiquetas, todas as propriedades e o caminho de cabeçalhos juntado.
 - **Serviço**: no máximo 32 pedidos lidos ao mesmo tempo (`KALANGO_KNOWD_MAX_CONN`), linha de até 64 KiB chegando
-  inteira em até 10 s, esquecer
+  inteira em até 1 s depois do primeiro byte (o primeiro byte em 250 ms), esquecer
   recusado com aviso se a sincronização não para em 10 s. A busca por recência põe conteúdo externo depois do da
   pessoa (§14.14).
 

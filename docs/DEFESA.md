@@ -290,7 +290,7 @@ imediata); depois, 0 de 15 recusados, cerca de 30 ms cada. Com 33 pedidos de 1 b
 seguintes respondem em menos de 1,5 s (antes: "busy" por 10 s).
 
 **O que um usuário hostil ainda consegue**: o serviço é do usuário e só responde a ele mesmo (`SO_PEERCRED`), então
-é negação de serviço contra si mesmo. Um único processo não impede os outros (testes
+é negação de serviço contra si mesmo. Um único processo não ocupa as vagas dos outros (testes
 `one_process_with_hundreds_of_silent_connections_cannot_keep_others_out` e
 `half_sent_requests_from_one_process_cannot_keep_others_out`). **Vários processos** do mesmo uid somam: com 4 ou mais
 (32 / 8) segurando pedidos pela metade e renovando a cada segundo, ocupam as 32 vagas de leitura e quem manda um
@@ -299,4 +299,15 @@ com cerca de 4 processos de 64 conexões cada, as 256 conexões abertas se esgot
 "busy". Isto atrasa e pode impedir o serviço enquanto os processos durarem; não há limite por usuário, só por processo.
 O prazo do primeiro byte é provado por `silent_connections_are_dropped_after_the_first_byte_deadline` (300 conexões, mais
 que as 128 da reserva) e o de progresso por `a_started_request_that_stalls_loses_its_slot_in_about_a_second`; os limites
-por pid por `one_process_cannot_take_every_slot_of_a_pool` e pelo teste do atacante de 600 conexões.
+por pid por `one_process_cannot_take_every_slot_of_a_pool` e pelo teste do atacante de 600 conexões. A espera de 400 ms por
+vaga de leitura é provada por `a_request_finding_the_slots_busy_for_less_than_the_wait_is_served` (vaga que libera aos
+150 ms: o pedido é atendido) e por `busy_is_answered_end_to_end_when_other_processes_hold_every_reading_slot` (sem vaga
+nenhuma: "busy" só depois de cerca de 400 ms).
+
+**Limite que continua**: inundação de conexões. Um único processo num laço apertado de `connect()`, enviar
+`{"args":[` e fechar (200 por rodada) enche a fila de escuta do socket e outro processo recebe `EAGAIN` no `connect()`
+antes de o serviço poder responder qualquer coisa: medido, 10 a 16 de 20 `status` de outro processo falham assim
+durante o ataque. Tentei aumentar a fila de escuta de 128 para 4096 (`listen`) e trocar a espera ociosa de 20 ms por
+`poll` no socket: nenhuma das duas mudou o resultado (a fila de 4096 também enche; o serviço aceita mais devagar do
+que o laço conecta), então foram descartadas. Os limites por pid acima protegem as vagas, não a fila do kernel; o
+ataque dura só enquanto o processo roda e é do mesmo usuário.
