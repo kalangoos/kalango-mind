@@ -596,3 +596,39 @@ fn re_upserting_an_entity_never_lowers_its_taint_or_sensitivity() {
     let x = s.entity("ent-a").unwrap().unwrap();
     assert!(x.taint.contains(ExternalKind::Web) && x.taint.contains(ExternalKind::Mail));
 }
+
+#[test]
+fn tombstone_keys_are_keyed_by_a_per_installation_secret_outside_the_database() {
+    let (d, mut s) = store();
+    let keyf = d.path().join("kalango/mind/mind.db.tombkey");
+    assert_eq!(std::fs::metadata(&keyf).unwrap().len(), 32);
+    assert_eq!(mode(&keyf), 0o600);
+    s.tx(|tx| {
+        entity(tx, "ent-t", "Nome Esquecido", Scope::Personal);
+        Ok(())
+    })
+    .unwrap();
+    s.forget(&know_store::NodeRef::Entity("ent-t".into()))
+        .unwrap();
+    let keys: Vec<String> = {
+        let mut q = s
+            .conn()
+            .prepare("SELECT key_sha256 FROM tombstones")
+            .unwrap();
+        q.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    // a plain hash of the name would let anyone with the file test guesses ("was X ever forgotten?")
+    let plain = know_core::sha256_hex(b"entity:nome esquecido");
+    assert!(!keys.contains(&plain), "{keys:?}");
+    let k = std::fs::read(&keyf).unwrap();
+    assert!(keys.contains(&know_core::hmac_sha256_hex(&k, b"entity:nome esquecido")));
+    assert!(s.is_tombstoned("entity", "nome esquecido").unwrap());
+    // reopening keeps the same key
+    drop(s);
+    let s = Store::open(&d.path().join("kalango/mind/mind.db")).unwrap();
+    assert!(s.is_tombstoned("entity", "nome esquecido").unwrap());
+    assert_eq!(std::fs::read(&keyf).unwrap(), k);
+}

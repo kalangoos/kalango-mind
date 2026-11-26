@@ -184,7 +184,7 @@ pub fn cascade(
         for (k, v) in keys {
             rep.tombstones += conn.execute(
                 "INSERT OR IGNORE INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, ?2, ?3)",
-                params![tombstone_key(&k, &v), k, now],
+                params![tombstone_key(conn, &k, &v)?, k, now],
             )?;
         }
     }
@@ -205,7 +205,7 @@ pub fn cascade(
                 {
                     rep.tombstones += conn.execute(
                         "INSERT OR IGNORE INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, 'assertion', ?2)",
-                        params![tombstone_key("assertion", &know_core::norm(&text)), now],
+                        params![tombstone_key(conn, "assertion", &know_core::norm(&text))?, now],
                     )?;
                 }
             }
@@ -224,7 +224,7 @@ pub fn cascade(
                     if !body.trim().is_empty() {
                         rep.tombstones += conn.execute(
                             "INSERT OR IGNORE INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, 'unit', ?2)",
-                            params![tombstone_key("unit", &know_core::norm(&body)), now],
+                            params![tombstone_key(conn, "unit", &know_core::norm(&body))?, now],
                         )?;
                     }
                 }

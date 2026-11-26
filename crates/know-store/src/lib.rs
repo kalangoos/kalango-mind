@@ -125,6 +125,11 @@ impl Store {
         conn.pragma_update(None, "secure_delete", "ON")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // temporary tables (the tombstone key) stay in memory, never in a temp file
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        let tomb = load_tomb_key(path)?;
+        conn.execute_batch("CREATE TEMP TABLE kalango_tomb_key (k BLOB NOT NULL)")?;
+        conn.execute("INSERT INTO temp.kalango_tomb_key(k) VALUES (?1)", [tomb])?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let mut s = Self {
             conn,
@@ -453,7 +458,7 @@ impl Store {
     }
 
     pub fn is_tombstoned(&self, kind: &str, key: &str) -> Result<bool> {
-        let k = tombstone_key(kind, key);
+        let k = tombstone_key(&self.conn, kind, key)?;
         Ok(self
             .conn
             .query_row(
@@ -567,8 +572,56 @@ pub(crate) fn sens(n: i64) -> Sensitivity {
     Sensitivity::from_level(n).unwrap_or(Sensitivity::Sensitive)
 }
 
-pub(crate) fn tombstone_key(kind: &str, key: &str) -> String {
-    know_core::sha256_hex(format!("{kind}:{key}").as_bytes())
+/// The key of a tombstone: HMAC-SHA-256 of `kind:key` with this installation's secret (`<db>.tombkey`, 0600,
+/// outside the database file). A plain hash would let anyone holding a copy of the database test guesses ("was
+/// this name ever forgotten?"); without the key file the tombstones say nothing.
+pub(crate) fn tombstone_key(conn: &Connection, kind: &str, key: &str) -> Result<String> {
+    let k: Vec<u8> = conn
+        .prepare_cached("SELECT k FROM temp.kalango_tomb_key")?
+        .query_row([], |r| r.get(0))?;
+    Ok(know_core::hmac_sha256_hex(
+        &k,
+        format!("{kind}:{key}").as_bytes(),
+    ))
+}
+
+/// Reads (or creates, 32 random bytes, 0600, never through a symlink) the tombstone key next to the database.
+fn load_tomb_key(db: &Path) -> Result<Vec<u8>> {
+    use std::io::{Read, Write};
+    let mut p = db.as_os_str().to_owned();
+    p.push(".tombkey");
+    let p = PathBuf::from(p);
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&p)
+    {
+        Ok(mut f) => {
+            let mut k = Vec::new();
+            f.read_to_end(&mut k)?;
+            if k.len() != 32 {
+                return Err(StoreError::Refused(format!(
+                    "{} is not a tombstone key",
+                    p.display()
+                )));
+            }
+            Ok(k)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut k = vec![0u8; 32];
+            std::fs::File::open("/dev/urandom")?.read_exact(&mut k)?;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&p)?;
+            f.write_all(&k)?;
+            f.sync_all()?;
+            Ok(k)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 const DOC_SELECT: &str =
@@ -1151,7 +1204,7 @@ impl Tx<'_> {
             .conn()
             .query_row(
                 "SELECT 1 FROM tombstones WHERE key_sha256 = ?1",
-                [tombstone_key(kind, key)],
+                [tombstone_key(self.conn(), kind, key)?],
                 |_| Ok(()),
             )
             .optional()?

@@ -40,6 +40,27 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     s
 }
 
+/// HMAC-SHA-256 (RFC 2104) as lowercase hex.
+pub fn hmac_sha256_hex(key: &[u8], msg: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut k = [0u8; 64];
+    if key.len() > 64 {
+        k[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let pad = |b: u8| k.iter().map(|x| x ^ b).collect::<Vec<u8>>();
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(msg)
+        .finalize();
+    let outer = Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize();
+    outer.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Normalized form used for comparisons (names, aliases, tags, paths): NFC + lowercase. The disk keeps what the
 /// person wrote (docs/OBSIDIAN.md §1.6).
 pub fn norm(s: &str) -> String {
@@ -54,4 +75,15 @@ pub fn fold(s: &str) -> String {
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .collect::<String>()
         .to_lowercase()
+}
+
+#[cfg(test)]
+mod hmac_tests {
+    #[test]
+    fn rfc4231_case_2() {
+        assert_eq!(
+            super::hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
 }

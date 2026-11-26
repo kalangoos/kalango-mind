@@ -264,7 +264,7 @@ impl Store {
                 if c
                     .query_row(
                         "SELECT 1 FROM tombstones WHERE key_sha256 = ?1",
-                        [tombstone_key("assertion", &know_core::norm(&m.text))],
+                        [tombstone_key(c, "assertion", &know_core::norm(&m.text))?],
                         |_| Ok(()),
                     )
                     .optional()?
