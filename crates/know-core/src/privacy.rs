@@ -43,6 +43,12 @@ const DISTINCT: &[&str] = &[
 /// Distinct prefixes whose real tokens are plain alphanumerics: the tail stops at `_`/`-`, so an environment
 /// variable such as `npm_config_user_agent_…` is not taken for a token.
 const ALNUM_TAIL: &[&str] = &["npm_", "shpat_", "shpca_", "shpss_", "whsec_", "lin_api_"];
+/// Webhook URLs whose path is a bearer secret.
+const WEBHOOKS: &[&str] = &[
+    "hooks.slack.com/services/",
+    "discord.com/api/webhooks/",
+    "discordapp.com/api/webhooks/",
+];
 const KEYWORDS: &[&str] = &[
     "password",
     "passwd",
@@ -91,6 +97,13 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         });
         if s[i..j].matches('.').count() == 2 && j - i >= 30 {
             return Some((i, j));
+        }
+    }
+    // chat webhooks: the path after the host is the secret
+    if let Some(p) = WEBHOOKS.iter().find(|p| rest.starts_with(**p)) {
+        let j = run(b, i + p.len(), is_tok);
+        if j - (i + p.len()) >= 16 {
+            return Some((i + p.len(), j));
         }
     }
     if let Some(p) = DISTINCT.iter().find(|p| rest.starts_with(**p)) {
@@ -147,15 +160,11 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
             continue;
         }
         let quote_or_space = |c: u8| matches!(c, b'"' | b'\'' | b' ');
-        let mut j = run(b, i + k.len(), quote_or_space);
+        let j = run(b, i + k.len(), quote_or_space);
         if j >= b.len() || !matches!(b[j], b':' | b'=') {
             return None;
         }
-        j = run(b, j + 1, quote_or_space);
-        let mut st = j;
-        let mut end = run(b, j, |c| {
-            !c.is_ascii_whitespace() && !matches!(c, b'"' | b'\'' | b',' | b'}' | b';' | b'&')
-        });
+        let (mut st, mut end, quoted) = value_span(s, j + 1);
         // authorization scheme: keep "Bearer"/"Basic" and redact only the credential
         let scheme = &lower[st..end];
         if scheme == b"bearer" || scheme == b"basic" {
@@ -168,7 +177,8 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         let v = &s[st..end];
         // `token: "refresh"` is not a secret: a token needs a value with the look of one (or a long one)
         let weak_token = *k == "token" && !looks_secret(v) && v.len() < 20;
-        if end - st >= 6 && !v.starts_with(MARK) && !code_or_path(v) && !weak_token {
+        let code = code_or_path(v) || !quoted && identifier_like(v) || echoes_key(k, v);
+        if end - st >= 6 && !v.starts_with(MARK) && !code && !weak_token {
             return Some((st, end));
         }
         return None;
@@ -266,6 +276,52 @@ fn secret_key_name(key: &str) -> bool {
             && parts.iter().any(|p| KEY_QUALIFIERS.contains(&p.as_str())))
 }
 
+/// Whether `s` starts with `name=` (a query-string or form key), used to tell a `&` that separates fields from a `&`
+/// inside a secret.
+fn starts_key_eq(s: &str) -> bool {
+    let n = s
+        .bytes()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
+        .count();
+    n > 0 && s.as_bytes().get(n) == Some(&b'=')
+}
+
+/// The value after a `key:`/`key=` whose separator ends at `from`. In quotes: everything up to the closing quote on
+/// the same line (spaces, `&`, `;`, `,`, `}` included). Without quotes: up to a space, a quote or the end of the line;
+/// `&`, `;`, `,`, `}` and `)` belong to the value unless they close it (followed by a space, a quote, another such
+/// character or the end), and a `&` also separates when a `name=` follows it (query string). The flag tells whether
+/// the value was quoted.
+fn value_span(s: &str, from: usize) -> (usize, usize, bool) {
+    let b = s.as_bytes();
+    let mut st = from;
+    while st < b.len() && matches!(b[st], b' ' | b'\t' | b':' | b'=') {
+        st += 1;
+    }
+    if let Some(&q) = b.get(st).filter(|c| matches!(c, b'"' | b'\'')) {
+        let line_end = s[st + 1..].find('\n').map_or(s.len(), |k| st + 1 + k);
+        if let Some(k) = s[st + 1..line_end].find(q as char) {
+            return (st + 1, st + 1 + k, true);
+        }
+        st += 1; // unterminated: the rest of the word
+    }
+    let mut e = st;
+    while e < b.len() && !b[e].is_ascii_whitespace() && !matches!(b[e], b'"' | b'\'') {
+        if matches!(b[e], b'&' | b';' | b',' | b'}' | b')') {
+            let closes = match b.get(e + 1) {
+                None => true,
+                Some(n) if n.is_ascii_whitespace() => true,
+                Some(b'"' | b'\'' | b',' | b';' | b'}' | b')' | b'&') => true,
+                Some(_) => b[e] == b'&' && starts_key_eq(&s[e + 1..]),
+            };
+            if closes {
+                break;
+            }
+        }
+        e += 1;
+    }
+    (st, e, false)
+}
+
 /// `NAME=value` and `name: value` where the name says secret (any case, `_`/`-`/`.` separated). A passphrase
 /// label takes the rest of its line.
 fn key_value_secrets(s: &str) -> Option<(String, u32)> {
@@ -290,22 +346,16 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             ks -= 1;
         }
         let key = &s[ks..ke];
-        let mut st = j + 1;
-        while st < b.len() && matches!(b[st], b' ' | b'"' | b'\'' | b':' | b'=') {
-            st += 1;
-        }
         if key.is_empty() || !secret_key_name(key) || cuts.last().is_some_and(|c| c.1 > ks) {
             j += 1;
             continue;
         }
+        let (st, vend, quoted) = value_span(s, j + 1);
         let passphrase = key.to_ascii_lowercase().contains("passphrase");
         let end = if passphrase {
             s[st..].find('\n').map_or(s.len(), |k| st + k)
         } else {
-            run(b, st, |c| {
-                !c.is_ascii_whitespace()
-                    && !matches!(c, b'"' | b'\'' | b',' | b'}' | b';' | b'&' | b')')
-            })
+            vend
         };
         let v = &s[st..end];
         // a `token` key needs a value that looks like a secret; for other names a long word is enough
@@ -316,7 +366,10 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         };
         if v.len() >= 4
             && !v.starts_with(MARK)
-            && (passphrase || looks_secret(v) || v.len() >= long && !code_or_path(v))
+            && !echoes_key(key, v)
+            && (passphrase
+                || looks_secret(v)
+                || v.len() >= long && !code_or_path(v) && (quoted || !identifier_like(v)))
         {
             cuts.push((st, end));
             j = end;
@@ -421,6 +474,10 @@ const LIST_KEYWORDS: &[&str] = &[
 const CVV_WORDS: &[&str] = &["cvv", "cvc"];
 /// Words that break the search for the value: "a chave **com** ssh-keygen -t ed25519" is no secret.
 const STOP_WORDS: &[&str] = &["com", "with", "using", "usando", "via"];
+/// Words that make a "chave" a fiscal document key (44 digits), not a secret.
+const FISCAL_WORDS: &[&str] = &[
+    "nf-e", "nfe", "nf", "nfs-e", "nota", "fiscal", "danfe", "cte", "ct-e",
+];
 const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", ":"];
 
 /// A value that is code or a file name, not a secret: a call (`lexer.next_token()`, `Field(min_length=8)`) or a path
@@ -430,9 +487,12 @@ fn code_or_path(v: &str) -> bool {
         ".pub", ".pem", ".crt", ".txt", ".md", ".json", ".toml", ".yaml", ".yml", ".rs", ".py",
         ".sh", ".log", ".conf", ".cfg",
     ];
+    // calls, subscripts, shell/template references: `getToken()`, `os.environ["X"]`, `${X}`, `$(cmd)`, `{{ x }}`
+    if v.contains(['(', '[', '`']) || v.contains("${") || v.contains("{{") || v.starts_with('$') {
+        return true;
+    }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')'));
-    v.contains('(')
-        || v.starts_with(['~', '/'])
+    v.starts_with(['~', '/'])
         || v.starts_with("./")
         || v.starts_with("../")
         || EXTENSIONS
@@ -440,12 +500,34 @@ fn code_or_path(v: &str) -> bool {
             .any(|e| v.len() > e.len() && v.to_ascii_lowercase().ends_with(e))
 }
 
+/// An identifier written in code, not a secret: letters only, with `_` or `.` inside (`self.password`,
+/// `refresh_token`) or camel case starting in lower case (`getToken`). Not applied to quoted strings.
+fn identifier_like(v: &str) -> bool {
+    let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | '('));
+    v.starts_with(|c: char| c.is_ascii_alphabetic())
+        && v.chars()
+            .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.'))
+        && (v.contains(['_', '.'])
+            || v.starts_with(|c: char| c.is_ascii_lowercase())
+                && v.chars().any(|c| c.is_ascii_uppercase()))
+}
+
+/// The value is just the name of the key (`self.password = password`, `token: token`).
+fn echoes_key(key: &str, v: &str) -> bool {
+    key.split(['_', '-', '.'])
+        .any(|p| !p.is_empty() && p.eq_ignore_ascii_case(v))
+        || key.eq_ignore_ascii_case(v)
+}
+
 /// A value that looks like a secret: at least 4 characters with a digit, mixed case or a symbol (so "a senha é
 /// segredo" or "o token é renovado" stay as they are). This is a pattern: a secret written as a plain word
 /// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
 fn looks_secret(v: &str) -> bool {
+    if code_or_path(v) || identifier_like(v) {
+        return false;
+    }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
-    if v.chars().count() < 4 || v.contains(MARK) || code_or_path(v) {
+    if v.chars().count() < 4 || v.contains(MARK) {
         return false;
     }
     // recovery-key shape: three or more groups of capitals/digits ("ABCD-EFGH-JKLM-NPQR")
@@ -502,8 +584,74 @@ fn card_shape(d: &[u8]) -> bool {
         3 if p2 == 35 => (16..=19).contains(&n),
         3 if matches!(p2, 30 | 36 | 38) => n == 14,
         6 if p2 == 62 || p2 == 65 || p4 == 6011 => (16..=19).contains(&n),
+        // Elo and Hipercard
+        5 if matches!(p4, 5041 | 5066 | 5067) || p2 == 50 && d[2] == 9 => n == 16,
+        6 if matches!(p4, 6062 | 6363 | 6277) => matches!(n, 16 | 19),
         _ => false,
     }
+}
+
+/// Words that say a number is a payment card, and words that say it is an order, protocol or the like.
+const CARD_WORDS: &[&str] = &[
+    "cartão",
+    "cartao",
+    "cartões",
+    "cartoes",
+    "card",
+    "cc",
+    "visa",
+    "mastercard",
+    "amex",
+    "elo",
+    "hipercard",
+    "crédito",
+    "credito",
+    "débito",
+    "debito",
+    "cvv",
+];
+const NOT_CARD_WORDS: &[&str] = &[
+    "pedido",
+    "protocolo",
+    "id",
+    "ref",
+    "tracking",
+    "transação",
+    "transacao",
+    "nf",
+    "nfe",
+    "nf-e",
+    "chave",
+    "rastreio",
+    "ordem",
+    "order",
+    "fatura",
+    "boleto",
+    "nota",
+    "ticket",
+    "sku",
+    "lote",
+];
+
+/// Whether the number `s[st..end]` reads as a payment card: a card word in the four words before or after it, or,
+/// for a number written in groups, no order/protocol word in the three words before. A bare run of digits with no card
+/// word is not taken for a card, because roughly one in ten order numbers passes Luhn.
+fn card_context(s: &str, st: usize, end: usize, grouped: bool) -> bool {
+    let norm = |w: &str| {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let before: Vec<String> = s[..st].split_whitespace().rev().take(4).map(norm).collect();
+    let after: Vec<String> = s[end..].split_whitespace().take(4).map(norm).collect();
+    let card_word = |w: &String| CARD_WORDS.contains(&w.as_str());
+    if before.iter().any(card_word) || after.iter().any(card_word) {
+        return true;
+    }
+    grouped
+        && !before
+            .iter()
+            .take(3)
+            .any(|w| NOT_CARD_WORDS.contains(&w.as_str()))
 }
 
 /// A card number with a valid Luhn digit and a known brand shape, with or without a word before it:
@@ -515,6 +663,8 @@ fn card_numbers(s: &str) -> Option<(String, u32)> {
     while i < b.len() {
         if !b[i].is_ascii_digit()
             || i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'.'))
+            // the middle of a longer number written in groups
+            || i > 1 && matches!(b[i - 1], b' ' | b'-') && b[i - 2].is_ascii_digit()
         {
             i += 1;
             continue;
@@ -539,7 +689,7 @@ fn card_numbers(s: &str) -> Option<(String, u32)> {
         // the longest run of groups that is a card number
         let mut best = None;
         let mut total = 0;
-        for (x, y) in &groups {
+        for (g, (x, y)) in groups.iter().enumerate() {
             total += y - x;
             let end = *y;
             let next_ok = !b
@@ -552,7 +702,11 @@ fn card_numbers(s: &str) -> Option<(String, u32)> {
                     .filter(u8::is_ascii_digit)
                     .map(|c| c - b'0')
                     .collect();
-                if card_shape(&d) && luhn(&d) {
+                // what follows must not be more of the same number: NF-e keys (44 digits) and protocols
+                // are long runs of groups; only a short group (an expiry year, a CVV) may trail
+                let rest = &groups[g + 1..];
+                let tail_ok = rest.len() <= 1 && rest.iter().all(|(a, z)| z - a <= 3);
+                if tail_ok && card_shape(&d) && luhn(&d) && card_context(s, i, end, g > 0) {
                     best = Some(end);
                 }
             }
@@ -719,6 +873,10 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
             if cuts.last().is_some_and(|c| c.1 > a) {
                 continue;
             }
+            // "chave de acesso da NF-e: 3521 …" is a fiscal document key, not a secret
+            if (i..v).any(|k| FISCAL_WORDS.contains(&word(k).trim_end_matches(':'))) {
+                continue;
+            }
             // a card number written in groups
             let digits = |k: usize| {
                 let (x, y) = spans[k];
@@ -755,6 +913,8 @@ fn shaped_secrets(s: &str) -> Option<(String, u32)> {
     let quick = s.contains("-----BEGIN")
         || s.contains("eyJ")
         || s.contains("AAAA")
+        || s.contains("/webhooks/")
+        || s.contains("hooks.slack.com")
         || PREFIXES.iter().chain(DISTINCT).any(|p| s.contains(p))
         || {
             let l = s.to_ascii_lowercase();
@@ -1279,7 +1439,17 @@ mod tests {
                 "O cartão 4111 1111 1111 1111 vence 12/29",
                 "O cartão [REDACTED] vence 12/29",
             ),
-            ("pague com 5500005555555559.", "pague com [REDACTED]."),
+            (
+                "pague com cartão 5500005555555559.",
+                "pague com cartão [REDACTED].",
+            ),
+            ("5500005555555559 é o cartão", "[REDACTED] é o cartão"),
+            (
+                "O número 4242424242424242 é um cartão de teste",
+                "O número [REDACTED] é um cartão de teste",
+            ),
+            ("elo 5067 0000 0000 0009", "elo [REDACTED]"),
+            ("hipercard 6062820000000003", "hipercard [REDACTED]"),
             ("amex 378282246310005", "amex [REDACTED]"),
             ("visa antigo 4222222222222", "visa antigo [REDACTED]"),
             ("4111 1111 1111 1111 12", "[REDACTED] 12"),
@@ -1297,9 +1467,81 @@ mod tests {
             "uuid 4539148803436467abc",
             "4111-1111-1111-1112",
             "em 2026-11-26 às 10:30",
+            // Luhn-valid but not cards: orders, protocols, transactions, NF-e keys
+            "Pedido nº 4111111111111111 enviado hoje",
+            "Número do pedido: 5500005555555559",
+            "Protocolo de atendimento 4916338506082832",
+            "ID da transação 4539578763621486 aprovada em 12/03",
+            "Pedido 4111 1111 1111 1111 enviado",
+            "Ref: 378282246310005 (documento 2024)",
+            "tracking 6011111111111117 shipped",
+            "Chave de acesso da NF-e: 3521 0112 3456 7800 0190 5500 1000 0012 3410 0001 2345",
+            "NFe 35210112345678000190550010000123410001234567",
+            "4111 1111 1111 1111 1111 1111",
+            "cartão 1111 4111 1111 1111 1111",
+            "cartão 4111 1111 1111 1111 1234",
+            "cartão 4111 1111 1111 1111 12 34",
         ] {
             assert_eq!(r(keep), keep, "{keep}");
         }
+    }
+
+    #[test]
+    fn values_with_separators_and_quotes() {
+        for (input, want) in [
+            ("PASSWORD=aB3$kL&9zQ!", "PASSWORD=[REDACTED]"),
+            ("password=P&ssw0rd", "password=[REDACTED]"),
+            ("DB_PASS=x&y&z12345", "DB_PASS=[REDACTED]"),
+            ("password: \"ab&cdefgh\"", "password: \"[REDACTED]\""),
+            ("PASSWORD=\"minha frase secreta longa\"", "PASSWORD=\"[REDACTED]\""),
+            ("secret: 'a;b,c}d!eF9'", "secret: '[REDACTED]'"),
+            ("{\"password\":\"Tr0ub4dor&3;x\",\"user\":\"ana\"}", "{\"password\":\"[REDACTED]\",\"user\":\"ana\"}"),
+            // a query string: `&` separates when a `name=` follows
+            ("GET /x?token=Zq8kLm2pQ7&user=ana HTTP/1.1", "GET /x?token=[REDACTED]&user=ana HTTP/1.1"),
+            ("export PASSWORD=Zq8kLm2pQ7; echo ok", "export PASSWORD=[REDACTED]; echo ok"),
+            ("{password: Zq8kLm2pQ7, user: ana}", "{password: [REDACTED], user: ana}"),
+            (
+                "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
+                "https://hooks.slack.com/services/[REDACTED]",
+            ),
+            (
+                "curl https://discord.com/api/webhooks/123456789012345678/abcDEF_ghiJKL-mnoPQR0123 -d x",
+                "curl https://discord.com/api/webhooks/[REDACTED] -d x",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn code_that_mentions_secrets_stays() {
+        for keep in [
+            "const token = await getToken();",
+            "self.password = password",
+            "SECRET_KEY = os.environ[\"SECRET_KEY\"]",
+            "secret: ${SECRET_VALUE}",
+            "API_KEY=${API_KEY}",
+            "password = getpass.getpass()",
+            "token = refresh_token",
+            "secret = config.secret_name",
+            "PASSWORD=$DB_PASSWORD",
+            "token: {{ vault_token }}",
+            "token: {{vault_token}}",
+            "PASSWORD=pre${DB_PW}x",
+            "const token = await getToken",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+        // quoted strings are literals: still secrets, whatever they look like
+        assert_eq!(
+            r("password = \"correct_horse_battery\""),
+            "password = \"[REDACTED]\""
+        );
+        assert_eq!(
+            r("token = \"abcdefghijklmnopqrstuvwxyz\""),
+            "token = \"[REDACTED]\""
+        );
+        assert_eq!(r("password: Zq8kLm2pQ7&x"), "password: [REDACTED]");
     }
 
     #[test]
