@@ -704,6 +704,7 @@ fn analyze(
     // units: one per block; external text that gives orders goes to the quarantine instead of the index
     let tainted = !a.taint.is_empty();
     let gives_orders = |t: &str| tainted && know_core::defense::hidden_order(t).is_some();
+    let mut quarantined_spans: Vec<(usize, usize)> = Vec::new();
     let mut title_base = a.stem().to_owned();
     if gives_orders(&title_base) {
         a.quarantine.push(("ordem_escondida", title_base.clone()));
@@ -777,6 +778,7 @@ fn analyze(
                 };
                 if know_core::defense::hidden_order(&plain).is_some() {
                     a.quarantine.push(("ordem_escondida", plain));
+                    quarantined_spans.push(b.span);
                     continue;
                 }
             }
@@ -815,6 +817,12 @@ fn analyze(
             });
         }
     }
+    // nothing from a quarantined block is stored elsewhere: not its links (raw text and display), not its tags
+    let inside = |sp: (usize, usize)| quarantined_spans.iter().any(|q| q.0 <= sp.0 && sp.1 <= q.1);
+    a.links.retain(|l| !inside(l.link.span));
+    a.field_links.retain(|(_, l)| !inside(l.link.span));
+    a.tags
+        .retain(|(_, src, start)| !(*src == "inline" && start.is_some_and(|x| inside((x, x)))));
     if !a.quarantine.is_empty() {
         a.flags.push("quarentena".into());
     }
