@@ -1,0 +1,88 @@
+//! Who is on the other end of the socket (docs/PLANO.md §5.2): `SO_PEERCRED` gives uid and pid; the pid's cgroup
+//! says whether it runs inside the agents' slice. The uid check follows Kalango Train's daemon (`train-ingest`
+//! `peer.rs`: exact match with our uid); the cgroup check is the Mind's addition.
+//!
+//! Limit: the pid is read at connection time; a process that connects and then exits could have its pid reused
+//! before `/proc/<pid>/cgroup` is read. The window is microseconds and the uid check does not depend on it.
+
+use std::os::unix::net::UnixStream;
+
+/// The slice where kalangod runs agents, their tools and connectors.
+pub const AGENTS_SLICE: &str = "kalango-agentes.slice";
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PeerError {
+    #[error("refused: another user (uid {0})")]
+    OtherUser(u32),
+    #[error("refused: the caller runs inside {0} (agents reach knowledge only through kalangod's tools)")]
+    AgentSlice(String),
+    #[error("refused: the caller's credentials could not be read")]
+    Unknown,
+}
+
+/// Whether a `/proc/<pid>/cgroup` text places the process inside `slice` (any path component).
+pub fn in_slice(cgroup: &str, slice: &str) -> bool {
+    cgroup
+        .lines()
+        .filter_map(|l| l.splitn(3, ':').nth(2))
+        .any(|path| path.split('/').any(|c| c == slice))
+}
+
+/// Checks the peer of `s`: same uid, not in `agent_slice`.
+pub fn check(s: &UnixStream, agent_slice: &str) -> Result<u32, PeerError> {
+    let cred = rustix::net::sockopt::socket_peercred(s).map_err(|_| PeerError::Unknown)?;
+    let uid = cred.uid.as_raw();
+    if uid != rustix::process::getuid().as_raw() {
+        return Err(PeerError::OtherUser(uid));
+    }
+    let pid = cred.pid.as_raw_nonzero().get();
+    let cg =
+        std::fs::read_to_string(format!("/proc/{pid}/cgroup")).map_err(|_| PeerError::Unknown)?;
+    if in_slice(&cg, agent_slice) {
+        return Err(PeerError::AgentSlice(agent_slice.to_owned()));
+    }
+    Ok(pid as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slices() {
+        let agent = "0::/user.slice/user-1000.slice/user@1000.service/kalango-agentes.slice/agente-a1.scope\n";
+        assert!(in_slice(agent, AGENTS_SLICE));
+        let shell =
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/kalango-shell.service\n";
+        assert!(!in_slice(shell, AGENTS_SLICE));
+        // a name that only contains the slice name is not inside it
+        assert!(!in_slice(
+            "0::/user.slice/x-kalango-agentes.slice.bak/y\n",
+            AGENTS_SLICE
+        ));
+        // cgroup v1 style lines
+        assert!(in_slice(
+            "12:pids:/kalango-agentes.slice/a\n1:name=systemd:/x\n",
+            AGENTS_SLICE
+        ));
+    }
+
+    #[test]
+    fn socketpair_is_our_uid_and_our_cgroup() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        assert_eq!(check(&a, AGENTS_SLICE).unwrap(), std::process::id());
+        // our own cgroup as the "agents" slice: refused
+        let cg = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+        let last = cg
+            .lines()
+            .last()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_owned();
+        if !last.is_empty() {
+            assert_eq!(check(&a, &last), Err(PeerError::AgentSlice(last.clone())));
+        }
+    }
+}

@@ -1,0 +1,264 @@
+//! `kalango-knowd` end to end: served commands, the database lock, the peer check, the vault watcher, idle exit and
+//! socket activation. Every folder is temporary (never the real HOME, data or runtime folders).
+
+use know_daemon::client;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Env {
+    _d: tempfile::TempDir,
+    home: PathBuf,
+    data: PathBuf,
+    run: PathBuf,
+    vault: PathBuf,
+}
+
+impl Env {
+    fn new() -> Self {
+        let d = tempfile::tempdir().unwrap();
+        let (home, data, run, vault) = (
+            d.path().join("home"),
+            d.path().join("data"),
+            d.path().join("run"),
+            d.path().join("cofre"),
+        );
+        for p in [&home, &data, &run] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        copy_tree(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/corpus-cofre/cofre"),
+            &vault,
+        );
+        Env {
+            _d: d,
+            home,
+            data,
+            run,
+            vault,
+        }
+    }
+    fn sock(&self) -> PathBuf {
+        self.run.join("kalango/know.sock")
+    }
+    fn db(&self) -> PathBuf {
+        self.data.join("kalango/mind/mind.db")
+    }
+    fn daemon(&self, idle: u64, extra: &[(&str, &str)]) -> Child {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_kalango-knowd"));
+        c.env_clear()
+            .env("HOME", &self.home)
+            .env("XDG_DATA_HOME", &self.data)
+            .env("XDG_RUNTIME_DIR", &self.run)
+            .env("KALANGO_KNOWD_IDLE_SECS", idle.to_string())
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit());
+        for (k, v) in extra {
+            c.env(k, v);
+        }
+        let child = c.spawn().unwrap();
+        wait_for(|| self.sock().exists(), "socket");
+        child
+    }
+    fn run(&self, args: &[&str], typed: bool) -> know_daemon::commands::Output {
+        let a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        client::run(&a, typed, Some(&self.sock()), |_| true)
+    }
+    fn json(&self, args: &[&str], typed: bool) -> serde_json::Value {
+        let mut a = vec!["--json"];
+        a.extend_from_slice(args);
+        let o = self.run(&a, typed);
+        assert!(o.ok, "{args:?}: {}", o.err);
+        serde_json::from_str(&o.out).unwrap_or_else(|e| panic!("{args:?}: {e}: {}", o.out))
+    }
+}
+
+fn copy_tree(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    for e in std::fs::read_dir(src).unwrap() {
+        let e = e.unwrap();
+        let to = dst.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &to);
+        } else {
+            std::fs::copy(e.path(), &to).unwrap();
+        }
+    }
+}
+
+fn wait_for(mut f: impl FnMut() -> bool, what: &str) {
+    let end = Instant::now() + Duration::from_secs(15);
+    while !f() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn wait_exit(c: &mut Child, secs: u64) -> bool {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if c.try_wait().unwrap().is_some() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+#[test]
+fn the_service_answers_owns_the_database_watches_the_vault_and_exits_when_idle() {
+    let e = Env::new();
+    let mut d = e.daemon(4, &[]);
+    let st = e.json(&["status"], false);
+    assert_eq!(st["via"], "kalango-knowd");
+    assert_eq!(st["pid"], d.id());
+    // the socket and its folder are private
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(e.sock().parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        std::fs::metadata(e.sock()).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    e.json(&["init", "--vault", e.vault.to_str().unwrap()], false);
+    let r = e.json(&["vault", "import", e.vault.to_str().unwrap()], false);
+    assert!(r["import"]["added"].as_u64().unwrap() >= 30);
+
+    // while the service runs, nobody else opens the database directly
+    let db = e.db().to_string_lossy().into_owned();
+    let busy = e.run(&["--db", &db, "stats"], false);
+    assert!(!busy.ok && busy.err.contains("kalango-knowd"), "{busy:?}");
+
+    // the person typed it in a terminal: confirmed; without a terminal: the queue
+    assert_eq!(
+        e.json(
+            &["remember", "Prefere mapas em A3", "--about", "Mapas"],
+            true
+        )["confirmado"],
+        true
+    );
+    assert_eq!(
+        e.json(&["remember", "Outra coisa", "--about", "Mapas"], false)["confirmado"],
+        false
+    );
+
+    // a note saved in the vault reaches the database through the watcher
+    std::fs::write(
+        e.vault.join("Notas/Do observador.md"),
+        "# Nova\n\nPalavra observadoramente única.\n",
+    )
+    .unwrap();
+    wait_for(
+        || {
+            !e.json(&["search", "observadoramente"], false)["trechos"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        },
+        "the watcher's sync",
+    );
+
+    // forgetting asks first (here the confirmation is given), then forgets through the service
+    let refused = client::run(
+        &["forget".into(), "Notas/Do observador.md".into()],
+        true,
+        Some(&e.sock()),
+        |s| {
+            assert!(s.contains('1'), "the preview is shown: {s}");
+            false
+        },
+    );
+    assert!(!refused.ok);
+    assert!(e
+        .run(&["forget", "Notas/Do observador.md"], false)
+        .err
+        .contains("terminal"));
+    let ok = e.run(&["forget", "Notas/Do observador.md"], true);
+    assert!(ok.ok, "{ok:?}");
+    // (the file is still in the vault: an unchanged copy is not learned again)
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(e.json(&["search", "observadoramente"], false)["trechos"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // idle: the service exits, removes its socket and releases the lock
+    assert!(
+        wait_exit(&mut d, 20),
+        "kalango-knowd did not exit when idle"
+    );
+    assert!(d.wait().unwrap().success());
+    assert!(!e.sock().exists());
+    let direct = e.run(&["--db", &db, "--json", "status"], false);
+    assert!(direct.ok, "{direct:?}");
+    assert!(direct.out.contains("\"direto\""));
+}
+
+#[test]
+fn callers_inside_the_agents_slice_are_refused() {
+    let e = Env::new();
+    // the test process plays an agent: its own cgroup leaf becomes the "agents slice"
+    let cg = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+    let leaf = cg
+        .lines()
+        .last()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert!(!leaf.is_empty());
+    let mut d = e.daemon(30, &[("KALANGO_KNOWD_AGENT_SLICE", &leaf)]);
+    let o = e.run(&["status"], false);
+    assert!(!o.ok, "{o:?}");
+    assert!(
+        o.err.contains(&leaf) && o.err.contains("kalangod"),
+        "{}",
+        o.err
+    );
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+#[test]
+fn socket_activation_hands_the_listener_to_the_service() {
+    if Command::new("systemd-socket-activate")
+        .arg("--help")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: systemd-socket-activate is not installed");
+        return;
+    }
+    let e = Env::new();
+    std::fs::create_dir_all(e.sock().parent().unwrap()).unwrap();
+    let mut a = Command::new("systemd-socket-activate");
+    a.env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args(["-l", e.sock().to_str().unwrap()])
+        .arg(format!("--setenv=HOME={}", e.home.display()))
+        .arg(format!("--setenv=XDG_DATA_HOME={}", e.data.display()))
+        .arg(format!("--setenv=XDG_RUNTIME_DIR={}", e.run.display()))
+        .arg("--setenv=KALANGO_KNOWD_IDLE_SECS=2")
+        .arg(env!("CARGO_BIN_EXE_kalango-knowd"))
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit());
+    let mut child = a.spawn().unwrap();
+    wait_for(|| e.sock().exists(), "the activation socket");
+    let st = e.json(&["status"], false);
+    assert_eq!(st["via"], "kalango-knowd");
+    assert!(
+        wait_exit(&mut child, 20),
+        "the activated service did not exit when idle"
+    );
+    // the socket belongs to the activator: the service does not remove it
+    assert!(e.sock().exists());
+}

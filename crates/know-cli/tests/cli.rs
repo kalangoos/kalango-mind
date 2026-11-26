@@ -267,3 +267,33 @@ fn every_user_string_is_in_the_catalog() {
     assert!(stale.is_empty(), "stale in pt_BR.json: {stale:#?}");
     assert!(ids.len() > 30);
 }
+
+#[test]
+fn the_agents_memoria_json_is_imported_as_records() {
+    let e = env();
+    let dir = e.data.join("kalango");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("memoria.json"),
+        r#"{"proximo": 3, "lembrancas": [
+            {"id": 1, "texto": "Prefere o tema escuro", "categoria": "preferencias", "origem": "voce", "criado": 1763000000},
+            {"id": 2, "texto": "Usa o Orla às segundas", "categoria": "rotinas", "origem": "observado", "criado": 1763000001}]}"#,
+    )
+    .unwrap();
+    let a = json(&e, &["memoria", "importar"]);
+    assert_eq!(a["added"], 2);
+    let b = json(&e, &["memoria", "importar"]);
+    assert_eq!(
+        (b["added"].as_u64(), b["unchanged"].as_u64()),
+        (Some(0), Some(2))
+    );
+    let s = json(&e, &["stats"]);
+    assert_eq!(
+        (s["records"].as_i64(), s["confirmed"].as_i64()),
+        (Some(2), Some(0))
+    );
+    let h = json(&e, &["search", "tema escuro"]);
+    assert_eq!(h["trechos"][0]["provenance"], "tool_local");
+    // without a runtime folder there is no service: the CLI says it answered directly
+    assert_eq!(json(&e, &["status"])["via"], "direto");
+}

@@ -4,6 +4,7 @@ members = [
     "crates/know-core",
     "crates/know-store",
     "crates/know-vault",
+    "crates/know-daemon",
     "crates/know-cli",
 ]
 
@@ -29,9 +30,11 @@ tempfile = "3"
 know-core = { path = "crates/know-core" }
 know-store = { path = "crates/know-store" }
 know-vault = { path = "crates/know-vault" }
+know-daemon = { path = "crates/know-daemon" }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny`, not `forbid`: the one FFI boundary (adopting the socket systemd passes) allows it locally, with SAFETY
+unsafe_code = "deny"
 
 [profile.release]
 debug = false

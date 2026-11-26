@@ -14,7 +14,7 @@ path = "src/main.rs"
 know-core.workspace = true
 know-store.workspace = true
 know-vault.workspace = true
-clap.workspace = true
+know-daemon.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

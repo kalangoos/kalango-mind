@@ -1,0 +1,28 @@
+[package]
+name = "know-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Kalango Mind: kalango-knowd, o serviço (socket Unix, SO_PEERCRED + cgroup, ativação por socket, observador do cofre)"
+
+[[bin]]
+name = "kalango-knowd"
+path = "src/bin/kalango-knowd.rs"
+
+[dependencies]
+know-core.workspace = true
+know-store.workspace = true
+know-vault.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rustix.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

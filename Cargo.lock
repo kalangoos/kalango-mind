@@ -282,8 +282,8 @@ dependencies = [
 name = "know-cli"
 version = "0.1.0"
 dependencies = [
- "clap",
  "know-core",
+ "know-daemon",
  "know-store",
  "know-vault",
  "serde_json",
@@ -299,6 +299,22 @@ dependencies = [
  "sha2",
  "thiserror",
  "unicode-normalization",
+]
+
+[[package]]
+name = "know-daemon"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "know-core",
+ "know-store",
+ "know-vault",
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]
