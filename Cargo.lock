@@ -185,6 +185,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "know-vault"
+version = "0.1.0"
+dependencies = [
+ "know-core",
+ "know-store",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

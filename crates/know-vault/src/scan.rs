@@ -1,0 +1,776 @@
+//! Reading a vault (docs/OBSIDIAN.md §2, §9): walk, ignore rules, per-file analysis. Reading never changes a byte
+//! nor a `mtime` (files are opened read-only; nothing is written).
+
+use crate::body::{self, Body, RawLink};
+use crate::config::VaultConfig;
+use crate::frontmatter::{self, FmState, Frontmatter};
+use crate::resolve::{FileIndex, LinkState, Resolution};
+use know_core::{ExternalKind, Provenance, Sensitivity, Taint};
+use std::collections::HashSet;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization;
+
+pub const MAX_NOTE_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_NOTES: usize = 20_000;
+pub const KALANGO_DIR: &str = "Kalango/";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IgnoreReason {
+    Config,
+    Trash,
+    UserIgnore,
+    Templates,
+    Hidden,
+    OutsideSymlink,
+    UnsupportedEncoding,
+}
+
+impl IgnoreReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Config => "configuracao",
+            Self::Trash => "lixeira",
+            Self::UserIgnore => "userIgnoreFilters",
+            Self::Templates => "pasta de modelos",
+            Self::Hidden => "oculto",
+            Self::OutsideSymlink => "link_simbolico_externo",
+            Self::UnsupportedEncoding => "codificacao_nao_suportada",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileKind {
+    Note,
+    Generated,
+    Attachment,
+    Canvas,
+    Excalidraw,
+    ConflictCopy,
+}
+
+impl FileKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Note => "nota",
+            Self::Generated => "gerada",
+            Self::Attachment => "anexo",
+            Self::Canvas => "canvas",
+            Self::Excalidraw => "excalidraw",
+            Self::ConflictCopy => "copia_de_conflito",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ScanOptions {
+    /// This installation's id (`kalango-instancia` of the notes it generates).
+    pub instance_id: String,
+    /// The person confirmed indexing a vault with more than [`MAX_NOTES`] notes.
+    pub allow_large: bool,
+    pub max_notes: usize,
+    pub max_note_bytes: u64,
+}
+
+impl ScanOptions {
+    pub fn new(instance_id: &str) -> Self {
+        Self {
+            instance_id: instance_id.to_owned(),
+            allow_large: false,
+            max_notes: MAX_NOTES,
+            max_note_bytes: MAX_NOTE_BYTES,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ResolvedLink {
+    pub link: RawLink,
+    pub res: Resolution,
+}
+
+#[derive(Clone, Debug)]
+pub struct GeneratedInfo {
+    pub kalango_id: Option<String>,
+    pub instance: Option<String>,
+    pub own: bool,
+    pub hash_ok: bool,
+    pub claims: Vec<String>,
+    /// `kalango-estado` as written on disk: a mirror, never read as state.
+    pub mirrored_state: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CanvasInfo {
+    pub files: Vec<String>,
+    pub external: Vec<String>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct UnitText {
+    pub block_ref: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub sensitivity: Sensitivity,
+    pub span: Option<(usize, usize)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Analysis {
+    pub path: String,
+    pub kind: FileKind,
+    pub size: u64,
+    pub inode: u64,
+    pub mtime_ns: i64,
+    pub sha256: String,
+    pub line_ending: &'static str,
+    pub bom: bool,
+    pub final_newline: bool,
+    pub trailing_spaces: bool,
+    pub nfd: bool,
+    pub body_empty: bool,
+    pub frontmatter: Option<Frontmatter>,
+    pub body: Body,
+    pub tags: Vec<(String, &'static str, Option<usize>)>,
+    pub aliases: Vec<String>,
+    pub links: Vec<ResolvedLink>,
+    pub property_links: Vec<(String, ResolvedLink)>,
+    pub field_links: Vec<(String, ResolvedLink)>,
+    pub flags: Vec<String>,
+    pub provenance: Provenance,
+    pub taint: Taint,
+    pub writer: String,
+    pub quarantine: Vec<(&'static str, String)>,
+    pub generated: Option<GeneratedInfo>,
+    pub canvas: Option<CanvasInfo>,
+    pub open_in_obsidian: bool,
+    pub units: Vec<UnitText>,
+    pub sensitivity: Sensitivity,
+}
+
+impl Analysis {
+    pub fn fm_state(&self) -> FmState {
+        self.frontmatter
+            .as_ref()
+            .map(|f| f.state)
+            .unwrap_or(FmState::Absent)
+    }
+    /// The engine may edit `kalango-*` properties of this note (with the option on).
+    pub fn properties_editable(&self) -> bool {
+        matches!(self.kind, FileKind::Note | FileKind::Generated)
+            && matches!(self.fm_state(), FmState::Ok | FmState::Absent)
+            && !self.flags.iter().any(|f| f == "marcadores_de_merge")
+    }
+    /// Why the engine must never write this file, if so.
+    pub fn never_write(&self) -> Option<&'static str> {
+        if self.kind == FileKind::Excalidraw {
+            return Some("dado_de_plugin");
+        }
+        if self.flags.iter().any(|f| f == "marcadores_de_merge") {
+            return Some("marcadores_de_merge");
+        }
+        if self.generated.as_ref().is_some_and(|g| !g.own) {
+            return Some("outra_instalacao");
+        }
+        if self.kind == FileKind::ConflictCopy {
+            return Some("copia_de_conflito");
+        }
+        None
+    }
+    pub fn stem(&self) -> &str {
+        let name = self.path.rsplit('/').next().unwrap_or(&self.path);
+        name.strip_suffix(".md").unwrap_or(name)
+    }
+}
+
+#[derive(Debug)]
+pub struct VaultScan {
+    pub root: PathBuf,
+    pub config: VaultConfig,
+    pub files: Vec<Analysis>,
+    pub ignored: Vec<(String, IgnoreReason)>,
+    /// Files that could not be read (permission, I/O): listed, the rest goes on.
+    pub errors: Vec<(String, String)>,
+    pub index: FileIndex,
+}
+
+impl VaultScan {
+    pub fn file(&self, path: &str) -> Option<&Analysis> {
+        self.files.iter().find(|f| f.path == path)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ScanError {
+    #[error(
+        "the vault has {notes} notes (more than {max}): indexing needs the person's confirmation"
+    )]
+    NeedsConfirmation { notes: usize, max: usize },
+    #[error("vault folder: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+fn is_note_path(p: &str) -> bool {
+    let l = p.to_ascii_lowercase();
+    l.ends_with(".md") || l.ends_with(".markdown")
+}
+
+/// Syncthing (`*.sync-conflict-AAAAMMDD-HHMMSS-*.md`), Dropbox-like `* (conflicted copy …).md` and Obsidian Sync
+/// style `* (Conflict …).md` names (the last one not verified).
+pub fn is_conflict_copy(name: &str) -> bool {
+    if let Some(k) = name.find(".sync-conflict-") {
+        let rest = &name[k + 15..];
+        let b = rest.as_bytes();
+        return b.len() > 16
+            && b[..8].iter().all(u8::is_ascii_digit)
+            && b[8] == b'-'
+            && b[9..15].iter().all(u8::is_ascii_digit);
+    }
+    let l = name.to_lowercase();
+    l.contains(" (conflicted copy") || l.contains(" (conflict ")
+}
+
+struct Walker<'a> {
+    root: PathBuf,
+    cfg: &'a VaultConfig,
+    visited: HashSet<PathBuf>,
+    files: Vec<(String, PathBuf)>,
+    ignored: Vec<(String, IgnoreReason)>,
+    errors: Vec<(String, String)>,
+}
+
+impl Walker<'_> {
+    fn list_all(&mut self, dir: &Path, rel: &str, why: IgnoreReason) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut es: Vec<_> = rd.filter_map(Result::ok).collect();
+        es.sort_by_key(|e| e.file_name());
+        for e in es {
+            let Some(name) = e.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let r = format!("{rel}/{name}");
+            match e.file_type() {
+                Ok(t) if t.is_dir() => self.list_all(&e.path(), &r, why),
+                Ok(_) => self.ignored.push((r, why)),
+                Err(_) => {}
+            }
+        }
+    }
+
+    fn walk(&mut self, dir: &Path, prefix: &str) {
+        let rd = match std::fs::read_dir(dir) {
+            Ok(r) => r,
+            Err(e) => {
+                self.errors
+                    .push((prefix.trim_end_matches('/').to_owned(), e.to_string()));
+                return;
+            }
+        };
+        let mut es: Vec<_> = rd.filter_map(Result::ok).collect();
+        es.sort_by_key(|e| e.file_name());
+        for e in es {
+            let Some(name) = e.file_name().to_str().map(str::to_owned) else {
+                self.errors.push((
+                    format!("{prefix}{}", e.file_name().to_string_lossy()),
+                    "nome não é UTF-8".into(),
+                ));
+                continue;
+            };
+            let rel = format!("{prefix}{name}");
+            let abs = e.path();
+            let Ok(meta) = std::fs::symlink_metadata(&abs) else {
+                continue;
+            };
+            let mut is_dir = meta.is_dir();
+            if meta.file_type().is_symlink() {
+                match std::fs::canonicalize(&abs) {
+                    Ok(t) if t.starts_with(&self.root) => is_dir = t.is_dir(),
+                    Ok(_) | Err(_) => {
+                        self.ignored.push((rel, IgnoreReason::OutsideSymlink));
+                        continue;
+                    }
+                }
+            }
+            if name.starts_with('.') {
+                let why = match name.as_str() {
+                    ".obsidian" => IgnoreReason::Config,
+                    ".trash" => IgnoreReason::Trash,
+                    _ => IgnoreReason::Hidden,
+                };
+                if is_dir && why != IgnoreReason::Hidden {
+                    self.list_all(&abs, &rel, why);
+                } else {
+                    self.ignored.push((rel, why));
+                }
+                continue;
+            }
+            if name == "node_modules" {
+                self.ignored.push((rel, IgnoreReason::Hidden));
+                continue;
+            }
+            let rel_dir = if is_dir {
+                format!("{rel}/")
+            } else {
+                rel.clone()
+            };
+            let why = if self.cfg.user_ignored(&rel_dir) {
+                Some(IgnoreReason::UserIgnore)
+            } else if self.cfg.in_templates(&rel_dir)
+                || self.cfg.templates_folder.as_deref() == Some(rel.as_str())
+            {
+                Some(IgnoreReason::Templates)
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                if is_dir {
+                    self.list_all(&abs, &rel, why);
+                } else {
+                    self.ignored.push((rel, why));
+                }
+                continue;
+            }
+            if is_dir {
+                // followed once: a cycle of links inside the vault is not walked again
+                let canon = std::fs::canonicalize(&abs).unwrap_or(abs.clone());
+                if self.visited.insert(canon) {
+                    self.walk(&abs, &format!("{rel}/"));
+                }
+            } else {
+                self.files.push((rel, abs));
+            }
+        }
+    }
+}
+
+fn mtime_ns(m: &std::fs::Metadata) -> i64 {
+    m.mtime() * 1_000_000_000 + m.mtime_nsec()
+}
+
+/// Scans the vault at `root` without writing anything.
+pub fn scan(root: &Path, opts: &ScanOptions) -> Result<VaultScan, ScanError> {
+    let root = std::fs::canonicalize(root)?;
+    let cfg = VaultConfig::read(&root);
+    let mut w = Walker {
+        root: root.clone(),
+        cfg: &cfg,
+        visited: HashSet::from([root.clone()]),
+        files: Vec::new(),
+        ignored: Vec::new(),
+        errors: Vec::new(),
+    };
+    w.walk(&root, "");
+    let notes = w.files.iter().filter(|(r, _)| is_note_path(r)).count();
+    if notes > opts.max_notes && !opts.allow_large {
+        return Err(ScanError::NeedsConfirmation {
+            notes,
+            max: opts.max_notes,
+        });
+    }
+    let index = FileIndex::new(w.files.iter().map(|(r, _)| r.as_str()));
+    let mut files = Vec::with_capacity(w.files.len());
+    let (mut ignored, mut errors) = (w.ignored, w.errors);
+    for (rel, abs) in &w.files {
+        match analyze(rel, abs, &cfg, &index, opts) {
+            Ok(Some(a)) => files.push(a),
+            Ok(None) => ignored.push((rel.clone(), IgnoreReason::UnsupportedEncoding)),
+            Err(e) => errors.push((rel.clone(), e)),
+        }
+    }
+    Ok(VaultScan {
+        root,
+        config: cfg,
+        files,
+        ignored,
+        errors,
+        index,
+    })
+}
+
+fn line_ending(text: &str) -> &'static str {
+    let crlf = text.matches("\r\n").count();
+    let lf = text.matches('\n').count() - crlf;
+    match (lf, crlf) {
+        (_, 0) => "lf",
+        (0, _) => "crlf",
+        _ => "misto",
+    }
+}
+
+fn resolve_all(links: Vec<RawLink>, index: &FileIndex, from: &str) -> Vec<ResolvedLink> {
+    links
+        .into_iter()
+        .map(|l| {
+            let res = index.resolve(&l, from);
+            ResolvedLink { link: l, res }
+        })
+        .collect()
+}
+
+fn property_strings(v: &serde_json::Value) -> Vec<String> {
+    match v {
+        serde_json::Value::String(s) => vec![s.clone()],
+        serde_json::Value::Array(a) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A web clipping: `source`/`url` property with an http(s) URL, or a body that is mostly quoted page text
+/// (callouts do not count).
+fn is_web_clipping(text: &str, fm: &Frontmatter) -> bool {
+    for k in ["source", "url"] {
+        if let Some(v) = fm.get(k) {
+            if property_strings(&v.value)
+                .iter()
+                .any(|s| s.starts_with("http://") || s.starts_with("https://"))
+            {
+                return true;
+            }
+        }
+    }
+    let (mut quoted, mut total) = (0usize, 0usize);
+    let mut in_callout = false;
+    for l in text[fm.body_start..].lines() {
+        let t = l.trim();
+        if t.is_empty() {
+            in_callout = false;
+            continue;
+        }
+        total += t.len();
+        if let Some(q) = t.strip_prefix('>') {
+            if q.trim_start().starts_with("[!") {
+                in_callout = true;
+            }
+            if !in_callout {
+                quoted += t.len();
+            }
+        } else {
+            in_callout = false;
+        }
+    }
+    total > 200 && quoted * 2 > total
+}
+
+fn strip_quote(s: &str) -> String {
+    s.lines()
+        .map(|l| {
+            let mut t = l.trim_start();
+            while let Some(r) = t.strip_prefix('>') {
+                t = r.trim_start();
+            }
+            t
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
+fn analyze(
+    rel: &str,
+    abs: &Path,
+    cfg: &VaultConfig,
+    index: &FileIndex,
+    opts: &ScanOptions,
+) -> Result<Option<Analysis>, String> {
+    let meta = std::fs::metadata(abs).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(abs).map_err(|e| e.to_string())?;
+    let sha256 = know_core::sha256_hex(&bytes);
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    let mut a = Analysis {
+        path: rel.to_owned(),
+        kind: FileKind::Attachment,
+        size: meta.len(),
+        inode: meta.ino(),
+        mtime_ns: mtime_ns(&meta),
+        sha256,
+        line_ending: "lf",
+        bom: false,
+        final_newline: bytes.last() == Some(&b'\n'),
+        trailing_spaces: false,
+        nfd: false,
+        body_empty: bytes.is_empty(),
+        frontmatter: None,
+        body: Body::default(),
+        tags: Vec::new(),
+        aliases: Vec::new(),
+        links: Vec::new(),
+        property_links: Vec::new(),
+        field_links: Vec::new(),
+        flags: Vec::new(),
+        provenance: Provenance::VaultOwn,
+        taint: Taint::NONE,
+        writer: "pessoa".into(),
+        quarantine: Vec::new(),
+        generated: None,
+        canvas: None,
+        open_in_obsidian: cfg.open_files.contains(rel),
+        units: Vec::new(),
+        sensitivity: Sensitivity::Common,
+    };
+    if name.contains(['#', '^', '[', ']', '|']) {
+        a.flags.push("nome_com_caractere_que_quebra_link".into());
+    }
+    let lower = rel.to_ascii_lowercase();
+    if lower.ends_with(".canvas") {
+        a.kind = FileKind::Canvas;
+        a.canvas = Some(read_canvas(&bytes, index, rel));
+        let c = a
+            .canvas
+            .as_ref()
+            .map(|c| c.text.clone())
+            .unwrap_or_default();
+        a.units.push(UnitText {
+            block_ref: None,
+            title: name.trim_end_matches(".canvas").to_owned(),
+            sensitivity: know_core::privacy::detect(&c).sensitivity,
+            body: c,
+            span: None,
+        });
+        return Ok(Some(a));
+    }
+    if !is_note_path(rel) {
+        a.units.push(UnitText {
+            block_ref: None,
+            title: name.to_owned(),
+            body: String::new(),
+            sensitivity: Sensitivity::Common,
+            span: None,
+        });
+        return Ok(Some(a));
+    }
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return Ok(None);
+    };
+    a.kind = FileKind::Note;
+    a.bom = text.starts_with('\u{feff}');
+    let start = if a.bom { 3 } else { 0 };
+    a.line_ending = line_ending(text);
+    a.trailing_spaces = text.split('\n').any(|l| {
+        let l = l.strip_suffix('\r').unwrap_or(l);
+        l.ends_with([' ', '\t'])
+    });
+    a.nfd = text.nfc().ne(text.chars());
+    let excalidraw = lower.ends_with(".excalidraw.md");
+    if excalidraw {
+        a.kind = FileKind::Excalidraw;
+    } else if is_conflict_copy(name) {
+        a.kind = FileKind::ConflictCopy;
+        a.flags.push("copia_de_conflito".into());
+    }
+    let fm = frontmatter::parse(text, start, &cfg.types);
+    match fm.state {
+        FmState::Open => a.flags.push("frontmatter_aberto".into()),
+        FmState::NotEditable => a.flags.push("frontmatter_nao_editavel".into()),
+        _ => {}
+    }
+    a.body_empty = text[fm.body_start..].trim().is_empty();
+    let too_big = a.size > opts.max_note_bytes;
+    if too_big {
+        a.flags.push("grande_demais".into());
+    }
+    if !excalidraw && !too_big {
+        a.body = body::parse(text, fm.body_start);
+    }
+    if a.body.merge_markers {
+        a.flags.push("marcadores_de_merge".into());
+    }
+    if !a.body.invalid_ids.is_empty() {
+        a.flags.push("id_de_bloco_invalido".into());
+    }
+    if !a.body.repeated_ids.is_empty() {
+        a.flags.push("id_de_bloco_repetido".into());
+    }
+    // tags and aliases (properties first, then inline)
+    for key in ["tags", "tag"] {
+        if let Some(p) = fm.get(key) {
+            for t in fm.list(key) {
+                for t in t.split_whitespace() {
+                    let t = t.trim_start_matches('#');
+                    if !t.is_empty() {
+                        a.tags.push((t.to_owned(), "propriedade", Some(p.span.0)));
+                    }
+                }
+            }
+        }
+    }
+    for t in &a.body.tags {
+        a.tags.push((t.tag.clone(), "inline", Some(t.span_start)));
+    }
+    for key in ["aliases", "alias"] {
+        a.aliases.extend(fm.list(key));
+    }
+    // links
+    a.links = resolve_all(a.body.links.clone(), index, rel);
+    for p in &fm.props {
+        for s in property_strings(&p.value) {
+            if s.contains("[[") {
+                for l in body::parse(&s, 0).links {
+                    let res = index.resolve(&l, rel);
+                    a.property_links
+                        .push((p.key.clone(), ResolvedLink { link: l, res }));
+                }
+            }
+        }
+    }
+    for (k, l) in a.body.field_links.clone() {
+        let res = index.resolve(&l, rel);
+        a.field_links.push((k, ResolvedLink { link: l, res }));
+    }
+    if a.links.iter().any(|l| l.res.state == LinkState::Ambiguous) {
+        a.flags.push("links_ambiguos".into());
+    }
+    // generated notes
+    if rel.starts_with(KALANGO_DIR)
+        && fm.text("kalango-gerado").as_deref() == Some("true")
+        && !excalidraw
+    {
+        a.kind = FileKind::Generated;
+        let instance = fm.text("kalango-instancia");
+        let own = instance.as_deref() == Some(opts.instance_id.as_str());
+        let body_sha = know_core::sha256_hex(&bytes[fm.body_start..]);
+        let hash_ok = fm.text("kalango-hash").as_deref() == Some(body_sha.as_str());
+        if !own {
+            a.flags.push("sincronizado".into());
+            a.writer = "sincronizado".into();
+        } else {
+            a.writer = "agente:kalango-mind".into();
+            if !hash_ok {
+                a.flags.push("editada_pela_pessoa".into());
+            }
+        }
+        a.generated = Some(GeneratedInfo {
+            kalango_id: fm.text("kalango-id"),
+            instance,
+            own,
+            hash_ok,
+            claims: a
+                .body
+                .block_ids
+                .iter()
+                .filter(|i| i.starts_with("c-"))
+                .cloned()
+                .collect(),
+            mirrored_state: fm.text("kalango-estado"),
+        });
+    }
+    // provenance: a web clipping is external content
+    if is_web_clipping(text, &fm) {
+        a.provenance = Provenance::External(ExternalKind::Web);
+        a.taint = Taint::of(ExternalKind::Web);
+        a.writer = "desconhecido".into();
+        a.flags.push("recorte_da_web".into());
+    }
+    // units: one per block; external text that gives orders goes to the quarantine instead of the index
+    let title_base = a.stem().to_owned();
+    if excalidraw || too_big {
+        let props: Vec<String> = fm
+            .props
+            .iter()
+            .map(|p| format!("{}: {}", p.key, p.value))
+            .collect();
+        a.units.push(UnitText {
+            block_ref: None,
+            title: title_base.clone(),
+            body: props.join("\n"),
+            sensitivity: Sensitivity::Common,
+            span: None,
+        });
+    } else {
+        for b in &a.body.blocks {
+            if matches!(b.kind, "cabecalho" | "comentario") {
+                continue;
+            }
+            let raw = &text[b.span.0..b.span.1];
+            if !a.taint.is_empty() && b.kind != "codigo" {
+                let plain = strip_quote(raw);
+                if know_core::defense::hidden_order(&plain).is_some() {
+                    a.quarantine.push(("ordem_escondida", plain));
+                    continue;
+                }
+            }
+            let title = if b.heading_path.is_empty() {
+                title_base.clone()
+            } else {
+                format!("{title_base} > {}", b.heading_path)
+            };
+            let sensitivity = know_core::privacy::detect(raw).sensitivity;
+            a.units.push(UnitText {
+                block_ref: b.block_ref.clone(),
+                title,
+                body: raw.to_owned(),
+                sensitivity,
+                span: Some(b.span),
+            });
+        }
+        if a.units.is_empty() {
+            a.units.push(UnitText {
+                block_ref: None,
+                title: title_base,
+                body: String::new(),
+                sensitivity: Sensitivity::Common,
+                span: None,
+            });
+        }
+        if !a.quarantine.is_empty() {
+            a.flags.push("quarentena".into());
+        }
+    }
+    a.sensitivity = a
+        .units
+        .iter()
+        .map(|u| u.sensitivity)
+        .max()
+        .unwrap_or_default();
+    a.frontmatter = Some(fm);
+    Ok(Some(a))
+}
+
+fn read_canvas(bytes: &[u8], index: &FileIndex, rel: &str) -> CanvasInfo {
+    let mut c = CanvasInfo::default();
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return c;
+    };
+    let mut texts = Vec::new();
+    for n in v
+        .get("nodes")
+        .and_then(|n| n.as_array())
+        .into_iter()
+        .flatten()
+    {
+        match n.get("type").and_then(|t| t.as_str()) {
+            Some("file") => {
+                if let Some(f) = n.get("file").and_then(|f| f.as_str()) {
+                    if index.contains_path(f) {
+                        c.files.push(f.to_owned());
+                    }
+                }
+            }
+            Some("text") => {
+                if let Some(t) = n.get("text").and_then(|t| t.as_str()) {
+                    texts.push(t.to_owned());
+                    for l in body::parse(t, 0).links {
+                        if let Some(p) = index.resolve(&l, rel).target {
+                            c.files.push(p);
+                        }
+                    }
+                }
+            }
+            Some("link") => {
+                if let Some(u) = n.get("url").and_then(|u| u.as_str()) {
+                    c.external.push(u.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    c.text = texts.join("\n");
+    c
+}

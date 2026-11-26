@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "crates/know-core",
     "crates/know-store",
-#    "crates/know-vault",
+    "crates/know-vault",
 #    "crates/know-cli",
 ]
 
