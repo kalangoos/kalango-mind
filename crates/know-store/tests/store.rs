@@ -528,3 +528,25 @@ fn derived_assertions_carry_the_union_of_evidence_and_parent_taint() {
         "{e}"
     );
 }
+
+#[test]
+fn opening_a_database_in_someone_elses_folder_does_not_change_its_mode() {
+    let d = tempfile::tempdir().unwrap();
+    let shared = d.path().join("compartilhada");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _s = Store::open(&shared.join("outro.db")).unwrap();
+    assert_eq!(
+        mode(&shared),
+        0o755,
+        "a folder it did not create keeps its mode"
+    );
+    assert_eq!(
+        mode(&shared.join("outro.db")),
+        0o600,
+        "the file it created is private"
+    );
+    // a folder it creates is private
+    let _t = Store::open(&d.path().join("nova/sub/mind.db")).unwrap();
+    assert_eq!(mode(&d.path().join("nova/sub")), 0o700);
+}

@@ -91,8 +91,14 @@ impl Store {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
+        // the folder is made private only when this call creates it, or when it is the default data folder
+        // (`…/kalango/mind`, ours): someone else's folder keeps its mode
+        let existed = dir.exists();
         std::fs::create_dir_all(dir)?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        let ours = default_db_path().parent() == Some(dir);
+        if !existed || ours {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
         match std::fs::symlink_metadata(path) {
             Ok(m) if m.file_type().is_symlink() => {
                 return Err(StoreError::Refused(format!(
