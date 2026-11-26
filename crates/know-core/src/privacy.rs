@@ -298,9 +298,12 @@ fn value_span(s: &str, from: usize) -> (usize, usize, bool) {
         st += 1;
     }
     if let Some(&q) = b.get(st).filter(|c| matches!(c, b'"' | b'\'')) {
-        let line_end = s[st + 1..].find('\n').map_or(s.len(), |k| st + 1 + k);
-        if let Some(k) = s[st + 1..line_end].find(q as char) {
-            return (st + 1, st + 1 + k, true);
+        // one forward scan that stops at the closing quote or the end of the line (never to the end of the text:
+        // that made a line of many `password="a" ` quadratic)
+        if let Some(k) = b[st + 1..].iter().position(|&c| c == q || c == b'\n') {
+            if b[st + 1 + k] == q {
+                return (st + 1, st + 1 + k, true);
+            }
         }
         st += 1; // unterminated: the rest of the word
     }
@@ -1542,6 +1545,28 @@ mod tests {
             "token = \"[REDACTED]\""
         );
         assert_eq!(r("password: Zq8kLm2pQ7&x"), "password: [REDACTED]");
+    }
+
+    /// Pathological single-line inputs of about 1 MB must redact in linear time (the note ceiling is 2 MiB).
+    #[test]
+    fn linear_time_on_pathological_lines() {
+        let cases: [(&str, usize); 4] = [
+            ("password=\"a\" ", 70_000),
+            ("\"password\":\"a\",", 60_000),
+            ("password=\"", 100_000),
+            ("token='x password=\"y ", 40_000),
+        ];
+        for (unit, n) in cases {
+            let text = unit.repeat(n);
+            let t = std::time::Instant::now();
+            let _ = redact_secrets(&text);
+            let took = t.elapsed();
+            assert!(
+                took < std::time::Duration::from_secs(3),
+                "{unit:?} x {n} ({} bytes) took {took:?}",
+                text.len()
+            );
+        }
     }
 
     #[test]

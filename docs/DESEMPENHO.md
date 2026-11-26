@@ -91,6 +91,15 @@ A sincronização com 100 notas editadas levava 4,7 s antes da migração 3: as 
 vem da análise do cofre inteiro mantida em memória antes da transação; importar em lotes é o próximo passo se
 cofres maiores pedirem.
 
+## Apagador de segredos em entradas patológicas (oitava revisão)
+
+`redact_secrets` é linear no tamanho do texto, também numa linha só de ~1 MB (o teto de nota é 2 MiB). A busca da aspa
+de fechamento de `chave="valor"` olhava até o fim da linha para cada chave, então `password="a" ` × 60 000 (0,8 MB)
+levava 4,3 s, `"password":"a",` × 140 000 (2 MB, um JSON) 26,9 s e `password="` × 100 000 (aspa sem fechar) 5,3 s (build
+release, pela sonda do crítico). Agora a busca é uma varredura que para na aspa ou no fim da linha: 0,05 s, 0,13 s e
+0,08 s. Teste `linear_time_on_pathological_lines` (quatro padrões de ~1 MB, limite folgado de 3 s por padrão em build de
+teste; o código antigo estoura).
+
 ## RAM
 
 - **Serviço `kalango-knowd` em repouso** (release, corpus importado, observador do cofre ligado): RSS 5,9 MB ao
