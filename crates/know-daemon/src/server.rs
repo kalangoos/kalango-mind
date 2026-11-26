@@ -135,14 +135,7 @@ fn handle(mut s: UnixStream, store: &mut Store, cfg: &Config) {
             out: String::new(),
             err: "--db opens another database directly; the service serves only its own".into(),
         },
-        Ok(cli) => commands::execute(
-            &cli,
-            store,
-            &Ctx {
-                typed: req.typed,
-                served: true,
-            },
-        ),
+        Ok(cli) => commands::execute(&cli, store, &Ctx { served: true }),
         Err(e) => Output {
             ok: !e.use_stderr(),
             out: if e.use_stderr() {

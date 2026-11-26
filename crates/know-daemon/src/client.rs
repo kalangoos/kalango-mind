@@ -16,7 +16,7 @@ fn fail(e: &str) -> Output {
 }
 
 /// Opens the store directly, holding the database lock (waits up to 3 s for a service that is exiting).
-fn direct(cli: &Cli, typed: bool) -> Output {
+fn direct(cli: &Cli) -> Output {
     let db = cli.db.clone().unwrap_or_else(know_store::default_db_path);
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -26,14 +26,7 @@ fn direct(cli: &Cli, typed: bool) -> Output {
                     Ok(s) => s,
                     Err(e) => return fail(&e.to_string()),
                 };
-                return commands::execute(
-                    cli,
-                    &mut st,
-                    &Ctx {
-                        typed,
-                        served: false,
-                    },
-                );
+                return commands::execute(cli, &mut st, &Ctx { served: false });
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
             Ok(None) => {
@@ -47,20 +40,19 @@ fn direct(cli: &Cli, typed: bool) -> Output {
 }
 
 /// Runs one parsed command line. `--db` always goes directly; otherwise the service at `sock` is tried first.
-pub fn dispatch(cli: &Cli, args: &[String], typed: bool, sock: Option<&Path>) -> Output {
+pub fn dispatch(cli: &Cli, args: &[String], sock: Option<&Path>) -> Output {
     if cli.db.is_some() {
-        return direct(cli, typed);
+        return direct(cli);
     }
     let Some(sock) = sock else {
-        return direct(cli, typed);
+        return direct(cli);
     };
     let req = Request {
         args: args.to_vec(),
-        typed,
     };
     match crate::request(sock, &req, Duration::from_secs(600)) {
         Ok(o) => o,
-        Err(ClientError::NotRunning) => direct(cli, typed),
+        Err(ClientError::NotRunning) => direct(cli),
         Err(e) => fail(&e.to_string()),
     }
 }
@@ -82,11 +74,12 @@ fn parse(args: &[String]) -> Result<Cli, Output> {
         })
 }
 
-/// The whole command line flow. Forgetting without `--yes` shows what goes (`--preview`) and asks `confirm`
-/// (the person's terminal) before running it with `--yes`; without a terminal it is refused.
+/// The whole command line flow. Forgetting without `--yes` shows what goes (`--preview`) and asks `confirm` in a
+/// terminal (`interactive`) before running it with `--yes`. That prompt is a convenience against mistakes, not a
+/// proof of a person: nothing that confirms knowledge depends on it (see [`crate::confirm`]).
 pub fn run(
     args: &[String],
-    typed: bool,
+    interactive: bool,
     sock: Option<&Path>,
     confirm: impl FnOnce(&str) -> bool,
 ) -> Output {
@@ -100,7 +93,7 @@ pub fn run(
         ..
     } = &cli.cmd
     {
-        if !typed {
+        if !interactive {
             return fail(tr(
                 "Forgetting asks for confirmation in a terminal (or --yes)",
             ));
@@ -112,7 +105,7 @@ pub fn run(
         };
         let p = with("--preview");
         let preview = match parse(&p) {
-            Ok(c) => dispatch(&c, &p, typed, sock),
+            Ok(c) => dispatch(&c, &p, sock),
             Err(o) => return o,
         };
         if !preview.ok {
@@ -123,9 +116,9 @@ pub fn run(
         }
         let y = with("--yes");
         return match parse(&y) {
-            Ok(c) => dispatch(&c, &y, typed, sock),
+            Ok(c) => dispatch(&c, &y, sock),
             Err(o) => o,
         };
     }
-    dispatch(&cli, args, typed, sock)
+    dispatch(&cli, args, sock)
 }

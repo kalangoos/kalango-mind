@@ -381,6 +381,25 @@ impl Store {
         Ok(v)
     }
 
+    pub fn review(&self, id: &str) -> Result<Option<ReviewRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, kind, ref, detail_json, state FROM reviews WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok(ReviewRow {
+                        id: r.get(0)?,
+                        kind: r.get(1)?,
+                        reference: r.get(2)?,
+                        detail_json: r.get(3)?,
+                        state: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
     pub fn quarantine(&self) -> Result<Vec<QuarantineRow>> {
         let mut st = self.conn.prepare(
             "SELECT id, source_ref, reason, excerpt FROM quarantine ORDER BY created_ns, id",
@@ -999,6 +1018,32 @@ impl Tx<'_> {
         self.conn().execute(
             "INSERT INTO reviews(id, kind, ref, detail_json, created_ns) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![id, kind, reference, self.clean(&detail.to_string())?, now_ns()],
+        )?;
+        Ok(id)
+    }
+
+    pub fn decide_review(&self, id: &str, decision: &str) -> Result<()> {
+        self.conn().execute(
+            "UPDATE reviews SET state = 'decidido', decided_ns = ?2, decision = ?3 WHERE id = ?1",
+            params![id, now_ns(), decision],
+        )?;
+        Ok(())
+    }
+
+    /// Text that gives orders, kept only for the person to see (never indexed, never sent to an agent).
+    pub fn add_quarantine(
+        &self,
+        doc: Option<i64>,
+        source_ref: &str,
+        reason: &str,
+        excerpt: &str,
+    ) -> Result<String> {
+        let id = know_core::ids::new_id("qua");
+        let ex = self.clean(excerpt)?;
+        self.conn().execute(
+            "INSERT INTO quarantine(id, document_id, source_ref, reason, excerpt_sha256, excerpt, created_ns)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, doc, self.clean(source_ref)?, reason, know_core::sha256_hex(ex.as_bytes()), ex, now_ns()],
         )?;
         Ok(id)
     }

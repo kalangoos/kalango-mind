@@ -9,9 +9,10 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let typed = std::io::stdin().is_terminal();
+    // only for the forget prompt: a terminal is never proof of a person (see know_daemon::confirm)
+    let interactive = std::io::stdin().is_terminal();
     let sock = know_daemon::socket_path();
-    let o = know_daemon::client::run(&args, typed, sock.as_deref(), |summary| {
+    let o = know_daemon::client::run(&args, interactive, sock.as_deref(), |summary| {
         eprint!("{summary}{} ", tr("Type 'esquecer' to confirm:"));
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).is_ok() && line.trim() == "esquecer"

@@ -59,7 +59,13 @@ pub enum Cmd {
         #[command(subcommand)]
         cmd: MemoriaCmd,
     },
-    #[command(about = tr("Remember something you typed yourself (confirmed at once)"))]
+    #[command(about = tr("Confirm an item with the token the app shows you"))]
+    Confirmar {
+        review: String,
+        #[arg(long, help = tr("One-time token from the person's session"))]
+        token: String,
+    },
+    #[command(about = tr("Remember something (it waits for your confirmation in the app)"))]
     Remember {
         text: String,
         #[arg(long, help = tr("What it is about (entity name)"))]
@@ -511,10 +517,7 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             pasted,
         } => {
             use know_core::model::{NewAssertion, NewEntity, Object, Predicate};
-            use know_core::{
-                ActionOrigin, AssertionKind, PersonAction, Provenance, Sensitivity, Unconfirmed,
-                Validity,
-            };
+            use know_core::{AssertionKind, Provenance, Sensitivity, Unconfirmed, Validity};
             let st = &mut *store;
             let provenance = if *pasted {
                 Provenance::External(know_core::ExternalKind::Paste)
@@ -522,13 +525,24 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 Provenance::User
             };
             let taint = provenance.taint();
-            let typed = ctx.typed && !*pasted;
+            // pasted text that gives orders goes to the quarantine, never to the queue
+            if *pasted && know_core::defense::hidden_order(text).is_some() {
+                let q = st
+                    .tx(|tx| tx.add_quarantine(None, "colado", "ordem_escondida", text))
+                    .map_err(err)?;
+                print(
+                    cli,
+                    serde_json::json!({ "quarentena": q, "confirmado": false }),
+                    tr("The pasted text gives orders to agents: it went to the quarantine")
+                        .to_owned(),
+                );
+                return Ok(());
+            }
             let entity = format!(
                 "ent-{}",
                 &know_core::sha256_hex(format!("pessoa:{}", know_core::norm(about)).as_bytes())
                     [..16]
             );
-            let sens = know_core::privacy::detect(text).sensitivity;
             let a = NewAssertion {
                 subject_id: entity.clone(),
                 predicate: Predicate::RelatedTo,
@@ -539,11 +553,11 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 kind: AssertionKind::Fact,
                 validity: Validity::recorded_now(),
                 scope: Scope::Personal,
-                sensitivity: sens,
+                sensitivity: know_core::privacy::detect(text).sensitivity,
                 taint,
             };
-            let user = std::env::var("USER").unwrap_or_else(|_| "pessoa".into());
-            let id = st
+            // never confirmed here: whatever the caller claims, confirming needs the person-held token
+            let (id, review) = st
                 .tx(|tx| {
                     tx.upsert_entity(
                         &entity,
@@ -557,31 +571,56 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                             prov_rank: provenance.rank(),
                         },
                     )?;
-                    match PersonAction::remember_typed(&user, know_core::time::now_ns(), ActionOrigin::InteractiveCli, provenance, taint) {
-                        Ok(action) if typed => tx.remember(action, &a).map(|id| (id, true)),
-                        _ => {
-                            let id = tx.insert_assertion(&a, &[], &[])?;
-                            tx.add_review("fato", &id, &serde_json::json!({ "motivo": if *pasted { "colado" } else { "sem_terminal" } }))?;
-                            Ok((id, false))
-                        }
-                    }
+                    let id = tx.insert_assertion(&a, &[], &[])?;
+                    let motivo = if *pasted { "colado" } else { "lembrar" };
+                    let r = tx.add_review("fato", &id, &serde_json::json!({ "motivo": motivo }))?;
+                    Ok((id, r))
                 })
                 .map_err(err)?;
-            let text = if id.1 {
-                trf(
-                    "Remembered: {text} ({id})",
-                    &[("text", text.clone()), ("id", id.0.clone())],
-                )
+            let token_file = if *pasted {
+                None
             } else {
-                trf(
-                    "Sent to the review queue (not confirmed): {text} ({id})",
-                    &[("text", text.clone()), ("id", id.0.clone())],
-                )
+                crate::confirm::dir().and_then(|d| crate::confirm::issue(&d, &review).ok())
             };
             print(
                 cli,
-                serde_json::json!({ "id": id.0, "confirmado": id.1 }),
-                text,
+                serde_json::json!({ "id": id, "confirmado": false, "revisao": review, "token": token_file }),
+                trf(
+                    "Waiting for you to confirm in the app (not confirmed yet): {text} ({id})",
+                    &[("text", text.clone()), ("id", id.clone())],
+                ),
+            );
+        }
+        Cmd::Confirmar { review, token } => {
+            let st = &mut *store;
+            let row = st.review(review).map_err(err)?;
+            let pending = row
+                .as_ref()
+                .is_some_and(|r| r.kind == "fato" && r.state == "pendente");
+            let dir = crate::confirm::dir();
+            let redeemed = pending
+                && dir
+                    .as_deref()
+                    .is_some_and(|d| crate::confirm::redeem(d, review, token));
+            let Some(row) = row.filter(|_| redeemed) else {
+                return Err(tr("Not confirmed: unknown item or wrong token").into());
+            };
+            let user = std::env::var("USER").unwrap_or_else(|_| "pessoa".into());
+            st.tx(|tx| {
+                let (_, _, _, text) = tx.candidate_parts(&row.reference)?;
+                let action = know_core::PersonAction::approve_in_queue(
+                    &user,
+                    know_core::time::now_ns(),
+                    know_core::ActionOrigin::Ui,
+                )?;
+                tx.approve(&row.reference, know_core::Approval::new(action, &text))?;
+                tx.decide_review(&row.id, "aprovado")
+            })
+            .map_err(err)?;
+            print(
+                cli,
+                serde_json::json!({ "id": row.reference, "confirmado": true }),
+                trf("Confirmed: {id}", &[("id", row.reference.clone())]),
             );
         }
     }
@@ -682,8 +721,6 @@ fn preview_items(p: &std::collections::BTreeSet<NodeRef>) -> Vec<String> {
 /// Who is asking.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Ctx {
-    /// The person typed the command in a terminal (the CLI checks its own stdin).
-    pub typed: bool,
     /// The command runs inside `kalango-knowd`.
     pub served: bool,
 }

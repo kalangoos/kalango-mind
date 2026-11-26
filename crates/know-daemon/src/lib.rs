@@ -9,11 +9,11 @@
 //!   talks to the service when it answers and opens the store itself (taking the same lock) when it does not.
 //! - Each vault in the database is watched (inotify) and synced in the background.
 //!
-//! The protocol is one JSON line each way: [`Request`] (the CLI's arguments and whether the person typed them in a
-//! terminal) and [`commands::Output`].
+//! The protocol is one JSON line each way: [`Request`] (the CLI's arguments; nothing in it can confirm) and [`commands::Output`].
 
 pub mod client;
 pub mod commands;
+pub mod confirm;
 pub mod lock;
 pub mod peer;
 pub mod server;
@@ -27,8 +27,6 @@ use std::time::Duration;
 pub struct Request {
     /// Arguments after the program name, as the CLI got them.
     pub args: Vec<String>,
-    /// stdin of the CLI is a terminal (the person typed the command).
-    pub typed: bool,
 }
 
 /// `$XDG_RUNTIME_DIR/kalango/know.sock`, or `None` without a runtime folder (then there is no service).
