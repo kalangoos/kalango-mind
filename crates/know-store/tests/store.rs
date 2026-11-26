@@ -365,3 +365,89 @@ fn queries_made_only_of_frequent_terms_are_ordered_by_recency() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn secrets_in_paths_headings_tags_and_refs_are_never_stored() {
+    use know_core::evidence::{NewEvidence, SourceKind};
+    let (_d, mut s) = store();
+    let key = "ghp_abcdefghijklmnopqrstuvwxyz0123";
+    let pw = "hunter2hunter2xyz";
+    // a file whose name holds a secret is refused, not stored under another name
+    let r = s.tx(|tx| {
+        let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+        tx.put_document(&doc(
+            v,
+            &format!("Notas/{key}.md"),
+            &["x"],
+            Scope::Personal,
+            Taint::NONE,
+        ))
+    });
+    assert!(r.is_err());
+    s.tx(|tx| {
+        let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+        let mut d = doc(v, "Notas/ok.md", &["texto"], Scope::Personal, Taint::NONE);
+        d.blocks.push(know_store::NewBlock {
+            block_ref: Some(format!("id-{key}")),
+            heading_path: format!("Acesso > password: {pw}"),
+            kind: "paragrafo".into(),
+            span: (0, 1),
+            sha256: String::new(),
+        });
+        d.tags.push(know_store::NewTag {
+            tag: format!("token={pw}"),
+            tag_norm: format!("token={pw}"),
+            source: "inline",
+            span_start: None,
+        });
+        d.links.push(know_store::NewLink {
+            raw: "[[x]]".into(),
+            kind: "wikilink",
+            target_path: Some(format!("a/{key}.md")),
+            heading: Some(format!("token: {pw}")),
+            block_ref: Some(key.into()),
+            display: None,
+            state: "nao_resolvido",
+            span: (0, 1),
+        });
+        tx.put_document(&d)?;
+        entity(tx, "ent-s", "Acesso", Scope::Personal);
+        let a = assertion(
+            tx,
+            "ent-s",
+            None,
+            "acesso",
+            AssertionKind::Fact,
+            Unconfirmed::Fact,
+            Taint::NONE,
+            "n.md",
+            &[],
+        );
+        tx.add_evidence(
+            &a,
+            &NewEvidence {
+                source_kind: SourceKind::VaultBlock,
+                source_ref: format!("Notas/ok.md#^{key}"),
+                quote: "acesso".into(),
+                source_sha256: "x".into(),
+                provenance: know_core::Provenance::VaultOwn,
+                taint: Taint::NONE,
+                captured_ns: 1,
+                expires_ns: None,
+                support: 1.0,
+            },
+        )?;
+        tx.add_review(
+            "cofre",
+            &format!("doc:Notas/{key}.md"),
+            &serde_json::json!({}),
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    s.checkpoint_truncate().unwrap();
+    for (f, b) in db_bytes(&s) {
+        assert!(!contains(&b, key.as_bytes()), "key in {f}");
+        assert!(!contains(&b, pw.as_bytes()), "password in {f}");
+    }
+}

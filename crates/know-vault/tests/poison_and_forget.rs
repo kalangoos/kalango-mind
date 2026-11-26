@@ -172,7 +172,17 @@ fn secrets_in_a_note_never_reach_the_database() {
         format!("---\napi_key: {key}\n---\n# Acesso\n\nA senha do roteador: password = {pw}\n\n> token: {key}\n"),
     )
     .unwrap();
+    std::fs::write(root.join(format!("Notas/{key}.md")), "# nome com segredo\n").unwrap();
+    std::fs::write(
+        root.join("Notas/Cabeçalho.md"),
+        format!("# password: {pw}\n\n#token={pw}\n\ntexto\n"),
+    )
+    .unwrap();
     let s = know_vault::scan(&root, &know_vault::ScanOptions::new(INSTANCE)).unwrap();
+    assert!(s
+        .ignored
+        .iter()
+        .any(|(p, r)| p.contains("ghp_") && r.code() == "nome_com_segredo"));
     let mut st = store(d.path());
     know_vault::import::import(&mut st, &s, &import_opts()).unwrap();
     st.checkpoint_truncate().unwrap();

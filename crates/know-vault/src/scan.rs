@@ -26,6 +26,8 @@ pub enum IgnoreReason {
     /// A symlinked folder whose target was already walked (a cycle or a second path to it).
     SymlinkAlreadyWalked,
     UnsupportedEncoding,
+    /// The file name holds something shaped like a secret: never stored, not even its name.
+    SecretInName,
 }
 
 impl IgnoreReason {
@@ -39,6 +41,7 @@ impl IgnoreReason {
             Self::OutsideSymlink => "link_simbolico_externo",
             Self::SymlinkAlreadyWalked => "link_simbolico_repetido",
             Self::UnsupportedEncoding => "codificacao_nao_suportada",
+            Self::SecretInName => "nome_com_segredo",
         }
     }
 }
@@ -286,6 +289,10 @@ impl Walker<'_> {
             };
             let rel = format!("{prefix}{name}");
             let abs = e.path();
+            if know_core::privacy::redact_secrets(&rel).is_some() {
+                self.ignored.push((rel, IgnoreReason::SecretInName));
+                continue;
+            }
             let Ok(meta) = std::fs::symlink_metadata(&abs) else {
                 continue;
             };

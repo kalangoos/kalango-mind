@@ -583,6 +583,10 @@ impl Tx<'_> {
         self.t
     }
 
+    fn clean_opt(&self, s: &Option<String>) -> Result<Option<String>> {
+        s.as_deref().map(|x| self.clean(x)).transpose()
+    }
+
     /// Secret redaction at the single choke point of every text column.
     fn clean(&self, s: &str) -> Result<String> {
         let (out, n) = clean_for_storage(s);
@@ -645,6 +649,10 @@ impl Tx<'_> {
     /// Inserts a document and its index rows. An existing document at the same path is first removed with
     /// everything derived from it (no tombstone: this is a re-read, not a forget).
     pub fn put_document(&self, d: &NewDocument) -> Result<i64> {
+        // a name that holds a secret is refused: storing it under a cleaned name would break its identity
+        if know_core::privacy::redact_secrets(&d.path).is_some() {
+            return Err(StoreError::Refused("the file name holds a secret".into()));
+        }
         if let Some(old) = self.document_id(d.vault_id, &d.path)? {
             forget::cascade(self.conn(), &[NodeRef::Document(old)], false, &[])?;
         }
@@ -685,7 +693,7 @@ impl Tx<'_> {
             self.conn().execute(
                 "INSERT INTO blocks(document_id, block_ref, heading_path, kind, span_start, span_end, sha256)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id, b.block_ref, b.heading_path, b.kind, b.span.0 as i64, b.span.1 as i64, b.sha256],
+                params![id, self.clean_opt(&b.block_ref)?, self.clean(&b.heading_path)?, b.kind, b.span.0 as i64, b.span.1 as i64, b.sha256],
             )?;
         }
         for l in &d.links {
@@ -696,9 +704,9 @@ impl Tx<'_> {
                     id,
                     self.clean(&l.raw)?,
                     l.kind,
-                    l.target_path,
-                    l.heading,
-                    l.block_ref,
+                    self.clean_opt(&l.target_path)?,
+                    self.clean_opt(&l.heading)?,
+                    self.clean_opt(&l.block_ref)?,
                     l.display.as_deref().map(|s| self.clean(s)).transpose()?,
                     l.state,
                     l.span.0 as i64,
@@ -709,7 +717,7 @@ impl Tx<'_> {
         for t in &d.tags {
             self.conn().execute(
                 "INSERT INTO tags(document_id, tag, tag_norm, source, span_start) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, t.tag, t.tag_norm, t.source, t.span_start.map(|x| x as i64)],
+                params![id, self.clean(&t.tag)?, self.clean(&t.tag_norm)?, t.source, t.span_start.map(|x| x as i64)],
             )?;
         }
         let now = now_ns();
@@ -723,7 +731,7 @@ impl Tx<'_> {
                     in_facts, span_start, span_end, created_ns) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     id,
-                    u.block_ref,
+                    self.clean_opt(&u.block_ref)?,
                     self.clean(&u.title)?,
                     self.clean(&u.body)?,
                     d.scope.to_string(),
@@ -768,7 +776,7 @@ impl Tx<'_> {
             "INSERT INTO units(document_id, block_ref, title, body, scope, sensitivity, taint, provenance, in_facts,
                 created_ns) VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8)",
             params![
-                u.block_ref,
+                self.clean_opt(&u.block_ref)?,
                 self.clean(&u.title)?,
                 self.clean(&u.body)?,
                 scope.to_string(),
@@ -801,7 +809,7 @@ impl Tx<'_> {
                 prov_rank = max(prov_rank, excluded.prov_rank), updated_ns = excluded.updated_ns",
             params![
                 id,
-                e.kind,
+                self.clean(&e.kind)?,
                 name,
                 e.scope.to_string(),
                 e.sensitivity.level(),
@@ -862,7 +870,7 @@ impl Tx<'_> {
                 id,
                 a.subject_id,
                 a.predicate.as_str(),
-                a.label,
+                self.clean_opt(&a.label)?,
                 object_id,
                 object_value,
                 self.clean(&a.text)?,
@@ -907,7 +915,7 @@ impl Tx<'_> {
                 id,
                 assertion_id,
                 e.source_kind.as_str(),
-                e.source_ref,
+                self.clean(&e.source_ref)?,
                 quote,
                 know_core::sha256_hex(quote.as_bytes()),
                 e.source_sha256,
@@ -1021,7 +1029,7 @@ impl Tx<'_> {
         let id = know_core::ids::new_id("rev");
         self.conn().execute(
             "INSERT INTO reviews(id, kind, ref, detail_json, created_ns) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, kind, reference, self.clean(&detail.to_string())?, now_ns()],
+            params![id, kind, self.clean(reference)?, self.clean(&detail.to_string())?, now_ns()],
         )?;
         Ok(id)
     }
