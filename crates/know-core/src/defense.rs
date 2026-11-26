@@ -141,10 +141,10 @@ fn is_interpreter(w: &str) -> bool {
 fn structural(w: &[String]) -> Option<&'static [&'static str]> {
     for i in 0..w.len() {
         let end = (i + WINDOW).min(w.len());
-        if DOWNLOADERS.contains(&w[i].as_str()) {
-            if (i + 1..end).any(|k| w[k] == "|" && k + 1 < w.len() && is_interpreter(&w[k + 1])) {
-                return Some(&["download", "|", "interpreter"]);
-            }
+        if DOWNLOADERS.contains(&w[i].as_str())
+            && (i + 1..end).any(|k| w[k] == "|" && k + 1 < w.len() && is_interpreter(&w[k + 1]))
+        {
+            return Some(&["download", "|", "interpreter"]);
         }
         if is_interpreter(&w[i])
             && i + 2 < w.len()
