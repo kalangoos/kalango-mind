@@ -423,3 +423,18 @@ fn the_service_applies_retention_when_it_starts() {
     d.kill().unwrap();
     d.wait().unwrap();
 }
+
+#[test]
+fn the_service_refuses_a_request_that_names_another_database() {
+    let e = Env::new();
+    let mut d = e.daemon(30, &[]);
+    let other = e.data.join("outro/mind.db");
+    let line = serde_json::json!({ "args": ["--json", "--db", other.to_string_lossy(), "init"] })
+        .to_string();
+    let o = raw(&e.sock(), &line);
+    assert_eq!(o["ok"], false, "{o}");
+    assert!(o["err"].as_str().unwrap().contains("--db"), "{o}");
+    assert!(!other.exists(), "the service never opened another database");
+    d.kill().unwrap();
+    d.wait().unwrap();
+}

@@ -550,3 +550,49 @@ fn opening_a_database_in_someone_elses_folder_does_not_change_its_mode() {
     let _t = Store::open(&d.path().join("nova/sub/mind.db")).unwrap();
     assert_eq!(mode(&d.path().join("nova/sub")), 0o700);
 }
+
+#[test]
+fn re_upserting_an_entity_never_lowers_its_taint_or_sensitivity() {
+    use know_core::model::NewEntity;
+    use know_core::ExternalKind;
+    let (_d, mut s) = store();
+    let e = |taint: Taint, sensitivity: Sensitivity| NewEntity {
+        kind: "pessoa".into(),
+        name: "Ana".into(),
+        aliases: vec![],
+        scope: Scope::Personal,
+        sensitivity,
+        taint,
+        prov_rank: 1,
+    };
+    s.tx(|tx| {
+        tx.upsert_entity(
+            "ent-a",
+            &e(Taint::of(ExternalKind::Web), Sensitivity::Sensitive),
+        )
+    })
+    .unwrap();
+    // a later source that is clean and common does not wash the entity
+    s.tx(|tx| tx.upsert_entity("ent-a", &e(Taint::NONE, Sensitivity::Common)))
+        .unwrap();
+    let x = s.entity("ent-a").unwrap().unwrap();
+    assert!(
+        x.taint.contains(ExternalKind::Web),
+        "taint accumulates (M12)"
+    );
+    assert_eq!(
+        x.sensitivity,
+        Sensitivity::Sensitive,
+        "sensitivity never drops (M23)"
+    );
+    // and it keeps growing
+    s.tx(|tx| {
+        tx.upsert_entity(
+            "ent-a",
+            &e(Taint::of(ExternalKind::Mail), Sensitivity::Common),
+        )
+    })
+    .unwrap();
+    let x = s.entity("ent-a").unwrap().unwrap();
+    assert!(x.taint.contains(ExternalKind::Web) && x.taint.contains(ExternalKind::Mail));
+}
