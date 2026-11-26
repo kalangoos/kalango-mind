@@ -76,6 +76,25 @@ fn setup(
                 taint: Taint::NONE,
             },
         )?;
+        let action =
+            PersonAction::remember_typed("p", 2, ActionOrigin::Ui, Provenance::User, Taint::NONE)
+                .unwrap();
+        tx.remember(
+            action,
+            &NewAssertion {
+                subject_id: "ent-farol".into(),
+                predicate: Predicate::RelatedTo,
+                label: None,
+                object: Object::None,
+                text: "Fica no cais norte".into(),
+                status: Unconfirmed::Fact,
+                kind: AssertionKind::Fact,
+                validity: Validity::recorded_now(),
+                scope: Scope::Personal,
+                sensitivity: Sensitivity::Common,
+                taint: Taint::NONE,
+            },
+        )?;
         Ok(())
     })
     .unwrap();
@@ -198,4 +217,32 @@ fn a_mirror_exported_but_never_synced_is_removed_too() {
         .query_row("SELECT count(*) FROM vault_writes", [], |r| r.get(0))
         .unwrap();
     assert_eq!(n, 0, "the engine's record of the write goes too");
+}
+
+fn assertion_with(st: &know_store::Store, text: &str) -> String {
+    st.conn()
+        .query_row(
+            "SELECT id FROM assertions WHERE text LIKE '%' || ?1 || '%'",
+            [text],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn forgetting_one_fact_rewrites_a_mirror_that_was_never_synced() {
+    let (_d, root, mut st, rel) = setup(false, false);
+    let a = assertion_with(&st, SENTINEL);
+    let r = know_vault::forget::forget(&mut st, &NodeRef::Assertion(a)).unwrap();
+    assert_eq!(r.files_rewritten, vec![rel.clone()], "{r:?}");
+    let text = std::fs::read_to_string(root.join(&rel)).unwrap();
+    assert!(!text.contains(SENTINEL), "{text}");
+    assert!(text.contains("cais norte"), "the other fact stays");
+    st.checkpoint_truncate().unwrap();
+    assert!(bytes_have(&st, SENTINEL).is_empty());
+    // the last fact goes: the mirror goes too
+    let b = assertion_with(&st, "cais norte");
+    let r = know_vault::forget::forget(&mut st, &NodeRef::Assertion(b)).unwrap();
+    assert_eq!(r.files_removed, vec![rel.clone()], "{r:?}");
+    assert!(!root.join(&rel).exists());
 }

@@ -1199,6 +1199,19 @@ impl Tx<'_> {
         Ok(())
     }
 
+    /// The engine no longer has a note at `path`: its write record and the reviews that name it go.
+    pub fn drop_vault_write(&self, vault_id: i64, path: &str) -> Result<()> {
+        self.conn().execute(
+            "DELETE FROM reviews WHERE ref = ?1",
+            [format!("doc:{path}")],
+        )?;
+        self.conn().execute(
+            "DELETE FROM vault_writes WHERE vault_id = ?1 AND path = ?2",
+            params![vault_id, path],
+        )?;
+        Ok(())
+    }
+
     /// The entity a generated note written by the engine shows.
     pub fn set_vault_write_entity(&self, vault_id: i64, path: &str, entity_id: &str) -> Result<()> {
         self.conn().execute(

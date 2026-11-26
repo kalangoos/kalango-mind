@@ -84,23 +84,18 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             }
         }
     }
-    // entities that survive but lose assertions: their mirrors are rewritten
+    // entities that survive but lose assertions: their mirrors are rewritten (or removed when nothing is left).
+    // Mirrors are found through the engine's own write records, so a note exported but never synced counts too.
     let mut touched_vaults: BTreeSet<i64> = BTreeSet::new();
+    let mut touched_subjects: BTreeSet<String> = BTreeSet::new();
     for n in &preview {
         if let NodeRef::Assertion(a) = n {
             if let Ok(x) = store.assertion(a) {
                 if !preview.contains(&NodeRef::Entity(x.subject_id.clone())) {
-                    let has_mirror: bool = store
-                        .conn()
-                        .query_row(
-                            "SELECT 1 FROM documents WHERE entity_id = ?1 AND kind = 'gerada'",
-                            [&x.subject_id],
-                            |_| Ok(()),
-                        )
-                        .is_ok();
-                    if has_mirror {
-                        for v in store.vaults()? {
+                    for (root, _, _) in store.mirror_writes(&x.subject_id)? {
+                        if let Some(v) = store.vault_by_root(&root)? {
                             touched_vaults.insert(v.id);
+                            touched_subjects.insert(x.subject_id.clone());
                         }
                     }
                 }
@@ -146,8 +141,36 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             &pol,
             Default::default(),
         ) {
+            // proposals and requests about the old content of a rewritten mirror may hold the forgotten text
+            for p in r.written.iter().chain(r.merged.iter()) {
+                store.tx(|tx| {
+                    tx.query_conn()
+                        .execute("DELETE FROM reviews WHERE ref = ?1", [format!("doc:{p}")])
+                        .map(|_| ())
+                        .map_err(Into::into)
+                })?;
+            }
             rep.files_rewritten
                 .extend(r.written.into_iter().chain(r.merged));
+        }
+    }
+    // a surviving entity with nothing left to show: its mirror goes
+    let (shown, _) = crate::export::plan_notes(store, Default::default())
+        .map_err(|e| StoreError::Refused(e.to_string()))?;
+    for e in touched_subjects {
+        if shown.iter().any(|n| n.kalango_id == e) {
+            continue;
+        }
+        for (root, path, sha) in store.mirror_writes(&e)? {
+            match write::safe_remove(std::path::Path::new(&root), &path, &sha) {
+                Ok(()) => {
+                    if let Some(v) = store.vault_by_root(&root)? {
+                        store.tx(|tx| tx.drop_vault_write(v.id, &path))?;
+                    }
+                    rep.files_removed.push(path)
+                }
+                Err(_) => rep.files_kept.push(path),
+            }
         }
     }
     Ok(rep)
