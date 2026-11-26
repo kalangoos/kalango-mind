@@ -88,6 +88,8 @@ pub struct NewUnit {
     pub span: Option<(usize, usize)>,
     /// Taint of this unit on top of its document's (a mirror line carries its claim's).
     pub taint: Taint,
+    /// Knowledge of another installation (a `^c-` line of its generated note): provenance `unknown`, outside facts.
+    pub foreign: bool,
 }
 
 #[derive(Clone, Debug)]

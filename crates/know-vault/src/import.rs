@@ -194,6 +194,7 @@ fn to_document(
                     sensitivity: u.sensitivity,
                     span: u.span,
                     taint,
+                    foreign: foreign_claim(a, u.block_ref.as_deref()),
                 })
             })
             .collect(),
@@ -206,6 +207,19 @@ fn to_document(
             })
             .collect(),
     }
+}
+
+/// A `^c-` line of a generated note from another installation: that installation's knowledge.
+fn foreign_claim(a: &Analysis, block_ref: Option<&str>) -> bool {
+    a.generated.as_ref().is_some_and(|g| !g.own) && block_ref.is_some_and(|b| b.starts_with("c-"))
+}
+
+/// Whether a link sits inside such a line (it makes no link fact).
+fn in_foreign_claim(a: &Analysis, span: (usize, usize)) -> bool {
+    a.units.iter().any(|u| {
+        u.span.is_some_and(|s| s.0 <= span.0 && span.1 <= s.1)
+            && foreign_claim(a, u.block_ref.as_deref())
+    })
 }
 
 fn doc_ref(path: &str) -> String {
@@ -239,6 +253,15 @@ fn add_reviews(
         add(
             "procedencia",
             serde_json::json!({ "motivo": "recorte_da_web", "taint": a.taint.names() }),
+        )?;
+    }
+    if a.units
+        .iter()
+        .any(|u| foreign_claim(a, u.block_ref.as_deref()))
+    {
+        add(
+            "cofre",
+            serde_json::json!({ "motivo": "afirmacoes_de_outra_instalacao", "instancia": a.generated.as_ref().and_then(|g| g.instance.clone()) }),
         )?;
     }
     if a.kind == FileKind::ConflictCopy {
@@ -430,7 +453,7 @@ pub fn import(
             let from = entity_id_for(vault_id, &a.path);
             let mut grouped: BTreeMap<LinkKey, Vec<(&ResolvedLink, String)>> = BTreeMap::new();
             for (key, l) in all_links(a) {
-                if l.res.state != LinkState::Resolved {
+                if l.res.state != LinkState::Resolved || in_foreign_claim(a, l.link.span) {
                     continue;
                 }
                 let Some(target) = l.res.target.as_deref() else { continue };

@@ -347,6 +347,7 @@ impl Store {
                         sensitivity,
                         span: None,
                         taint: Taint::NONE,
+                        foreign: false,
                     },
                     &scope,
                     provenance,

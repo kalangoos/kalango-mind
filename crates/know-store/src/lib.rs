@@ -772,8 +772,8 @@ impl Tx<'_> {
                     d.scope.to_string(),
                     u.sensitivity.raise(d.sensitivity).level(),
                     d.taint.union(u.taint).bits() as i64,
-                    d.provenance.to_string(),
-                    d.in_facts,
+                    if u.foreign { "unknown".to_owned() } else { d.provenance.to_string() },
+                    d.in_facts && !u.foreign,
                     u.span.map(|s| s.0 as i64),
                     u.span.map(|s| s.1 as i64),
                     now

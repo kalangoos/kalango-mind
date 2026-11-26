@@ -127,6 +127,7 @@ fn main() {
                         sensitivity: Sensitivity::Common,
                         span: None,
                         taint: Taint::NONE,
+                        foreign: false,
                     }
                 })
                 .collect();
