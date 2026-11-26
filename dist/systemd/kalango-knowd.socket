@@ -1,0 +1,15 @@
+# Kalango Mind service, started on the first connection (socket activation). Install into
+# ~/.config/systemd/user/ (or /usr/lib/systemd/user/) with kalango-knowd.service, then
+#   systemctl --user enable --now kalango-knowd.socket
+[Unit]
+Description=Kalango Mind (socket)
+Documentation=https://github.com/kalangoos/kalango-knowledge
+
+[Socket]
+ListenStream=%t/kalango/know.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

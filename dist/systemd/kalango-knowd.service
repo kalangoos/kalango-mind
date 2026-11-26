@@ -1,0 +1,22 @@
+[Unit]
+Description=Kalango Mind (knowledge engine of the agents)
+Documentation=https://github.com/kalangoos/kalango-knowledge
+Requires=kalango-knowd.socket
+
+[Service]
+# Started by kalango-knowd.socket; exits by itself after 10 minutes without requests and without work.
+Type=simple
+ExecStart=/usr/bin/kalango-knowd
+# outside kalango-agentes.slice: the service refuses callers from there, and must not live there itself
+Slice=app.slice
+Nice=10
+IOSchedulingClass=idle
+MemoryHigh=256M
+MemoryMax=512M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+UMask=0077
+
+[Install]
+Also=kalango-knowd.socket
