@@ -109,26 +109,64 @@ guardam as tabelas (ordens que devem cair e textos que devem passar).
 
 ## Segredos: o que é pego e limites
 
-Pego (testes `round5_secret_shapes`, `keyword_led_secrets` e os da Train em `privacy.rs`):
+O apagador é uma **rede de segurança por padrões, não uma garantia**: cobre as formas comuns e erra, quando erra, para
+o lado de não guardar. O lugar de um segredo é o cofre do kalangod, que nunca é fonte do Mind.
 
-- prefixos conhecidos (`sk-`, `ghp_`, `github_pat_`, `xoxb-`, `glpat-`, `AKIA`/`ASIA`, `AIza`, `hf_`…), JWT, blocos
-  PEM, `Bearer …` (regras do Kalango Train);
+Pego (testes em `privacy.rs`: `round5_secret_shapes`, `keyword_led_secrets`, `compound_key_names_without_separator`,
+`more_token_prefixes`, `ssh_key_blob`, `command_line_password_flags`, `ordinary_code_and_paths_stay`,
+`labels_in_other_languages_and_codes`, `card_numbers_with_luhn` e os da Train):
+
+- prefixos conhecidos (`sk-`, `ghp_`, `github_pat_`, `xoxb-`, `xapp-`, `glpat-`, `AKIA`/`ASIA`, `AIza`, `hf_`, `npm_`,
+  `whsec_`, `shpat_`, `dop_v1_`, `lin_api_`, `SG.<id>.<segredo>`, `ya29.`, `hvs.`, `AGE-SECRET-KEY-`…), JWT, blocos
+  PEM, `Bearer …` e o blob `AAAA…` de uma linha `ssh-ed25519`/`ssh-rsa`/`ecdsa-sha2-nistp256` (a chave pública também
+  vai: não faz mal esconder);
 - **nome de chave com cara de segredo**, em qualquer caixa e separado por `_`, `-` ou `.`, com `=` ou `:`:
   `senha=`, `SENHA_BANCO=`, `DB_PASS=`, `db_pwd =`, `secret_key=`, `AWS_SECRET_ACCESS_KEY=`, `API_TOKEN=`, `PIN=`,
-  `credenciais:`, `"password": "…"`; `key`/`chave` só com qualificador (`api_key`, `chave_privada`,
-  `ACCESS_KEY`). `passphrase:` leva o resto da linha;
+  `credenciais:`, `psk=`, `"password": "…"`; também **sem separador**, quando o nome termina na palavra
+  (`PGPASSWORD`, `DBPASSWORD`, `clientsecret`, `githubtoken`); `key`/`chave` só com qualificador (`api_key`,
+  `chave_privada`, `ACCESS_KEY`). `passphrase:` leva o resto da linha;
 - **senha de URI**: `postgres://u:SENHA@host`, `https://ana:SENHA@host`;
-- **em frase, em português e inglês**: "a senha do banco é X", "my password is X", "chave do wifi: X", "a chave da
-  API é X", "The API key is X", "o token do github é X", "PIN do cartão é 4821", "senha do cartão 1234 5678 9012
-  3456" (o número em grupos), "Código de recuperação: 7F3K-92LQ-XX81", "recovery code: …", "credenciais: admin /
-  P@ssw0rd123", "user joao / pass X", "ssh root@host password X". O valor é a primeira palavra com cara de segredo
-  (algarismo, ou letras de caixa misturada com símbolo) até quatro palavras depois da palavra-chave.
+- **flags de linha de comando**: `curl -u user:SENHA` (e `--user`), `sshpass -p SENHA`/`-pSENHA`, `mysql -pSENHA`,
+  `openssl … -k SENHA`/`-pass pass:SENHA`, `wget --password=`; o comando vale até o fim da linha ou `|`, `;`, `&&`;
+- **número de cartão** com dígito de Luhn e prefixo/tamanho de bandeira (Visa, Mastercard, Amex, Discover, Diners,
+  JCB, Elo/UnionPay 62), **mesmo sem palavra antes**, colado, em grupos por espaço ou traço, ou dígito a dígito;
+  colado a letras, a `_` ou a decimais fica de fora;
+- **em frase**, em português, inglês, espanhol, alemão e francês: "a senha do banco é X", "my password is X", "chave
+  do wifi: X", "a senha de acesso ao servidor é X", "passwort: X", "contraseña: X", "mot de passe: X", "login ana /
+  X", "codigo 2fa 482913", "CVV: 123" (três ou quatro algarismos), "o token do github é X", "PIN do cartão é 4821",
+  "senha do cartão 1234 5678 9012 3456", "Código de recuperação: 7F3K-92LQ-XX81", "recovery key: ABCD-EFGH-JKLM-NPQR",
+  "backup codes: 8372-9102 1928-3746 …" (vários códigos seguidos), "credenciais: admin / P@ssw0rd123". O valor é a
+  primeira palavra com cara de segredo (algarismo; letras de caixa misturada com símbolo; três ou mais grupos de
+  maiúsculas e algarismos com traço) até quatro palavras depois da palavra-chave (e até seis para achar o "é").
 
-**Não é pego**: um segredo que é uma palavra comum ("a senha é girassol"), uma frase-senha sem rótulo, um segredo dito
-por perífrase ou partido entre linhas distantes. Valores com algarismo perto de "senha"/"token" (uma data, "senha de
-2025") podem ser redigidos sem ser segredo: o erro é para o lado de não guardar. A interface ensina a guardar
-segredos no cofre do kalangod, que nunca é fonte do Mind. As regras novas valem aqui até existir o crate
-compartilhado `kalango-privacidade`; o Train recebe as mesmas regras lá.
+**Não apaga código normal** (a rodada 6 do crítico achou cinco casos): um valor que é chamada de função
+(`lexer.next_token()`, `Field(min_length=8)`) ou caminho de arquivo (`~/.ssh/id_ed25519.pub`, `./config.toml`,
+`/run/secrets/db`, `*.pub`, `*.pem`…) não é segredo; "com/with/using/usando/via" interrompem a busca do valor
+("gere a chave com ssh-keygen -t ed25519"); uma chave `token` só vale com valor que pareça segredo ou tenha 20
+caracteres ou mais (`token: "refresh"` e `token_type=refresh_token` ficam).
+
+**Não é pego** (limites conhecidos, medidos abaixo): um segredo que é uma palavra comum ("a senha é girassol", "senha
+do root é toor"), uma frase-senha ou senha por extenso sem rótulo ("azul-cavalo-bateria-grampo"), a frase-semente
+(`seed phrase: abandon ability …`), um cookie de sessão (`session=<hex>`), número de cartão **sem dígito de Luhn
+válido** ou de bandeira que não está na lista, `secret: "abc"` (valor curto demais), ids que só parecem token (`AC…` da
+Twilio, `pat_…`), um segredo dito por perífrase ou partido entre linhas distantes, e qualquer formato de comando que
+não seja um dos listados. CPF é só **classificado** (`detect`: sobe a sensibilidade), não apagado. Valores com algarismo
+perto de "senha"/"token"/"login"/"codes" (uma data, "senha de 2025") podem ser redigidos sem ser segredo: o erro é
+para o lado de não guardar.
+
+### Taxas medidas (corpus do crítico, rodada 6, `probe.sh`, 2026-11-26)
+
+| corpus | linhas | antes (HEAD b10b3fa) | depois |
+|---|---|---|---|
+| `sec.tsv` (segredos, vazamentos) | 73 | 21 vazam (71% apagados) | **7 vazam (90% apagados)** |
+| `sec2.tsv` (segredos, segundo lote) | 52 | 29 vazam (44% apagados) | **2 vazam (96% apagados)** |
+| `benign_s.tsv` (texto normal, apagado por engano) | 87 | 5 apagados (5,7%) | **0 apagados** |
+
+Juntos: 125 segredos, 50 vazavam antes (60% apagados) e 9 vazam agora (**93% apagados**); nenhuma linha que era apagada
+deixou de ser. Os 9 que vazam são os do parágrafo acima. O corpus é do mesmo crítico que escolheu os casos que
+motivaram as regras: a taxa é **da amostra**, não prova cobertura de segredos reais (um corpus novo, de outro autor,
+vai achar formas que faltam). As regras novas valem aqui até existir o crate compartilhado `kalango-privacidade`; o
+Train recebe as mesmas regras lá.
 
 ## Serviço: conexões ociosas
 
