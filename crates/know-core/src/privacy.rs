@@ -165,6 +165,21 @@ const SECRET_KEY_PARTS: &[&str] = &[
     "credenciais",
     "passphrase",
     "privatekey",
+    "psk",
+];
+/// Words that make a name a secret when they end it with no separator (`PGPASSWORD`, `DBPASSWORD`, `clientsecret`,
+/// `githubtoken`, `dbsenha`).
+const SECRET_KEY_SUFFIXES: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "token",
+    "apikey",
+    "privatekey",
+    "senha",
+    "credentials",
+    "credential",
 ];
 /// `key`/`chave` is a secret only with one of these (`api_key`, `AWS_SECRET_ACCESS_KEY`, `chave_privada`).
 const KEY_QUALIFIERS: &[&str] = &[
@@ -187,6 +202,9 @@ fn secret_key_name(key: &str) -> bool {
         .map(str::to_ascii_lowercase)
         .collect();
     parts.iter().any(|p| SECRET_KEY_PARTS.contains(&p.as_str()))
+        || parts
+            .iter()
+            .any(|p| SECRET_KEY_SUFFIXES.iter().any(|w| p.ends_with(w)))
         || (parts.iter().any(|p| p == "key" || p == "chave")
             && parts.iter().any(|p| KEY_QUALIFIERS.contains(&p.as_str())))
 }
@@ -712,6 +730,22 @@ mod tests {
         ] {
             assert_eq!(r(s), s, "{s}");
         }
+    }
+
+    #[test]
+    fn compound_key_names_without_separator() {
+        for (input, want) in [
+            ("PGPASSWORD=abc123XYZ psql -h x", "PGPASSWORD=[REDACTED] psql -h x"),
+            ("DBPASSWORD=Zq8kLm2pQ7", "DBPASSWORD=[REDACTED]"),
+            ("githubtoken: 0123abcd4567efgh", "githubtoken: [REDACTED]"),
+            ("clientsecret=0123abcd4567efgh", "clientsecret=[REDACTED]"),
+            ("wifi ssid=Casa psk=Zq8kLm2pQ7", "wifi ssid=Casa psk=[REDACTED]"),
+            ("psk=\"Zq8kLm2pQ7xyz\"", "psk=\"[REDACTED]\""),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // a name that merely contains the word in the middle is not a secret
+        assert_eq!(r("tokenizer=whisper-large-v3"), "tokenizer=whisper-large-v3");
     }
 
     #[test]
