@@ -493,20 +493,21 @@ fn a_token_the_service_did_not_issue_never_confirms() {
         !e.run(&["confirmar", &review, "--token", &planted], false)
             .ok
     );
-    // a review of another kind is never confirmable (M04)
-    let s = know_store::Store::open(&e.db()).unwrap();
-    let other: String = s
-        .conn()
-        .query_row(
-            "SELECT id FROM reviews WHERE kind <> 'fato' LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or_default();
-    drop(s);
-    if !other.is_empty() {
-        assert!(!e.run(&["confirmar", &other, "--token", &real], false).ok);
-    }
+    // a review of another kind, carrying the real token hash, is never confirmable (M04)
+    let other = {
+        let mut st = know_store::Store::open(&e.db()).unwrap();
+        st.tx(|tx| {
+            let r = tx.add_review(
+                "cofre",
+                &format!("doc:x.md"),
+                &serde_json::json!({ "motivo": "lembrar" }),
+            )?;
+            tx.set_review_token(&r, Some(&know_daemon::confirm::token_sha(&real)))?;
+            Ok(r)
+        })
+        .unwrap()
+    };
+    assert!(!e.run(&["confirmar", &other, "--token", &real], false).ok);
     assert!(
         !e.run(&["confirmar", &pasted_review, "--token", &real], false)
             .ok
@@ -607,4 +608,106 @@ fn connections_are_capped_and_requests_are_size_limited() {
     );
     d.kill().unwrap();
     d.wait().unwrap();
+}
+
+#[test]
+fn only_an_untainted_typed_remember_is_confirmable_even_with_a_matching_hash() {
+    // eligibility on its own (M1e): every row below has the right token hash recorded
+    use know_core::model::{NewAssertion, NewEntity, Object, Predicate};
+    use know_core::{
+        AssertionKind, ExternalKind, Scope, Sensitivity, Taint, Unconfirmed, Validity,
+    };
+    let d = tempfile::tempdir().unwrap();
+    let db = d.path().join("mind/mind.db");
+    let token = "c0ffee".repeat(11);
+    let sha = know_daemon::confirm::token_sha(&token);
+    let mk = |st: &mut know_store::Store,
+              text: &str,
+              taint: Taint,
+              kind: &str,
+              motivo: &str|
+     -> String {
+        st.tx(|tx| {
+            tx.upsert_entity(
+                "ent-e",
+                &NewEntity {
+                    kind: "conceito".into(),
+                    name: "E".into(),
+                    aliases: vec![],
+                    scope: Scope::Personal,
+                    sensitivity: Sensitivity::Common,
+                    taint: Taint::NONE,
+                    prov_rank: 0,
+                },
+            )?;
+            let a = tx.insert_assertion(
+                &NewAssertion {
+                    subject_id: "ent-e".into(),
+                    predicate: Predicate::RelatedTo,
+                    label: None,
+                    object: Object::None,
+                    text: text.into(),
+                    status: Unconfirmed::Fact,
+                    kind: AssertionKind::Fact,
+                    validity: Validity::recorded_now(),
+                    scope: Scope::Personal,
+                    sensitivity: Sensitivity::Common,
+                    taint,
+                },
+                &[],
+                &[],
+            )?;
+            let r = tx.add_review(kind, &a, &serde_json::json!({ "motivo": motivo }))?;
+            tx.set_review_token(&r, Some(&sha))?;
+            Ok(r)
+        })
+        .unwrap()
+    };
+    let mut st = know_store::Store::open(&db).unwrap();
+    let tainted = mk(
+        &mut st,
+        "colado mas com motivo lembrar",
+        Taint::of(ExternalKind::Paste),
+        "fato",
+        "lembrar",
+    );
+    let pasted = mk(&mut st, "motivo colado", Taint::NONE, "fato", "colado");
+    let other_kind = mk(
+        &mut st,
+        "revisão de outro tipo",
+        Taint::NONE,
+        "cofre",
+        "lembrar",
+    );
+    let good = mk(
+        &mut st,
+        "o que a pessoa digitou",
+        Taint::NONE,
+        "fato",
+        "lembrar",
+    );
+    drop(st);
+    let confirm = |rev: &str| {
+        let a: Vec<String> = [
+            "--db",
+            db.to_str().unwrap(),
+            "--json",
+            "confirmar",
+            rev,
+            "--token",
+            &token,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        client::run(&a, false, None, |_| true)
+    };
+    for r in [&tainted, &pasted, &other_kind] {
+        let o = confirm(r);
+        assert!(!o.ok, "{r}: {o:?}");
+    }
+    let o = confirm(&good);
+    assert!(o.ok && o.out.contains("\"confirmado\": true"), "{o:?}");
+    let st = know_store::Store::open(&db).unwrap();
+    assert_eq!(st.stats().unwrap().confirmed, 1);
 }

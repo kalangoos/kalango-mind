@@ -156,6 +156,22 @@ mod tests {
     }
 
     #[test]
+    fn a_loosened_private_folder_is_reset_to_0700() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("mind-confirm");
+        std::fs::create_dir(&f).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let root = rustix::fs::open(d.path(), dir_flags(), Mode::empty()).unwrap();
+        private_dir_at(&root, "mind-confirm").unwrap();
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o700,
+            "M1g"
+        );
+    }
+
+    #[test]
     fn symlinked_folders_are_refused() {
         let d = tempfile::tempdir().unwrap();
         let out = d.path().join("fora");
