@@ -438,7 +438,7 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             if !yes {
                 return Err(tr("Forgetting asks for confirmation in a terminal (or --yes)").into());
             }
-            let r = st.forget(&node).map_err(err)?;
+            let r = know_vault::forget::forget(st, &node).map_err(err)?;
             print(
                 cli,
                 serde_json::to_value(&r).unwrap_or_default(),

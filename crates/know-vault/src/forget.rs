@@ -1,0 +1,136 @@
+//! Forgetting across the database and the vault (docs/PLANO.md §14.9): the database part is one transaction
+//! ([`know_store::Store::forget`], which takes the generated mirror notes of a forgotten entity with it); right
+//! after, each mirror file the engine wrote is removed if it still holds exactly what the engine wrote, and kept
+//! (it is the person's now) otherwise. Notes of entities that survive but lost assertions are written again
+//! without them. Every text unit that went leaves a tombstone, so a mirror the person kept is not indexed again.
+
+use crate::write::{self, VaultMode, WritePolicy};
+use know_store::{forget::ForgetReport, NodeRef, Store, StoreError};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct VaultForgetReport {
+    pub database: ForgetReport,
+    /// Mirror notes removed from the vault (`Kalango/…`).
+    pub files_removed: Vec<String>,
+    /// Mirror notes the person edited: hers now, left in place (their forgotten lines are not indexed again).
+    pub files_kept: Vec<String>,
+    /// Mirror notes rewritten without the forgotten assertions.
+    pub files_rewritten: Vec<String>,
+}
+
+struct Mirror {
+    root: PathBuf,
+    path: String,
+    sha: String,
+    vault_id: i64,
+    instance: String,
+    mode: String,
+}
+
+fn mirrors(store: &Store, docs: &BTreeSet<i64>) -> Result<Vec<Mirror>, StoreError> {
+    let mut out = Vec::new();
+    for d in docs {
+        let Some(doc) = store.document(*d)? else {
+            continue;
+        };
+        if doc.kind != "gerada" || doc.writer != "agente:kalango-mind" {
+            continue;
+        }
+        let Some(v) = store.vaults()?.into_iter().find(|v| v.id == doc.vault_id) else {
+            continue;
+        };
+        let base = store.vault_write_base(v.id, &doc.path)?;
+        out.push(Mirror {
+            root: PathBuf::from(&v.root),
+            path: doc.path.clone(),
+            // only what the engine itself wrote last may be removed
+            sha: base.map(|b| know_core::sha256_hex(&b)).unwrap_or_default(),
+            vault_id: v.id,
+            instance: v.instance_id.clone(),
+            mode: v.mode.clone(),
+        });
+    }
+    Ok(out)
+}
+
+pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, StoreError> {
+    let preview = store.forget_preview(node)?;
+    let docs: BTreeSet<i64> = preview
+        .iter()
+        .filter_map(|n| match n {
+            NodeRef::Document(d) => Some(*d),
+            _ => None,
+        })
+        .collect();
+    let gone_mirrors = mirrors(store, &docs)?;
+    // entities that survive but lose assertions: their mirrors are rewritten
+    let mut touched_vaults: BTreeSet<i64> = BTreeSet::new();
+    for n in &preview {
+        if let NodeRef::Assertion(a) = n {
+            if let Ok(x) = store.assertion(a) {
+                if !preview.contains(&NodeRef::Entity(x.subject_id.clone())) {
+                    let has_mirror: bool = store
+                        .conn()
+                        .query_row(
+                            "SELECT 1 FROM documents WHERE entity_id = ?1 AND kind = 'gerada'",
+                            [&x.subject_id],
+                            |_| Ok(()),
+                        )
+                        .is_ok();
+                    if has_mirror {
+                        for v in store.vaults()? {
+                            touched_vaults.insert(v.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let database = store.forget(node)?;
+    let mut rep = VaultForgetReport {
+        database,
+        ..Default::default()
+    };
+    for m in gone_mirrors {
+        if VaultMode::parse(&m.mode) == Some(VaultMode::ReadOnly) {
+            rep.files_kept.push(m.path);
+            continue;
+        }
+        match write::safe_remove(&m.root, &m.path, &m.sha) {
+            Ok(()) => rep.files_removed.push(m.path),
+            Err(_) => rep.files_kept.push(m.path),
+        }
+        let _ = (m.vault_id, &m.instance);
+    }
+    for vid in touched_vaults {
+        let Some(v) = store.vaults()?.into_iter().find(|v| v.id == vid) else {
+            continue;
+        };
+        let mode = VaultMode::parse(&v.mode).unwrap_or(VaultMode::KalangoFolder);
+        if mode == VaultMode::ReadOnly {
+            continue;
+        }
+        let Ok(s) = crate::scan(
+            std::path::Path::new(&v.root),
+            &crate::ScanOptions::new(&v.instance_id),
+        ) else {
+            continue;
+        };
+        let mut pol = WritePolicy::new(mode, s.config.open_files.clone());
+        pol.quiet_ns = 0;
+        if let Ok(r) = crate::export::export_to_vault(
+            store,
+            &s,
+            v.id,
+            &v.instance_id,
+            &pol,
+            Default::default(),
+        ) {
+            rep.files_rewritten
+                .extend(r.written.into_iter().chain(r.merged));
+        }
+    }
+    Ok(rep)
+}

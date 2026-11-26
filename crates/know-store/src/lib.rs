@@ -714,6 +714,10 @@ impl Tx<'_> {
         }
         let now = now_ns();
         for u in &d.units {
+            // what the person forgot is not indexed again, even when a copy is still in the vault
+            if self.is_tombstoned("unit", &know_core::norm(&u.body))? && !u.body.trim().is_empty() {
+                continue;
+            }
             self.conn().execute(
                 "INSERT INTO units(document_id, block_ref, title, body, scope, sensitivity, taint, provenance,
                     in_facts, span_start, span_end, created_ns) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",

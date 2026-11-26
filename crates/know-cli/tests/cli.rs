@@ -126,7 +126,7 @@ fn init_import_search_show_forget_stats() {
     let (ok, _, err) = run(&e, &["forget", "Notas/Ideias 💡.md"]);
     assert!(!ok && err.contains("terminal"), "{err}");
     let f = json(&e, &["forget", "Notas/Ideias 💡.md", "--yes"]);
-    assert_eq!(f["documents"], 1);
+    assert_eq!(f["database"]["documents"], 1);
     assert!(json(&e, &["search", "emoji"])["trechos"]
         .as_array()
         .unwrap()

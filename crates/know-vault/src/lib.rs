@@ -11,6 +11,7 @@
 pub mod body;
 pub mod config;
 pub mod export;
+pub mod forget;
 pub mod frontmatter;
 pub mod generate;
 pub mod import;

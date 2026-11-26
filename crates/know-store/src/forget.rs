@@ -108,6 +108,18 @@ pub fn closure(conn: &Connection, roots: &[NodeRef]) -> Result<BTreeSet<NodeRef>
                 )? {
                     add(NodeRef::Assertion(a), &mut removed, &mut queue);
                 }
+                // the generated notes that mirror it in a vault
+                for d in ids(
+                    conn,
+                    "SELECT id FROM documents WHERE entity_id = ?1 AND kind = 'gerada'",
+                    e,
+                )? {
+                    add(
+                        NodeRef::Document(d.parse().unwrap_or_default()),
+                        &mut removed,
+                        &mut queue,
+                    );
+                }
             }
             NodeRef::Assertion(a) => {
                 for ev in ids(conn, "SELECT id FROM evidence WHERE assertion_id = ?1", a)? {
@@ -175,6 +187,33 @@ pub fn cascade(
         }
     }
     let removed = closure(conn, roots)?;
+    if tombstone {
+        // every text unit that goes leaves its content-free key: a copy left in the vault (a mirror the person
+        // edited, the same paragraph in another note) is not indexed again
+        let now = know_core::time::now_ns();
+        for n in &removed {
+            if let NodeRef::Unit(u) = n {
+                // in a generated mirror only the engine's claim lines (`^c-…`) are tombstoned: the rest is the
+                // person's own text
+                if let Some(body) = conn
+                    .query_row(
+                        "SELECT u.body FROM units u LEFT JOIN documents d ON d.id = u.document_id
+                         WHERE u.id = ?1 AND (d.kind IS NOT 'gerada' OR u.block_ref LIKE 'c-%')",
+                        [u],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?
+                {
+                    if !body.trim().is_empty() {
+                        rep.tombstones += conn.execute(
+                            "INSERT OR IGNORE INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, 'unit', ?2)",
+                            params![tombstone_key("unit", &know_core::norm(&body)), now],
+                        )?;
+                    }
+                }
+            }
+        }
+    }
     let removed_assertions: HashSet<String> = removed
         .iter()
         .filter_map(|n| match n {
@@ -218,6 +257,11 @@ pub fn cascade(
         if let NodeRef::Document(d) = n {
             conn.execute(
                 "DELETE FROM vault_writes WHERE (vault_id, path) IN (SELECT vault_id, path FROM documents WHERE id = ?1)",
+                [d],
+            )?;
+            // fusion proposals and person-edit requests name the document by path
+            conn.execute(
+                "DELETE FROM reviews WHERE ref = (SELECT 'doc:' || path FROM documents WHERE id = ?1)",
                 [d],
             )?;
             rep.documents += conn.execute("DELETE FROM documents WHERE id = ?1", [d])?;
