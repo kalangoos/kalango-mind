@@ -23,6 +23,8 @@ pub struct ForgetReport {
     pub units: usize,
     pub recomputed: usize,
     pub tombstones: usize,
+    /// The rows are deleted (committed); the page cleanup (FTS merge, WAL truncation) could not finish yet.
+    pub cleanup_pending: bool,
 }
 
 fn children(conn: &Connection, n: &NodeRef) -> Result<Vec<NodeRef>> {
@@ -292,9 +294,10 @@ impl Store {
     /// Forgets `target` and everything derived only from it, in one transaction, leaves a tombstone, and truncates
     /// the WAL so no copy of the forgotten pages stays behind.
     pub fn forget(&mut self, target: &NodeRef) -> Result<ForgetReport> {
-        let rep =
+        let mut rep =
             self.tx(|tx| cascade(tx.query_conn(), std::slice::from_ref(target), true, &[]))?;
-        self.after_delete()?;
+        // committed: from here on it is forgotten; what is left is cleaning the pages, never an error
+        rep.cleanup_pending = !self.finish_cleanup().unwrap_or(false);
         Ok(rep)
     }
 
@@ -303,12 +306,46 @@ impl Store {
         closure(self.conn(), std::slice::from_ref(target))
     }
 
-    /// After deletions: merge the FTS segments (so no old segment page keeps a term) and truncate the WAL.
-    pub(crate) fn after_delete(&mut self) -> Result<()> {
-        self.conn().execute_batch(
-            "INSERT INTO text_fts(text_fts) VALUES ('optimize');
-             INSERT INTO name_fts(name_fts) VALUES ('optimize');",
-        )?;
-        self.checkpoint_truncate()
+    /// After deletions: merge the FTS segments (so no old segment page keeps a term) and truncate the WAL,
+    /// retrying while a reader holds old frames (up to ~2 s). `Ok(false)` leaves the cleanup pending (recorded in
+    /// `meta`, retried by the service and by the next forget); the deleted rows are gone either way.
+    pub fn finish_cleanup(&mut self) -> Result<bool> {
+        let mut done = self
+            .conn()
+            .execute_batch(
+                "INSERT INTO text_fts(text_fts) VALUES ('optimize');
+                 INSERT INTO name_fts(name_fts) VALUES ('optimize');",
+            )
+            .is_ok();
+        if done {
+            done = false;
+            // short waits per attempt: the default 5 s busy timeout would make 20 attempts take minutes
+            let _ = self
+                .conn()
+                .busy_timeout(std::time::Duration::from_millis(20));
+            for _ in 0..20 {
+                if self.checkpoint_truncate().is_ok() {
+                    done = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let _ = self.conn().busy_timeout(std::time::Duration::from_secs(5));
+        }
+        let flag = if done { "0" } else { "1" };
+        let _ = self.conn().execute(
+            "INSERT INTO meta(key, value) VALUES ('cleanup_pending', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [flag],
+        );
+        if done {
+            let _ = self.checkpoint_truncate();
+        }
+        Ok(done)
+    }
+
+    /// A cleanup left pending by an earlier forget.
+    pub fn cleanup_pending(&self) -> Result<bool> {
+        Ok(self.meta("cleanup_pending")?.as_deref() == Some("1"))
     }
 }

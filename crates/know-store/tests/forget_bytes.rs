@@ -283,3 +283,41 @@ fn forgetting_an_entity_takes_what_is_about_it() {
     let found = scan(&s, &[SENTINEL_2, "pterodatil"]);
     assert!(found.is_empty(), "traces left: {found:?}");
 }
+
+#[test]
+fn a_reader_holding_the_wal_does_not_turn_a_committed_forget_into_an_error() {
+    let (d, mut s) = store();
+    s.tx(|tx| {
+        entity(
+            tx,
+            "ent-x",
+            &format!("Pessoa {SENTINEL_2}"),
+            Scope::Personal,
+        );
+        Ok(())
+    })
+    .unwrap();
+    s.checkpoint_truncate().unwrap();
+    // another connection keeps a read snapshot open (a watcher scanning, a backup)
+    let other = rusqlite::Connection::open(d.path().join("kalango/mind/mind.db")).unwrap();
+    other
+        .execute_batch("BEGIN; SELECT count(*) FROM entities;")
+        .unwrap();
+    let rep = s
+        .forget(&NodeRef::Entity("ent-x".into()))
+        .expect("committed: never an error");
+    assert_eq!(rep.entities, 1);
+    assert!(
+        rep.cleanup_pending,
+        "the WAL could not be truncated yet: say so"
+    );
+    assert!(s.entity("ent-x").unwrap().is_none());
+    other.execute_batch("COMMIT;").unwrap();
+    drop(other);
+    assert!(
+        s.finish_cleanup().unwrap(),
+        "the pending cleanup completes once the reader is gone"
+    );
+    let found = scan(&s, &[SENTINEL_2]);
+    assert!(found.is_empty(), "traces left: {found:?}");
+}
