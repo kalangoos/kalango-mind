@@ -63,7 +63,7 @@ raro e a pessoa espera a confirmação; se pesar, a reescrita pode ir para o seg
 | Mesma, sincronizar sem mudança | 0,81 s | compara hash e links das 10 000 |
 | Mesma, sincronizar depois de editar 100 notas | 1,21 s | |
 
-### Detector de ordens nos recortes (quinta revisão)
+### Detector de ordens nos recortes (sexta revisão)
 
 Medido em 2026-11-26 com a máquina carregada (outras compilações rodando; média de carga 3 a 6), então os números
 absolutos variam de uma rodada para outra; as comparações abaixo foram feitas lado a lado.
