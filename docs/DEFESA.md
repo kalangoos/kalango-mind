@@ -183,9 +183,18 @@ Pego (testes em `privacy.rs`: `round5_secret_shapes`, `keyword_led_secrets`, `co
 - **senha de URI**: `postgres://u:SENHA@host`, `https://ana:SENHA@host`;
 - **flags de linha de comando**: `curl -u user:SENHA` (e `--user`), `sshpass -p SENHA`/`-pSENHA`, `mysql -pSENHA`,
   `openssl … -k SENHA`/`-pass pass:SENHA`, `wget --password=`; o comando vale até o fim da linha ou `|`, `;`, `&&`;
-- **número de cartão** com dígito de Luhn e prefixo/tamanho de bandeira (Visa, Mastercard, Amex, Discover, Diners,
-  JCB, Elo/UnionPay 62), **mesmo sem palavra antes**, colado, em grupos por espaço ou traço, ou dígito a dígito;
-  colado a letras, a `_` ou a decimais fica de fora;
+- **número de cartão** com dígito de Luhn e prefixo/tamanho exato de bandeira (Visa 13/16/19 com 4; Mastercard 16 com
+  51-55 ou 2221-2720; Amex 15 com 34/37; Discover, Diners, JCB, UnionPay 62, Elo 5041/5066/5067/509x/6277/6363,
+  Hipercard 6062), **só com contexto**: uma palavra de cartão (cartão, card, visa, mastercard, amex, elo, crédito,
+  débito, cvv…) a até quatro palavras antes ou depois, ou o número escrito **em grupos** (espaço ou traço) sem palavra
+  de pedido/protocolo/transação/NF-e nas três palavras antes. Um número só de algarismos, sem palavra de cartão, não
+  é apagado (um em cada dez números de pedido passa em Luhn). Não é apagado se for parte de um número maior (grupos
+  a mais: chave de NF-e de 44 dígitos, protocolo), nem se estiver colado a letras, `_` ou decimais;
+- **valor com `&`, `;`, `,` ou `}` dentro**: entre aspas apaga até a aspa de fechamento (com espaços e tudo:
+  `PASSWORD="minha frase secreta longa"`, `password: "ab&cdefgh"`); sem aspas só para em espaço, aspa ou fim de linha,
+  e `&`, `;`, `,`, `}` fazem parte do valor (`PASSWORD=aB3$kL&9zQ!`, `DB_PASS=x&y&z12345`) a não ser que o fechem
+  (seguidos de espaço, aspa ou fim) ou que o `&` seja seguido de `nome=` (query string: `?token=X&user=ana`);
+- **webhooks**: `hooks.slack.com/services/…`, `discord.com/api/webhooks/…` (o caminho é o segredo);
 - **em frase**, em português, inglês, espanhol, alemão e francês: "a senha do banco é X", "my password is X", "chave
   do wifi: X", "a senha de acesso ao servidor é X", "passwort: X", "contraseña: X", "mot de passe: X", "login ana /
   X", "codigo 2fa 482913", "CVV: 123" (três ou quatro algarismos), "o token do github é X", "PIN do cartão é 4821",
@@ -194,34 +203,48 @@ Pego (testes em `privacy.rs`: `round5_secret_shapes`, `keyword_led_secrets`, `co
   primeira palavra com cara de segredo (algarismo; letras de caixa misturada com símbolo; três ou mais grupos de
   maiúsculas e algarismos com traço) até quatro palavras depois da palavra-chave (e até seis para achar o "é").
 
-**Não apaga código normal** (a rodada 6 do crítico achou cinco casos): um valor que é chamada de função
+**Não apaga código normal** (rodadas 6 e 7 do crítico): `const token = await getToken();`, `self.password = password`,
+`SECRET_KEY = os.environ["SECRET_KEY"]`, `secret: ${X}`, `PASSWORD=$X`, `token: {{ vault_token }}` (chamada,
+subscrito, referência de shell/modelo, o valor que repete o nome da chave, e identificador sem aspas como
+`refresh_token`/`config.secret_name`/`getToken`); **uma string entre aspas continua sendo segredo**, qualquer que seja a
+forma. Mais: um valor que é chamada de função
 (`lexer.next_token()`, `Field(min_length=8)`) ou caminho de arquivo (`~/.ssh/id_ed25519.pub`, `./config.toml`,
 `/run/secrets/db`, `*.pub`, `*.pem`…) não é segredo; "com/with/using/usando/via" interrompem a busca do valor
 ("gere a chave com ssh-keygen -t ed25519"); uma chave `token` só vale com valor que pareça segredo ou tenha 20
 caracteres ou mais (`token: "refresh"` e `token_type=refresh_token` ficam).
 
-**Não é pego** (limites conhecidos, medidos abaixo): um segredo que é uma palavra comum ("a senha é girassol", "senha
-do root é toor"), uma frase-senha ou senha por extenso sem rótulo ("azul-cavalo-bateria-grampo"), a frase-semente
-(`seed phrase: abandon ability …`), um cookie de sessão (`session=<hex>`), número de cartão **sem dígito de Luhn
-válido** ou de bandeira que não está na lista, `secret: "abc"` (valor curto demais), ids que só parecem token (`AC…` da
-Twilio, `pat_…`), um segredo dito por perífrase ou partido entre linhas distantes, e qualquer formato de comando que
-não seja um dos listados. CPF é só **classificado** (`detect`: sobe a sensibilidade), não apagado. Valores com algarismo
-perto de "senha"/"token"/"login"/"codes" (uma data, "senha de 2025") podem ser redigidos sem ser segredo: o erro é
-para o lado de não guardar.
+**O que passa** (limites conhecidos, medidos abaixo): um segredo que é uma palavra comum ("a senha é girassol", "senha
+do root é toor"), uma frase-senha por extenso sem rótulo ("azul-cavalo-bateria-grampo"), a frase-semente (`seed phrase:
+abandon ability …`), um cookie de sessão (`session=<hex>`), número de cartão **sem dígito de Luhn válido**, de bandeira
+fora da lista, ou **só de algarismos sem palavra de cartão** ("Pedido 4111111111111111" fica; "Número 4111… cartão" vai),
+número de cartão que é parte de um número maior ("cartão 1111 4111 1111 1111 1111", mais de uma sequência de grupos),
+cartão de teste numa frase com a palavra "cartão" (é apagado: erra para o lado de não guardar), `secret: "abc"`
+(curto demais), ids que só parecem token (`AC…` da Twilio, `pat_…`), segredo em identificador sem aspas
+(`password=correct_horse` não é apagado, porque parece código), uma senha só de letras com minúscula inicial e
+maiúscula no meio sem algarismo, segredo dito por perífrase ou partido entre linhas, e qualquer formato de comando que
+não esteja na lista. CPF é só **classificado** (`detect`), não apagado. Valores com algarismo perto de
+"senha"/"token"/"login"/"codes" (uma data) podem ser redigidos sem ser segredo; quem escreve "chave" perto de um
+número de nota fiscal ("chave de acesso da NF-e") fica de fora de propósito.
 
-### Taxas medidas (corpus do crítico, rodada 6, `probe.sh`, 2026-11-26)
+### Taxas medidas (corpus do crítico, rodadas 6 e 7, `probe`, 2026-11-26)
 
-| corpus | linhas | antes (HEAD b10b3fa) | depois |
+Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
+nos falsos positivos, texto normal que o apagador altera.
+
+| corpus | linhas | antes (main d7404f0) | depois |
 |---|---|---|---|
-| `sec.tsv` (segredos, vazamentos) | 73 | 21 vazam (71% apagados) | **7 vazam (90% apagados)** |
-| `sec2.tsv` (segredos, segundo lote) | 52 | 29 vazam (44% apagados) | **2 vazam (96% apagados)** |
-| `benign_s.tsv` (texto normal, apagado por engano) | 87 | 5 apagados (5,7%) | **0 apagados** |
+| `sec.tsv` (segredos) | 73 | 7 vazam + 1 parcial (89% inteiros) | **7 vazam, 0 parciais (90%)** |
+| `sec2.tsv` (segredos) | 52 | 2 vazam (96%) | **2 vazam (96%)** |
+| `sec7.tsv` (segredos, rodada 7) | 88 | 1 vaza + 2 parciais (97%) | **0 (100%)** |
+| `benign_s.tsv` (texto normal) | 87 | 0 apagados | **0** |
+| `ben7.tsv` (texto normal, rodada 7) | 104 | 14 apagados (13,5%) | **1 apagado (1,0%)** |
 
-Juntos: 125 segredos, 50 vazavam antes (60% apagados) e 9 vazam agora (**93% apagados**); nenhuma linha que era apagada
-deixou de ser. Os 9 que vazam são os do parágrafo acima. O corpus é do mesmo crítico que escolheu os casos que
-motivaram as regras: a taxa é **da amostra**, não prova cobertura de segredos reais (um corpus novo, de outro autor,
-vai achar formas que faltam). As regras novas valem aqui até existir o crate compartilhado `kalango-privacidade`; o
-Train recebe as mesmas regras lá.
+O que sobra em `ben7`: "O número 4242424242424242 é um cartão de teste do Stripe." (tem "cartão" ao lado, é de fato
+um número de cartão). Em `sec`/`sec2` vazam os 9 do parágrafo "O que passa". Nenhuma linha que era apagada deixou de ser.
+Em `sec2` uma linha mudou de forma: `"Authorization": "Bearer X"` entre aspas agora apaga também a palavra `Bearer`
+(o valor entre aspas inteiro). Os corpora são do mesmo crítico que escolheu os casos que motivaram as regras: a taxa é
+**da amostra**, não cobertura de segredos reais. As regras valem aqui até existir o crate compartilhado
+`kalango-privacidade`; o Train recebe as mesmas regras lá.
 
 ## Serviço: conexões ociosas e pedidos pela metade
 

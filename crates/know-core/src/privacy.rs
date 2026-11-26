@@ -310,7 +310,7 @@ fn value_span(s: &str, from: usize) -> (usize, usize, bool) {
             let closes = match b.get(e + 1) {
                 None => true,
                 Some(n) if n.is_ascii_whitespace() => true,
-                Some(n) if matches!(n, b'"' | b'\'' | b',' | b';' | b'}' | b')' | b'&') => true,
+                Some(b'"' | b'\'' | b',' | b';' | b'}' | b')' | b'&') => true,
                 Some(_) => b[e] == b'&' && starts_key_eq(&s[e + 1..]),
             };
             if closes {
