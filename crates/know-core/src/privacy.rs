@@ -11,7 +11,9 @@ use crate::sensitivity::Sensitivity;
 pub const MARK: &str = "[REDACTED]";
 
 /// Generic prefixes: only at the start of a word (avoids `task-…`).
-const PREFIXES: &[&str] = &["sk-", "hf_", "AIza", "AKIA", "ASIA"];
+const PREFIXES: &[&str] = &[
+    "sk-", "hf_", "AIza", "AKIA", "ASIA", "SG.", "ya29.", "hvs.", "1//0",
+];
 /// Unmistakable prefixes: valid even glued to other characters.
 const DISTINCT: &[&str] = &[
     "sk_live_",
@@ -28,7 +30,19 @@ const DISTINCT: &[&str] = &[
     "xoxp-",
     "xoxa-",
     "glpat-",
+    "npm_",
+    "whsec_",
+    "xapp-",
+    "shpat_",
+    "shpca_",
+    "shpss_",
+    "dop_v1_",
+    "lin_api_",
+    "AGE-SECRET-KEY-",
 ];
+/// Distinct prefixes whose real tokens are plain alphanumerics: the tail stops at `_`/`-`, so an environment
+/// variable such as `npm_config_user_agent_…` is not taken for a token.
+const ALNUM_TAIL: &[&str] = &["npm_", "shpat_", "shpca_", "shpss_", "whsec_", "lin_api_"];
 const KEYWORDS: &[&str] = &[
     "password",
     "passwd",
@@ -80,7 +94,11 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         }
     }
     if let Some(p) = DISTINCT.iter().find(|p| rest.starts_with(**p)) {
-        let j = run(b, i + p.len(), is_tok);
+        let j = if ALNUM_TAIL.contains(p) {
+            run(b, i + p.len(), |c| c.is_ascii_alphanumeric())
+        } else {
+            run(b, i + p.len(), is_tok)
+        };
         if j - (i + p.len()) >= 16 {
             return Some((i, j));
         }
@@ -91,8 +109,30 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
     if let Some(p) = PREFIXES.iter().find(|p| rest.starts_with(**p)) {
         let j = run(b, i + p.len(), is_tok);
         let aws = matches!(*p, "AKIA" | "ASIA");
-        if j - (i + p.len()) >= 16 || aws && j - i >= 20 {
+        // SendGrid keys are `SG.<id>.<secret>`, two long parts: `SG.Something.Name` stays out
+        let sendgrid_shape = *p != "SG."
+            || s[i + 3..j]
+                .split('.')
+                .map(str::len)
+                .collect::<Vec<_>>()
+                .as_slice()
+                .iter()
+                .all(|&n| n >= 16)
+                && s[i + 3..j].matches('.').count() == 1;
+        if sendgrid_shape && (j - (i + p.len()) >= 16 || aws && j - i >= 20) {
             return Some((i, j));
+        }
+    }
+    // the base64 blob of an SSH key line: `ssh-ed25519 AAAAC3Nza… user@host`
+    for kind in ["ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-nistp256 "] {
+        if lower[i..].starts_with(kind.as_bytes()) {
+            let st = i + kind.len();
+            let j = run(b, st, |c| {
+                c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')
+            });
+            if s[st..j].starts_with("AAAA") && j - st >= 20 {
+                return Some((st, j));
+            }
         }
     }
     if lower[i..].starts_with(b"bearer ") {
@@ -429,6 +469,7 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
 fn shaped_secrets(s: &str) -> Option<(String, u32)> {
     let quick = s.contains("-----BEGIN")
         || s.contains("eyJ")
+        || s.contains("AAAA")
         || PREFIXES.iter().chain(DISTINCT).any(|p| s.contains(p))
         || {
             let l = s.to_ascii_lowercase();
@@ -735,17 +776,68 @@ mod tests {
     #[test]
     fn compound_key_names_without_separator() {
         for (input, want) in [
-            ("PGPASSWORD=abc123XYZ psql -h x", "PGPASSWORD=[REDACTED] psql -h x"),
+            (
+                "PGPASSWORD=abc123XYZ psql -h x",
+                "PGPASSWORD=[REDACTED] psql -h x",
+            ),
             ("DBPASSWORD=Zq8kLm2pQ7", "DBPASSWORD=[REDACTED]"),
             ("githubtoken: 0123abcd4567efgh", "githubtoken: [REDACTED]"),
             ("clientsecret=0123abcd4567efgh", "clientsecret=[REDACTED]"),
-            ("wifi ssid=Casa psk=Zq8kLm2pQ7", "wifi ssid=Casa psk=[REDACTED]"),
+            (
+                "wifi ssid=Casa psk=Zq8kLm2pQ7",
+                "wifi ssid=Casa psk=[REDACTED]",
+            ),
             ("psk=\"Zq8kLm2pQ7xyz\"", "psk=\"[REDACTED]\""),
         ] {
             assert_eq!(r(input), want, "{input}");
         }
         // a name that merely contains the word in the middle is not a secret
-        assert_eq!(r("tokenizer=whisper-large-v3"), "tokenizer=whisper-large-v3");
+        assert_eq!(
+            r("tokenizer=whisper-large-v3"),
+            "tokenizer=whisper-large-v3"
+        );
+    }
+
+    #[test]
+    fn more_token_prefixes() {
+        for tok in [
+            "npm_abcdefghijklmnopqrstuvwxyz0123456789",
+            "whsec_abcdefghijklmnopqrstuvwxyz012345",
+            "xapp-1-A0123456789-1234567890123-abcdef0123456789abcdef0123456789abcdef0123456789abcdef012",
+            "SG.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG",
+            "shpat_0123456789abcdef0123456789abcdef",
+            "dop_v1_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd",
+            "ya29.a0AfH6SMBx0123456789abcdefghijklmnopqrstuvwxyz",
+            "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ",
+            "lin_api_abcdefghijklmnopqrstuvwxyz0123456789ABCD",
+            "hvs.CAESIabcdefghijklmnopqrstuvwxyz0123456789",
+        ] {
+            assert_eq!(r(&format!("tok {tok} fim")), "tok [REDACTED] fim", "{tok}");
+        }
+        // names that only look alike stay
+        assert_eq!(
+            r("npm_config_user_agent_name_is_long_enough"),
+            "npm_config_user_agent_name_is_long_enough"
+        );
+        let three = "SG.abcdefghijklmnop.abcdefghijklmnop.abcdefghijklmnop";
+        assert_eq!(r(three), three);
+        assert_eq!(
+            r("SG.configuration.Manager.Instance"),
+            "SG.configuration.Manager.Instance"
+        );
+    }
+
+    #[test]
+    fn ssh_key_blob() {
+        assert_eq!(
+            r("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl joao@pc"),
+            "ssh-ed25519 [REDACTED] joao@pc"
+        );
+        assert_eq!(
+            r("ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC7 user@host"),
+            "ssh-rsa [REDACTED] user@host"
+        );
+        assert_eq!(r("ssh-keygen -t ed25519"), "ssh-keygen -t ed25519");
     }
 
     #[test]
