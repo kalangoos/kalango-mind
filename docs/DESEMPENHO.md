@@ -99,6 +99,26 @@ cofres maiores pedirem.
 | Seção delimitada `%% kalango:inicio %%` (só com `notas_da_pessoa`, só entre os marcadores, nunca recriada) | `generate.rs` (testes de unidade) e `tests/invariants.rs` |
 | `KALANGO_PROTECTED` no KalangoOS | nota de mudança em [`PATCH-KALANGOOS.md`](PATCH-KALANGOOS.md) (o repositório do sistema não é editado daqui) |
 
+## Correções da segunda revisão crítica
+
+- **Confirmação**: o serviço guarda o SHA-256 do código que emitiu na linha da revisão e confere contra ele; o
+  arquivo em `mind-confirm/` só entrega o código à sessão da pessoa (um arquivo plantado ou um link não confirmam
+  nada). Só pedidos `lembrar` digitados, sem taint, recebem código; colados nunca. `%t/kalango` e `mind-confirm` são
+  abertos por `openat(O_DIRECTORY|O_NOFOLLOW)`, com dono e 0700 conferidos; o código é criado relativo ao descritor.
+  `kalango-mind confirmar <revisão>` lê o código da entrada padrão (fora da linha de comando, que o `ps` mostra).
+- **Lápides** com HMAC-SHA-256 e uma chave por instalação em `mind.db.tombkey` (0600, fora do arquivo do banco).
+  Lápides antigas (feitas com o hash simples) deixam de valer: não há conteúdo para refazê-las.
+- **Esquecer** deixa lápide de cada afirmação do fecho (a Memória esquecida não volta), acha a nota-espelho pelos
+  registros de escrita mesmo sem sincronizar, apaga as revisões que a nomeiam; itens da quarentena são esquecíveis
+  (`qua-…`).
+- **Ordens escondidas**: sem caracteres invisíveis e com NFKC; qualquer baixador para qualquer interpretador;
+  exfiltração; variantes em inglês; cabeçalhos, código e propriedades de notas grandes em conteúdo externo; lembranças
+  da Memória que dão ordens vão para a quarentena.
+- **Nota de outra instalação**: as linhas `^c-` ficam com procedência `unknown`, fora dos fatos, sem links e na fila.
+- **Serviço**: no máximo 32 pedidos lidos ao mesmo tempo (`KALANGO_KNOWD_MAX_CONN`), linha de até 64 KiB, esquecer
+  recusado com aviso se a sincronização não para em 10 s. A busca por recência põe conteúdo externo depois do da
+  pessoa (§14.14).
+
 ## O que continua fora (e por quê)
 
 - **A mudança no KalangoOS em si** (a lista `KALANGO_PROTECTED` e as unidades no pacote): é um pull request no outro
