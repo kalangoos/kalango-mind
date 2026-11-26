@@ -1,4 +1,4 @@
-# Kalango Mente — instruções para agentes de código
+# Kalango Mind — instruções para agentes de código
 
 As regras da casa, as licenças aceitas e os não negociáveis são os do KalangoOS: leia o
 [AGENTS.md do KalangoOS](https://github.com/kalangoos/kalangoos/blob/main/AGENTS.md) antes de mexer aqui. O

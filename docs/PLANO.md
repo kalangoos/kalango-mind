@@ -16,7 +16,7 @@ baixado); do Kalango Train, `docs/PLANO.md`, `docs/INGEST.md`, `crates/train-sto
 
 ## 1. Nome
 
-O mantenedor decide. Propostas, na ordem de preferência:
+**Decidido (2026-11-26): Kalango Mind**, no padrão em inglês dos irmãos (Kalango Remote, Audio, Cast, Train). As propostas que foram consideradas:
 
 | Nome | Por quê | Contra |
 |---|---|---|

@@ -1,4 +1,4 @@
-# Kalango Mente (nome provisório)
+# Kalango Mind
 
 > **Estado real: este repositório só tem o plano.** Não há código, não há crates, nada compila e nada foi executado.
 > O que existe é [`docs/PLANO.md`](docs/PLANO.md) (comparação das referências, arquitetura, modelo de ameaças,
