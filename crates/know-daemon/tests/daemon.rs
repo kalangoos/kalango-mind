@@ -499,7 +499,7 @@ fn a_token_the_service_did_not_issue_never_confirms() {
         st.tx(|tx| {
             let r = tx.add_review(
                 "cofre",
-                &format!("doc:x.md"),
+                "doc:x.md",
                 &serde_json::json!({ "motivo": "lembrar" }),
             )?;
             tx.set_review_token(&r, Some(&know_daemon::confirm::token_sha(&real)))?;
