@@ -1,12 +1,13 @@
 //! Import measurements for docs/DESEMPENHO.md (run in release):
 //!
 //! ```sh
-//! cargo run -p know-vault --release --example bench_import -- <synthetic notes> <folder for temporary files>
+//! cargo run -p know-vault --release --example bench_import -- <synthetic notes> <folder for temporary files> [% web clippings]
 //! ```
 //!
 //! 1. The corpus `testes/corpus-cofre/cofre` scanned and imported into a fresh database, 20 times.
 //! 2. A synthetic vault of N notes (frontmatter with tags, 3 paragraphs, 5 wikilinks, block ids): first import,
-//!    a re-sync with nothing changed, a re-sync after editing 1 % of the notes, then 1 000 searches.
+//!    a re-sync with nothing changed, a re-sync after editing 1 % of the notes, then 1 000 searches. With a third
+//!    argument, that share of the notes are web clippings (a `source:` URL), so the order detector runs on them.
 
 use know_core::{Scope, ScopeFilter};
 use std::path::{Path, PathBuf};
@@ -120,6 +121,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let n: usize = args.get(1).and_then(|x| x.parse().ok()).unwrap_or(10_000);
     let base = PathBuf::from(args.get(2).cloned().unwrap_or_else(|| ".".into()));
+    let clip_pct: usize = args.get(3).and_then(|x| x.parse().ok()).unwrap_or(0);
     let tmp = tempfile::tempdir_in(&base).unwrap();
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/corpus-cofre/cofre");
     let (so, io) = opts("inst-81d0");
@@ -165,7 +167,12 @@ fn main() {
             .map(|_| format!("[[Nota {}]]", r.next() as usize % n))
             .collect();
         let text = format!(
-            "---\ntags: [sintetica, {}]\nprazo: 2026-12-{:02}\n---\n# Nota {i}\n\n{} {}. ^p{i}\n\n{} {} #{}\n\n- {} {}\n- {}\n",
+            "---\n{}tags: [sintetica, {}]\nprazo: 2026-12-{:02}\n---\n# Nota {i}\n\n{} {}. ^p{i}\n\n{} {} #{}\n\n- {} {}\n- {}\n",
+            if i % 100 < clip_pct {
+                format!("source: https://exemplo.invalid/artigo/{i}\n")
+            } else {
+                String::new()
+            },
             WORDS[i % WORDS.len()],
             1 + i % 28,
             w(&mut r, 40),
@@ -210,7 +217,7 @@ fn main() {
         lat.push(t.elapsed().as_secs_f64() * 1e3);
     }
     let stats = st.stats().unwrap();
-    println!("synthetic vault: {n} notes generated in {gen_s:.1} s");
+    println!("synthetic vault: {n} notes ({clip_pct} % web clippings) generated in {gen_s:.1} s");
     println!(
         "first import: {first_s:.2} s ({:.0} notes/s), {} units, {} link facts; db {:.1} MiB; RSS {rss_before} → {rss_after} KiB (peak {hwm})",
         n as f64 / first_s,

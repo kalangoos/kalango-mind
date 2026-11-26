@@ -63,6 +63,28 @@ raro e a pessoa espera a confirmação; se pesar, a reescrita pode ir para o seg
 | Mesma, sincronizar sem mudança | 0,81 s | compara hash e links das 10 000 |
 | Mesma, sincronizar depois de editar 100 notas | 1,21 s | |
 
+### Detector de ordens nos recortes (quinta revisão)
+
+Medido em 2026-11-26 com a máquina carregada (outras compilações rodando; média de carga 3 a 6), então os números
+absolutos variam de uma rodada para outra; as comparações abaixo foram feitas lado a lado.
+
+| Caso | Antes (detector da 4ª revisão) | Agora |
+|---|---:|---|
+| `cargo run -p know-core --release --example bench_defense`: 20 000 parágrafos de 40 palavras com palavras-gatilho | 86,5 µs por parágrafo | 40,2 µs |
+| Os mesmos parágrafos sem palavra-gatilho | 80,9 µs | 4,8 µs (a checagem barata corta antes de separar palavras) |
+| `bench_import -- 10000 <pasta> 0`: 10 000 notas da pessoa, primeira importação | — | 10,8 s e 10,9 s |
+| `bench_import -- 10000 <pasta> 10`: as mesmas com 10 % de recortes da web | — | 11,1 s e 11,1 s (+2,5 %) |
+| `bench_import -- 10000 <pasta> 100`: todas recortes | — | 12,9 s e 18,3 s (a segunda rodada com outra compilação em paralelo) |
+
+O que mudou: a checagem barata (alguma palavra-gatilho ou símbolo no texto?) roda antes de separar palavras; as
+palavras curtas (`rm`, `dd`, `nc`, `run`) só contam inteiras, não dentro de "formulário"; texto latino (ASCII e as
+letras acentuadas do Latin-1) é dobrado sem tabelas Unicode; cada texto é normalizado uma vez para todas as regras.
+A janela de blocos vizinhos (comando partido entre parágrafos) só roda a parte de shell.
+
+Visto e **não investigado** nesta rodada: a busca no cofre sintético fica mais lenta quando há recortes (p50
+1,8 ms sem recortes, 8,7 ms com 10 %, 7,6 ms com 100 %). A busca não mudou nesta rodada; a suspeita é o rebaixamento
+por taint na ordenação por recência (§14.14), que faz cair na consulta completa.
+
 A sincronização com 100 notas editadas levava 4,7 s antes da migração 3: as colunas de chave estrangeira sem índice
 (`assertions.superseded_by` e outras) faziam cada exclusão varrer a tabela inteira. A primeira importação levava
 14,5 s antes da migração 2 (o índice de nomes apagava por uma coluna sem índice). O pico de RSS da importação grande

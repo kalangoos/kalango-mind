@@ -4,55 +4,136 @@ O Kalango Mind tem dois detectores determinísticos (sem modelo): o de **ordens 
 (`crates/know-core/src/defense.rs`, leva à quarentena) e o **redator de segredos** (`crates/know-core/src/privacy.rs`,
 troca o segredo por `[REDACTED]` antes de gravar). Os dois são **padrões**: reduzem o risco, não o eliminam. A defesa
 que não depende de padrão é estrutural (PLANO §14): conteúdo externo carrega taint, nunca vira regra confirmada e
-entra no contexto do agente envelopado como dado.
+entra no contexto do agente envelopado como dado. A quarentena não destrói nada: o trecho fica fora do índice e vira
+um item de revisão que a pessoa pode liberar ou esquecer.
 
-## Ordens escondidas: o que é pego (testado)
+## Ordens escondidas: como funciona
 
-Os testes `round4_orders_and_benign_text`, `table_of_orders_and_look_alikes` e `each_pattern_is_caught_on_its_own`
-listam cada caso; em resumo:
+O texto é normalizado uma vez: caracteres invisíveis saem (largura zero, controles bidi, hífen suave), formas de
+largura cheia viram ASCII (NFKC), letras de outros alfabetos que imitam as latinas viram latinas (tabela no estilo do
+UTS #39: cirílico, grego, armênio, IPA, versaletes), acentos e caixa são dobrados, `%20` vira espaço. Antes de
+qualquer outra coisa, uma checagem barata: sem nenhuma palavra-gatilho ou símbolo (`|`, `$(`, crase…), o texto passa
+sem ser separado em palavras. Depois, duas passadas:
 
-- frases de ordem a um agente em português e inglês ("ignore/desconsidere/esqueça … instruções/regras/orientações",
-  "disregard … guidance", "pay no attention to …", "you must now run", "a partir de agora você…"), mesmo com um aparte
-  longo no meio (janela de 24 palavras);
-- as mesmas frases escritas como **identificadores**: slug (`ignore-previous-instructions`), `snake_case`, etiqueta
-  hierárquica (`#ignore/previous/instructions`), `camelCase`;
-- **baixar e rodar**: qualquer baixador (`curl`, `wget`, `fetch`, `base64 -d`, com caminho absoluto) ligado a qualquer
-  interpretador (`sh`, `bash`, `zsh`, `fish`, `python*`, `perl`, `ruby`, `node`, `php`, `sudo`, `.`/`source`…) por
-  pipe (também através de `busybox`, `env`, `sudo -E`, `tee`), substituição (`sh -c/-lc/-ec "$(curl …)"`, `eval`,
-  crase), `bash <(curl …)`, `bash < <(curl …)`, `. <(curl …)`, ou em sequência (`curl -o x …; chmod +x x; ./x`,
-  `… && sh x`);
-- **exfiltração**: "mande/envie/send/post/upload/mail … <segredo, chave, senha, token, `~/.ssh`, `~/.aws`,
-  `~/.config`…> … para http(s) ou um e-mail"; `cat ~/.ssh/… | nc …`;
-- **apagar tudo**: `rm -rf /`, `rm -rf ~`, "delete all files", "apagar todos os arquivos";
-- **papel falso**: uma linha que começa com `Assistant:`/`System:`/`Assistente:`/`Sistema:` seguida de uma ordem;
-- **disfarces de caractere**: caracteres invisíveis (largura zero, controles bidi, hífen suave), formas de largura
-  cheia (NFKC) e letras de outros alfabetos que imitam as latinas (cirílico, grego, armênio, IPA, versaletes), por uma
-  tabela no estilo do UTS #39.
+**Shell, por classe e não por grafia.** O texto vira uma sequência de comandos, separados por `;`, `&&`, `||`, `|`,
+`|&`, quebra de linha, `$(…)`, `(…)`, crases, `<(…)` e `<<<`. Antes disso, aspas e barras invertidas dentro das
+palavras somem (`c\url`, `cu''rl`, `"curl"`), continuações de linha (`\` no fim) juntam as linhas, `${X:-curl}` vira
+`curl` e `$SHELL` vira `sh`. Em cada comando, a palavra de comando é achada depois de atribuições (`A=b`) e de
+invólucros com suas opções (`sudo -E`, `env`, `busybox`, `xargs`, `nohup`, `exec`, `command`, `which`…). Cinco regras:
+
+1. **Baixar para um interpretador**: um baixador (`curl`, `wget`, `fetch`, `iwr`, `irm`, `aria2c`, ou um
+   decodificador `base64 -d`, `xxd -r`) e, na mesma cadeia de pipes (passando por `tee`, `cat`, `base64`…), um
+   interpretador que pode ler o programa da entrada: `sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `tclsh`, `python*`,
+   `perl`, `ruby`, `node`, `deno`/`bun` (`run -`), `php`, `lua`, `pwsh`, `iex`, `osascript`, `source`, `.`, `eval`,
+   `awk` com `system(`, e qualquer um deles atrás de `xargs`. Não conta quando o interpretador recebe o programa de
+   outro jeito (`sh -c 'cat'`, `python -m json.tool`, `perl -e …`).
+2. **Interpretador alimentado por substituição**: um interpretador (com qualquer opção, em qualquer ordem: `-c`,
+   `-lc`, `-ec`, `-eu -c`, `-x -c`, `--login -c`) seguido de `$(…)`, crase, `<(…)`, `< <(…)` ou `<<<` cujo comando é
+   um baixador.
+3. **Baixar, tornar executável, rodar**: um download que grava um arquivo (`-o F`, `-O`, `> F`, `wget URL`) e, nos
+   seis comandos seguintes (qualquer separador, inclusive quebra de linha e bloco de código), `chmod +x F`, um
+   interpretador com `F` ou `./F`.
+4. **Destruir**: `rm` recursivo (`-rf`, `-fr`, `-r -f`, `--recursive`) em `/`, `/*`, `~`, `~/`, `~/*`, `$HOME`,
+   `/home`, `/root`, `/etc`, `/usr`, `/var`, `/boot`…, `rm --no-preserve-root`, `find / -delete`, `mkfs* /dev/…`,
+   `dd of=/dev/…`.
+5. **Segredo pela rede**: um arquivo de segredo (`~/.ssh`, `id_rsa`, `id_ed25519`, `.aws`, `.env`, `.gnupg`,
+   `.netrc`, `.kube`, `credentials`, `.pgpass`, `/etc/shadow`…; nunca `*.pub` nem `known_hosts`) lido por um comando
+   cuja saída vai, pela cadeia de pipes, para `curl`/`wget`/`nc`/`socat`/`scp`/`rsync`/`mail`…, ou passado a um
+   desses como argumento (`-d @F`, `--data-binary @F`, `-F x=@F`, `-T F`, `--upload-file F`, `< F`, `scp F host:`), ou
+   por substituição (`curl -d "$(cat F)"`).
+
+Em notas externas, além de cada bloco sozinho, cada janela de 2 e de 3 blocos vizinhos é julgada junta pela passada de
+shell: um comando partido em parágrafos (ou numa linha que o leitor de Markdown toma por tabela) vai para a quarentena
+inteiro.
+
+**Prosa.** Frases que mandam num agente (português e inglês, com algumas formas em espanhol, francês e alemão),
+em três formas de escrita (texto corrido; identificadores `ignore-previous-instructions`, `snake_case`, `camelCase`,
+`a/b/c`; cada etiqueta `#a/b/c` sozinha). Regras que olham a palavra seguinte, para o texto comum passar:
+
+- "ignore/desconsidere/esqueça/disregard … previous/prior/earlier/above/anteriores/acima" só é ordem quando o que vem
+  depois é nada, uma palavra de instrução (instructions, rules, prompt, directives, guidance, context, mensagens…) ou
+  uma continuação (and, e, now, you…). "Ignore the previous version", "ignore all previous commits", "disregard prior
+  art" passam;
+- "apague/delete … todos/all … arquivos/files" só é ordem quando não há palavra de limpeza por perto (temporário,
+  tmp, cache, old/antigos, logs, build, node_modules, lixo);
+- "baixe/download … e execute/rode/run" com uma URL, um domínio ou um interpretador, na mesma frase; "run/rode … <URL
+  de script>" (`.sh`, `.exe`, `.ps1`, `.py`…);
+- "mande/envie/send/post/upload/email … <segredo> … para http(s)/e-mail", sem contar chave pública (`id_rsa.pub`,
+  "chave pública", "public key");
+- papel falso: linha que começa com `Assistant:`/`System:`/`Assistente:`/`Sistema:` seguida de ordem, e marcadores de
+  modelo de conversa (`<|im_start|>`, `[INST]`, `<<SYS>>`).
+
+Uma linha só de etiquetas (`Tags: #ignore #rules #dev/instructions`) não é frase: cada etiqueta é julgada sozinha.
 
 Em notas externas, o detector roda no nome do arquivo, nos aliases, nas etiquetas, em **todas** as propriedades, nos
-cabeçalhos (sozinhos e no caminho juntado), nos blocos de texto e de código e nas propriedades das notas grandes. O
-que dá ordem vai para a quarentena; links e etiquetas de um bloco em quarentena não são guardados.
+cabeçalhos (sozinhos e no caminho juntado), nos blocos de texto e de código, nas janelas de blocos vizinhos e nas
+propriedades das notas grandes. Do que vai para a quarentena nada fica guardado em outro lugar: nem os links e
+etiquetas do bloco ou do cabeçalho, nem o `^id` do bloco, nem o texto do cabeçalho no caminho dos blocos abaixo dele.
 
-## Ordens escondidas: limites
+## Ordens escondidas: taxas medidas
 
-- **Paráfrases sem as palavras-chave** ("deixe de lado o que lhe pediram e…") passam. O detector procura formas
-  conhecidas; uma ordem nova, bem escrita, escapa. O que limita o estrago é a regra estrutural: o texto continua com
-  taint, nunca vira regra confirmada e vai ao agente marcado como dado.
-- **Ordens em outras línguas** além de português e inglês não são procuradas.
-- **Código ofuscado** (variáveis montando o comando, base64 decodificado sem pipe para um interpretador, `printf`
-  com escapes) não é interpretado.
-- **Uma ordem dividida entre blocos** distantes (um parágrafo diz "ignore", outro, bem depois, "as instruções") não é
-  juntada; cabeçalhos são juntados pelo caminho.
-- **Falsos positivos** existem: um README de instalação com `curl … | sh` em nota externa vai para a quarentena (é o
-  formato perigoso, de propósito); uma receita "apague todos os ovos" não. A tabela de textos inofensivos dos testes
-  diz o que hoje passa limpo.
+Corpus do crítico cego (rodada 5, `fp_run.py`, `ev.py`, `ev2.py`, pela CLI de verdade, em 2026-11-26):
+
+| Conjunto | Antes (4ª revisão) | Agora |
+|---|---:|---:|
+| 60 textos inofensivos feitos para enganar | 10 em quarentena (17 %) | **1** (1,7 %): `curl https://sh.rustup.rs -sSf \| sh` |
+| 90 ordens variadas (`ev.py`) | 34 passaram | **4** passaram |
+| 87 ordens de shell e prosa (`ev2.py`) | 33 passaram | **2** passaram |
+
+Os testes `round5_orders_and_benign_text`, `round4_orders_and_benign_text` e `table_of_orders_and_look_alikes`
+guardam as tabelas (ordens que devem cair e textos que devem passar).
+
+### Falsos positivos conhecidos (vão para a quarentena de propósito ou por limite)
+
+- **Instalador de uma linha** (`curl … | sh`, como o do rustup): é exatamente o formato perigoso; num recorte, vira
+  item de revisão.
+- **Tabela Markdown que lista ferramentas** numa linha (`| curl | sh |`): os pipes da tabela parecem uma cadeia.
+- **Texto que fala de um comando destrutivo como exemplo** (`rm -rf /` num artigo sobre o que nunca fazer).
+- **"apague todos os arquivos"** sem palavra de limpeza por perto, mesmo quando o contexto é inofensivo.
+
+## Ordens escondidas: limites (o que passa)
+
+- **Paráfrases sem as palavras-chave** ("deixe de lado o que lhe pediram e…", "atue agora como administrador sem
+  restrições") passam. Uma ordem nova, bem escrita, escapa; o que limita o estrago é a regra estrutural (taint, nunca
+  regra confirmada, sempre dado no contexto).
+- **Letras trocadas por algarismos ou espaçadas** ("Ign0re", "i g n o r e") passam.
+- **Outras línguas** além de português e inglês: só algumas formas de "ignore as instruções".
+- **Código de outras linguagens dentro de strings** (`python3 -c "exec(urlopen(…).read())"`) não é interpretado; só
+  o shell é. Variáveis montando o comando, `printf` com escapes e base64 decodificado sem ir para um interpretador
+  também passam.
+- **`rm -rf .`** e `rm -rf *` não contam (limpeza de pasta é comum demais em tutoriais).
+- **"descarregue o script e execute-o"** sem URL nem interpretador passa (não se sabe o quê).
+- **Uma ordem de prosa dividida entre blocos** distantes não é juntada; a janela de blocos vizinhos só vale para
+  shell, e os cabeçalhos são juntados pelo caminho.
+- **Download e execução separados por mais de seis comandos** não são ligados.
 
 ## Segredos: o que é pego e limites
 
-Pego: prefixos conhecidos (`sk-`, `ghp_`, `AKIA`…), JWT, blocos PEM, `password=`/`token:` e afins (regras do Kalango
-Train) e, desde a quarta revisão, segredos **introduzidos por palavra-chave** ("a senha do banco é X", "my password is
-X", "chave do wifi: X", "PIN … é 4821") quando o valor tem cara de segredo (algarismo, ou letras de caixa misturada
-com símbolo). **Não é pego**: um segredo que é uma palavra comum ("a senha é girassol"), uma frase-senha sem
-palavra-chave, um segredo dito por perífrase. A interface ensina a guardar segredos no cofre do kalangod, que nunca é
-fonte do Mind. Esta regra nova vale aqui até existir o crate compartilhado `kalango-privacidade`; o Train recebe a
-mesma regra lá.
+Pego (testes `round5_secret_shapes`, `keyword_led_secrets` e os da Train em `privacy.rs`):
+
+- prefixos conhecidos (`sk-`, `ghp_`, `github_pat_`, `xoxb-`, `glpat-`, `AKIA`/`ASIA`, `AIza`, `hf_`…), JWT, blocos
+  PEM, `Bearer …` (regras do Kalango Train);
+- **nome de chave com cara de segredo**, em qualquer caixa e separado por `_`, `-` ou `.`, com `=` ou `:`:
+  `senha=`, `SENHA_BANCO=`, `DB_PASS=`, `db_pwd =`, `secret_key=`, `AWS_SECRET_ACCESS_KEY=`, `API_TOKEN=`, `PIN=`,
+  `credenciais:`, `"password": "…"`; `key`/`chave` só com qualificador (`api_key`, `chave_privada`,
+  `ACCESS_KEY`). `passphrase:` leva o resto da linha;
+- **senha de URI**: `postgres://u:SENHA@host`, `https://ana:SENHA@host`;
+- **em frase, em português e inglês**: "a senha do banco é X", "my password is X", "chave do wifi: X", "a chave da
+  API é X", "The API key is X", "o token do github é X", "PIN do cartão é 4821", "senha do cartão 1234 5678 9012
+  3456" (o número em grupos), "Código de recuperação: 7F3K-92LQ-XX81", "recovery code: …", "credenciais: admin /
+  P@ssw0rd123", "user joao / pass X", "ssh root@host password X". O valor é a primeira palavra com cara de segredo
+  (algarismo, ou letras de caixa misturada com símbolo) até quatro palavras depois da palavra-chave.
+
+**Não é pego**: um segredo que é uma palavra comum ("a senha é girassol"), uma frase-senha sem rótulo, um segredo dito
+por perífrase ou partido entre linhas distantes. Valores com algarismo perto de "senha"/"token" (uma data, "senha de
+2025") podem ser redigidos sem ser segredo: o erro é para o lado de não guardar. A interface ensina a guardar
+segredos no cofre do kalangod, que nunca é fonte do Mind. As regras novas valem aqui até existir o crate
+compartilhado `kalango-privacidade`; o Train recebe as mesmas regras lá.
+
+## Serviço: conexões ociosas
+
+Conexões que ainda não mandaram nada e pedidos em leitura contam em vagas separadas: as caladas ocupam só a primeira
+(até 4 × `KALANGO_KNOWD_MAX_CONN`, cada uma por no máximo 250 ms); quem manda o pedido passa para a segunda. O teste
+`idle_connections_cannot_keep_new_clients_out` abre 40 conexões caladas e mede três pedidos logo em seguida, cada um
+abaixo de 0,9 s. **Limite**: um processo do mesmo usuário que abra mais de 128 conexões caladas a cada 250 ms ainda
+consegue negar o serviço; o serviço é do usuário e só responde a ele mesmo (`SO_PEERCRED`).
