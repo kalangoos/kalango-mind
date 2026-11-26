@@ -245,7 +245,11 @@ pub fn export_to_vault(
             &WriteHooks::default(),
         ) {
             Ok(_) => {
-                store.tx(|tx| tx.record_vault_write(vault_id, &rel, to_write.as_bytes()))?;
+                store.tx(|tx| {
+                    tx.record_vault_write(vault_id, &rel, to_write.as_bytes())?;
+                    // which entity this mirror shows: forgetting it finds the file even before any sync
+                    tx.set_vault_write_entity(vault_id, &rel, &n.kalango_id)
+                })?;
                 if merged {
                     rep.merged.push(rel);
                 } else {

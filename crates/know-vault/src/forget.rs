@@ -60,7 +60,30 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             _ => None,
         })
         .collect();
-    let gone_mirrors = mirrors(store, &docs)?;
+    let mut gone_mirrors = mirrors(store, &docs)?;
+    // mirrors the engine wrote but no sync has indexed yet: known from its own write records
+    for n in &preview {
+        if let NodeRef::Entity(e) = n {
+            for (root, path, sha) in store.mirror_writes(e)? {
+                if gone_mirrors
+                    .iter()
+                    .any(|m| m.path == path && m.root == PathBuf::from(&root))
+                {
+                    continue;
+                }
+                let mode = store
+                    .vault_by_root(&root)?
+                    .map(|v| v.mode)
+                    .unwrap_or_else(|| "leitura".into());
+                gone_mirrors.push(Mirror {
+                    root: PathBuf::from(root),
+                    path,
+                    sha,
+                    mode,
+                });
+            }
+        }
+    }
     // entities that survive but lose assertions: their mirrors are rewritten
     let mut touched_vaults: BTreeSet<i64> = BTreeSet::new();
     for n in &preview {

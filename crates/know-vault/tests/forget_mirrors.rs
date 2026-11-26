@@ -30,6 +30,7 @@ fn bytes_have(st: &know_store::Store, needle: &str) -> Vec<String> {
 
 fn setup(
     person_edits: bool,
+    sync_after_export: bool,
 ) -> (
     tempfile::TempDir,
     std::path::PathBuf,
@@ -95,7 +96,9 @@ fn setup(
         t.push_str("\nAnotação minha.\n");
         std::fs::write(&p, t).unwrap();
     }
-    know_vault::sync::sync(&mut st, &root, &so, &io).unwrap();
+    if sync_after_export {
+        know_vault::sync::sync(&mut st, &root, &so, &io).unwrap();
+    }
     // a review that names the mirror carries the text too (a fusion proposal)
     st.tx(|tx| {
         tx.add_review(
@@ -107,10 +110,12 @@ fn setup(
     .unwrap();
     st.checkpoint_truncate().unwrap();
     let all = ScopeFilter::person(vec![Scope::Personal]);
-    assert!(
-        !st.search(SENTINEL, &all, 5).unwrap().is_empty(),
-        "control: the mirror is indexed"
-    );
+    if sync_after_export {
+        assert!(
+            !st.search(SENTINEL, &all, 5).unwrap().is_empty(),
+            "control: the mirror is indexed"
+        );
+    }
     assert!(
         !bytes_have(&st, SENTINEL).is_empty(),
         "control: the text is in the bytes"
@@ -120,7 +125,7 @@ fn setup(
 
 #[test]
 fn forgetting_an_entity_removes_its_mirror_note_and_leaves_no_bytes() {
-    let (_d, root, mut st, rel) = setup(false);
+    let (_d, root, mut st, rel) = setup(false, true);
     let r = know_vault::forget::forget(&mut st, &NodeRef::Entity("ent-farol".into())).unwrap();
     assert_eq!(r.files_removed, vec![rel.clone()]);
     assert!(
@@ -148,7 +153,7 @@ fn forgetting_an_entity_removes_its_mirror_note_and_leaves_no_bytes() {
 
 #[test]
 fn a_mirror_the_person_edited_stays_hers_but_its_old_lines_are_not_learned_back() {
-    let (_d, root, mut st, rel) = setup(true);
+    let (_d, root, mut st, rel) = setup(true, true);
     let r = know_vault::forget::forget(&mut st, &NodeRef::Entity("ent-farol".into())).unwrap();
     assert!(r.files_removed.is_empty());
     assert_eq!(
@@ -176,4 +181,21 @@ fn a_mirror_the_person_edited_stays_hers_but_its_old_lines_are_not_learned_back(
     );
     let left = bytes_have(&st, SENTINEL);
     assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn a_mirror_exported_but_never_synced_is_removed_too() {
+    let (_d, root, mut st, rel) = setup(false, false);
+    assert!(root.join(&rel).exists());
+    let r = know_vault::forget::forget(&mut st, &NodeRef::Entity("ent-farol".into())).unwrap();
+    assert_eq!(r.files_removed, vec![rel.clone()]);
+    assert!(!root.join(&rel).exists());
+    st.checkpoint_truncate().unwrap();
+    let left = bytes_have(&st, SENTINEL);
+    assert!(left.is_empty(), "{left:?}");
+    let n: i64 = st
+        .conn()
+        .query_row("SELECT count(*) FROM vault_writes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0, "the engine's record of the write goes too");
 }

@@ -267,6 +267,12 @@ pub fn cascade(
     }
     for n in &removed {
         if let NodeRef::Entity(e) = n {
+            // its mirrors the engine wrote (synced or not): the reviews that name them, then the write records
+            conn.execute(
+                "DELETE FROM reviews WHERE ref IN (SELECT 'doc:' || path FROM vault_writes WHERE entity_id = ?1)",
+                [e],
+            )?;
+            conn.execute("DELETE FROM vault_writes WHERE entity_id = ?1", [e])?;
             rep.entities += conn.execute("DELETE FROM entities WHERE id = ?1", [e])?;
         }
     }
