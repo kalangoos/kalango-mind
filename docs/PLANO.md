@@ -1,4 +1,4 @@
-# Kalango Mente — plano
+# Kalango Mind — plano
 
 Estado: **plano**, 2026-11-26. Não há código. Tudo o que está escrito como "o motor faz" é o que o código **será
 escrito para fazer**. A seção 19 lista o que não foi verificado; leia-a antes de confiar em qualquer número ou
@@ -499,7 +499,7 @@ Resumo; a especificação completa (sintaxe, ida e volta, conflitos, corpus) é 
 ## 13. Explorador (GTK) e inventário de telas
 
 O app `kalango-know` é cliente fino do serviço (fechar a janela não para nada). As telas abaixo são as seções da
-página **39 · Kalango Mente** do Design System (FigCraft), cada uma larga (1640) e estreita (480), as principais
+página **39 · Kalango Mind** do Design System (FigCraft), cada uma larga (1640) e estreita (480), as principais
 também no tema claro:
 
 1. **Explorador**: busca ("Buscar ou pedir"), grafo nativo (zoom, arrastar, foco por vizinhança, filtros por tipo,
@@ -622,14 +622,14 @@ A `memoria.json`/`memoria.bin` (lista de lembranças com `origem` `voce`/`observ
 "por espaço") é importada na P1: `voce` e `marcado` → `Confirmed` (procedência `user`), `observado` → `Fact` com
 procedência de observação do sistema e a chave como identidade (a mesma chave substitui a versão antiga, como hoje),
 `arquivo` → `Fact` com a pasta como fonte. Os ajustes viram os ajustes da Mente. A página "Agentes › Memória" do shell
-passa a mostrar um resumo e "Abrir no Kalango Mente" (sem duas telas para a mesma coisa); o modo anônimo continua
+passa a mostrar um resumo e "Abrir no Kalango Mind" (sem duas telas para a mesma coisa); o modo anônimo continua
 valendo para tudo (nada novo é aprendido). A `memoria.json` fica de leitura até a P5 e depois é removida com
 confirmação.
 
 ## 18. Fases e critérios de saída
 
 ### P0 — Desenho
-Página **39 · Kalango Mente** no FigCraft (seção 13: telas larga e estreita, estados, claro, especificação de
+Página **39 · Kalango Mind** no FigCraft (seção 13: telas larga e estreita, estados, claro, especificação de
 movimento com protótipos: "por quê?", aprovar na fila, esquecer, quarentena), ícone do app na família `icones/`.
 **Saída**: o mantenedor aprova o desenho e o nome; perguntas da seção 20 respondidas.
 
@@ -709,8 +709,8 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
 
 ## 20. Perguntas ao mantenedor
 
-1. **Nome**: Kalango Mente (recomendado), Kalango Mind, Kalango Atlas ou Kalango Memória?
-2. **Cofre**: o padrão é criar um cofre novo (`~/Documentos/Kalango Mente`) e oferecer apontar para um cofre do
+1. **Nome**: Kalango Mind (recomendado), Kalango Mind, Kalango Atlas ou Kalango Memória?
+2. **Cofre**: o padrão é criar um cofre novo (`~/Documentos/Kalango Mind`) e oferecer apontar para um cofre do
    Obsidian que já exista, escrevendo só em `Kalango/` e nunca nas notas da pessoa sem opção explícita. Está bom?
 3. **Episódios com conteúdo**: por padrão o motor aprende só a estrutura dos rastros (modo `metadata` do Train) e o que
    a pessoa disse nas conversas (com "Aprender com o que eu faço"). Aprender do conteúdo dos rastros exige o modo

@@ -95,7 +95,7 @@ Só em notas geradas (sempre) e, com a opção ligada, em notas da pessoa:
 - **Seção delimitada** (só com a opção ligada): o único trecho do corpo de uma nota da pessoa que o motor escreve.
 
   ```
-  %% kalango:inicio — gerado pelo Kalango Mente; edições aqui viram pedidos na fila %%
+  %% kalango:inicio — gerado pelo Kalango Mind; edições aqui viram pedidos na fila %%
   - Ligado a [[Ana Tavares]] (confirmado) ^c-1a2b3c
   %% kalango:fim %%
   ```
