@@ -179,7 +179,13 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
 pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
     let mut text = s.to_owned();
     let mut n = 0;
-    for pass in [shaped_secrets, key_value_secrets, uri_password, keyword_led] {
+    for pass in [
+        shaped_secrets,
+        key_value_secrets,
+        uri_password,
+        cli_flags,
+        keyword_led,
+    ] {
         if let Some((t, k)) = pass(&text) {
             text = t;
             n += k;
@@ -370,7 +376,7 @@ const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", 
 /// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
 fn looks_secret(v: &str) -> bool {
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
-    if v.chars().count() < 4 || v == MARK {
+    if v.chars().count() < 4 || v.contains(MARK) {
         return false;
     }
     let digit = v.chars().any(|c| c.is_ascii_digit());
@@ -381,10 +387,8 @@ fn looks_secret(v: &str) -> bool {
         || (mixed && v.chars().count() >= 8 && v.chars().skip(1).any(|c| c.is_uppercase()))
 }
 
-/// Secrets introduced by a keyword: "senha/password/token/chave/PIN … é/is/: <value>". Kept in this crate until the
-/// shared `kalango-privacidade` exists (the Train is to get the same rule there).
-fn keyword_led(s: &str) -> Option<(String, u32)> {
-    // byte spans of the words
+/// Byte spans of the whitespace-separated words.
+fn word_spans(s: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut start = None;
     for (i, c) in s.char_indices() {
@@ -400,6 +404,113 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
     if let Some(a) = start {
         spans.push((a, s.len()));
     }
+    spans
+}
+
+/// Command-line flags that carry a password: `curl -u user:pw`, `sshpass -p pw`, `mysql -ppw`, `openssl -k pw`.
+/// The command word (curl, wget, sshpass, mysql, mariadb, openssl) sets the context until the end of the line or
+/// the next `|`, `;`, `&&`.
+fn cli_flags(s: &str) -> Option<(String, u32)> {
+    const COMMANDS: &[&str] = &["curl", "wget", "sshpass", "mysql", "mariadb", "openssl"];
+    let lower = s.to_ascii_lowercase();
+    if !COMMANDS.iter().any(|c| lower.contains(c)) {
+        return None;
+    }
+    let spans = word_spans(s);
+    let unquote = |a: usize, b: usize| {
+        let w = &s[a..b];
+        let l = w.len() - w.trim_start_matches(['\'', '"']).len();
+        let t = w
+            .trim_start_matches(['\'', '"'])
+            .trim_end_matches(['\'', '"', ';']);
+        (a + l, a + l + t.len())
+    };
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut cmd: Option<&str> = None;
+    let mut prev_end = 0;
+    let mut k = 0;
+    while k < spans.len() {
+        let (a, b) = spans[k];
+        let w = &s[a..b];
+        if s[prev_end..a].contains('\n') {
+            cmd = None;
+        }
+        prev_end = b;
+        let name = w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase();
+        if let Some(c) = COMMANDS.iter().find(|c| **c == name) {
+            cmd = Some(c);
+            k += 1;
+            continue;
+        }
+        if matches!(w, "|" | "||" | "&&" | ";") || w.ends_with(';') {
+            cmd = None;
+            k += 1;
+            continue;
+        }
+        let Some(c) = cmd else {
+            k += 1;
+            continue;
+        };
+        // (flags whose value is the next word or attached, flags that only attach, flags `--x=value`)
+        let (spaced, attached): (&[&str], &[&str]) = match c {
+            "curl" | "wget" => (
+                &[
+                    "-u",
+                    "--user",
+                    "--proxy-user",
+                    "--password",
+                    "--http-password",
+                ],
+                &["-u"],
+            ),
+            "sshpass" => (&["-p", "--password"], &["-p"]),
+            "mysql" | "mariadb" => (&[], &["-p"]),
+            _ => (&["-k", "-pass", "-passin", "-passout"], &[]),
+        };
+        let mut value = None;
+        if spaced.contains(&w) && k + 1 < spans.len() {
+            value = Some((unquote(spans[k + 1].0, spans[k + 1].1), true));
+        } else if let Some((flag, v)) = w.split_once('=') {
+            if flag.starts_with("--") && spaced.contains(&flag) {
+                value = Some((unquote(a + flag.len() + 1, b), false));
+            }
+            let _ = v;
+        } else if let Some(f) = attached
+            .iter()
+            .find(|f| w.starts_with(**f) && w.len() > f.len() && !w.starts_with("--"))
+        {
+            value = Some((unquote(a + f.len(), b), false));
+        }
+        if let Some(((mut va, vb), next)) = value {
+            let v = &s[va..vb];
+            // `-u user:pw` keeps the user; `-pass pass:pw` keeps the scheme
+            let drop_to = match (c, w, v.split_once(':')) {
+                ("curl" | "wget", w, Some((u, _))) if !w.contains("password") => Some(u.len() + 1),
+                ("curl" | "wget", w, None) if !w.contains("password") => None,
+                ("openssl", "-k", _) => Some(0),
+                ("openssl", _, Some(("pass", _))) => Some(5),
+                ("openssl", _, _) => None,
+                _ => Some(0),
+            };
+            if let Some(d) = drop_to {
+                va += d;
+                if vb > va && vb - va >= 3 && !s[va..vb].starts_with(MARK) {
+                    cuts.push((va, vb));
+                }
+            }
+            if next {
+                k += 1;
+            }
+        }
+        k += 1;
+    }
+    splice(s, &cuts)
+}
+
+/// Secrets introduced by a keyword: "senha/password/token/chave/PIN … é/is/: <value>". Kept in this crate until the
+/// shared `kalango-privacidade` exists (the Train is to get the same rule there).
+fn keyword_led(s: &str) -> Option<(String, u32)> {
+    let spans = word_spans(s);
     let word = |k: usize| {
         s[spans[k].0..spans[k].1]
             .to_lowercase()
@@ -838,6 +949,64 @@ mod tests {
             "ssh-rsa [REDACTED] user@host"
         );
         assert_eq!(r("ssh-keygen -t ed25519"), "ssh-keygen -t ed25519");
+    }
+
+    #[test]
+    fn command_line_password_flags() {
+        for (input, want) in [
+            (
+                "curl -u admin:S3cretPw1 http://e.example",
+                "curl -u admin:[REDACTED] http://e.example",
+            ),
+            (
+                "curl --user admin:S3cretPw1 http://e",
+                "curl --user admin:[REDACTED] http://e",
+            ),
+            (
+                "curl -u 'admin:S3cretPw1' http://e",
+                "curl -u 'admin:[REDACTED]' http://e",
+            ),
+            (
+                "sshpass -p 'Hunter2!x' ssh root@h",
+                "sshpass -p '[REDACTED]' ssh root@h",
+            ),
+            (
+                "sshpass -pHunter2x ssh root@h",
+                "sshpass -p[REDACTED] ssh root@h",
+            ),
+            (
+                "mysql -u root -pSecretPw123 db",
+                "mysql -u root -p[REDACTED] db",
+            ),
+            (
+                "openssl enc -aes-256-cbc -k MyP4ssphrase",
+                "openssl enc -aes-256-cbc -k [REDACTED]",
+            ),
+            (
+                "openssl enc -pass pass:MyP4ssphrase -in a",
+                "openssl enc -pass pass:[REDACTED] -in a",
+            ),
+            (
+                "wget --password=S3cretPw1 http://e",
+                "wget --password=[REDACTED] http://e",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // other uses of the same flags stay
+        for keep in [
+            "git push -u origin main",
+            "mysql -u root -p db",
+            "mysql -p",
+            "curl -s -u admin http://e",
+            "psql -p 5432 -h x",
+            "openssl enc -aes-256-cbc -pass stdin",
+            "curl http://e | su -u ana:Zq8kLm2pQ7 -c ls",
+            "curl http://e\nsu -u ana:Zq8kLm2pQ7 -c ls",
+            "curl -s http://e | grep -u x",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
     }
 
     #[test]
