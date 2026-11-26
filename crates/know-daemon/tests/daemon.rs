@@ -859,3 +859,131 @@ fn a_started_request_that_stalls_loses_its_slot_in_about_a_second() {
     d.kill().unwrap();
     d.wait().unwrap();
 }
+
+/// Not a test: another process for the tests below (a different pid at the service), started by re-running this
+/// test binary with `KALANGO_TEST_HELPER` set; without it the test returns at once.
+#[test]
+fn helper_process_for_connection_tests() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let Ok(spec) = std::env::var("KALANGO_TEST_HELPER") else {
+        return;
+    };
+    let (mode, sock) = spec.split_once(':').unwrap();
+    match mode {
+        // 600 silent connections every 0.2 s for 4 s
+        "attack" => {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(4) {
+                let cs: Vec<_> = (0..600)
+                    .filter_map(|_| UnixStream::connect(sock).ok())
+                    .collect();
+                std::thread::sleep(Duration::from_millis(200));
+                drop(cs);
+            }
+        }
+        // one half-sent request, announced on stdout, kept until the service closes it
+        "hold" => {
+            let mut c = UnixStream::connect(sock).unwrap();
+            c.write_all(b"{").unwrap();
+            println!("ready");
+            let _ = std::io::stdout().flush();
+            let mut sink = Vec::new();
+            let _ = c.read_to_end(&mut sink);
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn helper(mode: &str, sock: &Path) -> Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "helper_process_for_connection_tests",
+            "--nocapture",
+        ])
+        .env("KALANGO_TEST_HELPER", format!("{mode}:{}", sock.display()))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn one_process_with_hundreds_of_silent_connections_cannot_keep_others_out() {
+    let e = Env::new();
+    let mut d = e.daemon(60, &[]);
+    let mut a = helper("attack", &e.sock());
+    std::thread::sleep(Duration::from_millis(1000));
+    let mut busy = 0;
+    for _ in 0..15 {
+        let t = Instant::now();
+        let o = e.run(&["status"], false);
+        if !o.ok {
+            busy += 1;
+        }
+        assert!(
+            t.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            t.elapsed()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        busy, 0,
+        "complete requests refused while another process floods silent connections"
+    );
+    a.wait().unwrap();
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+#[test]
+fn silent_connections_are_dropped_after_the_first_byte_deadline() {
+    // more silent connections than the whole first-byte pool (4 x 32 = 128): if they were kept longer than the
+    // first-byte deadline, the pool and the process's threads would stay full and a real request would be refused
+    let e = Env::new();
+    let mut d = e.daemon(60, &[]);
+    let idle: Vec<_> = (0..300)
+        .filter_map(|_| std::os::unix::net::UnixStream::connect(e.sock()).ok())
+        .collect();
+    assert!(idle.len() > 128);
+    std::thread::sleep(Duration::from_millis(700));
+    for _ in 0..3 {
+        let o = e.run(&["status"], false);
+        assert!(o.ok, "served 700 ms after 300 silent connections: {o:?}");
+    }
+    drop(idle);
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+#[test]
+fn busy_is_answered_end_to_end_when_other_processes_hold_every_reading_slot() {
+    use std::io::{BufRead, BufReader, Write};
+    let e = Env::new();
+    let mut d = e.daemon(60, &[("KALANGO_KNOWD_MAX_CONN", "4")]);
+    // 4 reading slots, one per process: four other processes hold one half-sent request each
+    let mut holders: Vec<_> = (0..4).map(|_| helper("hold", &e.sock())).collect();
+    for h in &mut holders {
+        let mut out = BufReader::new(h.stdout.as_mut().unwrap());
+        let mut line = String::new();
+        while !line.contains("ready") {
+            line.clear();
+            assert!(out.read_line(&mut line).unwrap() > 0, "helper died");
+        }
+    }
+    // my own partial request finds no slot: told "busy" (not left open, not served)
+    let mut c = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(b"{").unwrap();
+    let mut told = String::new();
+    BufReader::new(&c).read_line(&mut told).unwrap();
+    assert!(told.contains("busy"), "{told:?}");
+    // a whole request still goes through
+    assert!(e.run(&["status"], false).ok);
+    for h in &mut holders {
+        h.wait().unwrap();
+    }
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
