@@ -67,12 +67,8 @@ impl Watcher {
         } else {
             self.root.join(rel)
         };
-        match inotify::add_watch(&self.fd, &abs, flags()) {
-            Ok(wd) => {
-                self.dirs.insert(wd, rel.to_owned());
-            }
-            Err(e) => return Err(e.into()),
-        }
+        let wd = inotify::add_watch(&self.fd, &abs, flags())?;
+        self.dirs.insert(wd, rel.to_owned());
         let Ok(rd) = std::fs::read_dir(&abs) else {
             return Ok(());
         };
