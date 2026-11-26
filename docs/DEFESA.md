@@ -225,17 +225,31 @@ Train recebe as mesmas regras lá.
 
 ## Serviço: conexões ociosas e pedidos pela metade
 
-Há dois tipos de espera, com vagas separadas. Conexões que ainda não mandaram nada ocupam só a primeira reserva (até
-4 × `KALANGO_KNOWD_MAX_CONN`, cada uma por no máximo 250 ms). Um pedido que chega inteiro na primeira leitura (todo
-cliente real) não precisa de vaga de leitura e é atendido logo. Um pedido que começou e ainda está incompleto (por
-exemplo só o `{`) precisa de uma vaga de leitura (`KALANGO_KNOWD_MAX_CONN`, padrão 32) e tem **1 s** para completar a
-linha; passado isso a conexão é fechada com "request took too long" e a vaga volta (o prazo antigo era 10 s: 33
-conexões com 1 byte bastavam para o serviço responder "busy" por 10 s). Cada processo (pid de `SO_PEERCRED`) segura no
-máximo um quarto das vagas de leitura, e quem não acha vaga espera até 1 s por uma livre antes de receber "busy".
+Três reservas de vagas, cada uma com limite total e **limite por processo** (o pid vem de `SO_PEERCRED`; `M` =
+`KALANGO_KNOWD_MAX_CONN`, padrão 32):
 
-Testes: `idle_connections_cannot_keep_new_clients_out` (40 caladas), `half_sent_requests_from_one_process_cannot_keep_others_out`
-(33 pedidos com 1 byte; três `status` seguintes respondem em menos de 1,5 s), `a_started_request_that_stalls_loses_its_slot_in_about_a_second`
-(volta ao prazo de 10 s faz falhar) e `one_process_cannot_take_every_reading_slot`. **Limite**: o mesmo usuário ainda
-pode abrir até 4 × `KALANGO_KNOWD_MAX_CONN` conexões e renovar os pedidos pela metade a cada segundo, atrasando (não
-impedindo) os demais; pids diferentes do mesmo usuário somam, então vários processos de propósito ocupam as vagas. O
-serviço é do usuário e só responde a ele mesmo (`SO_PEERCRED`), de modo que isso é negação de serviço contra si mesmo.
+| Reserva | Total | Por processo | Quanto tempo / espera |
+| --- | --- | --- | --- |
+| conexões abertas (threads) | 8 × M = 256 | 2 × M = 64 | acima do limite: "busy" na hora |
+| esperando o primeiro byte | 4 × M = 128 | M = 32 | cada uma por no máximo 250 ms; quem chega espera até 300 ms por vaga antes do "busy" |
+| pedido começado e incompleto | M = 32 | M / 4 = 8 | 1 s para completar a linha (era 10 s); espera até 400 ms por vaga antes do "busy" |
+
+Um pedido que chega inteiro na primeira leitura (todo cliente real) não usa a terceira reserva. Quem passa de 1 s com
+a linha incompleta recebe "request took too long" e perde a vaga.
+
+**Medido** (processo de ataque abrindo 600 conexões caladas a cada 0,2 s por 8 s; 15 `status` completos de outro
+processo): antes, 15 de 15 recusados com "busy" (a reserva de 128 não tinha limite por processo e a recusa era
+imediata); depois, 0 de 15 recusados, cerca de 30 ms cada. Com 33 pedidos de 1 byte vindos de um processo, os `status`
+seguintes respondem em menos de 1,5 s (antes: "busy" por 10 s).
+
+**O que um usuário hostil ainda consegue**: o serviço é do usuário e só responde a ele mesmo (`SO_PEERCRED`), então
+é negação de serviço contra si mesmo. Um único processo não impede os outros (testes
+`one_process_with_hundreds_of_silent_connections_cannot_keep_others_out` e
+`half_sent_requests_from_one_process_cannot_keep_others_out`). **Vários processos** do mesmo uid somam: com 4 ou mais
+(32 / 8) segurando pedidos pela metade e renovando a cada segundo, ocupam as 32 vagas de leitura e quem manda um
+pedido incompleto recebe "busy" (teste `busy_is_answered_end_to_end_when_other_processes_hold_every_reading_slot`);
+com cerca de 4 processos de 64 conexões cada, as 256 conexões abertas se esgotam e qualquer cliente novo recebe
+"busy". Isto atrasa e pode impedir o serviço enquanto os processos durarem; não há limite por usuário, só por processo.
+O prazo do primeiro byte é provado por `silent_connections_are_dropped_after_the_first_byte_deadline` (300 conexões, mais
+que as 128 da reserva) e o de progresso por `a_started_request_that_stalls_loses_its_slot_in_about_a_second`; os limites
+por pid por `one_process_cannot_take_every_slot_of_a_pool` e pelo teste do atacante de 600 conexões.
