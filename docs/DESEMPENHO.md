@@ -19,18 +19,28 @@ de 1 a 3 termos tirados da mesma distribuição, limite 10, escopo da pessoa.
 
 | Unidades | Inserção | Banco | p50 | p95 | p99 | máx. | 1ª busca após abrir |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 10 000 | 0,55 s (18 200/s) | 9,2 MiB | 1,3 ms | **6,9 ms** | 8,9 ms | 10,4 ms | 5,4 ms |
-| 100 000 | 7,1 s (14 000/s) | 88,4 MiB | 6,3 ms | **68,0 ms** | 86,0 ms | 92,3 ms | 51,0 ms |
+| 10 000 | 0,55 s (18 200/s) | 9,2 MiB | 1,1 ms | **2,8 ms** | 3,5 ms | 4,6 ms | — |
+| 100 000 | 7,3 s (13 700/s) | 88,4 MiB | 4,1 ms | **17,1 ms** | 28,4 ms | 36,7 ms | 2,5 ms |
+
+Antes (mesma carga, mesma máquina, antes da ordenação por termos frequentes): 10 000 unidades p95 6,9 ms; 100 000
+unidades p50 6,3 ms, **p95 68,0 ms**, p99 86,0 ms, máx. 92,3 ms, 1ª busca 51,0 ms.
 
 Cofre sintético de 10 000 notas (40 100 unidades, ver abaixo): p50 7,6 ms, **p95 8,8 ms**, p99 13,3 ms, máx. 25,0 ms.
-O critério da P1 no plano ("p95 < 20 ms em 10 mil notas sintéticas") **passa**. Em 100 000 unidades o p95 é 68 ms: o
-custo vem das buscas por termos muito frequentes, em que o BM25 precisa pontuar quase todas as unidades (as buscas
-por termos raros ficam na casa de 1–6 ms). Duas correções já entraram por causa destas medições: (1) a consulta
-começava pelo índice de escopo das unidades e refazia o `MATCH` para cada linha (10 000 unidades levavam minutos);
-agora o FTS conduz (`CROSS JOIN`), os 64 melhores vêm ordenados de dentro do FTS5 e o filtro de escopo é aplicado em
-cima, com a consulta exata filtrada como reserva; (2) os trechos (`snippet`) só são montados para as linhas
-devolvidas. O que ainda dá para fazer, se a avaliação de recuperação da P2 pedir: descartar termos com frequência de
-documento muito alta quando a busca tem outros termos, ou um índice derivado (§5.3).
+O critério da P1 no plano ("p95 < 20 ms em 10 mil notas sintéticas") **passa**.
+
+O que mudou, na ordem em que as medições mandaram:
+
+1. A consulta começava pelo índice de escopo das unidades e refazia o `MATCH` para cada linha (10 000 unidades
+   levavam minutos). Agora o FTS conduz (`CROSS JOIN`), os 64 melhores vêm ordenados de dentro do FTS5 e o filtro
+   de escopo é aplicado em cima, com a consulta exata filtrada como reserva; os trechos (`snippet`) só são montados
+   para as linhas devolvidas.
+2. O p95 de 68 ms em 100 000 vinha das buscas em que **todos** os termos estão em mais de 30 % das unidades (como
+   "de" e "o"): o idf do BM25 desses termos é praticamente zero (o FTS5 o limita a 1e-6), então pontuar dezenas de
+   milhares de linhas não diz nada sobre a ordem. Nesses casos a busca devolve as unidades mais recentes que casam
+   (`ORDER BY rowid DESC`, que o FTS5 percorre sem pontuar), e o resultado diz `ranking: "recentes"`. A frequência de
+   cada termo vem da tabela `fts5vocab` (migração 4). Nas 1 000 buscas, 185 caíram nesse caso em 100 000 unidades.
+   Uma busca com qualquer termo menos frequente continua no BM25, e o custo fica limitado pelas linhas que casam com
+   o termo mais raro.
 
 ## Esquecer
 

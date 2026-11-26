@@ -3,6 +3,7 @@
 use crate::{sens, Result, Store};
 use know_core::{Scope, ScopeFilter, Sensitivity, Taint};
 use rusqlite::types::Value;
+use rusqlite::OptionalExtension;
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Hit {
@@ -19,6 +20,8 @@ pub struct Hit {
     #[serde(skip)]
     pub sensitivity: Sensitivity,
     pub in_facts: bool,
+    /// `bm25`, or `recentes` when every term is so frequent that BM25 carries no signal.
+    pub ranking: &'static str,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -61,55 +64,8 @@ impl Store {
         let Some(m) = fts_query(q) else {
             return Ok(Vec::new());
         };
-        // Fast path: FTS5 sorts by rank inside the index (top candidates), then the caller's filter is applied.
-        // When the filter leaves fewer than `limit` of those, the exact filtered query runs instead.
-        let fetch = (limit * 8).max(64);
-        let mut top = self.conn().prepare_cached(
-            "SELECT rowid, rank FROM text_fts WHERE text_fts MATCH ?1 AND rank MATCH 'bm25(5.0, 1.0)'
-             ORDER BY rank LIMIT ?2",
-        )?;
-        let cands = top
-            .query_map(rusqlite::params![m, fetch as i64], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let allowed: std::collections::HashSet<String> =
-            filter.scopes().iter().map(Scope::to_string).collect();
-        let mut visible = self
-            .conn()
-            .prepare_cached("SELECT scope, sensitivity FROM units WHERE id = ?1")?;
-        let mut ranked = Vec::with_capacity(limit);
-        for (id, score) in &cands {
-            let (scope, sensitivity): (String, i64) =
-                visible.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            if allowed.contains(&scope) && sensitivity <= filter.max_sensitivity().level() {
-                ranked.push((*id, *score));
-                if ranked.len() == limit {
-                    break;
-                }
-            }
-        }
-        if ranked.len() < limit && cands.len() == fetch {
-            let (ph, scopes) = scope_params(filter, 4);
-            let sql = format!(
-                "SELECT text_fts.rowid, bm25(text_fts, 5.0, 1.0) AS s
-                 FROM text_fts CROSS JOIN units u ON u.id = text_fts.rowid
-                 WHERE text_fts MATCH ?1 AND u.sensitivity <= ?2 AND u.scope IN ({ph})
-                 ORDER BY s LIMIT ?3"
-            );
-            let mut params: Vec<Value> = vec![
-                Value::Text(m.clone()),
-                Value::Integer(filter.max_sensitivity().level()),
-                Value::Integer(limit as i64),
-            ];
-            params.extend(scopes);
-            let mut st = self.conn().prepare_cached(&sql)?;
-            ranked = st
-                .query_map(rusqlite::params_from_iter(params), |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-        }
+        let ranking = self.ranking_for(q)?;
+        let ranked = self.ranked_ids(&m, filter, limit, ranking)?;
         let mut detail = self.conn().prepare_cached(
             "SELECT d.path, u.block_ref, u.title, u.provenance, u.taint, u.sensitivity, u.in_facts
              FROM units u LEFT JOIN documents d ON d.id = u.document_id WHERE u.id = ?1",
@@ -134,6 +90,7 @@ impl Store {
                     taint_kinds: taint.names(),
                     sensitivity: sens(r.get(5)?),
                     in_facts: r.get(6)?,
+                    ranking: ranking.as_str(),
                 })
             })?;
             out.push(hit);
@@ -187,6 +144,132 @@ impl Store {
             .query_map([], |r| r.get::<_, String>(0))?
             .filter_map(|s| s.ok().and_then(|s| s.parse().ok()))
             .collect();
+        Ok(v)
+    }
+}
+
+/// How a query is ordered.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ranking {
+    Bm25,
+    /// Every term is in more than [`FREQUENT_SHARE`] of the units: BM25's idf is ~0 for all of them (FTS5 clamps it),
+    /// the order would carry no signal and scoring every match costs O(matches). The most recent matches come first.
+    Recent,
+}
+
+impl Ranking {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bm25 => "bm25",
+            Self::Recent => "recentes",
+        }
+    }
+}
+
+/// Share of the units above which a term is "frequent" (a stop word for this database).
+pub const FREQUENT_SHARE: f64 = 0.30;
+
+/// Terms as the `unicode61 remove_diacritics 2` tokenizer stores them.
+pub fn fts_terms(q: &str) -> Vec<String> {
+    q.split(|c: char| !(c.is_alphanumeric() || c == '_' || ('\u{300}'..='\u{36f}').contains(&c)))
+        .filter(|t| !t.is_empty())
+        .map(know_core::fold)
+        .collect()
+}
+
+impl Store {
+    /// BM25 unless every term of the query is frequent.
+    pub fn ranking_for(&self, q: &str) -> Result<Ranking> {
+        let terms = fts_terms(q);
+        if terms.is_empty() {
+            return Ok(Ranking::Bm25);
+        }
+        let n: i64 = self
+            .conn()
+            .prepare_cached("SELECT coalesce(max(id), 0) FROM units")?
+            .query_row([], |r| r.get(0))?;
+        if n < 1000 {
+            return Ok(Ranking::Bm25);
+        }
+        let mut st = self
+            .conn()
+            .prepare_cached("SELECT doc FROM text_vocab WHERE term = ?1")?;
+        for t in &terms {
+            let df: i64 = st.query_row([t], |r| r.get(0)).optional()?.unwrap_or(0);
+            if (df as f64) <= FREQUENT_SHARE * n as f64 {
+                return Ok(Ranking::Bm25);
+            }
+        }
+        Ok(Ranking::Recent)
+    }
+
+    /// The ids (and scores) of the best `limit` units the caller may see. First the FTS5 index orders candidates
+    /// by itself (rank or rowid), then the caller's filter is applied; when the filter leaves fewer than `limit` of
+    /// those, the exact filtered query runs. The FTS index always drives (`CROSS JOIN`): starting at the units'
+    /// scope index would re-run the match per row.
+    fn ranked_ids(
+        &self,
+        m: &str,
+        filter: &ScopeFilter,
+        limit: usize,
+        ranking: Ranking,
+    ) -> Result<Vec<(i64, f64)>> {
+        let fetch = (limit * 8).max(64);
+        let (top_sql, order) = match ranking {
+            Ranking::Bm25 => (
+                "SELECT rowid, rank FROM text_fts WHERE text_fts MATCH ?1 AND rank MATCH 'bm25(5.0, 1.0)'
+                 ORDER BY rank LIMIT ?2",
+                "bm25(text_fts, 5.0, 1.0)",
+            ),
+            Ranking::Recent => (
+                "SELECT rowid, 0.0 FROM text_fts WHERE text_fts MATCH ?1 ORDER BY rowid DESC LIMIT ?2",
+                "-text_fts.rowid",
+            ),
+        };
+        let mut top = self.conn().prepare_cached(top_sql)?;
+        let cands = top
+            .query_map(rusqlite::params![m, fetch as i64], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let allowed: std::collections::HashSet<String> =
+            filter.scopes().iter().map(Scope::to_string).collect();
+        let mut visible = self
+            .conn()
+            .prepare_cached("SELECT scope, sensitivity FROM units WHERE id = ?1")?;
+        let mut ranked = Vec::with_capacity(limit);
+        for (id, score) in &cands {
+            let (scope, sensitivity): (String, i64) =
+                visible.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            if allowed.contains(&scope) && sensitivity <= filter.max_sensitivity().level() {
+                ranked.push((*id, *score));
+                if ranked.len() == limit {
+                    return Ok(ranked);
+                }
+            }
+        }
+        if cands.len() < fetch {
+            return Ok(ranked);
+        }
+        let (ph, scopes) = scope_params(filter, 4);
+        let sql = format!(
+            "SELECT text_fts.rowid, {order} AS s
+             FROM text_fts CROSS JOIN units u ON u.id = text_fts.rowid
+             WHERE text_fts MATCH ?1 AND u.sensitivity <= ?2 AND u.scope IN ({ph})
+             ORDER BY s LIMIT ?3"
+        );
+        let mut params: Vec<Value> = vec![
+            Value::Text(m.to_owned()),
+            Value::Integer(filter.max_sensitivity().level()),
+            Value::Integer(limit as i64),
+        ];
+        params.extend(scopes);
+        let mut st = self.conn().prepare_cached(&sql)?;
+        let v = st
+            .query_map(rusqlite::params_from_iter(params), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(v)
     }
 }

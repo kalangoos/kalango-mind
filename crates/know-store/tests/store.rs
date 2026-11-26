@@ -26,15 +26,15 @@ fn folder_0700_files_0600_and_migrations_once() {
         let p = std::path::PathBuf::from(format!("{}{f}", db.display()));
         assert_eq!(mode(&p), 0o600, "{}", p.display());
     }
-    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.schema_version().unwrap(), 4);
     drop(s);
     let s = Store::open(&db).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.schema_version().unwrap(), 4);
     let n: i64 = s
         .conn()
         .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 3);
+    assert_eq!(n, 4);
     let sd: i64 = s
         .conn()
         .query_row("PRAGMA secure_delete", [], |r| r.get(0))
@@ -297,7 +297,7 @@ fn a_schema_1_database_is_migrated_in_place() {
         .unwrap();
     }
     let mut s = Store::open(&db).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 3);
+    assert_eq!(s.schema_version().unwrap(), 4);
     let f = ScopeFilter::person(vec![Scope::Personal]);
     assert_eq!(
         s.search_entities("perativ", &f, 5).unwrap()[0].entity_id,
@@ -306,4 +306,62 @@ fn a_schema_1_database_is_migrated_in_place() {
     s.forget(&know_store::NodeRef::Entity("ent-1".into()))
         .unwrap();
     assert!(s.search_entities("perativ", &f, 5).unwrap().is_empty());
+}
+
+#[test]
+fn queries_made_only_of_frequent_terms_are_ordered_by_recency() {
+    let (_d, mut s) = store();
+    s.tx(|tx| {
+        let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+        for i in 0..1200 {
+            let body = if i % 10 == 0 {
+                format!("comum raro{i}")
+            } else {
+                "comum frequente".to_owned()
+            };
+            tx.put_document(&doc(
+                v,
+                &format!("n{i}.md"),
+                &[&body],
+                Scope::Personal,
+                Taint::NONE,
+            ))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let f = ScopeFilter::person(vec![Scope::Personal]);
+    assert_eq!(
+        s.ranking_for("comum").unwrap(),
+        know_store::search::Ranking::Recent
+    );
+    assert_eq!(
+        s.ranking_for("comum raro50").unwrap(),
+        know_store::search::Ranking::Bm25
+    );
+    let h = s.search("comum", &f, 5).unwrap();
+    assert_eq!(h.len(), 5);
+    assert_eq!(
+        h[0].document_path.as_deref(),
+        Some("n1199.md"),
+        "newest first"
+    );
+    assert!(h.windows(2).all(|w| w[0].unit_id > w[1].unit_id));
+    let r = s.search("comum raro50", &f, 5).unwrap();
+    assert_eq!((r.len(), r[0].ranking), (1, "bm25"));
+    // the filter still applies on the recency path, beyond the first window
+    assert!(
+        s.search("comum", &ScopeFilter::agent_default("x"), 5)
+            .unwrap()
+            .len()
+            == 5
+    );
+    assert!(s
+        .search(
+            "comum",
+            &ScopeFilter::new(vec![Scope::Shared], know_core::Sensitivity::Common),
+            5
+        )
+        .unwrap()
+        .is_empty());
 }

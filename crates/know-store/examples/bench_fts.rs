@@ -176,13 +176,18 @@ fn main() {
     let (rss_idle, _) = rss();
     let mut lat = Vec::with_capacity(1000);
     let mut hits = 0usize;
+    let mut recent = 0usize;
     for _ in 0..1000 {
         let k = 1 + (r.next() % 3) as usize;
         let q: Vec<&str> = (0..k).map(|_| words[z.sample(&mut r)].as_str()).collect();
         let q = q.join(" ");
         let t = Instant::now();
-        hits += st.search(&q, &f, 10).unwrap().len();
+        let h = st.search(&q, &f, 10).unwrap();
         lat.push(t.elapsed().as_secs_f64() * 1e3);
+        if h.first().is_some_and(|x| x.ranking == "recentes") {
+            recent += 1;
+        }
+        hits += h.len();
     }
     let (rss_q, hwm_q) = rss();
     let mean = lat.iter().sum::<f64>() / lat.len() as f64;
@@ -217,7 +222,7 @@ fn main() {
     println!(
         "reopen: {reopen_ms:.1} ms; first query after reopen: {first_ms:.2} ms ({first} hits)"
     );
-    println!("search x1000 (1-3 terms, limit 10): mean {mean:.3} ms, p50 {p50:.3} ms, p95 {p95:.3} ms, p99 {p99:.3} ms, max {max:.3} ms; total hits {hits}");
+    println!("search x1000 (1-3 terms, limit 10): mean {mean:.3} ms, p50 {p50:.3} ms, p95 {p95:.3} ms, p99 {p99:.3} ms, max {max:.3} ms; total hits {hits}; {recent} queries ordered by recency (all terms frequent)");
     println!("forget x10 (10 units each, with FTS optimize + WAL truncate): p50 {f50:.1} ms, max {fmax:.1} ms");
     drop(st);
     let out = std::process::Command::new(&args[0])
