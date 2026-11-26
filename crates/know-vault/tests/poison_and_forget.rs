@@ -607,3 +607,48 @@ fn a_quarantined_heading_leaves_no_rows_and_forgetting_the_quarantine_leaves_no_
         }
     }
 }
+
+#[test]
+fn forgetting_the_entity_of_a_note_forgets_the_note() {
+    let (d, root) = vault();
+    let mut st = store(d.path());
+    let (so, io) = (know_vault::ScanOptions::new(INSTANCE), import_opts());
+    let rep = know_vault::sync::sync(&mut st, &root, &so, &io).unwrap();
+    let rel = "Pessoas/Ana Tavares.md";
+    let doc = st
+        .document_by_path(rep.import.vault_id, rel)
+        .unwrap()
+        .unwrap();
+    let ent = doc.entity_id.clone().unwrap();
+    let all = ScopeFilter::person(vec![Scope::Personal]);
+    assert!(!st.search("Recife", &all, 5).unwrap().is_empty());
+    let preview = st.forget_preview(&NodeRef::Entity(ent.clone())).unwrap();
+    assert!(
+        preview.contains(&NodeRef::Document(doc.id)),
+        "the preview shows the note: {preview:?}"
+    );
+    st.forget(&NodeRef::Entity(ent)).unwrap();
+    assert!(st
+        .document_by_path(rep.import.vault_id, rel)
+        .unwrap()
+        .is_none());
+    assert!(
+        st.search("Recife", &all, 5).unwrap().is_empty(),
+        "the note's text is not indexed any more"
+    );
+    touch(&root, rel);
+    know_vault::sync::sync(&mut st, &root, &so, &io).unwrap();
+    assert!(
+        st.search("Recife", &all, 5).unwrap().is_empty(),
+        "and does not come back on sync"
+    );
+    st.checkpoint_truncate().unwrap();
+    for suf in ["", "-wal", "-shm"] {
+        if let Ok(b) = std::fs::read(format!("{}{suf}", st.path().display())) {
+            assert!(
+                !b.windows(6).any(|w| w == b"Recife"),
+                "Recife left in {suf}"
+            );
+        }
+    }
+}

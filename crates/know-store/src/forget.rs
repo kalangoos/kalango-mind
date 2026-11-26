@@ -110,12 +110,9 @@ pub fn closure(conn: &Connection, roots: &[NodeRef]) -> Result<BTreeSet<NodeRef>
                 )? {
                     add(NodeRef::Assertion(a), &mut removed, &mut queue);
                 }
-                // the generated notes that mirror it in a vault
-                for d in ids(
-                    conn,
-                    "SELECT id FROM documents WHERE entity_id = ?1 AND kind = 'gerada'",
-                    e,
-                )? {
+                // the notes it stands for: the person's note that defines it and the generated notes that mirror it
+                // (search shows the entity's id next to its note; forgetting it must take the note's text too)
+                for d in ids(conn, "SELECT id FROM documents WHERE entity_id = ?1", e)? {
                     add(
                         NodeRef::Document(d.parse().unwrap_or_default()),
                         &mut removed,
