@@ -133,13 +133,152 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// `Some((text, n))` when something was replaced by [`MARK`]; `None` when the text is unchanged.
-/// `Some((text, n))` when something was replaced by [`MARK`]: the Train's rules, then secrets introduced by a
-/// keyword (see [`keyword_led`]).
+/// `Some((text, n))` when something was replaced by [`MARK`]; `None` when the text is unchanged. In order: the
+/// Train's rules, `KEY=value` with a secret-like key name, the password in a URI, then secrets introduced by a
+/// keyword in a sentence (see [`keyword_led`]).
 pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
-    let (first, n1) = shaped_secrets(s).unwrap_or_else(|| (s.to_owned(), 0));
-    let (second, n2) = keyword_led(&first).unwrap_or((first, 0));
-    (n1 + n2 > 0).then_some((second, n1 + n2))
+    let mut text = s.to_owned();
+    let mut n = 0;
+    for pass in [shaped_secrets, key_value_secrets, uri_password, keyword_led] {
+        if let Some((t, k)) = pass(&text) {
+            text = t;
+            n += k;
+        }
+    }
+    (n > 0).then_some((text, n))
+}
+
+/// Parts of a key name that say its value is a secret (`DB_PASS`, `SENHA_BANCO`, `secret_key`, `db.pwd`).
+const SECRET_KEY_PARTS: &[&str] = &[
+    "pass",
+    "passwd",
+    "password",
+    "pwd",
+    "secret",
+    "senha",
+    "token",
+    "pin",
+    "apikey",
+    "credential",
+    "credentials",
+    "credencial",
+    "credenciais",
+    "passphrase",
+    "privatekey",
+];
+/// `key`/`chave` is a secret only with one of these (`api_key`, `AWS_SECRET_ACCESS_KEY`, `chave_privada`).
+const KEY_QUALIFIERS: &[&str] = &[
+    "api",
+    "secret",
+    "private",
+    "privada",
+    "access",
+    "priv",
+    "signing",
+    "encryption",
+    "master",
+    "acesso",
+];
+
+fn secret_key_name(key: &str) -> bool {
+    let parts: Vec<String> = key
+        .split(['_', '-', '.'])
+        .filter(|p| !p.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    parts.iter().any(|p| SECRET_KEY_PARTS.contains(&p.as_str()))
+        || (parts.iter().any(|p| p == "key" || p == "chave")
+            && parts.iter().any(|p| KEY_QUALIFIERS.contains(&p.as_str())))
+}
+
+/// `NAME=value` and `name: value` where the name says secret (any case, `_`/`-`/`.` separated). A passphrase
+/// label takes the rest of its line.
+fn key_value_secrets(s: &str) -> Option<(String, u32)> {
+    let b = s.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.');
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut j = 0;
+    while j < b.len() {
+        if !matches!(b[j], b':' | b'=')
+            || b.get(j + 1) == Some(&b'/')
+            || b.get(j + 1) == Some(&b'=')
+        {
+            j += 1;
+            continue;
+        }
+        let mut ke = j;
+        while ke > 0 && matches!(b[ke - 1], b' ' | b'"' | b'\'') {
+            ke -= 1;
+        }
+        let mut ks = ke;
+        while ks > 0 && ident(b[ks - 1]) {
+            ks -= 1;
+        }
+        let key = &s[ks..ke];
+        let mut st = j + 1;
+        while st < b.len() && matches!(b[st], b' ' | b'"' | b'\'' | b':' | b'=') {
+            st += 1;
+        }
+        if key.is_empty() || !secret_key_name(key) || cuts.last().is_some_and(|c| c.1 > ks) {
+            j += 1;
+            continue;
+        }
+        let passphrase = key.to_ascii_lowercase().contains("passphrase");
+        let end = if passphrase {
+            s[st..].find('\n').map_or(s.len(), |k| st + k)
+        } else {
+            run(b, st, |c| {
+                !c.is_ascii_whitespace()
+                    && !matches!(c, b'"' | b'\'' | b',' | b'}' | b';' | b'&' | b')')
+            })
+        };
+        let v = &s[st..end];
+        if v.len() >= 4 && !v.starts_with(MARK) && (passphrase || looks_secret(v) || v.len() >= 8) {
+            cuts.push((st, end));
+            j = end;
+        } else {
+            j += 1;
+        }
+    }
+    splice(s, &cuts)
+}
+
+/// The password of a URI's user part: `postgres://user:pw@host`, `https://ana:pw@host`.
+fn uri_password(s: &str) -> Option<(String, u32)> {
+    let mut cuts = Vec::new();
+    let mut from = 0;
+    while let Some(k) = s[from..].find("://") {
+        let start = from + k + 3;
+        let end = s[start..]
+            .find(|c: char| c == '/' || c.is_whitespace())
+            .map_or(s.len(), |e| start + e);
+        let authority = &s[start..end];
+        if let Some(at) = authority.rfind('@') {
+            if let Some(colon) = authority[..at].find(':') {
+                let (a, z) = (start + colon + 1, start + at);
+                if z > a && !s[a..z].starts_with(MARK) {
+                    cuts.push((a, z));
+                }
+            }
+        }
+        from = end.max(start);
+    }
+    splice(s, &cuts)
+}
+
+fn splice(s: &str, cuts: &[(usize, usize)]) -> Option<(String, u32)> {
+    if cuts.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0;
+    for (a, b) in cuts {
+        out.push_str(&s[last..*a]);
+        out.push_str(MARK);
+        last = *b;
+    }
+    out.push_str(&s[last..]);
+    Some((out, cuts.len() as u32))
 }
 
 /// Words that introduce a secret, and words that link it to its value ("a senha do banco **é** X",
@@ -156,6 +295,15 @@ const LEAD_KEYWORDS: &[&str] = &[
     "secret",
     "segredo",
     "pwd",
+    "pass",
+    "key",
+    "credenciais",
+    "credencial",
+    "credentials",
+    "credential",
+    "recuperação",
+    "recuperacao",
+    "recovery",
 ];
 const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", ":"];
 
@@ -194,7 +342,14 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
     if let Some(a) = start {
         spans.push((a, s.len()));
     }
-    let word = |k: usize| s[spans[k].0..spans[k].1].to_lowercase();
+    let word = |k: usize| {
+        s[spans[k].0..spans[k].1]
+            .to_lowercase()
+            .trim_start_matches(|c: char| !c.is_alphanumeric())
+            .trim_end_matches(|c: char| !c.is_alphanumeric() && c != ':')
+            .trim_end_matches('*')
+            .to_owned()
+    };
     let mut cuts: Vec<(usize, usize)> = Vec::new();
     for i in 0..spans.len() {
         let w = word(i);
@@ -217,26 +372,39 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
                 }
             }
         }
-        if let Some(v) = value.filter(|v| *v < spans.len()) {
-            let (a, b) = spans[v];
-            if looks_secret(&s[a..b]) {
-                let b = a + s[a..b].trim_end_matches(['.', ',', ';']).len();
-                cuts.push((a, b));
+        // the value is the first secret-looking word after the link (or after the keyword when there is none),
+        // within four words: "credenciais: admin / P@ss…", "pass Xy9…", "senha do cartão 1234 5678 …"
+        let from = value.unwrap_or(i + 1);
+        let found = (from..(from + 4).min(spans.len())).find(|&k| {
+            let (a, b) = spans[k];
+            looks_secret(&s[a..b])
+        });
+        if let Some(v) = found {
+            let (a, mut b) = spans[v];
+            if cuts.last().is_some_and(|c| c.1 > a) {
+                continue;
             }
+            // a card number written in groups
+            let digits = |k: usize| {
+                let (x, y) = spans[k];
+                s[x..y].trim_end_matches(['.', ',']).len() >= 3
+                    && s[x..y]
+                        .trim_end_matches(['.', ','])
+                        .bytes()
+                        .all(|c| c.is_ascii_digit())
+            };
+            if digits(v) {
+                let mut k = v + 1;
+                while k < spans.len() && digits(k) {
+                    b = spans[k].1;
+                    k += 1;
+                }
+            }
+            let b = a + s[a..b].trim_end_matches(['.', ',', ';']).len();
+            cuts.push((a, b));
         }
     }
-    if cuts.is_empty() {
-        return None;
-    }
-    let mut out = String::with_capacity(s.len());
-    let mut last = 0;
-    for (a, b) in &cuts {
-        out.push_str(&s[last..*a]);
-        out.push_str(MARK);
-        last = *b;
-    }
-    out.push_str(&s[last..]);
-    Some((out, cuts.len() as u32))
+    splice(s, &cuts)
 }
 
 /// The Train's rules (prefixes, keywords with `:`/`=`, PEM, JWT).
@@ -460,6 +628,62 @@ mod tests {
             "eyJ curto",
         ] {
             assert_eq!(r(s), s, "{s:?}");
+        }
+    }
+
+    /// Round 5 of the blind critic: pt-BR and common shapes stored in clear before (the value must be gone, the
+    /// rest of the text may stay).
+    #[test]
+    fn round5_secret_shapes() {
+        let cases = [
+            ("senha=Zk9mPq2vL8x", "Zk9mPq2vL8x"),
+            ("SENHA_BANCO=Zk9mPq2vL8x", "Zk9mPq2vL8x"),
+            ("secret_key=Zk9mPq2vL8x", "Zk9mPq2vL8x"),
+            (
+                "AWS_SECRET_ACCESS_KEY=Zk9mPq2vL8xAbCdEfGhIjKl",
+                "Zk9mPq2vL8xAbCdEfGhIjKl",
+            ),
+            ("export DB_PASS=Zk9mPq2vL8", "Zk9mPq2vL8"),
+            ("DB_PASSWORD: \"Zk9mPq2vL8\"", "Zk9mPq2vL8"),
+            ("db_pwd = Zk9mPq2vL8", "Zk9mPq2vL8"),
+            ("PIN=4821", "4821"),
+            ("postgres://u:Zk9mPq2vL8x@h/db", "Zk9mPq2vL8x"),
+            ("mysql://root:Sup3rS3cret@db/x", "Sup3rS3cret"),
+            (
+                "veja https://ana:segredinho@exemplo.invalid/x",
+                "segredinho",
+            ),
+            ("The API key is 9f8e7d6c5b4a3921", "9f8e7d6c5b4a3921"),
+            ("a chave da API é 9f8e7d6c5b4a3921", "9f8e7d6c5b4a3921"),
+            ("senha do cartão 1234 5678 9012 3456", "5678 9012"),
+            ("Código de recuperação: 7F3K-92LQ-XX81", "7F3K-92LQ-XX81"),
+            ("recovery code: 7F3K-92LQ-XX81", "7F3K-92LQ-XX81"),
+            ("credenciais: admin / P@ssw0rd123", "P@ssw0rd123"),
+            ("user joao / pass Xy9zWq81", "Xy9zWq81"),
+            ("ssh root@10.0.0.1 password Abc12345", "Abc12345"),
+            ("passphrase: correct horse battery staple", "horse battery"),
+            (
+                "o token do github é abc123def456ghi789",
+                "abc123def456ghi789",
+            ),
+        ];
+        for (text, secret) in cases {
+            let out = r(text);
+            assert!(!out.contains(secret), "{text:?} -> {out:?}");
+            assert!(out.contains(MARK), "{text:?} -> {out:?}");
+        }
+        // what is not a secret stays
+        for s in [
+            "a senha é segredo",
+            "key: projeto-orla",
+            "o token expira em 30 dias",
+            "a senha tem 12 caracteres",
+            "status: ativo",
+            "https://exemplo.invalid/caminho?x=1",
+            "git@github.com:kalangoos/kalangoos.git",
+            "password policy requires 12 chars",
+        ] {
+            assert_eq!(r(s), s, "{s}");
         }
     }
 
