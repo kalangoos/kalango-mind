@@ -4,7 +4,7 @@ use crate::commands::{self, Ctx, Output};
 use crate::{lock, peer, Request};
 use know_store::Store;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
