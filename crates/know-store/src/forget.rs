@@ -128,7 +128,7 @@ pub fn closure(conn: &Connection, roots: &[NodeRef]) -> Result<BTreeSet<NodeRef>
                     add(NodeRef::Evidence(ev), &mut removed, &mut queue);
                 }
             }
-            NodeRef::Unit(_) | NodeRef::Evidence(_) => {}
+            NodeRef::Unit(_) | NodeRef::Evidence(_) | NodeRef::Quarantine(_) => {}
         }
     }
     Ok(removed)
@@ -160,7 +160,7 @@ fn tombstone_for(conn: &Connection, n: &NodeRef) -> Result<Option<(String, Strin
             })
             .optional()?
             .map(|s| ("unit".to_owned(), know_core::norm(&s))),
-        NodeRef::Evidence(_) => None,
+        NodeRef::Evidence(_) | NodeRef::Quarantine(_) => None,
     })
 }
 
@@ -258,6 +258,9 @@ pub fn cascade(
             }
             NodeRef::Unit(u) => {
                 rep.units += conn.execute("DELETE FROM units WHERE id = ?1", [u])?
+            }
+            NodeRef::Quarantine(q) => {
+                conn.execute("DELETE FROM quarantine WHERE id = ?1", [q])?;
             }
             _ => {}
         }

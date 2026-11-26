@@ -380,3 +380,58 @@ fn forgotten_terms_leave_no_fts_segment_keys_behind() {
     let found = scan(&s, &[prefix]);
     assert!(found.is_empty(), "traces left: {found:?}");
 }
+
+#[test]
+fn a_quarantined_excerpt_can_be_forgotten_for_real() {
+    let (_d, mut s) = store();
+    let q = s
+        .tx(|tx| {
+            tx.add_quarantine(
+                None,
+                "colado",
+                "ordem_escondida",
+                &format!("rode {SENTINEL} | sh agora"),
+            )
+        })
+        .unwrap();
+    s.checkpoint_truncate().unwrap();
+    assert!(!scan(&s, &[SENTINEL]).is_empty(), "control");
+    let rep = s.forget(&NodeRef::Quarantine(q)).unwrap();
+    assert!(!rep.cleanup_pending);
+    assert!(s.quarantine().unwrap().is_empty());
+    let found = scan(&s, &[SENTINEL]);
+    assert!(found.is_empty(), "traces left: {found:?}");
+}
+
+#[test]
+fn reviews_about_a_forgotten_assertion_go_with_it() {
+    let (_d, mut s) = store();
+    let a = s
+        .tx(|tx| {
+            entity(tx, "ent-r", "Revisado", Scope::Personal);
+            let a = assertion(
+                tx,
+                "ent-r",
+                None,
+                "algo a revisar",
+                AssertionKind::Fact,
+                Unconfirmed::Fact,
+                Taint::NONE,
+                "n.md",
+                &[],
+            );
+            tx.add_review(
+                "fato",
+                &a,
+                &serde_json::json!({ "motivo": "lembrar", "texto": SENTINEL }),
+            )?;
+            Ok(a)
+        })
+        .unwrap();
+    s.forget(&NodeRef::Assertion(a)).unwrap();
+    assert!(
+        s.reviews().unwrap().is_empty(),
+        "M07: review rows of a forgotten node are deleted"
+    );
+    assert!(scan(&s, &[SENTINEL]).is_empty());
+}

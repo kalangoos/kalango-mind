@@ -361,7 +361,7 @@ emprego), rápido (meia-vida 7 dias: estado de dispositivo, rotina recente).
 | `episodes` | `id`, `trace_id`, `session_id`, `agent_id`, `start_ns`, `end_ns`, `summary`, `outcome`, `signals_json`, `taint`, `scope` |
 | `documents`, `blocks`, `links`, `tags` | o cofre (ver `OBSIDIAN.md` §6) |
 | `reviews` | `id`, `kind` (fato, lição, fusão, conflito, cofre, quarentena), `ref`, `state`, `created_ns`, `decided_ns`, `decision` |
-| `quarantine` | `id`, `source_ref`, `reason` (lista fechada), `excerpt_sha256`, `excerpt` (cifrado, só para a pessoa ver), `created_ns` |
+| `quarantine` | `id`, `source_ref`, `reason` (lista fechada), `excerpt_sha256`, `excerpt` (em claro: a decisão de 2026-11-26 tirou a cifra própria do aplicativo, §2; a proteção é a pasta protegida e a cifra do disco; só a pessoa vê, nenhuma ferramenta lê; esquecível como qualquer nó), `created_ns` |
 | `tombstones` | `key_sha256`, `kind`, `created_ns` (sem conteúdo: impede reaprender o que foi esquecido ou rejeitado) |
 | `grants` | `agent_id`, `scope`, `mode` (`read`/`propose`), `max_sensitivity` |
 | `context_log` | `turn_trace_id`, `agent_id`, `items_json` (ids, pontuações, tokens), `created_ns` (retenção 30 dias) |

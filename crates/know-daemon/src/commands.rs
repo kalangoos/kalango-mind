@@ -246,6 +246,9 @@ fn resolve_target(st: &Store, t: &str) -> Res<NodeRef> {
     if t.starts_with("asr-") {
         return Ok(NodeRef::Assertion(t.into()));
     }
+    if t.starts_with("qua-") && st.quarantine().map_err(err)?.iter().any(|q| q.id == t) {
+        return Ok(NodeRef::Quarantine(t.into()));
+    }
     for v in st.vaults().map_err(err)? {
         let rel = Path::new(t)
             .strip_prefix(&v.root)

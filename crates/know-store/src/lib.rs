@@ -1172,6 +1172,7 @@ pub(crate) fn node_taint(conn: &Connection, n: &NodeRef) -> Result<Taint> {
         NodeRef::Assertion(a) => ("SELECT taint FROM assertions WHERE id = ?1", a.clone()),
         NodeRef::Unit(u) => ("SELECT taint FROM units WHERE id = ?1", u.to_string()),
         NodeRef::Evidence(e) => ("SELECT taint FROM evidence WHERE id = ?1", e.clone()),
+        NodeRef::Quarantine(_) => return Ok(Taint::NONE),
     };
     let t: Option<i64> = conn
         .prepare_cached(sql)?

@@ -10,6 +10,8 @@ pub enum NodeRef {
     Assertion(String),
     Unit(i64),
     Evidence(String),
+    /// A quarantined excerpt (only the person sees it; she can forget it).
+    Quarantine(String),
 }
 
 impl NodeRef {
@@ -20,12 +22,15 @@ impl NodeRef {
             Self::Assertion(_) => "assertion",
             Self::Unit(_) => "unit",
             Self::Evidence(_) => "evidence",
+            Self::Quarantine(_) => "quarantine",
         }
     }
     pub fn id(&self) -> String {
         match self {
             Self::Document(n) | Self::Unit(n) => n.to_string(),
-            Self::Entity(s) | Self::Assertion(s) | Self::Evidence(s) => s.clone(),
+            Self::Entity(s) | Self::Assertion(s) | Self::Evidence(s) | Self::Quarantine(s) => {
+                s.clone()
+            }
         }
     }
     pub fn from_parts(kind: &str, id: &str) -> Option<Self> {
@@ -35,6 +40,7 @@ impl NodeRef {
             "entity" => Self::Entity(id.to_owned()),
             "assertion" => Self::Assertion(id.to_owned()),
             "evidence" => Self::Evidence(id.to_owned()),
+            "quarantine" => Self::Quarantine(id.to_owned()),
             _ => return None,
         })
     }
