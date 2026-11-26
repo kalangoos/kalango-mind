@@ -26,15 +26,15 @@ fn folder_0700_files_0600_and_migrations_once() {
         let p = std::path::PathBuf::from(format!("{}{f}", db.display()));
         assert_eq!(mode(&p), 0o600, "{}", p.display());
     }
-    assert_eq!(s.schema_version().unwrap(), 1);
+    assert_eq!(s.schema_version().unwrap(), 2);
     drop(s);
     let s = Store::open(&db).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 1);
+    assert_eq!(s.schema_version().unwrap(), 2);
     let n: i64 = s
         .conn()
         .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 1);
+    assert_eq!(n, 2);
     let sd: i64 = s
         .conn()
         .query_row("PRAGMA secure_delete", [], |r| r.get(0))
@@ -238,4 +238,72 @@ fn retention_expires_hypotheses_and_evidence_never_confirmed() {
             .expired_hypotheses,
         0
     );
+}
+
+#[test]
+fn filtered_results_beyond_the_ranked_window_are_still_found() {
+    // 200 strong matches the caller cannot see rank above the one it can: the exact filtered query must run
+    let (_d, mut s) = store();
+    s.tx(|tx| {
+        let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+        for i in 0..200 {
+            tx.put_document(&doc(
+                v,
+                &format!("b{i}.md"),
+                &["farol farol farol farol"],
+                Scope::Agent("b".into()),
+                Taint::NONE,
+            ))?;
+        }
+        tx.put_document(&doc(
+            v,
+            "a.md",
+            &["um texto longo que cita o farol uma vez entre muitas outras palavras comuns"],
+            Scope::Agent("a".into()),
+            Taint::NONE,
+        ))?;
+        Ok(())
+    })
+    .unwrap();
+    let hits = s
+        .search("farol", &ScopeFilter::agent_default("a"), 10)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].document_path.as_deref(), Some("a.md"));
+    assert_eq!(
+        s.search("farol", &ScopeFilter::agent_default("b"), 10)
+            .unwrap()
+            .len(),
+        10
+    );
+}
+
+#[test]
+fn a_schema_1_database_is_migrated_in_place() {
+    let d = tempfile::tempdir().unwrap();
+    let db = d.path().join("mind/mind.db");
+    std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch(include_str!("../migrations/0001_init.sql"))
+            .unwrap();
+        c.execute_batch(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_ns INTEGER NOT NULL) STRICT;
+             INSERT INTO schema_migrations VALUES (1, 0); PRAGMA user_version = 1;
+             INSERT INTO entities(id, kind, name, scope, sensitivity, prov_rank, created_ns, updated_ns)
+                 VALUES ('ent-1', 'projeto', 'Cooperativa Maré', 'pessoal', 0, 0, 0, 0);
+             INSERT INTO name_fts(entity_id, name) VALUES ('ent-1', 'Cooperativa Maré');",
+        )
+        .unwrap();
+    }
+    let mut s = Store::open(&db).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 2);
+    let f = ScopeFilter::person(vec![Scope::Personal]);
+    assert_eq!(
+        s.search_entities("perativ", &f, 5).unwrap()[0].entity_id,
+        "ent-1"
+    );
+    s.forget(&know_store::NodeRef::Entity("ent-1".into()))
+        .unwrap();
+    assert!(s.search_entities("perativ", &f, 5).unwrap().is_empty());
 }

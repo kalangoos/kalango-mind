@@ -57,7 +57,10 @@ pub enum StoreError {
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001_init.sql")),
+    (2, include_str!("../migrations/0002_entity_names.sql")),
+];
 
 /// `$XDG_DATA_HOME/kalango/mind/mind.db` (falls back to `~/.local/share`).
 pub fn default_db_path() -> PathBuf {
@@ -768,11 +771,11 @@ impl Tx<'_> {
             )?;
         }
         self.conn()
-            .execute("DELETE FROM name_fts WHERE entity_id = ?1", [id])?;
-        self.conn().execute(
-            "INSERT INTO name_fts(entity_id, name) VALUES (?1, ?2)",
-            params![id, names.join(" | ")],
-        )?;
+            .prepare_cached(
+                "INSERT INTO entity_names(entity_id, names) VALUES (?1, ?2)
+                 ON CONFLICT(entity_id) DO UPDATE SET names = excluded.names WHERE names <> excluded.names",
+            )?
+            .execute(params![id, names.join(" | ")])?;
         Ok(())
     }
 
@@ -1023,7 +1026,7 @@ pub(crate) fn recompute_confidence(conn: &Connection, id: &str) -> Result<()> {
         })?;
     let status = Status::parse(&status).unwrap_or(Status::Hypothesis);
     let now = now_ns();
-    let mut st = conn.prepare(
+    let mut st = conn.prepare_cached(
         "SELECT source_ref, provenance, support, captured_ns FROM evidence WHERE assertion_id = ?1",
     )?;
     let ev = st

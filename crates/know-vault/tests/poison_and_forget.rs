@@ -161,3 +161,34 @@ fn forgetting_a_vault_note_leaves_no_bytes() {
     assert_eq!(again.skipped_tombstoned, 1);
     assert!(scan_bytes(&st).is_empty());
 }
+
+#[test]
+fn secrets_in_a_note_never_reach_the_database() {
+    let (d, root) = vault();
+    let key = "ghp_abcdefghijklmnopqrstuvwxyz0123";
+    let pw = "correcthorsebattery99";
+    std::fs::write(
+        root.join("Notas/Senhas.md"),
+        format!("---\napi_key: {key}\n---\n# Acesso\n\nA senha do roteador: password = {pw}\n\n> token: {key}\n"),
+    )
+    .unwrap();
+    let s = know_vault::scan(&root, &know_vault::ScanOptions::new(INSTANCE)).unwrap();
+    let mut st = store(d.path());
+    know_vault::import::import(&mut st, &s, &import_opts()).unwrap();
+    st.checkpoint_truncate().unwrap();
+    for suf in ["", "-wal", "-shm"] {
+        if let Ok(b) = std::fs::read(format!("{}{suf}", st.path().display())) {
+            for n in [key, pw] {
+                assert!(
+                    !b.windows(n.len()).any(|w| w == n.as_bytes()),
+                    "{n} stored in {suf}"
+                );
+            }
+        }
+    }
+    assert!(st.stats().unwrap().secrets_discarded >= 3);
+    // the vault file itself is the person's and stays as it was
+    assert!(std::fs::read_to_string(root.join("Notas/Senhas.md"))
+        .unwrap()
+        .contains(pw));
+}

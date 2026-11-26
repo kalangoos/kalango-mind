@@ -54,46 +54,91 @@ fn scope_params(filter: &ScopeFilter, first: usize) -> (String, Vec<Value>) {
 }
 
 impl Store {
+    /// BM25 over the units the caller may see. The FTS index drives the query (`CROSS JOIN` keeps SQLite from
+    /// starting at the units' scope index and re-running the match per row), and snippets are built only for the
+    /// returned rows.
     pub fn search(&self, q: &str, filter: &ScopeFilter, limit: usize) -> Result<Vec<Hit>> {
         let Some(m) = fts_query(q) else {
             return Ok(Vec::new());
         };
-        let (ph, scopes) = scope_params(filter, 4);
-        let sql = format!(
-            "SELECT u.id, d.path, u.block_ref, u.title,
-                    snippet(text_fts, 1, '[', ']', '…', 12), bm25(text_fts, 5.0, 1.0) AS s,
-                    u.provenance, u.taint, u.sensitivity, u.in_facts
-             FROM text_fts JOIN units u ON u.id = text_fts.rowid
-             LEFT JOIN documents d ON d.id = u.document_id
-             WHERE text_fts MATCH ?1 AND u.sensitivity <= ?2 AND u.scope IN ({ph})
-             ORDER BY s LIMIT ?3"
-        );
-        let mut params: Vec<Value> = vec![
-            Value::Text(m),
-            Value::Integer(filter.max_sensitivity().level()),
-            Value::Integer(limit as i64),
-        ];
-        params.extend(scopes);
-        let mut st = self.conn().prepare_cached(&sql)?;
-        let rows = st
-            .query_map(rusqlite::params_from_iter(params), |r| {
-                let taint = Taint::from_bits(r.get::<_, i64>(7)? as u8);
-                Ok(Hit {
-                    unit_id: r.get(0)?,
-                    document_path: r.get(1)?,
-                    block_ref: r.get(2)?,
-                    title: r.get(3)?,
-                    snippet: r.get(4)?,
-                    score: -r.get::<_, f64>(5)?,
-                    provenance: r.get(6)?,
-                    taint,
-                    taint_kinds: taint.names(),
-                    sensitivity: sens(r.get(8)?),
-                    in_facts: r.get(9)?,
-                })
+        // Fast path: FTS5 sorts by rank inside the index (top candidates), then the caller's filter is applied.
+        // When the filter leaves fewer than `limit` of those, the exact filtered query runs instead.
+        let fetch = (limit * 8).max(64);
+        let mut top = self.conn().prepare_cached(
+            "SELECT rowid, rank FROM text_fts WHERE text_fts MATCH ?1 AND rank MATCH 'bm25(5.0, 1.0)'
+             ORDER BY rank LIMIT ?2",
+        )?;
+        let cands = top
+            .query_map(rusqlite::params![m, fetch as i64], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows)
+        let allowed: std::collections::HashSet<String> =
+            filter.scopes().iter().map(Scope::to_string).collect();
+        let mut visible = self
+            .conn()
+            .prepare_cached("SELECT scope, sensitivity FROM units WHERE id = ?1")?;
+        let mut ranked = Vec::with_capacity(limit);
+        for (id, score) in &cands {
+            let (scope, sensitivity): (String, i64) =
+                visible.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            if allowed.contains(&scope) && sensitivity <= filter.max_sensitivity().level() {
+                ranked.push((*id, *score));
+                if ranked.len() == limit {
+                    break;
+                }
+            }
+        }
+        if ranked.len() < limit && cands.len() == fetch {
+            let (ph, scopes) = scope_params(filter, 4);
+            let sql = format!(
+                "SELECT text_fts.rowid, bm25(text_fts, 5.0, 1.0) AS s
+                 FROM text_fts CROSS JOIN units u ON u.id = text_fts.rowid
+                 WHERE text_fts MATCH ?1 AND u.sensitivity <= ?2 AND u.scope IN ({ph})
+                 ORDER BY s LIMIT ?3"
+            );
+            let mut params: Vec<Value> = vec![
+                Value::Text(m.clone()),
+                Value::Integer(filter.max_sensitivity().level()),
+                Value::Integer(limit as i64),
+            ];
+            params.extend(scopes);
+            let mut st = self.conn().prepare_cached(&sql)?;
+            ranked = st
+                .query_map(rusqlite::params_from_iter(params), |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+        }
+        let mut detail = self.conn().prepare_cached(
+            "SELECT d.path, u.block_ref, u.title, u.provenance, u.taint, u.sensitivity, u.in_facts
+             FROM units u LEFT JOIN documents d ON d.id = u.document_id WHERE u.id = ?1",
+        )?;
+        let mut snip = self.conn().prepare_cached(
+            "SELECT snippet(text_fts, 1, '[', ']', '…', 12) FROM text_fts WHERE text_fts MATCH ?1 AND rowid = ?2",
+        )?;
+        let mut out = Vec::with_capacity(ranked.len());
+        for (id, score) in ranked {
+            let snippet: String = snip.query_row(rusqlite::params![m, id], |r| r.get(0))?;
+            let hit = detail.query_row([id], |r| {
+                let taint = Taint::from_bits(r.get::<_, i64>(4)? as u8);
+                Ok(Hit {
+                    unit_id: id,
+                    document_path: r.get(0)?,
+                    block_ref: r.get(1)?,
+                    title: r.get(2)?,
+                    snippet: snippet.clone(),
+                    score: -score,
+                    provenance: r.get(3)?,
+                    taint,
+                    taint_kinds: taint.names(),
+                    sensitivity: sens(r.get(5)?),
+                    in_facts: r.get(6)?,
+                })
+            })?;
+            out.push(hit);
+        }
+        Ok(out)
     }
 
     /// Entity names and aliases by trigram (typos, partial names). Needs at least 3 characters.
@@ -109,7 +154,8 @@ impl Store {
         }
         let (ph, scopes) = scope_params(filter, 4);
         let sql = format!(
-            "SELECT e.id, e.name, e.kind FROM name_fts JOIN entities e ON e.id = name_fts.entity_id
+            "SELECT e.id, e.name, e.kind FROM name_fts CROSS JOIN entity_names n ON n.rowid = name_fts.rowid
+             JOIN entities e ON e.id = n.entity_id
              WHERE name_fts MATCH ?1 AND e.sensitivity <= ?2 AND e.scope IN ({ph})
              ORDER BY rank LIMIT ?3"
         );

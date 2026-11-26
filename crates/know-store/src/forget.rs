@@ -211,7 +211,6 @@ pub fn cascade(
     }
     for n in &removed {
         if let NodeRef::Entity(e) = n {
-            conn.execute("DELETE FROM name_fts WHERE entity_id = ?1", [e])?;
             rep.entities += conn.execute("DELETE FROM entities WHERE id = ?1", [e])?;
         }
     }
@@ -225,10 +224,11 @@ pub fn cascade(
         }
     }
     for n in &removed {
-        conn.execute(
-            "DELETE FROM derivations WHERE (child_kind = ?1 AND child_id = ?2) OR (parent_kind = ?1 AND parent_id = ?2)",
-            params![n.kind(), n.id()],
-        )?;
+        // two statements: an OR across the primary key and the parent index would scan the table
+        conn.prepare_cached("DELETE FROM derivations WHERE child_kind = ?1 AND child_id = ?2")?
+            .execute(params![n.kind(), n.id()])?;
+        conn.prepare_cached("DELETE FROM derivations WHERE parent_kind = ?1 AND parent_id = ?2")?
+            .execute(params![n.kind(), n.id()])?;
         conn.execute("DELETE FROM reviews WHERE ref = ?1", [n.id()])?;
     }
     for a in touched {

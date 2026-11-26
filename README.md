@@ -1,11 +1,24 @@
 # Kalango Mind
 
-> **Estado real: este repositório só tem o plano.** Não há código, não há crates, nada compila e nada foi executado.
-> O que existe é [`docs/PLANO.md`](docs/PLANO.md) (comparação das referências, arquitetura, modelo de ameaças,
-> política de recursos, avaliação, fases), [`docs/OBSIDIAN.md`](docs/OBSIDIAN.md) (a especificação de
-> compatibilidade com cofres do Obsidian) e um corpus de casos-limite de cofres em
-> [`testes/corpus-cofre/`](testes/corpus-cofre/) (arquivos de dados inventados, ainda sem teste que os leia).
+> **Estado real: fase P1 em código** (núcleo, armazém, cofre e busca de texto; sem GPU nem modelo). Há quatro crates
+> em Rust: `know-core` (estados epistêmicos com `confirmed` só por ação da pessoa, procedência e taint do Train,
+> validade bitemporal, evidência e confiança), `know-store` (um arquivo SQLite em `$XDG_DATA_HOME/kalango/mind/`,
+> WAL, `secure_delete`, FTS5, migrações, esquecimento atômico, retenção), `know-vault` (cofres do Obsidian: análise,
+> ida e volta byte a byte, escrita atômica com comparação, fusão em três vias) e `know-cli` (o binário
+> `kalango-mind`). O que foi medido está em [`docs/DESEMPENHO.md`](docs/DESEMPENHO.md); o que falta da P1 (serviço
+> com socket, importação da `memoria.json`, conferência do corpus num Obsidian real) está lá também. O plano é
+> [`docs/PLANO.md`](docs/PLANO.md) e a compatibilidade com o Obsidian é [`docs/OBSIDIAN.md`](docs/OBSIDIAN.md).
 > Licença: GPL-3.0-or-later (`LICENSE`); inspirações e terceiros em `NOTICE`.
+
+```sh
+kalango-mind init                         # banco + cofre padrão em ~/Documentos/Kalango Mind
+kalango-mind vault import ~/MeuCofre      # ler nunca muda um byte do cofre
+kalango-mind search "prazo orla"          # FTS5, com o escopo da pessoa
+kalango-mind show Projetos/Orla.md        # nota, entidade (ent-…) ou afirmação (asr-…)
+kalango-mind forget Projetos/Orla.md      # pede para digitar "esquecer"; apaga do disco do banco
+kalango-mind vault export                 # escreve só em Kalango/ do cofre
+kalango-mind stats
+```
 
 O motor de conhecimento do [KalangoOS](https://github.com/kalangoos/kalangoos): a memória de longo prazo dos agentes
 que operam o sistema. Não é um clone do Obsidian: é um sistema de conhecimento feito para agentes, que **lê e escreve
