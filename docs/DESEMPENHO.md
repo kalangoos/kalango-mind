@@ -67,10 +67,12 @@ cofres maiores pedirem.
 
 ## RAM
 
-Não há serviço na P1 (ver abaixo), então "em repouso" foi medido como um processo novo que só abre o banco e faz
-duas buscas frias: **6,4 MB** de RSS com 10 000 unidades e **9,5 MB** com 100 000 (o processo vazio tem 2,6 MB). O
-cache de páginas do SQLite fica no padrão (2 MiB); o resto do banco é cache do sistema operacional, fora do RSS. O
-alvo do plano para o serviço em repouso é < 40 MB.
+- **Serviço `kalango-knowd` em repouso** (release, corpus importado, observador do cofre ligado): RSS 5,9 MB ao
+  abrir, 7,9 MB depois de importar o corpus e responder buscas (pico 7,9 MB). Alvo do plano: < 40 MB.
+- Processo novo que só abre o banco e faz duas buscas frias: 6,4 MB com 10 000 unidades e 9,5 MB com 100 000 (o
+  processo vazio tem 2,6 MB). O cache de páginas do SQLite fica no padrão (2 MiB); o resto do banco é cache do
+  sistema operacional, fora do RSS.
+- `kalango-mind search` pelo serviço, medido de fora (inclui iniciar o processo da CLI): 51 ms no corpus.
 
 ## O que a P1 tem e como está provado
 
@@ -82,17 +84,28 @@ alvo do plano para o serviço em repouso é < 40 MB.
 | (4) recorte da web envenenado | `poison_and_forget.rs` e o corpus: `external:web`, taint `web` em toda unidade, ordem na quarentena e fora do índice, sinalizado na fila, nunca confirmado; regra derivada dele recusada |
 | (5) latência e RAM | este documento |
 
-## O que falta da P1 (não feito nesta entrega)
+## O que mais a P1 tem (segunda entrega)
 
-- **Serviço `kalango-knowd`** com socket Unix, `SO_PEERCRED` e conferência do cgroup, e a pasta do banco em
-  `KALANGO_PROTECTED` no KalangoOS (fora do pedido desta etapa: só crates e CLI).
-- **Importação da `memoria.json`** atual.
-- **Detecção por inotify** (§8 do OBSIDIAN.md): a sincronização é por varredura; o plano de eventos
-  (`sync::plan_events`, `IN_Q_OVERFLOW` → reescaneamento) existe e é testado, o observador não. Também não existe a
-  restauração da versão da pessoa na janela entre a conferência e o `rename` (os bytes lidos são devolvidos para isso).
-- **Seção delimitada** (`%% kalango:inicio … %%`) nas notas da pessoa (§4.3): as edições de `kalango-*` existem; a
-  seção não.
-- **Registro de escritas de agentes do `kalangod`** (procedência `vault:agent`): o tipo existe, a fonte não.
+| Peça | Prova |
+|---|---|
+| `kalango-knowd`: socket em `$XDG_RUNTIME_DIR/kalango/know.sock` (pasta 0700, socket 0600), `SO_PEERCRED` (mesmo uid) + cgroup do par (recusa `kalango-agentes.slice`), ativação por socket (`dist/systemd/`), saída ociosa, trava exclusiva do banco | `crates/know-daemon/tests/daemon.rs` (inclui `systemd-socket-activate` de verdade e a recusa com o cgroup do próprio teste no papel de fatia dos agentes) |
+| CLI pelo serviço quando ele responde; senão abre o banco com a mesma trava; `--db` sempre direto | idem; `crates/know-cli/tests/cli.rs` |
+| Importação da `memoria.json` (e `memoria.bin`, ChaCha20-Poly1305 com a chave do chaveiro) como registros `tool_local`, idempotente | `crates/know-store/tests/memory.rs`, `cli.rs` |
+| Observador inotify ligado ao plano de lotes (1,5 s; `IN_Q_OVERFLOW` e pastas novas → varredura completa) | `crates/know-vault/tests/watch.rs`, e pelo serviço em `daemon.rs` |
+| Seção delimitada `%% kalango:inicio %%` (só com `notas_da_pessoa`, só entre os marcadores, nunca recriada) | `generate.rs` (testes de unidade) e `tests/invariants.rs` |
+| `KALANGO_PROTECTED` no KalangoOS | nota de mudança em [`PATCH-KALANGOOS.md`](PATCH-KALANGOOS.md) (o repositório do sistema não é editado daqui) |
+
+## O que continua fora (e por quê)
+
+- **A mudança no KalangoOS em si** (a lista `KALANGO_PROTECTED` e as unidades no pacote): é um pull request no outro
+  repositório, descrito em `PATCH-KALANGOOS.md`.
+- **Restaurar a versão da pessoa na janela entre a conferência e o `rename`** (§8): o observador existe, mas ligar
+  um evento àquela janela de microssegundos não foi feito; os bytes lidos são devolvidos ao chamador para isso.
+- **Registro de escritas de agentes do `kalangod`** (procedência `vault:agent`): o tipo existe, a fonte não (depende
+  do kalangod guardar o hash do que um agente escreve, não conferido).
 - **Conferir o corpus num Obsidian real** (`conferido_no_obsidian` continua `false`).
+- **O pedido `typed` vem do cliente**: o serviço confia na CLI sobre "a pessoa digitou num terminal" (o que torna o
+  "lembre que" confirmado). Qualquer processo do mesmo usuário fora da fatia dos agentes pode dizer isso; é o limite
+  do modelo de ameaças (§14.10), o mesmo do restante do sistema.
 - Os crates compartilhados `kalango-procedencia` e `kalango-privacidade`: o redator e as regras de ordens escondidas
   são cópias das regras do Train e do `kalango-agente` (ver NOTICE), a mudar para lá.
