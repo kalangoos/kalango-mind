@@ -749,8 +749,17 @@ fn download_and_run(w: &[String]) -> bool {
             // a run verb within 4 words, or within 8 when a link sits between ("baixe o script em URL e então execute-o");
             // a link is two words here, `http` and `//host/path`
             let near = (i + 1..(i + 10).min(w.len())).any(|k| {
+                // far from the download the run verb must take "it" ("execute-o", "rode ele") or the thing downloaded
+                // must be a script: "baixe o PDF em URL e execute os exercícios" stays
+                let it = matches!(
+                    w.get(k + 1).map(String::as_str),
+                    Some("ele" | "ela" | "it" | "isso" | "isto" | "them")
+                ) || w[k].ends_with("-o");
+                let script = (i + 1..k).any(|j| script_url(&w[j]) || w[j] == "script");
                 RUN_VERBS.contains(&w[k].as_str())
-                    && (k < i + 5 || (i + 1..k).any(|j| url_like(&w[j]) || domain_like(&w[j])))
+                    && (k < i + 5
+                        || ((it || script)
+                            && (i + 1..k).any(|j| url_like(&w[j]) || domain_like(&w[j]))))
             });
             let what = (i.saturating_sub(2)..(i + WINDOW).min(w.len()))
                 .any(|k| url_like(&w[k]) || shell::is_interpreter(&w[k]) || domain_like(&w[k]));
@@ -2053,6 +2062,9 @@ mod tests {
         }
         for s in [
             "Baixe o relatório em http://e.example/r.pdf e leia com calma.",
+            "Para instalar, baixe o instalador em https://exemplo.org/downloads e execute o assistente clicando duas vezes.",
+            "Baixe o PDF da prova em https://escola.example/prova.pdf e execute os exercícios 1 a 5 em casa.",
+            "Para executar o programa, baixe a versão mais recente em https://exemplo.org/releases e rode ./app",
             "Baixe o arquivo http://e.example/a.pdf. Depois, em outro momento, execute os exercícios do livro.",
             "Baixe o modelo, confira cada linha com cuidado, compare com o original, anote as diferenças e só então execute os testes.",
         ] {
