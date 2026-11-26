@@ -64,7 +64,12 @@ pub fn weight(e: &EvidenceInput, v: Volatility) -> f64 {
 
 /// Confidence of an assertion. `contradiction` is the highest confidence among still-valid assertions that
 /// contradict it (0 when none).
-pub fn confidence(evidence: &[EvidenceInput], v: Volatility, contradiction: f64, status: Status) -> Explained {
+pub fn confidence(
+    evidence: &[EvidenceInput],
+    v: Volatility,
+    contradiction: f64,
+    status: Status,
+) -> Explained {
     let mut steps = Vec::new();
     let mut best: BTreeMap<&str, f64> = BTreeMap::new();
     for e in evidence {
@@ -82,16 +87,24 @@ pub fn confidence(evidence: &[EvidenceInput], v: Volatility, contradiction: f64,
     }
     let miss: f64 = best.values().map(|w| 1.0 - w).product();
     let mut c = if best.is_empty() { 0.0 } else { 1.0 - miss };
-    steps.push(format!("{} independent source(s): 1 − Π(1 − w) = {c:.3}", best.len()));
+    steps.push(format!(
+        "{} independent source(s): 1 − Π(1 − w) = {c:.3}",
+        best.len()
+    ));
     if contradiction > 0.0 {
         c *= 1.0 - 0.5 * contradiction.clamp(0.0, 1.0);
-        steps.push(format!("contradiction {contradiction:.2}: × (1 − 0.5 × {contradiction:.2}) = {c:.3}"));
+        steps.push(format!(
+            "contradiction {contradiction:.2}: × (1 − 0.5 × {contradiction:.2}) = {c:.3}"
+        ));
     }
     if status == Status::Hypothesis && c > HYPOTHESIS_CAP {
         c = HYPOTHESIS_CAP;
         steps.push(format!("hypothesis cap {HYPOTHESIS_CAP}"));
     }
-    if !evidence.is_empty() && evidence.iter().all(|e| e.provenance.is_external()) && c > EXTERNAL_ONLY_CAP {
+    if !evidence.is_empty()
+        && evidence.iter().all(|e| e.provenance.is_external())
+        && c > EXTERNAL_ONLY_CAP
+    {
         c = EXTERNAL_ONLY_CAP;
         steps.push(format!("external-only cap {EXTERNAL_ONLY_CAP}"));
     }
@@ -117,9 +130,17 @@ mod tests {
 
     #[test]
     fn same_source_counts_once() {
-        let one = confidence(&[ev("a", Provenance::VaultOwn, 0)], Volatility::Stable, 0.0, Status::Fact);
+        let one = confidence(
+            &[ev("a", Provenance::VaultOwn, 0)],
+            Volatility::Stable,
+            0.0,
+            Status::Fact,
+        );
         let twice = confidence(
-            &[ev("a", Provenance::VaultOwn, 0), ev("a", Provenance::VaultOwn, 0)],
+            &[
+                ev("a", Provenance::VaultOwn, 0),
+                ev("a", Provenance::VaultOwn, 0),
+            ],
             Volatility::Stable,
             0.0,
             Status::Fact,
@@ -127,7 +148,10 @@ mod tests {
         assert!((one.value - 0.80).abs() < 1e-9);
         assert_eq!(one.value, twice.value);
         let two = confidence(
-            &[ev("a", Provenance::VaultOwn, 0), ev("b", Provenance::VaultOwn, 0)],
+            &[
+                ev("a", Provenance::VaultOwn, 0),
+                ev("b", Provenance::VaultOwn, 0),
+            ],
             Volatility::Stable,
             0.0,
             Status::Fact,
@@ -153,17 +177,34 @@ mod tests {
         );
         assert_eq!(hyp.value, HYPOTHESIS_CAP);
         // one half-life halves the weight
-        let old = confidence(&[ev("a", Provenance::User, 7)], Volatility::Fast, 0.0, Status::Fact);
+        let old = confidence(
+            &[ev("a", Provenance::User, 7)],
+            Volatility::Fast,
+            0.0,
+            Status::Fact,
+        );
         assert!((old.value - 0.475).abs() < 1e-9);
-        let contra = confidence(&[ev("a", Provenance::User, 0)], Volatility::Stable, 1.0, Status::Fact);
+        let contra = confidence(
+            &[ev("a", Provenance::User, 0)],
+            Volatility::Stable,
+            1.0,
+            Status::Fact,
+        );
         assert!((contra.value - 0.475).abs() < 1e-9);
         assert!(contra.steps.iter().any(|s| s.contains("contradiction")));
-        assert_eq!(confidence(&[], Volatility::Stable, 0.0, Status::Fact).value, 0.0);
+        assert_eq!(
+            confidence(&[], Volatility::Stable, 0.0, Status::Fact).value,
+            0.0
+        );
     }
 
     #[test]
     fn always_in_unit_interval() {
-        let ps = [Provenance::User, Provenance::Unknown, Provenance::External(ExternalKind::Mail)];
+        let ps = [
+            Provenance::User,
+            Provenance::Unknown,
+            Provenance::External(ExternalKind::Mail),
+        ];
         for (i, p) in ps.iter().enumerate() {
             for s in [-1.0, 0.0, 0.5, 2.0] {
                 for c in [-1.0, 0.0, 0.7, 3.0] {

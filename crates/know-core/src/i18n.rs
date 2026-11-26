@@ -53,8 +53,16 @@ mod tests {
         for (k, v) in super::catalog() {
             assert!(!v.trim().is_empty(), "{k}");
             // placeholders survive translation
-            for p in k.split('{').skip(1).filter_map(|x| x.split_once('}')).map(|x| x.0) {
-                assert!(v.contains(&format!("{{{p}}}")), "{k}: {{{p}}} missing in translation");
+            for p in k
+                .split('{')
+                .skip(1)
+                .filter_map(|x| x.split_once('}'))
+                .map(|x| x.0)
+            {
+                assert!(
+                    v.contains(&format!("{{{p}}}")),
+                    "{k}: {{{p}}} missing in translation"
+                );
             }
         }
     }

@@ -1,0 +1,270 @@
+//! Forgetting is deleting for real (docs/PLANO.md §14.9, AGENTS.md).
+//!
+//! [`cascade`] removes, in the caller's transaction, a set of root nodes and everything derived **only** from them:
+//! a child goes when all its parents in `derivations` are gone; an entity takes the assertions about it; an
+//! assertion takes its evidence; a document takes its units, blocks, links, tags, properties, quarantine rows and
+//! the engine's last write of it. Survivors that lost evidence get their confidence recomputed. With `tombstone`,
+//! each root leaves a content-free key (SHA-256) so it is not learned again.
+//!
+//! [`crate::Store::forget`] wraps it in one transaction and then runs `wal_checkpoint(TRUNCATE)`; with
+//! `secure_delete=ON` and the FTS5 `secure-delete` option, the forgotten text is gone from the database file, the
+//! WAL and the FTS shadow tables (proved by `tests/forget_bytes.rs`).
+
+use crate::{recompute_confidence, tombstone_key, NodeRef, Result, Store};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::{BTreeSet, HashSet};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ForgetReport {
+    pub documents: usize,
+    pub entities: usize,
+    pub assertions: usize,
+    pub evidence: usize,
+    pub units: usize,
+    pub recomputed: usize,
+    pub tombstones: usize,
+}
+
+fn children(conn: &Connection, n: &NodeRef) -> Result<Vec<NodeRef>> {
+    let mut out = Vec::new();
+    let mut st = conn.prepare_cached(
+        "SELECT child_kind, child_id FROM derivations WHERE parent_kind = ?1 AND parent_id = ?2",
+    )?;
+    for r in st.query_map(params![n.kind(), n.id()], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (k, id) = r?;
+        if let Some(c) = NodeRef::from_parts(&k, &id) {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+fn parents(conn: &Connection, n: &NodeRef) -> Result<Vec<NodeRef>> {
+    let mut out = Vec::new();
+    let mut st = conn.prepare_cached(
+        "SELECT parent_kind, parent_id FROM derivations WHERE child_kind = ?1 AND child_id = ?2",
+    )?;
+    for r in st.query_map(params![n.kind(), n.id()], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (k, id) = r?;
+        if let Some(c) = NodeRef::from_parts(&k, &id) {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+fn ids(conn: &Connection, sql: &str, p: &dyn rusqlite::ToSql) -> Result<Vec<String>> {
+    let mut st = conn.prepare_cached(sql)?;
+    let v = st
+        .query_map([p], |r| r.get::<_, rusqlite::types::Value>(0))?
+        .map(|v| {
+            v.map(|v| match v {
+                rusqlite::types::Value::Integer(i) => i.to_string(),
+                rusqlite::types::Value::Text(s) => s,
+                _ => String::new(),
+            })
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
+/// The closure of what goes with `roots`.
+pub fn closure(conn: &Connection, roots: &[NodeRef]) -> Result<BTreeSet<NodeRef>> {
+    let mut removed: BTreeSet<NodeRef> = roots.iter().cloned().collect();
+    let mut queue: Vec<NodeRef> = roots.to_vec();
+    while let Some(n) = queue.pop() {
+        let add = |c: NodeRef, removed: &mut BTreeSet<NodeRef>, queue: &mut Vec<NodeRef>| {
+            if removed.insert(c.clone()) {
+                queue.push(c);
+            }
+        };
+        for c in children(conn, &n)? {
+            if removed.contains(&c) {
+                continue;
+            }
+            if parents(conn, &c)?.iter().all(|p| removed.contains(p)) {
+                add(c, &mut removed, &mut queue);
+            }
+        }
+        match &n {
+            NodeRef::Document(d) => {
+                for u in ids(conn, "SELECT id FROM units WHERE document_id = ?1", d)? {
+                    add(
+                        NodeRef::Unit(u.parse().unwrap_or_default()),
+                        &mut removed,
+                        &mut queue,
+                    );
+                }
+            }
+            NodeRef::Entity(e) => {
+                for a in ids(
+                    conn,
+                    "SELECT id FROM assertions WHERE subject_id = ?1 OR object_id = ?1",
+                    e,
+                )? {
+                    add(NodeRef::Assertion(a), &mut removed, &mut queue);
+                }
+            }
+            NodeRef::Assertion(a) => {
+                for ev in ids(conn, "SELECT id FROM evidence WHERE assertion_id = ?1", a)? {
+                    add(NodeRef::Evidence(ev), &mut removed, &mut queue);
+                }
+            }
+            NodeRef::Unit(_) | NodeRef::Evidence(_) => {}
+        }
+    }
+    Ok(removed)
+}
+
+fn tombstone_for(conn: &Connection, n: &NodeRef) -> Result<Option<(String, String)>> {
+    Ok(match n {
+        NodeRef::Document(d) => conn
+            .query_row("SELECT sha256 FROM documents WHERE id = ?1", [d], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .map(|s| ("document".to_owned(), s)),
+        NodeRef::Entity(e) => conn
+            .query_row("SELECT name FROM entities WHERE id = ?1", [e], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .map(|s| ("entity".to_owned(), know_core::norm(&s))),
+        NodeRef::Assertion(a) => conn
+            .query_row("SELECT text FROM assertions WHERE id = ?1", [a], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .map(|s| ("assertion".to_owned(), know_core::norm(&s))),
+        NodeRef::Unit(u) => conn
+            .query_row("SELECT body FROM units WHERE id = ?1", [u], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .map(|s| ("unit".to_owned(), know_core::norm(&s))),
+        NodeRef::Evidence(_) => None,
+    })
+}
+
+/// Deletes `roots` and their closure inside the current transaction. `extra_tombstones` are `(kind, key)` pairs
+/// to record as well (for example a vault path the person asked never to read again).
+pub fn cascade(
+    conn: &Connection,
+    roots: &[NodeRef],
+    tombstone: bool,
+    extra_tombstones: &[(String, String)],
+) -> Result<ForgetReport> {
+    let mut rep = ForgetReport::default();
+    if tombstone {
+        let now = know_core::time::now_ns();
+        let mut keys: Vec<(String, String)> = extra_tombstones.to_vec();
+        for r in roots {
+            if let Some(k) = tombstone_for(conn, r)? {
+                keys.push(k);
+            }
+        }
+        for (k, v) in keys {
+            rep.tombstones += conn.execute(
+                "INSERT OR IGNORE INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, ?2, ?3)",
+                params![tombstone_key(&k, &v), k, now],
+            )?;
+        }
+    }
+    let removed = closure(conn, roots)?;
+    let removed_assertions: HashSet<String> = removed
+        .iter()
+        .filter_map(|n| match n {
+            NodeRef::Assertion(a) => Some(a.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut touched: HashSet<String> = HashSet::new();
+    for n in &removed {
+        match n {
+            NodeRef::Evidence(e) => {
+                if let Some(a) = conn
+                    .query_row(
+                        "SELECT assertion_id FROM evidence WHERE id = ?1",
+                        [e],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?
+                {
+                    if !removed_assertions.contains(&a) {
+                        touched.insert(a);
+                    }
+                }
+                rep.evidence += conn.execute("DELETE FROM evidence WHERE id = ?1", [e])?;
+            }
+            NodeRef::Unit(u) => {
+                rep.units += conn.execute("DELETE FROM units WHERE id = ?1", [u])?
+            }
+            _ => {}
+        }
+    }
+    for a in &removed_assertions {
+        rep.assertions += conn.execute("DELETE FROM assertions WHERE id = ?1", [a])?;
+    }
+    for n in &removed {
+        if let NodeRef::Entity(e) = n {
+            conn.execute("DELETE FROM name_fts WHERE entity_id = ?1", [e])?;
+            rep.entities += conn.execute("DELETE FROM entities WHERE id = ?1", [e])?;
+        }
+    }
+    for n in &removed {
+        if let NodeRef::Document(d) = n {
+            conn.execute(
+                "DELETE FROM vault_writes WHERE (vault_id, path) IN (SELECT vault_id, path FROM documents WHERE id = ?1)",
+                [d],
+            )?;
+            rep.documents += conn.execute("DELETE FROM documents WHERE id = ?1", [d])?;
+        }
+    }
+    for n in &removed {
+        conn.execute(
+            "DELETE FROM derivations WHERE (child_kind = ?1 AND child_id = ?2) OR (parent_kind = ?1 AND parent_id = ?2)",
+            params![n.kind(), n.id()],
+        )?;
+        conn.execute("DELETE FROM reviews WHERE ref = ?1", [n.id()])?;
+    }
+    for a in touched {
+        if conn
+            .query_row("SELECT 1 FROM assertions WHERE id = ?1", [&a], |_| Ok(()))
+            .optional()?
+            .is_some()
+        {
+            recompute_confidence(conn, &a)?;
+            rep.recomputed += 1;
+        }
+    }
+    Ok(rep)
+}
+
+impl Store {
+    /// Forgets `target` and everything derived only from it, in one transaction, leaves a tombstone, and truncates
+    /// the WAL so no copy of the forgotten pages stays behind.
+    pub fn forget(&mut self, target: &NodeRef) -> Result<ForgetReport> {
+        let rep =
+            self.tx(|tx| cascade(tx.query_conn(), std::slice::from_ref(target), true, &[]))?;
+        self.after_delete()?;
+        Ok(rep)
+    }
+
+    /// What would go with `target` (shown to the person before she confirms).
+    pub fn forget_preview(&self, target: &NodeRef) -> Result<BTreeSet<NodeRef>> {
+        closure(self.conn(), std::slice::from_ref(target))
+    }
+
+    /// After deletions: merge the FTS segments (so no old segment page keeps a term) and truncate the WAL.
+    pub(crate) fn after_delete(&mut self) -> Result<()> {
+        self.conn().execute_batch(
+            "INSERT INTO text_fts(text_fts) VALUES ('optimize');
+             INSERT INTO name_fts(name_fts) VALUES ('optimize');",
+        )?;
+        self.checkpoint_truncate()
+    }
+}

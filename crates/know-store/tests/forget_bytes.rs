@@ -1,0 +1,285 @@
+//! Exit criterion 2 of P1: forgetting leaves no trace of the forgotten text in the database bytes (the file, the
+//! WAL, the SHM and the FTS shadow tables), after the checkpoint.
+
+mod common;
+
+use common::*;
+use know_core::{AssertionKind, Scope, ScopeFilter, Taint, Unconfirmed};
+use know_store::NodeRef;
+
+const SENTINEL: &str = "Xilofagoquartzo7781";
+const SENTINEL_2: &str = "pterodatilomarinho";
+
+fn filler(i: usize) -> String {
+    const W: &[&str] = &[
+        "projeto",
+        "prazo",
+        "mapa",
+        "orla",
+        "reunião",
+        "estudo",
+        "entrega",
+        "equipe",
+        "biblioteca",
+        "relatório",
+        "cooperativa",
+        "terminal",
+        "atalho",
+        "nota",
+        "pessoa",
+        "cidade",
+        "rio",
+        "ponte",
+        "verde",
+        "azul",
+    ];
+    (0..40)
+        .map(|k| W[(i * 7 + k * 13) % W.len()])
+        .collect::<Vec<_>>()
+        .join(" ")
+        + &format!(" item{i}")
+}
+
+fn scan(s: &know_store::Store, needles: &[&str]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (f, b) in db_bytes(s) {
+        for n in needles {
+            for form in [n.to_string(), n.to_lowercase(), n.to_uppercase()] {
+                if contains(&b, form.as_bytes()) {
+                    found.push(format!("{form} in {f}"));
+                }
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn forgetting_a_note_leaves_no_bytes_behind() {
+    let (_d, mut s) = store();
+    let person = ScopeFilter::person(vec![Scope::Personal]);
+    let (doc_a, doc_b) = s
+        .tx(|tx| {
+            let v = tx.ensure_vault("/cofre", "inst-teste", "{}", "pasta_kalango")?;
+            // enough other notes for FTS to have several pages and for the sentinel not to be alone
+            for i in 0..400 {
+                tx.put_document(&doc(
+                    v,
+                    &format!("Filler/{i}.md"),
+                    &[&filler(i), &filler(i + 1)],
+                    Scope::Personal,
+                    Taint::NONE,
+                ))?;
+            }
+            let a = tx.put_document(&doc(
+                v,
+                "Segredos/Nota esquecida.md",
+                &[
+                    &format!("O código {SENTINEL} abre a sala. {}", filler(1)),
+                    &format!("Também {SENTINEL_2} e {SENTINEL} de novo."),
+                ],
+                Scope::Personal,
+                Taint::NONE,
+            ))?;
+            let b = tx.put_document(&doc(
+                v,
+                "Outra.md",
+                &[&filler(9)],
+                Scope::Personal,
+                Taint::NONE,
+            ))?;
+            entity(tx, "ent-a", &format!("Sala {SENTINEL}"), Scope::Personal);
+            tx.add_derivation(&NodeRef::Entity("ent-a".into()), &NodeRef::Document(a))?;
+            tx.set_document_entity(a, "ent-a")?;
+            entity(tx, "ent-b", "Outra", Scope::Personal);
+            tx.add_derivation(&NodeRef::Entity("ent-b".into()), &NodeRef::Document(b))?;
+            // an assertion derived from A (goes), one from B about A (goes with the entity), one from B and A (stays)
+            assertion(
+                tx,
+                "ent-a",
+                None,
+                &format!("A sala {SENTINEL} fica no 3º andar"),
+                AssertionKind::Fact,
+                Unconfirmed::Fact,
+                Taint::NONE,
+                "Segredos/Nota esquecida.md",
+                &[NodeRef::Document(a)],
+            );
+            assertion(
+                tx,
+                "ent-b",
+                Some("ent-a"),
+                "Outra liga à sala",
+                AssertionKind::Link,
+                Unconfirmed::Fact,
+                Taint::NONE,
+                "Outra.md",
+                &[NodeRef::Document(b)],
+            );
+            let both = assertion(
+                tx,
+                "ent-b",
+                None,
+                "Outra é uma nota comum",
+                AssertionKind::Fact,
+                Unconfirmed::Fact,
+                Taint::NONE,
+                "Outra.md",
+                &[NodeRef::Document(b), NodeRef::Document(a)],
+            );
+            tx.add_evidence(
+                &both,
+                &know_core::evidence::NewEvidence {
+                    source_kind: know_core::evidence::SourceKind::VaultBlock,
+                    source_ref: "Segredos/Nota esquecida.md".into(),
+                    quote: format!("citação com {SENTINEL}"),
+                    source_sha256: "x".into(),
+                    provenance: know_core::Provenance::VaultOwn,
+                    taint: Taint::NONE,
+                    captured_ns: 1,
+                    expires_ns: None,
+                    support: 1.0,
+                },
+            )?;
+            Ok((a, b))
+        })
+        .unwrap();
+    // evidence rows of the shared assertion that came from A derive from A
+    let ev_from_a: Vec<String> = {
+        let mut st = s
+            .conn()
+            .prepare("SELECT id FROM evidence WHERE source_ref = 'Segredos/Nota esquecida.md'")
+            .unwrap();
+        st.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    s.tx(|tx| {
+        for e in &ev_from_a {
+            tx.add_derivation(&NodeRef::Evidence(e.clone()), &NodeRef::Document(doc_a))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    s.checkpoint_truncate().unwrap();
+
+    // positive control: the sentinel is really in the bytes and in the index before forgetting
+    assert!(
+        !scan(&s, &[SENTINEL]).is_empty(),
+        "control: sentinel must be stored before forget"
+    );
+    assert_eq!(s.search(SENTINEL, &person, 10).unwrap().len(), 2);
+    assert_eq!(
+        s.search_entities("ofagoquar", &person, 10).unwrap().len(),
+        1
+    );
+
+    let preview = s.forget_preview(&NodeRef::Document(doc_a)).unwrap();
+    assert!(preview.contains(&NodeRef::Entity("ent-a".into())));
+    let rep = s.forget(&NodeRef::Document(doc_a)).unwrap();
+    assert_eq!(rep.documents, 1);
+    assert_eq!(rep.entities, 1);
+    assert_eq!(rep.units, 2);
+    assert_eq!(rep.assertions, 2, "{rep:?}");
+    assert!(
+        rep.recomputed >= 1,
+        "the shared assertion lost evidence and is recomputed: {rep:?}"
+    );
+    assert_eq!(rep.tombstones, 1);
+
+    // the other note and the shared assertion survive
+    assert!(s.document(doc_b).unwrap().is_some());
+    let left = s.assertions_about("ent-b").unwrap();
+    assert_eq!(left.len(), 1);
+    let a = s.assertion(&left[0]).unwrap();
+    assert!(a.evidence.iter().all(|e| !e.quote.contains(SENTINEL)));
+
+    // nothing in queries
+    assert!(s.search(SENTINEL, &person, 10).unwrap().is_empty());
+    assert!(s.search(SENTINEL_2, &person, 10).unwrap().is_empty());
+    assert!(s
+        .search_entities("ofagoquar", &person, 10)
+        .unwrap()
+        .is_empty());
+    assert!(!s.search("projeto", &person, 10).unwrap().is_empty());
+
+    // nothing in the FTS vocabulary (shadow tables), not even as a prefix
+    s.conn()
+        .execute_batch("CREATE VIRTUAL TABLE temp.vocab USING fts5vocab(main, text_fts, row);")
+        .unwrap();
+    let n: i64 = s
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM temp.vocab WHERE term LIKE 'xilofago%' OR term LIKE 'pterodat%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0);
+
+    // nothing in the bytes: file, WAL, SHM (the WAL was truncated by the checkpoint)
+    let found = scan(
+        &s,
+        &[SENTINEL, SENTINEL_2, "xilofagoq", "ofagoquar", "pterodatil"],
+    );
+    assert!(found.is_empty(), "traces left: {found:?}");
+    let wal = std::fs::metadata(format!("{}-wal", s.path().display()))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    assert_eq!(wal, 0, "WAL truncated after forget");
+
+    // and it is not learned again: the tombstone has the content hash, never the text
+    let sha = know_core::sha256_hex(b"Segredos/Nota esquecida.md");
+    assert!(s.is_tombstoned("document", &sha).unwrap());
+}
+
+#[test]
+fn forgetting_an_entity_takes_what_is_about_it() {
+    let (_d, mut s) = store();
+    let person = ScopeFilter::person(vec![Scope::Personal]);
+    s.tx(|tx| {
+        entity(
+            tx,
+            "ent-x",
+            &format!("Pessoa {SENTINEL_2}"),
+            Scope::Personal,
+        );
+        entity(tx, "ent-y", "Projeto", Scope::Personal);
+        assertion(
+            tx,
+            "ent-y",
+            Some("ent-x"),
+            &format!("{SENTINEL_2} cuida do projeto"),
+            AssertionKind::Fact,
+            Unconfirmed::Fact,
+            Taint::NONE,
+            "nota.md",
+            &[],
+        );
+        assertion(
+            tx,
+            "ent-y",
+            None,
+            "Projeto tem prazo",
+            AssertionKind::Fact,
+            Unconfirmed::Fact,
+            Taint::NONE,
+            "nota.md",
+            &[],
+        );
+        Ok(())
+    })
+    .unwrap();
+    s.checkpoint_truncate().unwrap();
+    assert!(!scan(&s, &[SENTINEL_2]).is_empty());
+    let rep = s.forget(&NodeRef::Entity("ent-x".into())).unwrap();
+    assert_eq!((rep.entities, rep.assertions, rep.evidence), (1, 1, 1));
+    assert_eq!(s.assertions_about("ent-y").unwrap().len(), 1);
+    assert!(s
+        .search_entities("terodatilo", &person, 5)
+        .unwrap()
+        .is_empty());
+    let found = scan(&s, &[SENTINEL_2, "pterodatil"]);
+    assert!(found.is_empty(), "traces left: {found:?}");
+}

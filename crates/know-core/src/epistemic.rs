@@ -253,7 +253,11 @@ pub struct PersonAction {
 
 impl PersonAction {
     /// Only for the code handling the person's click/interactive command in the review queue.
-    pub fn approve_in_queue(by: &str, at_ns: Nanos, origin: ActionOrigin) -> Result<Self, ConfirmError> {
+    pub fn approve_in_queue(
+        by: &str,
+        at_ns: Nanos,
+        origin: ActionOrigin,
+    ) -> Result<Self, ConfirmError> {
         Self::new(by, at_ns, origin, ActionKind::ApprovedInQueue)
     }
 
@@ -272,7 +276,12 @@ impl PersonAction {
         Self::new(by, at_ns, origin, ActionKind::ExplicitRemember)
     }
 
-    fn new(by: &str, at_ns: Nanos, origin: ActionOrigin, kind: ActionKind) -> Result<Self, ConfirmError> {
+    fn new(
+        by: &str,
+        at_ns: Nanos,
+        origin: ActionOrigin,
+        kind: ActionKind,
+    ) -> Result<Self, ConfirmError> {
         if by.trim().is_empty() {
             return Err(ConfirmError::EmptyApprover);
         }
@@ -485,11 +494,26 @@ mod tests {
         let web = Taint::of(ExternalKind::Web);
         let t = "x";
         let e = |c: Candidate<'_>| Approval::new(act(), t).apply(&c).unwrap_err();
-        assert_eq!(e(cand(Status::Record, AssertionKind::Fact, Taint::NONE, t)), ConfirmError::RecordNeverConfirmed);
-        assert_eq!(e(cand(Status::Fact, AssertionKind::Episode, Taint::NONE, t)), ConfirmError::RecordNeverConfirmed);
-        assert_eq!(e(cand(Status::Confirmed, AssertionKind::Fact, Taint::NONE, t)), ConfirmError::AlreadyConfirmed);
-        for k in AssertionKind::ALL.into_iter().filter(|k| k.directs_agents()) {
-            assert_eq!(e(cand(Status::Fact, k, web, t)), ConfirmError::TaintedDirective);
+        assert_eq!(
+            e(cand(Status::Record, AssertionKind::Fact, Taint::NONE, t)),
+            ConfirmError::RecordNeverConfirmed
+        );
+        assert_eq!(
+            e(cand(Status::Fact, AssertionKind::Episode, Taint::NONE, t)),
+            ConfirmError::RecordNeverConfirmed
+        );
+        assert_eq!(
+            e(cand(Status::Confirmed, AssertionKind::Fact, Taint::NONE, t)),
+            ConfirmError::AlreadyConfirmed
+        );
+        for k in AssertionKind::ALL
+            .into_iter()
+            .filter(|k| k.directs_agents())
+        {
+            assert_eq!(
+                e(cand(Status::Fact, k, web, t)),
+                ConfirmError::TaintedDirective
+            );
         }
         // tainted facts may be confirmed, keeping the taint (rule 3)
         assert!(Approval::new(act(), t)
@@ -497,18 +521,27 @@ mod tests {
             .is_ok());
         // the person must have seen exactly this text
         assert_eq!(
-            Approval::new(act(), "outro").apply(&cand(Status::Fact, AssertionKind::Fact, Taint::NONE, t)).unwrap_err(),
+            Approval::new(act(), "outro")
+                .apply(&cand(Status::Fact, AssertionKind::Fact, Taint::NONE, t))
+                .unwrap_err(),
             ConfirmError::NotWhatWasSeen
         );
     }
 
     #[test]
     fn remember_typed_only_for_own_untainted_text() {
-        let ok = PersonAction::remember_typed("ana", 1, ActionOrigin::InteractiveCli, Provenance::User, Taint::NONE);
+        let ok = PersonAction::remember_typed(
+            "ana",
+            1,
+            ActionOrigin::InteractiveCli,
+            Provenance::User,
+            Taint::NONE,
+        );
         assert_eq!(ok.unwrap().kind(), ActionKind::ExplicitRemember);
         let paste = Taint::of(ExternalKind::Paste);
         assert_eq!(
-            PersonAction::remember_typed("ana", 1, ActionOrigin::Ui, Provenance::User, paste).unwrap_err(),
+            PersonAction::remember_typed("ana", 1, ActionOrigin::Ui, Provenance::User, paste)
+                .unwrap_err(),
             ConfirmError::GoesToQueue
         );
         for p in [
@@ -518,7 +551,8 @@ mod tests {
             Provenance::Unknown,
         ] {
             assert_eq!(
-                PersonAction::remember_typed("ana", 1, ActionOrigin::Ui, p, Taint::NONE).unwrap_err(),
+                PersonAction::remember_typed("ana", 1, ActionOrigin::Ui, p, Taint::NONE)
+                    .unwrap_err(),
                 ConfirmError::GoesToQueue
             );
         }
@@ -534,18 +568,39 @@ mod tests {
             .apply(&cand(Status::Fact, AssertionKind::Fact, Taint::NONE, "t"))
             .unwrap();
         let j = good.proof().to_json();
-        let r = |json: Option<&str>, ns: Option<Nanos>, text: &str, k: AssertionKind, taint: Taint| {
-            ApprovalProof::revalidate(json, ns, text, k, taint)
-        };
-        assert_eq!(r(None, Some(42), "t", AssertionKind::Fact, Taint::NONE), Err(RestoreError::MissingProof("approval_json")));
-        assert_eq!(r(Some(&j), None, "t", AssertionKind::Fact, Taint::NONE), Err(RestoreError::MissingProof("approved_ns")));
+        let r =
+            |json: Option<&str>, ns: Option<Nanos>, text: &str, k: AssertionKind, taint: Taint| {
+                ApprovalProof::revalidate(json, ns, text, k, taint)
+            };
+        assert_eq!(
+            r(None, Some(42), "t", AssertionKind::Fact, Taint::NONE),
+            Err(RestoreError::MissingProof("approval_json"))
+        );
+        assert_eq!(
+            r(Some(&j), None, "t", AssertionKind::Fact, Taint::NONE),
+            Err(RestoreError::MissingProof("approved_ns"))
+        );
         assert!(r(Some("{}"), Some(42), "t", AssertionKind::Fact, Taint::NONE).is_err());
         assert!(r(Some(&j), Some(43), "t", AssertionKind::Fact, Taint::NONE).is_err());
         // text changed after the approval
         assert!(r(Some(&j), Some(42), "t2", AssertionKind::Fact, Taint::NONE).is_err());
         // a proof copied onto a tainted rule
-        assert!(r(Some(&j), Some(42), "t", AssertionKind::Rule, Taint::of(ExternalKind::Web)).is_err());
+        assert!(r(
+            Some(&j),
+            Some(42),
+            "t",
+            AssertionKind::Rule,
+            Taint::of(ExternalKind::Web)
+        )
+        .is_err());
         let forged = j.replace("\"by\":\"ana\"", "\"by\":\" \"");
-        assert!(r(Some(&forged), Some(42), "t", AssertionKind::Fact, Taint::NONE).is_err());
+        assert!(r(
+            Some(&forged),
+            Some(42),
+            "t",
+            AssertionKind::Fact,
+            Taint::NONE
+        )
+        .is_err());
     }
 }

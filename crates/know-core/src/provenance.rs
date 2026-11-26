@@ -231,8 +231,14 @@ mod tests {
     #[test]
     fn same_strings_and_bits_as_train() {
         // Values copied from kalango-train train-core::provenance tests: the bit layout is the contract.
-        assert_eq!(Provenance::External(ExternalKind::Unknown).taint().bits(), 0b10000);
-        assert_eq!(Provenance::External(ExternalKind::Paste).taint().bits(), 0b100000);
+        assert_eq!(
+            Provenance::External(ExternalKind::Unknown).taint().bits(),
+            0b10000
+        );
+        assert_eq!(
+            Provenance::External(ExternalKind::Paste).taint().bits(),
+            0b100000
+        );
         assert_eq!(Taint::of(ExternalKind::Mail).bits(), 1);
         assert_eq!(Taint::of(ExternalKind::Web).bits(), 2);
         assert_eq!(
@@ -256,7 +262,10 @@ mod tests {
             assert_eq!(p.to_string().parse::<Provenance>(), Ok(p));
         }
         let t = Taint::from_tags(["external:mail", "web", "junk"]);
-        assert_eq!(serde_json::to_string(&t).unwrap(), r#"["external:mail","external:web"]"#);
+        assert_eq!(
+            serde_json::to_string(&t).unwrap(),
+            r#"["external:mail","external:web"]"#
+        );
     }
 
     #[test]
@@ -277,7 +286,12 @@ mod tests {
 
     #[test]
     fn external_dominates_worst() {
-        for p in [Provenance::User, Provenance::VaultOwn, Provenance::Agent, Provenance::Unknown] {
+        for p in [
+            Provenance::User,
+            Provenance::VaultOwn,
+            Provenance::Agent,
+            Provenance::Unknown,
+        ] {
             assert!(Provenance::worst(p, Provenance::External(ExternalKind::Web)).is_external());
         }
     }

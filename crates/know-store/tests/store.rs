@@ -1,0 +1,241 @@
+mod common;
+
+use common::*;
+use know_core::time::DAY;
+use know_core::{AssertionKind, Scope, ScopeFilter, Sensitivity, Taint, Unconfirmed};
+use know_store::retention::RetentionPolicy;
+use know_store::Store;
+use std::os::unix::fs::PermissionsExt;
+
+fn mode(p: &std::path::Path) -> u32 {
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+fn folder_0700_files_0600_and_migrations_once() {
+    let (d, mut s) = store();
+    s.tx(|tx| {
+        let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+        tx.put_document(&doc(v, "a.md", &["olá"], Scope::Personal, Taint::NONE))?;
+        Ok(())
+    })
+    .unwrap();
+    let db = d.path().join("kalango/mind/mind.db");
+    assert_eq!(mode(db.parent().unwrap()), 0o700);
+    for f in ["", "-wal", "-shm"] {
+        let p = std::path::PathBuf::from(format!("{}{f}", db.display()));
+        assert_eq!(mode(&p), 0o600, "{}", p.display());
+    }
+    assert_eq!(s.schema_version().unwrap(), 1);
+    drop(s);
+    let s = Store::open(&db).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 1);
+    let n: i64 = s
+        .conn()
+        .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 1);
+    let sd: i64 = s
+        .conn()
+        .query_row("PRAGMA secure_delete", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(sd, 1);
+    let jm: String = s
+        .conn()
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(jm, "wal");
+    let fts_sd: i64 = s
+        .conn()
+        .query_row(
+            "SELECT v FROM text_fts_config WHERE k = 'secure-delete'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_sd, 1);
+}
+
+#[test]
+fn refuses_symlinked_database() {
+    let d = tempfile::tempdir().unwrap();
+    let real = d.path().join("real.db");
+    std::fs::write(&real, b"").unwrap();
+    let link = d.path().join("mind/mind.db");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(Store::open(&link).is_err());
+}
+
+#[test]
+fn secrets_are_never_stored() {
+    let (_d, mut s) = store();
+    let key = "sk-abcdefghijklmnopqrstuvwx1234";
+    let pw = "hunter2hunter2xyz";
+    s.tx(|tx| {
+        let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+        tx.put_document(&doc(
+            v,
+            "a.md",
+            &[&format!("a chave é {key} e password: {pw}")],
+            Scope::Personal,
+            Taint::NONE,
+        ))?;
+        entity(tx, "ent-k", &format!("token={pw}"), Scope::Personal);
+        assertion(
+            tx,
+            "ent-k",
+            None,
+            &format!("usa {key}"),
+            AssertionKind::Fact,
+            Unconfirmed::Fact,
+            Taint::NONE,
+            "a.md",
+            &[],
+        );
+        Ok(())
+    })
+    .unwrap();
+    s.checkpoint_truncate().unwrap();
+    for (f, b) in db_bytes(&s) {
+        assert!(!contains(&b, key.as_bytes()), "{f}");
+        assert!(!contains(&b, pw.as_bytes()), "{f}");
+    }
+    assert!(s.stats().unwrap().secrets_discarded >= 4);
+    let hits = s
+        .search("chave", &ScopeFilter::person(vec![Scope::Personal]), 5)
+        .unwrap();
+    assert!(hits[0].snippet.contains("[REDACTED]"));
+}
+
+#[test]
+fn agent_a_never_finds_what_is_only_agent_b() {
+    let (_d, mut s) = store();
+    s.tx(|tx| {
+        let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+        tx.put_document(&doc(
+            v,
+            "a.md",
+            &["segredo operacional da agenda alfa"],
+            Scope::Agent("a".into()),
+            Taint::NONE,
+        ))?;
+        tx.put_document(&doc(
+            v,
+            "b.md",
+            &["segredo operacional da agenda beta"],
+            Scope::Agent("b".into()),
+            Taint::NONE,
+        ))?;
+        tx.put_document(&doc(
+            v,
+            "p.md",
+            &["agenda pessoal comum"],
+            Scope::Personal,
+            Taint::NONE,
+        ))?;
+        tx.put_document(&doc(
+            v,
+            "e.md",
+            &["agenda de Ana, mora em Recife"],
+            Scope::Personal,
+            Taint::NONE,
+        ))?;
+        tx.put_document(&doc(
+            v,
+            "s.md",
+            &["agenda do CPF 529.982.247-25"],
+            Scope::Personal,
+            Taint::NONE,
+        ))?;
+        Ok(())
+    })
+    .unwrap();
+    let a = ScopeFilter::agent_default("a");
+    let paths = |f: &ScopeFilter, q: &str| -> Vec<String> {
+        let mut v: Vec<String> = s
+            .search(q, f, 50)
+            .unwrap()
+            .into_iter()
+            .filter_map(|h| h.document_path)
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(paths(&a, "agenda"), vec!["a.md", "e.md", "p.md"]);
+    assert!(paths(&a, "beta").is_empty());
+    assert_eq!(
+        paths(&ScopeFilter::agent_default("b"), "operacional"),
+        vec!["b.md"]
+    );
+    // the sensitivity ceiling: sensitive is off by default
+    assert!(paths(&a, "CPF").is_empty());
+    let only_common = ScopeFilter::new(vec![Scope::Personal], Sensitivity::Common);
+    assert_eq!(paths(&only_common, "agenda"), vec!["p.md"]);
+    assert!(paths(&ScopeFilter::new(vec![], Sensitivity::Sensitive), "agenda").is_empty());
+}
+
+#[test]
+fn retention_expires_hypotheses_and_evidence_never_confirmed() {
+    let (_d, mut s) = store();
+    let (h, f) = s
+        .tx(|tx| {
+            entity(tx, "ent-1", "Orla", Scope::Personal);
+            let h = assertion(
+                tx,
+                "ent-1",
+                None,
+                "talvez use Tecido",
+                AssertionKind::Fact,
+                Unconfirmed::Hypothesis,
+                Taint::NONE,
+                "n.md",
+                &[],
+            );
+            let f = assertion(
+                tx,
+                "ent-1",
+                None,
+                "prazo 12/12",
+                AssertionKind::Fact,
+                Unconfirmed::Fact,
+                Taint::NONE,
+                "n.md",
+                &[],
+            );
+            tx.query_conn().execute(
+                "UPDATE evidence SET expires_ns = 5 WHERE assertion_id = ?1",
+                [&f],
+            )?;
+            Ok((h, f))
+        })
+        .unwrap();
+    s.conn()
+        .execute_batch(
+            "UPDATE assertions SET recorded_ns = 0; UPDATE evidence SET captured_ns = 0;",
+        )
+        .unwrap();
+    let now = 61 * DAY;
+    let rep = s.apply_retention(now, RetentionPolicy::default()).unwrap();
+    assert_eq!(rep.expired_evidence, 1);
+    assert_eq!(rep.expired_hypotheses, 1);
+    assert_eq!(s.assertion(&h).unwrap().retracted_ns, Some(now));
+    let fa = s.assertion(&f).unwrap();
+    assert!(fa.evidence.is_empty());
+    assert_eq!(fa.confidence, 0.0);
+    assert_eq!(
+        s.reviews()
+            .unwrap()
+            .iter()
+            .filter(|r| r.kind == "expirada")
+            .count(),
+        1
+    );
+    // idempotent
+    assert_eq!(
+        s.apply_retention(now, RetentionPolicy::default())
+            .unwrap()
+            .expired_hypotheses,
+        0
+    );
+}

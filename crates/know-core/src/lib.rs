@@ -21,8 +21,8 @@ pub mod sensitivity;
 pub mod time;
 
 pub use epistemic::{
-    ActionKind, ActionOrigin, Approval, ApprovalProof, AssertionKind, Candidate, ConfirmError, Confirmation,
-    PersonAction, RestoreError, Status, Unconfirmed,
+    ActionKind, ActionOrigin, Approval, ApprovalProof, AssertionKind, Candidate, ConfirmError,
+    Confirmation, PersonAction, RestoreError, Status, Unconfirmed,
 };
 pub use provenance::{ExternalKind, Provenance, Taint};
 pub use scope::{Scope, ScopeFilter};

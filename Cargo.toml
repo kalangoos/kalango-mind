@@ -2,7 +2,7 @@
 resolver = "2"
 members = [
     "crates/know-core",
-#    "crates/know-store",
+    "crates/know-store",
 #    "crates/know-vault",
 #    "crates/know-cli",
 ]
@@ -21,6 +21,7 @@ sha2 = "0.10"
 unicode-normalization = "0.1"
 rusqlite = { version = "0.43", features = ["bundled"] }
 zstd = { version = "0.13", default-features = false }
+libc = "0.2"
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 know-core = { path = "crates/know-core" }
