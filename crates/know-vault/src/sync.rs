@@ -86,7 +86,9 @@ fn rename_collisions(
     store: &mut Store,
     s: &VaultScan,
     vault_id: i64,
+    mode: write::VaultMode,
 ) -> Result<Vec<(String, String)>, SyncError> {
+    let now = know_core::time::now_ns();
     let mut renamed = Vec::new();
     let person_stems: BTreeSet<String> = s
         .files
@@ -112,6 +114,17 @@ fn rename_collisions(
         } else {
             format!("{dir}/{new_stem}.md")
         };
+        // the same policy as any write: mode, open in Obsidian, quiet period (our own untouched file's recent
+        // mtime is ours, so the quiet period only counts when the person edited it)
+        let mut pol = write::WritePolicy::new(mode, s.config.open_files.clone());
+        if g.generated.as_ref().is_some_and(|x| x.hash_ok) {
+            pol.quiet_ns = 0;
+        }
+        if write::check(&pol, &g.path, Some(g), true, now).is_err()
+            || write::check(&pol, &new_rel, None, false, now).is_err()
+        {
+            continue;
+        }
         let bytes = std::fs::read(s.root.join(&g.path)).map_err(WriteError::Io)?;
         write::safe_write(
             &s.root,
@@ -163,8 +176,10 @@ pub fn sync(
     let root_s = s.root.to_string_lossy().into_owned();
     let mut renamed = Vec::new();
     if let Some(v) = store.vault_by_root(&root_s)? {
-        if opts.mode != "leitura" {
-            renamed = rename_collisions(store, &s, v.id)?;
+        // the mode stored for the vault wins over the caller's
+        let mode = write::VaultMode::parse(&v.mode).unwrap_or(write::VaultMode::ReadOnly);
+        if mode != write::VaultMode::ReadOnly && opts.mode != "leitura" {
+            renamed = rename_collisions(store, &s, v.id, mode)?;
             if !renamed.is_empty() {
                 s = scan::scan(root, scan_opts)?;
             }
