@@ -681,3 +681,70 @@ fn newest_first_puts_external_content_after_the_persons_own() {
     );
     assert_eq!(h[0].document_path.as_deref(), Some("n1099.md"));
 }
+
+fn forget_something(s: &mut Store) {
+    s.tx(|tx| {
+        entity(tx, "ent-k", "Algo esquecido", Scope::Personal);
+        Ok(())
+    })
+    .unwrap();
+    s.forget(&know_store::NodeRef::Entity("ent-k".into()))
+        .unwrap();
+}
+
+#[test]
+fn a_missing_or_foreign_tombstone_key_is_refused_never_replaced() {
+    let (d, mut s) = store();
+    forget_something(&mut s);
+    drop(s);
+    let db = d.path().join("kalango/mind/mind.db");
+    let keyf = d.path().join("kalango/mind/mind.db.tombkey");
+    let good = std::fs::read(&keyf).unwrap();
+    // missing (a backup restored without its key): refused, and no new key is made
+    std::fs::remove_file(&keyf).unwrap();
+    let e = Store::open(&db).err().expect("refused without its key");
+    assert!(e.to_string().contains("tombkey"), "{e}");
+    assert!(!keyf.exists(), "never replaced by a fresh key");
+    // another installation's key, or random bytes: refused
+    std::fs::write(&keyf, [7u8; 32]).unwrap();
+    std::fs::set_permissions(&keyf, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(
+        Store::open(&db).is_err(),
+        "a key whose check does not match"
+    );
+    // wrong length (M8b)
+    std::fs::write(&keyf, &good[..31]).unwrap();
+    assert!(Store::open(&db).is_err());
+    // a symlink to the right key is not followed (M8d)
+    std::fs::remove_file(&keyf).unwrap();
+    let elsewhere = d.path().join("chave-em-outro-lugar");
+    std::fs::write(&elsewhere, &good).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &keyf).unwrap();
+    assert!(Store::open(&db).is_err(), "O_NOFOLLOW");
+    // the right key opens it again, and forgotten things stay forgotten
+    std::fs::remove_file(&keyf).unwrap();
+    std::fs::write(&keyf, &good).unwrap();
+    let s = Store::open(&db).unwrap();
+    assert!(s.is_tombstoned("entity", "algo esquecido").unwrap());
+}
+
+#[test]
+fn a_fresh_database_gets_its_own_random_key() {
+    let (d1, s1) = store();
+    let (d2, s2) = store();
+    let k1 = std::fs::read(d1.path().join("kalango/mind/mind.db.tombkey")).unwrap();
+    let k2 = std::fs::read(d2.path().join("kalango/mind/mind.db.tombkey")).unwrap();
+    assert_eq!((k1.len(), k2.len()), (32, 32));
+    assert_ne!(k1, k2, "M8g: every installation has its own key");
+    assert_ne!(k1, vec![0u8; 32]);
+    // the key lives only in memory while open: temporary tables are never written to a temp file (M8f)
+    let ts: i64 = s1
+        .conn()
+        .query_row("PRAGMA temp_store", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(ts, 2, "temp_store = MEMORY");
+    drop((s1, s2));
+    // a database with no tombstones yet may get a new key if its file is gone (nothing to lose)
+    std::fs::remove_file(d1.path().join("kalango/mind/mind.db.tombkey")).unwrap();
+    assert!(Store::open(&d1.path().join("kalango/mind/mind.db")).is_ok());
+}

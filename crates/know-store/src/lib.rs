@@ -127,16 +127,55 @@ impl Store {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // temporary tables (the tombstone key) stay in memory, never in a temp file
         conn.pragma_update(None, "temp_store", "MEMORY")?;
-        let tomb = load_tomb_key(path)?;
-        conn.execute_batch("CREATE TEMP TABLE kalango_tomb_key (k BLOB NOT NULL)")?;
-        conn.execute("INSERT INTO temp.kalango_tomb_key(k) VALUES (?1)", [tomb])?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let mut s = Self {
             conn,
             path: path.to_owned(),
         };
         s.migrate()?;
+        let tomb = s.checked_tomb_key(path)?;
+        s.conn
+            .execute_batch("CREATE TEMP TABLE kalango_tomb_key (k BLOB NOT NULL)")?;
+        s.conn
+            .execute("INSERT INTO temp.kalango_tomb_key(k) VALUES (?1)", [tomb])?;
         Ok(s)
+    }
+
+    /// The tombstone key, checked against the check value the database keeps (an HMAC of a fixed text with the
+    /// key). A missing key is refused once anything was forgotten, a key that does not match is always refused, and
+    /// a fresh key is made only for a database that has forgotten nothing yet: otherwise a backup restored without
+    /// its key would silently learn back what the person forgot.
+    fn checked_tomb_key(&mut self, db: &Path) -> Result<Vec<u8>> {
+        const CHECK: &[u8] = b"kalango-mind tombstone key check v1";
+        let refuse = || {
+            StoreError::Refused(know_core::i18n::trf(
+                "The forgetting key of this database ({path}.tombkey) is missing or is not the one it was made with (a backup restored without its key?). Kalango Mind does not open it: with another key, what you forgot could come back. Put the original key file next to the database.",
+                &[("path", db.display().to_string())],
+            ))
+        };
+        let stored = self.meta("tombkey_check")?;
+        let forgotten: i64 = self
+            .conn
+            .query_row("SELECT count(*) FROM tombstones", [], |r| r.get(0))?;
+        let (key, fresh) = match read_tomb_key(db)? {
+            Some(k) => (k, false),
+            // nothing was ever forgotten: a new key loses nothing
+            None if forgotten == 0 => (create_tomb_key(db)?, true),
+            None => return Err(refuse()),
+        };
+        let check = know_core::hmac_sha256_hex(&key, CHECK);
+        match stored.filter(|_| !fresh) {
+            Some(c) if c != check => Err(refuse()),
+            Some(_) => Ok(key),
+            None => {
+                self.conn.execute(
+                    "INSERT INTO meta(key, value) VALUES ('tombkey_check', ?1)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    [check],
+                )?;
+                Ok(key)
+            }
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -585,18 +624,28 @@ pub(crate) fn tombstone_key(conn: &Connection, kind: &str, key: &str) -> Result<
     ))
 }
 
-/// Reads (or creates, 32 random bytes, 0600, never through a symlink) the tombstone key next to the database.
-fn load_tomb_key(db: &Path) -> Result<Vec<u8>> {
-    use std::io::{Read, Write};
+fn tomb_key_path(db: &Path) -> PathBuf {
     let mut p = db.as_os_str().to_owned();
     p.push(".tombkey");
-    let p = PathBuf::from(p);
+    PathBuf::from(p)
+}
+
+/// The tombstone key next to the database: exactly 32 bytes of a regular file, never through a symlink.
+fn read_tomb_key(db: &Path) -> Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let p = tomb_key_path(db);
     match std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(&p)
     {
         Ok(mut f) => {
+            if !f.metadata()?.is_file() {
+                return Err(StoreError::Refused(format!(
+                    "{} is not a regular file",
+                    p.display()
+                )));
+            }
             let mut k = Vec::new();
             f.read_to_end(&mut k)?;
             if k.len() != 32 {
@@ -605,23 +654,30 @@ fn load_tomb_key(db: &Path) -> Result<Vec<u8>> {
                     p.display()
                 )));
             }
-            Ok(k)
+            Ok(Some(k))
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let mut k = vec![0u8; 32];
-            std::fs::File::open("/dev/urandom")?.read_exact(&mut k)?;
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&p)?;
-            f.write_all(&k)?;
-            f.sync_all()?;
-            Ok(k)
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            Err(StoreError::Refused(format!("{} is a symlink", p.display())))
         }
         Err(e) => Err(e.into()),
     }
+}
+
+/// 32 random bytes, 0600, created only if absent.
+fn create_tomb_key(db: &Path) -> Result<Vec<u8>> {
+    use std::io::{Read, Write};
+    let mut k = vec![0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut k)?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(tomb_key_path(db))?;
+    f.write_all(&k)?;
+    f.sync_all()?;
+    Ok(k)
 }
 
 const DOC_SELECT: &str =
