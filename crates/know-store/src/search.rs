@@ -221,9 +221,10 @@ impl Store {
                  ORDER BY rank LIMIT ?2",
                 "bm25(text_fts, 5.0, 1.0)",
             ),
+            // newest first, but external content after the person's own (§14.14: taint demotes)
             Ranking::Recent => (
                 "SELECT rowid, 0.0 FROM text_fts WHERE text_fts MATCH ?1 ORDER BY rowid DESC LIMIT ?2",
-                "-text_fts.rowid",
+                "(u.taint <> 0) * 9.0e18 - text_fts.rowid",
             ),
         };
         let mut top = self.conn().prepare_cached(top_sql)?;
@@ -236,12 +237,18 @@ impl Store {
             filter.scopes().iter().map(Scope::to_string).collect();
         let mut visible = self
             .conn()
-            .prepare_cached("SELECT scope, sensitivity FROM units WHERE id = ?1")?;
+            .prepare_cached("SELECT scope, sensitivity, taint FROM units WHERE id = ?1")?;
         let mut ranked = Vec::with_capacity(limit);
+        let mut tainted = Vec::new();
         for (id, score) in &cands {
-            let (scope, sensitivity): (String, i64) =
-                visible.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let (scope, sensitivity, taint): (String, i64, i64) =
+                visible.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             if allowed.contains(&scope) && sensitivity <= filter.max_sensitivity().level() {
+                if ranking == Ranking::Recent && taint != 0 {
+                    // demoted: only used if the window ends without enough of the person's own
+                    tainted.push((*id, *score));
+                    continue;
+                }
                 ranked.push((*id, *score));
                 if ranked.len() == limit {
                     return Ok(ranked);
@@ -249,6 +256,7 @@ impl Store {
             }
         }
         if cands.len() < fetch {
+            ranked.extend(tainted.into_iter().take(limit - ranked.len()));
             return Ok(ranked);
         }
         let (ph, scopes) = scope_params(filter, 4);

@@ -1,4 +1,5 @@
 {
+  "A vault sync is still running; nothing was forgotten. Try again in a moment.": "Uma sincronização do cofre ainda está rodando; nada foi esquecido. Tente de novo daqui a pouco.",
   "Also write the JSON export to this file": "Também gravar a exportação em JSON neste arquivo",
   "Answered by {via} (pid {pid}), database {db}": "Respondido por {via} (pid {pid}), banco {db}",
   "Bring the database up to date with the vaults": "Pôr o banco em dia com os cofres",
@@ -58,5 +59,6 @@
   "Write the knowledge into Kalango/ of the vault, or as JSON": "Escrever o conhecimento em Kalango/ do cofre, ou em JSON",
   "{added} new, {changed} changed, {unchanged} unchanged, {removed} removed; {assertions} links as facts, {quarantined} excerpts in quarantine, {reviews} items in the review queue, {ignored} ignored, {errors} errors": "{added} novos, {changed} alterados, {unchanged} sem mudança, {removed} removidos; {assertions} links como fatos, {quarantined} trechos em quarentena, {reviews} itens na fila de revisão, {ignored} ignorados, {errors} erros",
   "{documents} documents, {units} text excerpts, {entities} entities, {assertions} assertions ({facts} facts, {hypotheses} hypotheses, {confirmed} confirmed, {records} records), {reviews} pending reviews, {quarantine} in quarantine, {tainted} excerpts with external content, {secrets} secrets discarded, {bytes} bytes": "{documents} documentos, {units} trechos de texto, {entities} entidades, {assertions} afirmações ({facts} fatos, {hypotheses} hipóteses, {confirmed} confirmados, {records} registros), {reviews} revisões pendentes, {quarantine} em quarentena, {tainted} trechos com conteúdo externo, {secrets} segredos descartados, {bytes} bytes",
+  "{path} is not a regular file": "{path} não é um arquivo comum",
   "{written} notes written, {merged} merged with your edits, {proposals} proposals in the review queue, {deferred} deferred, {left} items left out (external content or sensitive)": "{written} notas escritas, {merged} fundidas com as suas edições, {proposals} propostas na fila de revisão, {deferred} adiadas, {left} itens deixados de fora (conteúdo externo ou sensível)"
 }

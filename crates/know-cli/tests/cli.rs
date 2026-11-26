@@ -323,3 +323,30 @@ fn pasted_text_that_gives_orders_goes_to_the_quarantine() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn the_json_export_is_written_privately_and_never_through_a_symlink() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = env();
+    json(&e, &["init", "--vault", e.vault.to_str().unwrap()]);
+    json(&e, &["vault", "import", e.vault.to_str().unwrap()]);
+    let out = e.home.join("export.json");
+    json(
+        &e,
+        &["vault", "export", "--json-file", out.to_str().unwrap()],
+    );
+    assert_eq!(
+        std::fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let target = e.home.join("alvo.txt");
+    std::fs::write(&target, b"meu arquivo").unwrap();
+    let link = e.home.join("link.json");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let (ok, _, err) = run(
+        &e,
+        &["vault", "export", "--json-file", link.to_str().unwrap()],
+    );
+    assert!(!ok, "{err}");
+    assert_eq!(std::fs::read(&target).unwrap(), b"meu arquivo");
+}

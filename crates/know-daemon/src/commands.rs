@@ -321,8 +321,7 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                     };
                     if let Some(f) = json_file {
                         let j = know_vault::export::export_json(st, opts).map_err(err)?;
-                        std::fs::write(f, serde_json::to_vec_pretty(&j).unwrap_or_default())
-                            .map_err(err)?;
+                        write_private(f, &serde_json::to_vec_pretty(&j).unwrap_or_default())?;
                     }
                     let inst = instance(st)?;
                     let root = match dir {
@@ -741,6 +740,36 @@ fn show(st: &Store, node: &NodeRef) -> Res<(serde_json::Value, String)> {
         NodeRef::Assertion(id) => line_for(id),
         _ => Err(tr("Nothing found").into()),
     }
+}
+
+/// Writes a file only the person reads (0600), never through a symlink, replacing it atomically.
+fn write_private(path: &Path, bytes: &[u8]) -> Res<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
+        return Err(trf(
+            "{path} is not a regular file",
+            &[("path", path.display().to_string())],
+        ));
+    }
+    let name = path
+        .file_name()
+        .ok_or_else(|| err("no file name"))?
+        .to_string_lossy()
+        .into_owned();
+    let tmp = path.with_file_name(format!(".{name}.kalango-tmp"));
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&tmp)
+        .map_err(err)?;
+    f.write_all(bytes).map_err(err)?;
+    f.sync_all().map_err(err)?;
+    // rename replaces a symlink placed meanwhile instead of writing through it
+    std::fs::rename(&tmp, path).map_err(err)
 }
 
 fn preview_items(p: &std::collections::BTreeSet<NodeRef>) -> Vec<String> {

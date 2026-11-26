@@ -490,3 +490,35 @@ fn a_folder_swapped_for_a_symlink_mid_write_never_sends_the_write_outside() {
         "no temp file left outside"
     );
 }
+
+#[test]
+fn the_target_becoming_a_symlink_before_the_rename_is_refused() {
+    let (d, root) = vault();
+    let outside = d.path().join("alvo-de-fora.md");
+    std::fs::write(&outside, b"de fora").unwrap();
+    let rel = "Kalango/Entidades/Projeto/Orla (Kalango).md";
+    let orig = std::fs::read(root.join(rel)).unwrap();
+    let hook = || {
+        std::fs::remove_file(root.join(rel)).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join(rel)).unwrap();
+    };
+    let r = write::safe_write(
+        &root,
+        rel,
+        b"motor\n",
+        &Expect::Same(know_core::sha256_hex(&orig)),
+        &WriteHooks {
+            before_rename: Some(&hook),
+            ..Default::default()
+        },
+    );
+    assert!(matches!(r, Err(WriteError::Unsafe(_))), "M10: {r:?}");
+    assert_eq!(std::fs::read(&outside).unwrap(), b"de fora");
+    assert!(
+        std::fs::symlink_metadata(root.join(rel))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "not replaced"
+    );
+}

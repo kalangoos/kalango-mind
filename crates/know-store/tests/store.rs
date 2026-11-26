@@ -632,3 +632,52 @@ fn tombstone_keys_are_keyed_by_a_per_installation_secret_outside_the_database() 
     assert!(s.is_tombstoned("entity", "nome esquecido").unwrap());
     assert_eq!(std::fs::read(&keyf).unwrap(), k);
 }
+
+#[test]
+fn reopening_resets_a_loosened_database_file_to_0600() {
+    let (d, s) = store();
+    drop(s);
+    let db = d.path().join("kalango/mind/mind.db");
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _s = Store::open(&db).unwrap();
+    assert_eq!(mode(&db), 0o600, "M15");
+}
+
+#[test]
+fn newest_first_puts_external_content_after_the_persons_own() {
+    // §14.14: taint demotes in the ranking, also on the recency path
+    use know_core::ExternalKind;
+    let (_d, mut s) = store();
+    s.tx(|tx| {
+        let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+        for i in 0..1200 {
+            // the newest 100 are web clippings
+            let taint = if i >= 1100 {
+                Taint::of(ExternalKind::Web)
+            } else {
+                Taint::NONE
+            };
+            tx.put_document(&doc(
+                v,
+                &format!("n{i}.md"),
+                &["comum frequente"],
+                Scope::Personal,
+                taint,
+            ))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let f = ScopeFilter::person(vec![Scope::Personal]);
+    assert_eq!(
+        s.ranking_for("comum").unwrap(),
+        know_store::search::Ranking::Recent
+    );
+    let h = s.search("comum", &f, 5).unwrap();
+    assert_eq!(h.len(), 5);
+    assert!(
+        h.iter().all(|x| x.taint.is_empty()),
+        "the person's own notes come first"
+    );
+    assert_eq!(h[0].document_path.as_deref(), Some("n1099.md"));
+}
