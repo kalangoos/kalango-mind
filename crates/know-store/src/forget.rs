@@ -194,6 +194,21 @@ pub fn cascade(
         // edited, the same paragraph in another note) is not indexed again
         let now = know_core::time::now_ns();
         for n in &removed {
+            // every assertion that goes leaves its key too: whatever re-derives it (an import of the agent's
+            // Memória, a sync) does not learn it back
+            if let NodeRef::Assertion(a) = n {
+                if let Some(text) = conn
+                    .query_row("SELECT text FROM assertions WHERE id = ?1", [a], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .optional()?
+                {
+                    rep.tombstones += conn.execute(
+                        "INSERT OR IGNORE INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, 'assertion', ?2)",
+                        params![tombstone_key("assertion", &know_core::norm(&text)), now],
+                    )?;
+                }
+            }
             if let NodeRef::Unit(u) = n {
                 // in a generated mirror only the engine's claim lines (`^c-…`) are tombstoned: the rest is the
                 // person's own text

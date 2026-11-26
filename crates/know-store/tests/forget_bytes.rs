@@ -186,7 +186,10 @@ fn forgetting_a_note_leaves_no_bytes_behind() {
         rep.recomputed >= 1,
         "the shared assertion lost evidence and is recomputed: {rep:?}"
     );
-    assert_eq!(rep.tombstones, 3, "the document and its two units");
+    assert_eq!(
+        rep.tombstones, 5,
+        "the document, its two units and the two assertions that went"
+    );
 
     // the other note and the shared assertion survive
     assert!(s.document(doc_b).unwrap().is_some());

@@ -44,6 +44,8 @@ pub struct MemoryReport {
     pub unchanged: usize,
     pub removed: usize,
     pub skipped_forgotten: usize,
+    /// Memories whose text gives orders to agents: kept in the quarantine, never imported.
+    pub quarantined: usize,
 }
 
 /// `$XDG_DATA_HOME/kalango/` of the agent (where `memoria.json` / `memoria.bin` live).
@@ -269,6 +271,18 @@ impl Store {
                     .is_some()
                 {
                     rep.skipped_forgotten += 1;
+                    continue;
+                }
+                if know_core::defense::hidden_order(&m.text).is_some() {
+                    let src = format!("memoria.json#{key}");
+                    let seen = c
+                        .query_row("SELECT 1 FROM quarantine WHERE source_ref = ?1", [&src], |_| Ok(()))
+                        .optional()?
+                        .is_some();
+                    if !seen {
+                        tx.add_quarantine(None, &src, "ordem_escondida", &m.text)?;
+                        rep.quarantined += 1;
+                    }
                     continue;
                 }
                 let scope = scope_of(m);
