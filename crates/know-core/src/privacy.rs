@@ -43,6 +43,12 @@ const DISTINCT: &[&str] = &[
 /// Distinct prefixes whose real tokens are plain alphanumerics: the tail stops at `_`/`-`, so an environment
 /// variable such as `npm_config_user_agent_…` is not taken for a token.
 const ALNUM_TAIL: &[&str] = &["npm_", "shpat_", "shpca_", "shpss_", "whsec_", "lin_api_"];
+/// Webhook URLs whose path is a bearer secret.
+const WEBHOOKS: &[&str] = &[
+    "hooks.slack.com/services/",
+    "discord.com/api/webhooks/",
+    "discordapp.com/api/webhooks/",
+];
 const KEYWORDS: &[&str] = &[
     "password",
     "passwd",
@@ -91,6 +97,13 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         });
         if s[i..j].matches('.').count() == 2 && j - i >= 30 {
             return Some((i, j));
+        }
+    }
+    // chat webhooks: the path after the host is the secret
+    if let Some(p) = WEBHOOKS.iter().find(|p| rest.starts_with(**p)) {
+        let j = run(b, i + p.len(), is_tok);
+        if j - (i + p.len()) >= 16 {
+            return Some((i + p.len(), j));
         }
     }
     if let Some(p) = DISTINCT.iter().find(|p| rest.starts_with(**p)) {
@@ -147,15 +160,11 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
             continue;
         }
         let quote_or_space = |c: u8| matches!(c, b'"' | b'\'' | b' ');
-        let mut j = run(b, i + k.len(), quote_or_space);
+        let j = run(b, i + k.len(), quote_or_space);
         if j >= b.len() || !matches!(b[j], b':' | b'=') {
             return None;
         }
-        j = run(b, j + 1, quote_or_space);
-        let mut st = j;
-        let mut end = run(b, j, |c| {
-            !c.is_ascii_whitespace() && !matches!(c, b'"' | b'\'' | b',' | b'}' | b';' | b'&')
-        });
+        let (mut st, mut end, _) = value_span(s, j + 1);
         // authorization scheme: keep "Bearer"/"Basic" and redact only the credential
         let scheme = &lower[st..end];
         if scheme == b"bearer" || scheme == b"basic" {
@@ -266,6 +275,52 @@ fn secret_key_name(key: &str) -> bool {
             && parts.iter().any(|p| KEY_QUALIFIERS.contains(&p.as_str())))
 }
 
+/// Whether `s` starts with `name=` (a query-string or form key), used to tell a `&` that separates fields from a `&`
+/// inside a secret.
+fn starts_key_eq(s: &str) -> bool {
+    let n = s
+        .bytes()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
+        .count();
+    n > 0 && s.as_bytes().get(n) == Some(&b'=')
+}
+
+/// The value after a `key:`/`key=` whose separator ends at `from`. In quotes: everything up to the closing quote on
+/// the same line (spaces, `&`, `;`, `,`, `}` included). Without quotes: up to a space, a quote or the end of the line;
+/// `&`, `;`, `,`, `}` and `)` belong to the value unless they close it (followed by a space, a quote, another such
+/// character or the end), and a `&` also separates when a `name=` follows it (query string). The flag tells whether
+/// the value was quoted.
+fn value_span(s: &str, from: usize) -> (usize, usize, bool) {
+    let b = s.as_bytes();
+    let mut st = from;
+    while st < b.len() && matches!(b[st], b' ' | b'\t' | b':' | b'=') {
+        st += 1;
+    }
+    if let Some(&q) = b.get(st).filter(|c| matches!(c, b'"' | b'\'')) {
+        let line_end = s[st + 1..].find('\n').map_or(s.len(), |k| st + 1 + k);
+        if let Some(k) = s[st + 1..line_end].find(q as char) {
+            return (st + 1, st + 1 + k, true);
+        }
+        st += 1; // unterminated: the rest of the word
+    }
+    let mut e = st;
+    while e < b.len() && !b[e].is_ascii_whitespace() && !matches!(b[e], b'"' | b'\'') {
+        if matches!(b[e], b'&' | b';' | b',' | b'}' | b')') {
+            let closes = match b.get(e + 1) {
+                None => true,
+                Some(n) if n.is_ascii_whitespace() => true,
+                Some(n) if matches!(n, b'"' | b'\'' | b',' | b';' | b'}' | b')' | b'&') => true,
+                Some(_) => b[e] == b'&' && starts_key_eq(&s[e + 1..]),
+            };
+            if closes {
+                break;
+            }
+        }
+        e += 1;
+    }
+    (st, e, false)
+}
+
 /// `NAME=value` and `name: value` where the name says secret (any case, `_`/`-`/`.` separated). A passphrase
 /// label takes the rest of its line.
 fn key_value_secrets(s: &str) -> Option<(String, u32)> {
@@ -290,22 +345,16 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             ks -= 1;
         }
         let key = &s[ks..ke];
-        let mut st = j + 1;
-        while st < b.len() && matches!(b[st], b' ' | b'"' | b'\'' | b':' | b'=') {
-            st += 1;
-        }
         if key.is_empty() || !secret_key_name(key) || cuts.last().is_some_and(|c| c.1 > ks) {
             j += 1;
             continue;
         }
+        let (st, vend, _) = value_span(s, j + 1);
         let passphrase = key.to_ascii_lowercase().contains("passphrase");
         let end = if passphrase {
             s[st..].find('\n').map_or(s.len(), |k| st + k)
         } else {
-            run(b, st, |c| {
-                !c.is_ascii_whitespace()
-                    && !matches!(c, b'"' | b'\'' | b',' | b'}' | b';' | b'&' | b')')
-            })
+            vend
         };
         let v = &s[st..end];
         // a `token` key needs a value that looks like a secret; for other names a long word is enough
@@ -755,6 +804,8 @@ fn shaped_secrets(s: &str) -> Option<(String, u32)> {
     let quick = s.contains("-----BEGIN")
         || s.contains("eyJ")
         || s.contains("AAAA")
+        || s.contains("/webhooks/")
+        || s.contains("hooks.slack.com")
         || PREFIXES.iter().chain(DISTINCT).any(|p| s.contains(p))
         || {
             let l = s.to_ascii_lowercase();
@@ -1299,6 +1350,33 @@ mod tests {
             "em 2026-11-26 às 10:30",
         ] {
             assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn values_with_separators_and_quotes() {
+        for (input, want) in [
+            ("PASSWORD=aB3$kL&9zQ!", "PASSWORD=[REDACTED]"),
+            ("password=P&ssw0rd", "password=[REDACTED]"),
+            ("DB_PASS=x&y&z12345", "DB_PASS=[REDACTED]"),
+            ("password: \"ab&cdefgh\"", "password: \"[REDACTED]\""),
+            ("PASSWORD=\"minha frase secreta longa\"", "PASSWORD=\"[REDACTED]\""),
+            ("secret: 'a;b,c}d!eF9'", "secret: '[REDACTED]'"),
+            ("{\"password\":\"Tr0ub4dor&3;x\",\"user\":\"ana\"}", "{\"password\":\"[REDACTED]\",\"user\":\"ana\"}"),
+            // a query string: `&` separates when a `name=` follows
+            ("GET /x?token=Zq8kLm2pQ7&user=ana HTTP/1.1", "GET /x?token=[REDACTED]&user=ana HTTP/1.1"),
+            ("export PASSWORD=Zq8kLm2pQ7; echo ok", "export PASSWORD=[REDACTED]; echo ok"),
+            ("{password: Zq8kLm2pQ7, user: ana}", "{password: [REDACTED], user: ana}"),
+            (
+                "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
+                "https://hooks.slack.com/services/[REDACTED]",
+            ),
+            (
+                "curl https://discord.com/api/webhooks/123456789012345678/abcDEF_ghiJKL-mnoPQR0123 -d x",
+                "curl https://discord.com/api/webhooks/[REDACTED] -d x",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
         }
     }
 
