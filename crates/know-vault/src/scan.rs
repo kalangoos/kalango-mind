@@ -23,6 +23,8 @@ pub enum IgnoreReason {
     Templates,
     Hidden,
     OutsideSymlink,
+    /// A symlinked folder whose target was already walked (a cycle or a second path to it).
+    SymlinkAlreadyWalked,
     UnsupportedEncoding,
 }
 
@@ -35,6 +37,7 @@ impl IgnoreReason {
             Self::Templates => "pasta de modelos",
             Self::Hidden => "oculto",
             Self::OutsideSymlink => "link_simbolico_externo",
+            Self::SymlinkAlreadyWalked => "link_simbolico_repetido",
             Self::UnsupportedEncoding => "codificacao_nao_suportada",
         }
     }
@@ -239,6 +242,7 @@ struct Walker<'a> {
     files: Vec<(String, PathBuf)>,
     ignored: Vec<(String, IgnoreReason)>,
     errors: Vec<(String, String)>,
+    linked_dirs: Vec<(PathBuf, String)>,
 }
 
 impl Walker<'_> {
@@ -334,8 +338,11 @@ impl Walker<'_> {
                 }
                 continue;
             }
-            if is_dir {
-                // followed once: a cycle of links inside the vault is not walked again
+            if is_dir && meta.file_type().is_symlink() {
+                // symlinked folders inside the vault are followed once, after the real tree (no cycles, and
+                // the real path of a folder wins over a link to it)
+                self.linked_dirs.push((abs, rel));
+            } else if is_dir {
                 let canon = std::fs::canonicalize(&abs).unwrap_or(abs.clone());
                 if self.visited.insert(canon) {
                     self.walk(&abs, &format!("{rel}/"));
@@ -362,8 +369,17 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<VaultScan, ScanError> {
         files: Vec::new(),
         ignored: Vec::new(),
         errors: Vec::new(),
+        linked_dirs: Vec::new(),
     };
     w.walk(&root, "");
+    while let Some((abs, rel)) = (!w.linked_dirs.is_empty()).then(|| w.linked_dirs.remove(0)) {
+        let canon = std::fs::canonicalize(&abs).unwrap_or(abs.clone());
+        if w.visited.insert(canon) {
+            w.walk(&abs, &format!("{rel}/"));
+        } else {
+            w.ignored.push((rel, IgnoreReason::SymlinkAlreadyWalked));
+        }
+    }
     let notes = w.files.iter().filter(|(r, _)| is_note_path(r)).count();
     if notes > opts.max_notes && !opts.allow_large {
         return Err(ScanError::NeedsConfirmation {

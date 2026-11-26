@@ -913,6 +913,36 @@ impl Tx<'_> {
         Ok(())
     }
 
+    /// "Lembre que…" typed by the person (§6.2 rule 4): the assertion is created as a fact and confirmed at once by
+    /// her explicit request. `action` must come from [`know_core::PersonAction::remember_typed`], which already
+    /// refused pasted or external content.
+    pub fn remember(&self, action: know_core::PersonAction, a: &NewAssertion) -> Result<String> {
+        if action.kind() != know_core::ActionKind::ExplicitRemember {
+            return Err(StoreError::Refused(
+                "remember needs the person's explicit request".into(),
+            ));
+        }
+        let now = now_ns();
+        let id = self.insert_assertion(
+            a,
+            &[NewEvidence {
+                source_kind: know_core::evidence::SourceKind::PersonStatement,
+                source_ref: "pessoa".into(),
+                quote: a.text.clone(),
+                source_sha256: know_core::sha256_hex(a.text.as_bytes()),
+                provenance: Provenance::User,
+                taint: Taint::NONE,
+                captured_ns: now,
+                expires_ns: None,
+                support: 1.0,
+            }],
+            &[],
+        )?;
+        let (_, _, _, text) = self.candidate_parts(&id)?;
+        self.approve(&id, know_core::Approval::new(action, &text))?;
+        Ok(id)
+    }
+
     pub fn add_review(
         &self,
         kind: &str,
