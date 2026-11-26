@@ -75,6 +75,7 @@ fn a_saved_note_reaches_the_database_without_a_manual_sync() {
             &know_vault::ScanOptions::new(INSTANCE),
             &import_opts(),
             &s2,
+            &know_vault::sync::Gate::default(),
             |_, r| {
                 let _ = tx.send(r.import.added + r.import.changed);
             },

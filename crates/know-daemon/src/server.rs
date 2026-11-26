@@ -108,36 +108,45 @@ fn answer(s: &mut UnixStream, o: &Output) {
     let _ = s.write_all(line.as_bytes());
 }
 
-fn handle(mut s: UnixStream, store: &mut Store, cfg: &Config) {
+fn refused(s: &mut UnixStream, e: &str) {
+    answer(
+        s,
+        &Output {
+            ok: false,
+            out: String::new(),
+            err: e.to_owned(),
+        },
+    );
+}
+
+/// One connection, read in its own thread: a client that connects and says nothing (or slowly) never holds the
+/// service; the request goes to the main loop, which owns the store.
+fn read_request(
+    mut s: UnixStream,
+    agent_slice: &str,
+    tx: &std::sync::mpsc::Sender<(Request, UnixStream)>,
+) {
     let _ = s.set_nonblocking(false);
-    let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
-    if let Err(e) = peer::check(&s, &cfg.agent_slice) {
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
+    if let Err(e) = peer::check(&s, agent_slice) {
         eprintln!("kalango-knowd: {e}");
-        answer(
-            &mut s,
-            &Output {
-                ok: false,
-                out: String::new(),
-                err: e.to_string(),
-            },
-        );
+        refused(&mut s, &e.to_string());
         return;
     }
     let mut line = String::new();
-    if BufReader::new(&s).read_line(&mut line).is_err() {
+    if BufReader::new(&s).read_line(&mut line).is_err() || line.is_empty() {
         return;
     }
-    let Ok(req) = serde_json::from_str::<Request>(&line) else {
-        answer(
-            &mut s,
-            &Output {
-                ok: false,
-                out: String::new(),
-                err: "bad request".into(),
-            },
-        );
-        return;
-    };
+    match serde_json::from_str::<Request>(&line) {
+        Ok(req) => {
+            let _ = tx.send((req, s));
+        }
+        Err(_) => refused(&mut s, "bad request"),
+    }
+}
+
+fn execute(req: Request, mut s: UnixStream, store: &mut Store, gate: &know_vault::sync::Gate) {
     let args = std::iter::once("kalango-mind".to_owned()).chain(req.args);
     let o = match <commands::Cli as clap::Parser>::try_parse_from(args) {
         Ok(cli) if cli.db.is_some() => Output {
@@ -145,7 +154,18 @@ fn handle(mut s: UnixStream, store: &mut Store, cfg: &Config) {
             out: String::new(),
             err: "--db opens another database directly; the service serves only its own".into(),
         },
-        Ok(cli) => commands::execute(&cli, store, &Ctx { served: true }),
+        Ok(cli) => {
+            // while forgetting, the watchers hold still (no WAL readers, no re-reading a mirror being removed)
+            let forgetting = matches!(cli.cmd, commands::Cmd::Forget { yes: true, .. });
+            if forgetting {
+                gate.pause();
+            }
+            let o = commands::execute(&cli, store, &Ctx { served: true });
+            if forgetting {
+                gate.resume();
+            }
+            o
+        }
         Err(e) => Output {
             ok: !e.use_stderr(),
             out: if e.use_stderr() {
@@ -169,6 +189,7 @@ fn spawn_watchers(
     running: &mut HashMap<String, std::thread::JoinHandle<()>>,
     stop: &Arc<AtomicBool>,
     activity: &Arc<AtomicI64>,
+    gate: &Arc<know_vault::sync::Gate>,
 ) {
     if !cfg.watch_vaults {
         return;
@@ -179,7 +200,8 @@ fn spawn_watchers(
         if running.contains_key(&v.root) || instance.is_empty() {
             continue;
         }
-        let (db, stop, activity) = (cfg.db.clone(), stop.clone(), activity.clone());
+        let (db, stop, activity, gate) =
+            (cfg.db.clone(), stop.clone(), activity.clone(), gate.clone());
         let root = PathBuf::from(&v.root);
         let mode: &'static str = match v.mode.as_str() {
             "notas_da_pessoa" => "notas_da_pessoa",
@@ -199,6 +221,7 @@ fn spawn_watchers(
                 &know_vault::ScanOptions::new(&inst),
                 &opts,
                 &stop,
+                &gate,
                 |_, r| {
                     activity.store(now_s(), Ordering::Relaxed);
                     eprintln!(
@@ -218,6 +241,31 @@ fn spawn_watchers(
     }
 }
 
+const RETENTION_EVERY_NS: i64 = 24 * 3600 * 1_000_000_000;
+
+/// Retention once a day (at start and every 24 h while running), remembered in `meta`.
+fn retention_if_due(store: &mut Store) {
+    let now = know_core::time::now_ns();
+    let last: i64 = store
+        .meta("retention_last_ns")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if now - last < RETENTION_EVERY_NS {
+        return;
+    }
+    match store.apply_retention(now, know_store::retention::RetentionPolicy::default()) {
+        Ok(r) => {
+            let _ = store.tx(|tx| tx.set_meta("retention_last_ns", &now.to_string()));
+            if r.expired_hypotheses + r.expired_evidence + r.context_log_deleted > 0 {
+                eprintln!("kalango-knowd: retention {r:?}");
+            }
+        }
+        Err(e) => eprintln!("kalango-knowd: retention failed: {e}"),
+    }
+}
+
 /// Runs the service until it has been idle for `cfg.idle`.
 pub fn serve(cfg: Config) -> Result<(), String> {
     // before anything is opened: fd 3 may only be what the activator passed
@@ -231,32 +279,52 @@ pub fn serve(cfg: Config) -> Result<(), String> {
         None => (bind(&cfg.socket).map_err(|e| e.to_string())?, true),
     };
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    retention_if_due(&mut store);
     let stop = Arc::new(AtomicBool::new(false));
+    let gate = Arc::new(know_vault::sync::Gate::default());
     let activity = Arc::new(AtomicI64::new(now_s()));
+    let (jobs_tx, jobs) = std::sync::mpsc::channel::<(Request, UnixStream)>();
     let mut watchers = HashMap::new();
-    spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity);
+    spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
+    let mut last_upkeep = now_s();
     loop {
+        let mut idle_tick = true;
         match listener.accept() {
             Ok((s, _)) => {
-                handle(s, &mut store, &cfg);
+                idle_tick = false;
                 activity.store(now_s(), Ordering::Relaxed);
-                spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity);
+                let (tx, slice) = (jobs_tx.clone(), cfg.agent_slice.clone());
+                std::thread::spawn(move || read_request(s, &slice, &tx));
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if now_s() - activity.load(Ordering::Relaxed) >= cfg.idle.as_secs() as i64 {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e.to_string()),
+        }
+        while let Ok((req, s)) = jobs.try_recv() {
+            idle_tick = false;
+            execute(req, s, &mut store, &gate);
+            activity.store(now_s(), Ordering::Relaxed);
+            spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
+        }
+        if idle_tick {
+            if now_s() - last_upkeep >= 10 {
+                last_upkeep = now_s();
+                if store.cleanup_pending().unwrap_or(false) {
+                    let _ = store.finish_cleanup();
+                }
+                retention_if_due(&mut store);
+            }
+            if now_s() - activity.load(Ordering::Relaxed) >= cfg.idle.as_secs() as i64 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
     stop.store(true, Ordering::Relaxed);
     for (_, h) in watchers {
         let _ = h.join();
     }
-    let _ = store.checkpoint_truncate();
+    let _ = store.finish_cleanup();
     if bound {
         let _ = std::fs::remove_file(&cfg.socket);
     }

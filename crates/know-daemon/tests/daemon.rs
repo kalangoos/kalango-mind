@@ -352,3 +352,74 @@ fn activation_variables_without_a_socket_at_fd_3_close_nothing_and_bind_normally
     d.kill().unwrap();
     d.wait().unwrap();
 }
+
+#[test]
+fn a_silent_client_does_not_hold_the_service() {
+    let e = Env::new();
+    let mut d = e.daemon(30, &[]);
+    // connects and says nothing
+    let _silent = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    let t = Instant::now();
+    assert_eq!(e.json(&["status"], false)["via"], "kalango-knowd");
+    assert!(
+        t.elapsed() < Duration::from_secs(2),
+        "answered while another client was silent: {:?}",
+        t.elapsed()
+    );
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+#[test]
+fn the_service_applies_retention_when_it_starts() {
+    use know_core::model::{NewAssertion, NewEntity, Object, Predicate};
+    use know_core::{AssertionKind, Scope, Sensitivity, Taint, Unconfirmed, Validity};
+    let e = Env::new();
+    let id = {
+        let mut st = know_store::Store::open(&e.db()).unwrap();
+        st.tx(|tx| {
+            tx.upsert_entity(
+                "ent-1",
+                &NewEntity {
+                    kind: "projeto".into(),
+                    name: "Orla".into(),
+                    aliases: vec![],
+                    scope: Scope::Personal,
+                    sensitivity: Sensitivity::Common,
+                    taint: Taint::NONE,
+                    prov_rank: 0,
+                },
+            )?;
+            tx.insert_assertion(
+                &NewAssertion {
+                    subject_id: "ent-1".into(),
+                    predicate: Predicate::RelatedTo,
+                    label: None,
+                    object: Object::None,
+                    text: "talvez".into(),
+                    status: Unconfirmed::Hypothesis,
+                    kind: AssertionKind::Fact,
+                    validity: Validity {
+                        recorded_ns: 1,
+                        ..Validity::default()
+                    },
+                    scope: Scope::Personal,
+                    sensitivity: Sensitivity::Common,
+                    taint: Taint::NONE,
+                },
+                &[],
+                &[],
+            )
+        })
+        .unwrap()
+    };
+    let mut d = e.daemon(30, &[]);
+    e.json(&["status"], false);
+    let st = know_store::Store::open(&e.db()).unwrap();
+    assert!(
+        st.assertion(&id).unwrap().retracted_ns.is_some(),
+        "the 60-day hypothesis expired at start"
+    );
+    d.kill().unwrap();
+    d.wait().unwrap();
+}

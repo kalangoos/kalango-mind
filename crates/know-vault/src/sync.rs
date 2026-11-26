@@ -189,6 +189,54 @@ pub fn sync(
     Ok(SyncReport { import, renamed })
 }
 
+/// Lets the service hold the watchers still (while it forgets: their syncs would hold WAL readers and could
+/// re-read a mirror the forget is about to remove).
+#[derive(Default, Debug)]
+pub struct Gate {
+    paused: std::sync::atomic::AtomicBool,
+    busy: std::sync::atomic::AtomicUsize,
+}
+
+impl Gate {
+    /// Stops new syncs and waits (up to 10 s) for the running ones to finish. Returns whether they did.
+    pub fn pause(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        self.paused.store(true, Ordering::SeqCst);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while self.busy.load(Ordering::SeqCst) > 0 {
+            if std::time::Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        true
+    }
+    pub fn resume(&self) {
+        self.paused
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// Waits until not paused, then marks one sync as running.
+    fn enter(&self, stop: &std::sync::atomic::AtomicBool) -> bool {
+        use std::sync::atomic::Ordering;
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            if !self.paused.load(Ordering::SeqCst) {
+                self.busy.fetch_add(1, Ordering::SeqCst);
+                if !self.paused.load(Ordering::SeqCst) {
+                    return true;
+                }
+                self.busy.fetch_sub(1, Ordering::SeqCst);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    fn leave(&self) {
+        self.busy.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Watches the vault and syncs after every batch that touches it, until `stop` is set. `on_sync` sees each report
 /// (the daemon logs it; tests wait on it). A batch whose plan has no path (only ignored files) does nothing.
 pub fn watch_and_sync(
@@ -197,6 +245,7 @@ pub fn watch_and_sync(
     scan_opts: &ScanOptions,
     opts: &ImportOptions,
     stop: &std::sync::atomic::AtomicBool,
+    gate: &Gate,
     mut on_sync: impl FnMut(&SyncPlan, &SyncReport),
 ) -> Result<(), SyncError> {
     let mut w = crate::watch::Watcher::new(root).map_err(WriteError::Io)?;
@@ -205,8 +254,51 @@ pub fn watch_and_sync(
         if empty {
             continue;
         }
-        let r = sync(store, root, scan_opts, opts)?;
-        on_sync(&plan, &r);
+        // a batch that arrives while paused waits and is applied after
+        if !gate.enter(stop) {
+            break;
+        }
+        let r = sync(store, root, scan_opts, opts);
+        gate.leave();
+        on_sync(&plan, &r?);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod gate_tests {
+    #[test]
+    fn pause_waits_for_running_syncs_and_holds_new_ones() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        let g = Arc::new(super::Gate::default());
+        let stop = AtomicBool::new(false);
+        assert!(g.enter(&stop));
+        let g2 = g.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            g2.leave();
+        });
+        let start = std::time::Instant::now();
+        assert!(g.pause());
+        assert!(
+            start.elapsed() >= std::time::Duration::from_millis(90),
+            "waited for the running sync"
+        );
+        t.join().unwrap();
+        // while paused a new sync does not start
+        let g3 = g.clone();
+        let entered = Arc::new(AtomicBool::new(false));
+        let e2 = entered.clone();
+        let t = std::thread::spawn(move || {
+            let s = AtomicBool::new(false);
+            g3.enter(&s);
+            e2.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!entered.load(std::sync::atomic::Ordering::SeqCst));
+        g.resume();
+        t.join().unwrap();
+        assert!(entered.load(std::sync::atomic::Ordering::SeqCst));
+    }
 }
