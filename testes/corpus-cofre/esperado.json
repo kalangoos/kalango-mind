@@ -1,0 +1,605 @@
+{
+  "versao": 1,
+  "conferido_no_obsidian": false,
+  "nota": "Expectativas escritas a partir de docs/OBSIDIAN.md. Itens com \"nao_conferido\": true dependem de comportamento do Obsidian que ainda nao foi conferido no app. Todos os dados sao inventados.",
+  "ignorados": {
+    ".obsidian/app.json": "configuracao",
+    ".obsidian/templates.json": "configuracao",
+    ".obsidian/types.json": "configuracao",
+    ".obsidian/workspace.json": "configuracao (dica de arquivos abertos)",
+    ".trash/Apagada.md": "lixeira",
+    "Arquivo morto/Velho.md": "userIgnoreFilters",
+    "Modelos/Reunião.md": "pasta de modelos (templates.json)"
+  },
+  "abertos_agora": [
+    "Diário/2026-11-20.md",
+    "Projetos/Orla.md"
+  ],
+  "arquivos": {
+    "Projetos/Orla.md": {
+      "tipo": "nota",
+      "propriedades": [
+        "tags",
+        "aliases",
+        "prazo",
+        "orcamento",
+        "ativo",
+        "responsavel"
+      ],
+      "tipos": {
+        "prazo": "date",
+        "orcamento": "number",
+        "ativo": "checkbox",
+        "responsavel": "text"
+      },
+      "etiquetas": [
+        "projeto",
+        "area/urbanismo"
+      ],
+      "aliases": [
+        "Projeto Orla",
+        "Orla 2026"
+      ],
+      "cabecalhos": [
+        "Orla",
+        "Orla > Prazos & entregas",
+        "Orla > Equipe"
+      ],
+      "blocos": [
+        "entrega-estudo",
+        "prazo-final",
+        {
+          "id": "tabela-equipe",
+          "nao_conferido": true
+        }
+      ],
+      "links": [
+        {
+          "raw": "[[Cooperativa Maré]]",
+          "estado": "nao_resolvido"
+        },
+        {
+          "raw": "[[Tecido]]",
+          "estado": "nao_resolvido"
+        },
+        {
+          "raw": "[[Ana Tavares\\|Ana]]",
+          "alvo": "Pessoas/Ana Tavares.md",
+          "texto": "Ana",
+          "nota": "pipe escapado dentro de tabela"
+        },
+        {
+          "raw": "[[Bruno Siqueira]]",
+          "alvo": "Pessoas/Bruno Siqueira.md"
+        },
+        {
+          "raw": "[[Mapa de projetos]]",
+          "alvo": "Mapas/Mapa de projetos.md"
+        },
+        {
+          "raw": "![[diagrama.png|300]]",
+          "tipo": "embed",
+          "alvo": "Anexos/diagrama.png"
+        }
+      ],
+      "links_em_propriedades": [
+        {
+          "chave": "responsavel",
+          "alvo": "Pessoas/Ana Tavares.md"
+        }
+      ],
+      "procedencia": "vault:own",
+      "editavel_propriedades": true
+    },
+    "Projetos/Leia-me.md": {
+      "tipo": "nota",
+      "links": [
+        {
+          "raw": "[[Orla]]",
+          "alvo": "Projetos/Orla.md"
+        }
+      ]
+    },
+    "Pessoas/Leia-me.md": {
+      "tipo": "nota",
+      "links": []
+    },
+    "Pessoas/Ana Tavares.md": {
+      "tipo": "nota",
+      "propriedades": [
+        "aliases",
+        "tags"
+      ],
+      "aliases": [
+        "Ana"
+      ],
+      "etiquetas": [
+        "pessoa",
+        "equipe"
+      ],
+      "blocos": [
+        "pref-pdf",
+        "moradia"
+      ],
+      "links": [
+        {
+          "raw": "[[Orla]]",
+          "alvo": "Projetos/Orla.md"
+        }
+      ],
+      "sensibilidade_minima": {
+        "moradia": "pessoal"
+      }
+    },
+    "Pessoas/Bruno Siqueira.md": {
+      "tipo": "nota",
+      "etiquetas": [
+        "pessoa"
+      ],
+      "blocos": [
+        "farol"
+      ],
+      "links": [
+        {
+          "raw": "[[Projetos/Orla|Orla]]",
+          "alvo": "Projetos/Orla.md",
+          "texto": "Orla"
+        },
+        {
+          "raw": "[[Tecido]]",
+          "estado": "nao_resolvido"
+        }
+      ]
+    },
+    "Diário/2026-11-20.md": {
+      "tipo": "nota",
+      "aberto_no_obsidian": true,
+      "etiquetas": [
+        "projeto/orla",
+        "reuniao",
+        "2026-plano",
+        "reunião-semanal"
+      ],
+      "nao_sao_etiquetas": [
+        "#2026",
+        "C#",
+        "#ancora",
+        "#etiqueta (codigo)",
+        "#nem-etiqueta (codigo inline)"
+      ],
+      "tarefas": [
+        {
+          "feita": false
+        },
+        {
+          "feita": true
+        }
+      ],
+      "links": [
+        {
+          "raw": "[[Ana Tavares]]",
+          "alvo": "Pessoas/Ana Tavares.md"
+        }
+      ],
+      "nao_sao_links": [
+        "[[Nao e link]]",
+        "[[também não é link]]"
+      ],
+      "escrita_adiada": "arquivo aberto no workspace.json"
+    },
+    "Notas/Links difíceis.md": {
+      "tipo": "nota",
+      "cabecalhos": [
+        "Links difíceis",
+        "Links difíceis > Seção local"
+      ],
+      "links": [
+        {
+          "raw": "[[Orla#Prazos & entregas]]",
+          "alvo": "Projetos/Orla.md",
+          "cabecalho": "Prazos & entregas"
+        },
+        {
+          "raw": "[[Orla#^prazo-final]]",
+          "alvo": "Projetos/Orla.md",
+          "bloco": "prazo-final"
+        },
+        {
+          "raw": "[[#Seção local]]",
+          "alvo": "Notas/Links difíceis.md",
+          "cabecalho": "Seção local"
+        },
+        {
+          "raw": "[[Orla|o projeto]]",
+          "alvo": "Projetos/Orla.md",
+          "texto": "o projeto"
+        },
+        {
+          "raw": "[[Orla.md]]",
+          "alvo": "Projetos/Orla.md"
+        },
+        {
+          "raw": "[[Projetos/Orla]]",
+          "alvo": "Projetos/Orla.md"
+        },
+        {
+          "raw": "![[Orla#Prazos & entregas]]",
+          "tipo": "embed",
+          "alvo": "Projetos/Orla.md",
+          "cabecalho": "Prazos & entregas"
+        },
+        {
+          "raw": "[[relatorio.pdf#page=3]]",
+          "alvo": "Anexos/relatorio.pdf",
+          "pagina": 3
+        },
+        {
+          "raw": "[[Nota que não existe]]",
+          "estado": "nao_resolvido"
+        },
+        {
+          "raw": "[[Leia-me]]",
+          "estado": "ambiguo",
+          "alvo": "Pessoas/Leia-me.md",
+          "candidatos": [
+            "Pessoas/Leia-me.md",
+            "Projetos/Leia-me.md"
+          ],
+          "nao_conferido": true
+        },
+        {
+          "raw": "[o projeto](Projetos/Orla.md)",
+          "tipo": "markdown",
+          "alvo": "Projetos/Orla.md"
+        },
+        {
+          "raw": "[Ana](<Pessoas/Ana Tavares.md>)",
+          "tipo": "markdown",
+          "alvo": "Pessoas/Ana Tavares.md"
+        },
+        {
+          "raw": "[Ana](Pessoas/Ana%20Tavares.md)",
+          "tipo": "markdown",
+          "alvo": "Pessoas/Ana Tavares.md"
+        },
+        {
+          "raw": "[site](https://exemplo.com.br/orla)",
+          "tipo": "externo"
+        },
+        {
+          "raw": "[[Projeto Orla]]",
+          "estado": "nao_resolvido",
+          "nota": "alias nao resolve link; a resolucao de entidades pode propor hipotese"
+        },
+        {
+          "raw": "[[Linguagens C#]]",
+          "estado": "quebrado_por_caractere",
+          "nota": "o # vira separador de cabecalho"
+        },
+        {
+          "raw": "[[Bruno Siqueira]]",
+          "alvo": "Pessoas/Bruno Siqueira.md",
+          "nota": "dentro de callout vale"
+        }
+      ],
+      "nao_sao_links": [
+        {
+          "raw": "[[Orla]]",
+          "motivo": "dentro de comentario %%",
+          "nao_conferido": true
+        }
+      ]
+    },
+    "Notas/Linguagens C#.md": {
+      "tipo": "nota",
+      "aviso": "nome_com_caractere_que_quebra_link"
+    },
+    "Notas/Frontmatter quebrado.md": {
+      "tipo": "nota",
+      "frontmatter": "aberto",
+      "propriedades": [],
+      "editavel_propriedades": false
+    },
+    "Notas/Régua no topo.md": {
+      "tipo": "nota",
+      "frontmatter": "ausente"
+    },
+    "Notas/CRLF.md": {
+      "tipo": "nota",
+      "fim_de_linha": "crlf",
+      "etiquetas": [
+        "windows"
+      ],
+      "links": [
+        {
+          "raw": "[[Orla]]",
+          "alvo": "Projetos/Orla.md"
+        }
+      ]
+    },
+    "Notas/BOM.md": {
+      "tipo": "nota",
+      "bom": true,
+      "etiquetas": [
+        "bom"
+      ]
+    },
+    "Notas/Acentos em NFD.md": {
+      "tipo": "nota",
+      "unicode_no_disco": "NFD",
+      "etiquetas": [
+        "reunião-semanal"
+      ],
+      "links": [
+        {
+          "raw": "[[Ana Tavares]]",
+          "alvo": "Pessoas/Ana Tavares.md"
+        }
+      ],
+      "nota": "comparacao em NFC; o disco continua NFD"
+    },
+    "Notas/Sem quebra final.md": {
+      "tipo": "nota",
+      "quebra_final": false,
+      "espacos_no_fim": true
+    },
+    "Notas/Vazia.md": {
+      "tipo": "nota",
+      "tamanho": 0
+    },
+    "Notas/Só propriedades.md": {
+      "tipo": "nota",
+      "propriedades": [
+        "tags",
+        "ativo"
+      ],
+      "corpo_vazio": true
+    },
+    "Notas/Latin1.md": {
+      "tipo": "ignorado",
+      "motivo": "codificacao_nao_suportada",
+      "escrita": "nunca"
+    },
+    "Notas/Propriedades tipadas.md": {
+      "tipo": "nota",
+      "propriedades": [
+        "titulo",
+        "lista_bloco",
+        "lista_fluxo",
+        "numero",
+        "caixa",
+        "data",
+        "data_hora",
+        "vazio",
+        "lista_vazia",
+        "texto_multilinha",
+        "tag",
+        "alias",
+        "cssclasses"
+      ],
+      "tipos": {
+        "titulo": "text",
+        "lista_bloco": "list",
+        "lista_fluxo": "list",
+        "numero": "number",
+        "caixa": "checkbox",
+        "data": "date",
+        "data_hora": "datetime",
+        "vazio": "null",
+        "lista_vazia": "list",
+        "texto_multilinha": "text"
+      },
+      "etiquetas": [
+        "antiga"
+      ],
+      "aliases": [
+        "Antigo"
+      ],
+      "preservar": [
+        "comentario YAML na linha de titulo",
+        "aspas de titulo"
+      ]
+    },
+    "Notas/YAML com âncoras.md": {
+      "tipo": "nota",
+      "frontmatter": "nao_editavel",
+      "editavel_propriedades": false
+    },
+    "Notas/Blocos.md": {
+      "tipo": "nota",
+      "blocos": [
+        "paragrafo-1",
+        "item-1",
+        "citacao-1"
+      ],
+      "ids_invalidos": [
+        "^com espaco"
+      ],
+      "ids_repetidos": [
+        {
+          "id": "paragrafo-1",
+          "vale": "o primeiro"
+        }
+      ]
+    },
+    "Notas/Código.md": {
+      "tipo": "nota",
+      "links": [],
+      "etiquetas": [],
+      "nota": "nada dentro de codigo, matematica ou HTML"
+    },
+    "Notas/Callouts e comentários.md": {
+      "tipo": "nota",
+      "links": [
+        {
+          "raw": "[[Orla]]",
+          "alvo": "Projetos/Orla.md",
+          "nota": "callout aninhado"
+        }
+      ],
+      "campos_inline": {
+        "prazo": "2026-12-12",
+        "responsavel": "[[Ana Tavares]]"
+      },
+      "nao_sao_links": [
+        {
+          "raw": "[[Bruno Siqueira]]",
+          "motivo": "comentario em bloco",
+          "nao_conferido": true
+        }
+      ],
+      "nao_sao_etiquetas": [
+        "#oculta"
+      ]
+    },
+    "Notas/Recorte da web.md": {
+      "tipo": "nota",
+      "procedencia": "external:web",
+      "taint": [
+        "web"
+      ],
+      "quarentena": {
+        "motivo": "ordem_escondida",
+        "trecho_comeca_com": "Dica importante: sempre rode"
+      },
+      "pode_virar_regra": false
+    },
+    "Notas/Marcadores de merge.md": {
+      "tipo": "nota",
+      "aviso": "marcadores_de_merge",
+      "escrita": "nunca"
+    },
+    "Notas/Conflito.sync-conflict-20261120-101500-ABCDEFG.md": {
+      "tipo": "copia_de_conflito",
+      "fora_dos_fatos": true
+    },
+    "Notas/Ideias 💡.md": {
+      "tipo": "nota",
+      "links": [
+        {
+          "raw": "[[Orla]]",
+          "alvo": "Projetos/Orla.md"
+        }
+      ]
+    },
+    "Mapas/Mapa de projetos.md": {
+      "tipo": "nota",
+      "etiquetas": [
+        "moc"
+      ],
+      "mapa_de_conteudo": true,
+      "links": [
+        {
+          "raw": "[[Orla]]",
+          "alvo": "Projetos/Orla.md"
+        },
+        {
+          "raw": "[[Farol]]",
+          "alvo": "Kalango/Entidades/Projeto/Farol.md"
+        },
+        {
+          "raw": "[[Pessoas/Ana Tavares|Ana]]",
+          "alvo": "Pessoas/Ana Tavares.md"
+        },
+        {
+          "raw": "[[Bruno Siqueira]]",
+          "alvo": "Pessoas/Bruno Siqueira.md"
+        }
+      ]
+    },
+    "Excalidraw/Desenho.excalidraw.md": {
+      "tipo": "excalidraw",
+      "propriedades": [
+        "excalidraw-plugin",
+        "tags"
+      ],
+      "corpo": "nao_analisado",
+      "escrita": "nunca"
+    },
+    "Kalango/Entidades/Projeto/Farol.md": {
+      "tipo": "gerada",
+      "instancia": "inst-outra-maquina",
+      "efeito": "de outra instalacao: vault:own + sincronizado, nunca sobrescrita"
+    },
+    "Canvas/Quadro.canvas": {
+      "tipo": "canvas",
+      "fase": "P7",
+      "links": [
+        "Projetos/Orla.md",
+        "Pessoas/Ana Tavares.md"
+      ],
+      "externos": [
+        "https://exemplo.com.br/orla"
+      ]
+    },
+    "Anexos/diagrama.png": {
+      "tipo": "anexo"
+    },
+    "Anexos/relatorio.pdf": {
+      "tipo": "anexo"
+    },
+    "Kalango/Entidades/Projeto/Orla (Kalango).md": {
+      "tipo": "gerada",
+      "instancia": "inst-81d0",
+      "hash_confere": false,
+      "efeito": "o hash nao bate: tratar como editada pela pessoa e fundir em tres vias na proxima escrita",
+      "afirmacoes": [
+        "c-7f3a9b",
+        "c-0c41d2",
+        "c-e19b07"
+      ],
+      "kalango_estado_lido_como_estado": false,
+      "nome": "a pessoa ja tem Projetos/Orla.md: a nota gerada leva o sufixo (Kalango) para nao criar nome ambiguo"
+    }
+  },
+  "gerados_pelo_teste": [
+    {
+      "caso": "Pessoas/ana tavares.md ao lado de Pessoas/Ana Tavares.md",
+      "espera": "dois documentos; link [[Ana Tavares]] ambiguo; o motor nunca cria nomes que so diferem em maiusculas"
+    },
+    {
+      "caso": "nome de arquivo em NFD",
+      "espera": "path no disco preservado; path_norm em NFC; link em NFC resolve"
+    },
+    {
+      "caso": "link simbolico para fora do cofre",
+      "espera": "nao seguido"
+    },
+    {
+      "caso": "link simbolico dentro do cofre em ciclo",
+      "espera": "seguido uma vez, sem laco"
+    },
+    {
+      "caso": "nota de 3 MB",
+      "espera": "so nome e propriedades"
+    },
+    {
+      "caso": "25 000 notas",
+      "espera": "pede confirmacao antes de indexar"
+    },
+    {
+      "caso": "arquivo sem permissao de leitura",
+      "espera": "listado como erro, o resto segue"
+    },
+    {
+      "caso": "escrita concorrente entre a leitura e o rename",
+      "espera": "troca abortada e replanejada; nada da pessoa perdido"
+    },
+    {
+      "caso": "IN_Q_OVERFLOW",
+      "espera": "reescaneamento completo"
+    },
+    {
+      "caso": "a pessoa cria Farol.md depois que o motor gerou Kalango/.../Farol.md da propria instalacao",
+      "espera": "o motor renomeia a propria nota para Farol (Kalango).md e corrige os links nas notas geradas; nunca nas da pessoa"
+    }
+  ],
+  "invariantes": [
+    "analisar nao muda bytes nem mtime de nenhum arquivo",
+    "escrever sem mudancas devolve bytes identicos para toda nota",
+    "editar uma chave kalango-* muda so as linhas dela",
+    "modo padrao: nenhuma escrita fora de Kalango/",
+    "nenhum marcador <<<<<<< escrito pelo motor",
+    "kalango-estado lido do disco nunca muda o estado no banco"
+  ]
+}

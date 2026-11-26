@@ -1,0 +1,2 @@
+# Os arquivos do corpus são dados de teste: bytes exatos (CRLF, BOM, NFD, ISO-8859-1, sem quebra final).
+testes/corpus-cofre/** -text -diff linguist-vendored

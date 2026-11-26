@@ -1,0 +1,39 @@
+{
+  "nodes": [
+    {
+      "id": "n1",
+      "type": "file",
+      "file": "Projetos/Orla.md",
+      "x": 0,
+      "y": 0,
+      "width": 400,
+      "height": 300
+    },
+    {
+      "id": "n2",
+      "type": "text",
+      "text": "Falar com [[Ana Tavares]]",
+      "x": 500,
+      "y": 0,
+      "width": 250,
+      "height": 120
+    },
+    {
+      "id": "n3",
+      "type": "link",
+      "url": "https://exemplo.com.br/orla",
+      "x": 0,
+      "y": 400,
+      "width": 300,
+      "height": 200
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "fromNode": "n1",
+      "toNode": "n2",
+      "label": "coordena"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "userIgnoreFilters": [
+    "Arquivo morto/"
+  ],
+  "newLinkFormat": "shortest",
+  "useMarkdownLinks": false,
+  "attachmentFolderPath": "Anexos"
+}

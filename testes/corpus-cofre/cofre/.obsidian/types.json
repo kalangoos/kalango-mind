@@ -1,0 +1,7 @@
+{
+  "types": {
+    "prazo": "date",
+    "orcamento": "number",
+    "ativo": "checkbox"
+  }
+}

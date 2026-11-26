@@ -1,0 +1,23 @@
+{
+  "main": {
+    "id": "a1",
+    "type": "split",
+    "children": [
+      {
+        "id": "b2",
+        "type": "leaf",
+        "state": {
+          "type": "markdown",
+          "state": {
+            "file": "Di\u00e1rio/2026-11-20.md",
+            "mode": "source"
+          }
+        }
+      }
+    ]
+  },
+  "lastOpenFiles": [
+    "Di\u00e1rio/2026-11-20.md",
+    "Projetos/Orla.md"
+  ]
+}
