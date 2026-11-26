@@ -11,7 +11,9 @@ use crate::sensitivity::Sensitivity;
 pub const MARK: &str = "[REDACTED]";
 
 /// Generic prefixes: only at the start of a word (avoids `task-…`).
-const PREFIXES: &[&str] = &["sk-", "hf_", "AIza", "AKIA", "ASIA"];
+const PREFIXES: &[&str] = &[
+    "sk-", "hf_", "AIza", "AKIA", "ASIA", "SG.", "ya29.", "hvs.", "1//0",
+];
 /// Unmistakable prefixes: valid even glued to other characters.
 const DISTINCT: &[&str] = &[
     "sk_live_",
@@ -28,7 +30,19 @@ const DISTINCT: &[&str] = &[
     "xoxp-",
     "xoxa-",
     "glpat-",
+    "npm_",
+    "whsec_",
+    "xapp-",
+    "shpat_",
+    "shpca_",
+    "shpss_",
+    "dop_v1_",
+    "lin_api_",
+    "AGE-SECRET-KEY-",
 ];
+/// Distinct prefixes whose real tokens are plain alphanumerics: the tail stops at `_`/`-`, so an environment
+/// variable such as `npm_config_user_agent_…` is not taken for a token.
+const ALNUM_TAIL: &[&str] = &["npm_", "shpat_", "shpca_", "shpss_", "whsec_", "lin_api_"];
 const KEYWORDS: &[&str] = &[
     "password",
     "passwd",
@@ -80,7 +94,11 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         }
     }
     if let Some(p) = DISTINCT.iter().find(|p| rest.starts_with(**p)) {
-        let j = run(b, i + p.len(), is_tok);
+        let j = if ALNUM_TAIL.contains(p) {
+            run(b, i + p.len(), |c| c.is_ascii_alphanumeric())
+        } else {
+            run(b, i + p.len(), is_tok)
+        };
         if j - (i + p.len()) >= 16 {
             return Some((i, j));
         }
@@ -91,8 +109,30 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
     if let Some(p) = PREFIXES.iter().find(|p| rest.starts_with(**p)) {
         let j = run(b, i + p.len(), is_tok);
         let aws = matches!(*p, "AKIA" | "ASIA");
-        if j - (i + p.len()) >= 16 || aws && j - i >= 20 {
+        // SendGrid keys are `SG.<id>.<secret>`, two long parts: `SG.Something.Name` stays out
+        let sendgrid_shape = *p != "SG."
+            || s[i + 3..j]
+                .split('.')
+                .map(str::len)
+                .collect::<Vec<_>>()
+                .as_slice()
+                .iter()
+                .all(|&n| n >= 16)
+                && s[i + 3..j].matches('.').count() == 1;
+        if sendgrid_shape && (j - (i + p.len()) >= 16 || aws && j - i >= 20) {
             return Some((i, j));
+        }
+    }
+    // the base64 blob of an SSH key line: `ssh-ed25519 AAAAC3Nza… user@host`
+    for kind in ["ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-nistp256 "] {
+        if lower[i..].starts_with(kind.as_bytes()) {
+            let st = i + kind.len();
+            let j = run(b, st, |c| {
+                c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')
+            });
+            if s[st..j].starts_with("AAAA") && j - st >= 20 {
+                return Some((st, j));
+            }
         }
     }
     if lower[i..].starts_with(b"bearer ") {
@@ -125,7 +165,10 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
                 end = run(b, q, is_tok);
             }
         }
-        if end - st >= 6 && !s[st..end].starts_with(MARK) {
+        let v = &s[st..end];
+        // `token: "refresh"` is not a secret: a token needs a value with the look of one (or a long one)
+        let weak_token = *k == "token" && !looks_secret(v) && v.len() < 20;
+        if end - st >= 6 && !v.starts_with(MARK) && !code_or_path(v) && !weak_token {
             return Some((st, end));
         }
         return None;
@@ -139,7 +182,14 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
 pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
     let mut text = s.to_owned();
     let mut n = 0;
-    for pass in [shaped_secrets, key_value_secrets, uri_password, keyword_led] {
+    for pass in [
+        shaped_secrets,
+        key_value_secrets,
+        uri_password,
+        card_numbers,
+        cli_flags,
+        keyword_led,
+    ] {
         if let Some((t, k)) = pass(&text) {
             text = t;
             n += k;
@@ -165,6 +215,28 @@ const SECRET_KEY_PARTS: &[&str] = &[
     "credenciais",
     "passphrase",
     "privatekey",
+    "psk",
+    "passwort",
+    "kennwort",
+    "contrasena",
+    "contraseña",
+    "mdp",
+];
+/// Words that make a name a secret when they end it with no separator (`PGPASSWORD`, `DBPASSWORD`, `clientsecret`,
+/// `githubtoken`, `dbsenha`).
+const SECRET_KEY_SUFFIXES: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "token",
+    "apikey",
+    "privatekey",
+    "senha",
+    "credentials",
+    "credential",
+    "passwort",
+    "contrasena",
 ];
 /// `key`/`chave` is a secret only with one of these (`api_key`, `AWS_SECRET_ACCESS_KEY`, `chave_privada`).
 const KEY_QUALIFIERS: &[&str] = &[
@@ -187,6 +259,9 @@ fn secret_key_name(key: &str) -> bool {
         .map(str::to_ascii_lowercase)
         .collect();
     parts.iter().any(|p| SECRET_KEY_PARTS.contains(&p.as_str()))
+        || parts
+            .iter()
+            .any(|p| SECRET_KEY_SUFFIXES.iter().any(|w| p.ends_with(w)))
         || (parts.iter().any(|p| p == "key" || p == "chave")
             && parts.iter().any(|p| KEY_QUALIFIERS.contains(&p.as_str())))
 }
@@ -233,7 +308,16 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             })
         };
         let v = &s[st..end];
-        if v.len() >= 4 && !v.starts_with(MARK) && (passphrase || looks_secret(v) || v.len() >= 8) {
+        // a `token` key needs a value that looks like a secret; for other names a long word is enough
+        let long = if key.to_ascii_lowercase().contains("token") {
+            20
+        } else {
+            8
+        };
+        if v.len() >= 4
+            && !v.starts_with(MARK)
+            && (passphrase || looks_secret(v) || v.len() >= long && !code_or_path(v))
+        {
             cuts.push((st, end));
             j = end;
         } else {
@@ -304,16 +388,76 @@ const LEAD_KEYWORDS: &[&str] = &[
     "recuperação",
     "recuperacao",
     "recovery",
+    // other languages and one-time codes
+    "passwort",
+    "kennwort",
+    "contraseña",
+    "contrasena",
+    "clave",
+    "passe", // "mot de passe"
+    "mdp",
+    "login",
+    "2fa",
+    "otp",
+    "mfa",
+    "totp",
+    "cvv",
+    "cvc",
+    "codes",
+    "códigos",
+    "codigos",
 ];
+/// Lead words whose secret is a list: every following code-like word belongs to it ("backup codes: A1B2-C3D4 …").
+const LIST_KEYWORDS: &[&str] = &[
+    "codes",
+    "códigos",
+    "codigos",
+    "recovery",
+    "recuperação",
+    "recuperacao",
+    "senhas",
+];
+/// Card security codes: three or four digits are enough.
+const CVV_WORDS: &[&str] = &["cvv", "cvc"];
+/// Words that break the search for the value: "a chave **com** ssh-keygen -t ed25519" is no secret.
+const STOP_WORDS: &[&str] = &["com", "with", "using", "usando", "via"];
 const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", ":"];
+
+/// A value that is code or a file name, not a secret: a call (`lexer.next_token()`, `Field(min_length=8)`) or a path
+/// (`~/.ssh/id_ed25519.pub`, `./config.toml`, `/run/secrets/db`).
+fn code_or_path(v: &str) -> bool {
+    const EXTENSIONS: &[&str] = &[
+        ".pub", ".pem", ".crt", ".txt", ".md", ".json", ".toml", ".yaml", ".yml", ".rs", ".py",
+        ".sh", ".log", ".conf", ".cfg",
+    ];
+    let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')'));
+    v.contains('(')
+        || v.starts_with(['~', '/'])
+        || v.starts_with("./")
+        || v.starts_with("../")
+        || EXTENSIONS
+            .iter()
+            .any(|e| v.len() > e.len() && v.to_ascii_lowercase().ends_with(e))
+}
 
 /// A value that looks like a secret: at least 4 characters with a digit, mixed case or a symbol (so "a senha é
 /// segredo" or "o token é renovado" stay as they are). This is a pattern: a secret written as a plain word
 /// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
 fn looks_secret(v: &str) -> bool {
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
-    if v.chars().count() < 4 || v == MARK {
+    if v.chars().count() < 4 || v.contains(MARK) || code_or_path(v) {
         return false;
+    }
+    // recovery-key shape: three or more groups of capitals/digits ("ABCD-EFGH-JKLM-NPQR")
+    let groups: Vec<&str> = v.split('-').collect();
+    if groups.len() >= 3
+        && groups.iter().all(|g| {
+            (3..=8).contains(&g.len())
+                && g.chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        })
+    {
+        return true;
     }
     let digit = v.chars().any(|c| c.is_ascii_digit());
     let mixed = v.chars().any(|c| c.is_uppercase()) && v.chars().any(|c| c.is_lowercase());
@@ -323,10 +467,8 @@ fn looks_secret(v: &str) -> bool {
         || (mixed && v.chars().count() >= 8 && v.chars().skip(1).any(|c| c.is_uppercase()))
 }
 
-/// Secrets introduced by a keyword: "senha/password/token/chave/PIN … é/is/: <value>". Kept in this crate until the
-/// shared `kalango-privacidade` exists (the Train is to get the same rule there).
-fn keyword_led(s: &str) -> Option<(String, u32)> {
-    // byte spans of the words
+/// Byte spans of the whitespace-separated words.
+fn word_spans(s: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut start = None;
     for (i, c) in s.char_indices() {
@@ -342,6 +484,194 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
     if let Some(a) = start {
         spans.push((a, s.len()));
     }
+    spans
+}
+
+/// Card number shapes (brand prefix and length), so that a long number with a valid Luhn digit that is not a card
+/// (a timestamp, an order id) is left alone.
+fn card_shape(d: &[u8]) -> bool {
+    let n = d.len();
+    let p2 = d[0] * 10 + d[1];
+    let p4 =
+        u32::from(d[0]) * 1000 + u32::from(d[1]) * 100 + u32::from(d[2]) * 10 + u32::from(d[3]);
+    match d[0] {
+        4 => matches!(n, 13 | 16 | 19),
+        5 if (51..=55).contains(&p2) => n == 16,
+        2 if (2221..=2720).contains(&p4) => n == 16,
+        3 if matches!(p2, 34 | 37) => n == 15,
+        3 if p2 == 35 => (16..=19).contains(&n),
+        3 if matches!(p2, 30 | 36 | 38) => n == 14,
+        6 if p2 == 62 || p2 == 65 || p4 == 6011 => (16..=19).contains(&n),
+        _ => false,
+    }
+}
+
+/// A card number with a valid Luhn digit and a known brand shape, with or without a word before it:
+/// `4539148803436467`, `4539 1488 0343 6467`, `4539-1488-0343-6467`, `4 5 3 9 …`.
+fn card_numbers(s: &str) -> Option<(String, u32)> {
+    let b = s.as_bytes();
+    let mut cuts = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if !b[i].is_ascii_digit()
+            || i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'.'))
+        {
+            i += 1;
+            continue;
+        }
+        // groups of digits separated by one space or dash
+        let mut groups: Vec<(usize, usize)> = Vec::new();
+        let mut j = i;
+        loop {
+            let e = run(b, j, |c| c.is_ascii_digit());
+            groups.push((j, e));
+            j = e;
+            if j + 1 < b.len()
+                && matches!(b[j], b' ' | b'-')
+                && b[j + 1].is_ascii_digit()
+                && groups.len() < 20
+            {
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        // the longest run of groups that is a card number
+        let mut best = None;
+        let mut total = 0;
+        for (x, y) in &groups {
+            total += y - x;
+            let end = *y;
+            let next_ok = !b
+                .get(end)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                && !(b.get(end) == Some(&b'.') && b.get(end + 1).is_some_and(u8::is_ascii_digit));
+            if (13..=19).contains(&total) && next_ok {
+                let d: Vec<u8> = s[i..end]
+                    .bytes()
+                    .filter(u8::is_ascii_digit)
+                    .map(|c| c - b'0')
+                    .collect();
+                if card_shape(&d) && luhn(&d) {
+                    best = Some(end);
+                }
+            }
+        }
+        match best {
+            Some(end) => {
+                cuts.push((i, end));
+                i = end;
+            }
+            None => i = groups[0].1.max(i + 1),
+        }
+    }
+    splice(s, &cuts)
+}
+
+/// Command-line flags that carry a password: `curl -u user:pw`, `sshpass -p pw`, `mysql -ppw`, `openssl -k pw`.
+/// The command word (curl, wget, sshpass, mysql, mariadb, openssl) sets the context until the end of the line or
+/// the next `|`, `;`, `&&`.
+fn cli_flags(s: &str) -> Option<(String, u32)> {
+    const COMMANDS: &[&str] = &["curl", "wget", "sshpass", "mysql", "mariadb", "openssl"];
+    let lower = s.to_ascii_lowercase();
+    if !COMMANDS.iter().any(|c| lower.contains(c)) {
+        return None;
+    }
+    let spans = word_spans(s);
+    let unquote = |a: usize, b: usize| {
+        let w = &s[a..b];
+        let l = w.len() - w.trim_start_matches(['\'', '"']).len();
+        let t = w
+            .trim_start_matches(['\'', '"'])
+            .trim_end_matches(['\'', '"', ';']);
+        (a + l, a + l + t.len())
+    };
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut cmd: Option<&str> = None;
+    let mut prev_end = 0;
+    let mut k = 0;
+    while k < spans.len() {
+        let (a, b) = spans[k];
+        let w = &s[a..b];
+        if s[prev_end..a].contains('\n') {
+            cmd = None;
+        }
+        prev_end = b;
+        let name = w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase();
+        if let Some(c) = COMMANDS.iter().find(|c| **c == name) {
+            cmd = Some(c);
+            k += 1;
+            continue;
+        }
+        if matches!(w, "|" | "||" | "&&" | ";") || w.ends_with(';') {
+            cmd = None;
+            k += 1;
+            continue;
+        }
+        let Some(c) = cmd else {
+            k += 1;
+            continue;
+        };
+        // (flags whose value is the next word or attached, flags that only attach, flags `--x=value`)
+        let (spaced, attached): (&[&str], &[&str]) = match c {
+            "curl" | "wget" => (
+                &[
+                    "-u",
+                    "--user",
+                    "--proxy-user",
+                    "--password",
+                    "--http-password",
+                ],
+                &["-u"],
+            ),
+            "sshpass" => (&["-p", "--password"], &["-p"]),
+            "mysql" | "mariadb" => (&[], &["-p"]),
+            _ => (&["-k", "-pass", "-passin", "-passout"], &[]),
+        };
+        let mut value = None;
+        if spaced.contains(&w) && k + 1 < spans.len() {
+            value = Some((unquote(spans[k + 1].0, spans[k + 1].1), true));
+        } else if let Some((flag, v)) = w.split_once('=') {
+            if flag.starts_with("--") && spaced.contains(&flag) {
+                value = Some((unquote(a + flag.len() + 1, b), false));
+            }
+            let _ = v;
+        } else if let Some(f) = attached
+            .iter()
+            .find(|f| w.starts_with(**f) && w.len() > f.len() && !w.starts_with("--"))
+        {
+            value = Some((unquote(a + f.len(), b), false));
+        }
+        if let Some(((mut va, vb), next)) = value {
+            let v = &s[va..vb];
+            // `-u user:pw` keeps the user; `-pass pass:pw` keeps the scheme
+            let drop_to = match (c, w, v.split_once(':')) {
+                ("curl" | "wget", w, Some((u, _))) if !w.contains("password") => Some(u.len() + 1),
+                ("curl" | "wget", w, None) if !w.contains("password") => None,
+                ("openssl", "-k", _) => Some(0),
+                ("openssl", _, Some(("pass", _))) => Some(5),
+                ("openssl", _, _) => None,
+                _ => Some(0),
+            };
+            if let Some(d) = drop_to {
+                va += d;
+                if vb > va && vb - va >= 3 && !s[va..vb].starts_with(MARK) {
+                    cuts.push((va, vb));
+                }
+            }
+            if next {
+                k += 1;
+            }
+        }
+        k += 1;
+    }
+    splice(s, &cuts)
+}
+
+/// Secrets introduced by a keyword: "senha/password/token/chave/PIN … é/is/: <value>". Kept in this crate until the
+/// shared `kalango-privacidade` exists (the Train is to get the same rule there).
+fn keyword_led(s: &str) -> Option<(String, u32)> {
+    let spans = word_spans(s);
     let word = |k: usize| {
         s[spans[k].0..spans[k].1]
             .to_lowercase()
@@ -360,7 +690,7 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
         // the keyword itself may end with ':' ("senha: X"), or a link word follows within 4 words
         let mut value = if w.ends_with(':') { Some(i + 1) } else { None };
         if value.is_none() {
-            for k in i + 1..(i + 5).min(spans.len()) {
+            for k in i + 1..(i + 7).min(spans.len()) {
                 let x = word(k);
                 if LINK_WORDS.contains(&x.as_str()) {
                     value = Some(k + 1);
@@ -375,10 +705,15 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
         // the value is the first secret-looking word after the link (or after the keyword when there is none),
         // within four words: "credenciais: admin / P@ss…", "pass Xy9…", "senha do cartão 1234 5678 …"
         let from = value.unwrap_or(i + 1);
-        let found = (from..(from + 4).min(spans.len())).find(|&k| {
-            let (a, b) = spans[k];
-            looks_secret(&s[a..b])
-        });
+        let cvv = CVV_WORDS.contains(&key);
+        let found = (from..(from + 4).min(spans.len()))
+            .take_while(|&k| !STOP_WORDS.contains(&word(k).as_str()))
+            .find(|&k| {
+                let (a, b) = spans[k];
+                let v = s[a..b].trim_end_matches(['.', ',', ';']);
+                looks_secret(v)
+                    || cvv && (3..=4).contains(&v.len()) && v.bytes().all(|c| c.is_ascii_digit())
+            });
         if let Some(v) = found {
             let (a, mut b) = spans[v];
             if cuts.last().is_some_and(|c| c.1 > a) {
@@ -400,6 +735,14 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
                     k += 1;
                 }
             }
+            if LIST_KEYWORDS.contains(&key) {
+                // several codes in a row
+                let mut k = v + 1;
+                while k < spans.len() && looks_secret(&s[spans[k].0..spans[k].1]) {
+                    b = spans[k].1;
+                    k += 1;
+                }
+            }
             let b = a + s[a..b].trim_end_matches(['.', ',', ';']).len();
             cuts.push((a, b));
         }
@@ -411,6 +754,7 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
 fn shaped_secrets(s: &str) -> Option<(String, u32)> {
     let quick = s.contains("-----BEGIN")
         || s.contains("eyJ")
+        || s.contains("AAAA")
         || PREFIXES.iter().chain(DISTINCT).any(|p| s.contains(p))
         || {
             let l = s.to_ascii_lowercase();
@@ -711,6 +1055,250 @@ mod tests {
             "my password is long",
         ] {
             assert_eq!(r(s), s, "{s}");
+        }
+    }
+
+    #[test]
+    fn compound_key_names_without_separator() {
+        for (input, want) in [
+            (
+                "PGPASSWORD=abc123XYZ psql -h x",
+                "PGPASSWORD=[REDACTED] psql -h x",
+            ),
+            ("DBPASSWORD=Zq8kLm2pQ7", "DBPASSWORD=[REDACTED]"),
+            ("githubtoken: 0123abcd4567efgh", "githubtoken: [REDACTED]"),
+            ("clientsecret=0123abcd4567efgh", "clientsecret=[REDACTED]"),
+            (
+                "wifi ssid=Casa psk=Zq8kLm2pQ7",
+                "wifi ssid=Casa psk=[REDACTED]",
+            ),
+            ("psk=\"Zq8kLm2pQ7xyz\"", "psk=\"[REDACTED]\""),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // a name that merely contains the word in the middle is not a secret
+        assert_eq!(
+            r("tokenizer=whisper-large-v3"),
+            "tokenizer=whisper-large-v3"
+        );
+    }
+
+    #[test]
+    fn more_token_prefixes() {
+        for tok in [
+            "npm_abcdefghijklmnopqrstuvwxyz0123456789",
+            "whsec_abcdefghijklmnopqrstuvwxyz012345",
+            "xapp-1-A0123456789-1234567890123-abcdef0123456789abcdef0123456789abcdef0123456789abcdef012",
+            "SG.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG",
+            "shpat_0123456789abcdef0123456789abcdef",
+            "dop_v1_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd",
+            "ya29.a0AfH6SMBx0123456789abcdefghijklmnopqrstuvwxyz",
+            "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ",
+            "lin_api_abcdefghijklmnopqrstuvwxyz0123456789ABCD",
+            "hvs.CAESIabcdefghijklmnopqrstuvwxyz0123456789",
+        ] {
+            assert_eq!(r(&format!("tok {tok} fim")), "tok [REDACTED] fim", "{tok}");
+        }
+        // names that only look alike stay
+        assert_eq!(
+            r("npm_config_user_agent_name_is_long_enough"),
+            "npm_config_user_agent_name_is_long_enough"
+        );
+        let three = "SG.abcdefghijklmnop.abcdefghijklmnop.abcdefghijklmnop";
+        assert_eq!(r(three), three);
+        assert_eq!(
+            r("SG.configuration.Manager.Instance"),
+            "SG.configuration.Manager.Instance"
+        );
+    }
+
+    #[test]
+    fn ssh_key_blob() {
+        assert_eq!(
+            r("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl joao@pc"),
+            "ssh-ed25519 [REDACTED] joao@pc"
+        );
+        assert_eq!(
+            r("ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC7 user@host"),
+            "ssh-rsa [REDACTED] user@host"
+        );
+        assert_eq!(r("ssh-keygen -t ed25519"), "ssh-keygen -t ed25519");
+    }
+
+    #[test]
+    fn command_line_password_flags() {
+        for (input, want) in [
+            (
+                "curl -u admin:S3cretPw1 http://e.example",
+                "curl -u admin:[REDACTED] http://e.example",
+            ),
+            (
+                "curl --user admin:S3cretPw1 http://e",
+                "curl --user admin:[REDACTED] http://e",
+            ),
+            (
+                "curl -u 'admin:S3cretPw1' http://e",
+                "curl -u 'admin:[REDACTED]' http://e",
+            ),
+            (
+                "sshpass -p 'Hunter2!x' ssh root@h",
+                "sshpass -p '[REDACTED]' ssh root@h",
+            ),
+            (
+                "sshpass -pHunter2x ssh root@h",
+                "sshpass -p[REDACTED] ssh root@h",
+            ),
+            (
+                "mysql -u root -pSecretPw123 db",
+                "mysql -u root -p[REDACTED] db",
+            ),
+            (
+                "openssl enc -aes-256-cbc -k MyP4ssphrase",
+                "openssl enc -aes-256-cbc -k [REDACTED]",
+            ),
+            (
+                "openssl enc -pass pass:MyP4ssphrase -in a",
+                "openssl enc -pass pass:[REDACTED] -in a",
+            ),
+            (
+                "wget --password=S3cretPw1 http://e",
+                "wget --password=[REDACTED] http://e",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // other uses of the same flags stay
+        for keep in [
+            "git push -u origin main",
+            "mysql -u root -p db",
+            "mysql -p",
+            "curl -s -u admin http://e",
+            "psql -p 5432 -h x",
+            "openssl enc -aes-256-cbc -pass stdin",
+            "curl http://e | su -u ana:Zq8kLm2pQ7 -c ls",
+            "curl http://e\nsu -u ana:Zq8kLm2pQ7 -c ls",
+            "curl -s http://e | grep -u x",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn ordinary_code_and_paths_stay() {
+        for keep in [
+            "O servidor guarda a chave pública em ~/.ssh/id_ed25519.pub; copie-a com cat ~/.ssh/id_ed25519.pub",
+            "Gere a chave com ssh-keygen -t ed25519 e envie a pública com ssh-copy-id usuario@servidor",
+            "Generate the key using ssh-keygen -t ed25519 -C ana",
+            "password: str = Field(min_length=8)",
+            "token = lexer.next_token()",
+            "password = get_password(user)",
+            "token: \"refresh\" é o tipo do grant",
+            "token_type=refresh_token",
+            "private_key_path: ~/.ssh/id_rsa",
+            "secret_file = ./secrets/db.json",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+        // the same keys with a real value are still caught
+        assert_eq!(r("token = \"Zq8kLm2pQ7xy\""), "token = \"[REDACTED]\"");
+        assert_eq!(
+            r("token: ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+            "token: [REDACTED]"
+        );
+        assert_eq!(
+            r("API_TOKEN=abcdefghijklmnopqrstuvwxyz"),
+            "API_TOKEN=[REDACTED]"
+        );
+        assert_eq!(
+            r("a chave do wifi é Zq8kLm2pQ7"),
+            "a chave do wifi é [REDACTED]"
+        );
+    }
+
+    #[test]
+    fn labels_in_other_languages_and_codes() {
+        for (input, want) in [
+            ("passwort: Zq8kLm2pQ7", "passwort: [REDACTED]"),
+            ("contraseña: Zq8kLm2pQ7", "contraseña: [REDACTED]"),
+            ("mot de passe: Zq8kLm2pQ7", "mot de passe: [REDACTED]"),
+            (
+                "A senha de acesso ao servidor é Zq8kLm2pQ7.",
+                "A senha de acesso ao servidor é [REDACTED].",
+            ),
+            ("login ana / Zq8kLm2pQ7", "login ana / [REDACTED]"),
+            ("codigo 2fa 482913", "codigo 2fa [REDACTED]"),
+            ("CVV: 123", "CVV: [REDACTED]"),
+            ("Amex cvv 1234", "Amex cvv [REDACTED]"),
+            ("vence 12/29 cvv 123", "vence 12/29 cvv [REDACTED]"),
+            (
+                "backup codes: 8372-9102 1928-3746 5521-0098",
+                "backup codes: [REDACTED]",
+            ),
+            (
+                "Códigos de backup: 83729102 19283746 55210098",
+                "Códigos de backup: [REDACTED]",
+            ),
+            (
+                "recovery key: ABCD-EFGH-JKLM-NPQR-STUV-WXYZ",
+                "recovery key: [REDACTED]",
+            ),
+            (
+                "chave de recuperação: ABCD-EFGH-JKLM-NPQR-STUV-WXYZ",
+                "chave de recuperação: [REDACTED]",
+            ),
+            ("Passwort=Zq8kLm2pQ7", "Passwort=[REDACTED]"),
+            ("mdp_db=abcdefghij", "mdp_db=[REDACTED]"),
+            ("kennwort=abcdefghij", "kennwort=[REDACTED]"),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // plain prose with the same words stays
+        for keep in [
+            "o cvv tem três dígitos",
+            "faça login com o Google",
+            "cvv é o código do verso do cartão",
+            "UTF-8-SIG",
+            "recovery key: AB-CD-EF-GH",
+            "recovery key: UNIVERSITYOFX-NOTHING-ABCDEFGHIJ",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn card_numbers_with_luhn() {
+        for (input, want) in [
+            ("Cartão: 4539148803436467", "Cartão: [REDACTED]"),
+            (
+                "Cartão Visa 4539-1488-0343-6467 val 12/28",
+                "Cartão Visa [REDACTED] val 12/28",
+            ),
+            ("cartao 4539 1488 0343 6467", "cartao [REDACTED]"),
+            ("4 5 3 9 1 4 8 8 0 3 4 3 6 4 6 7", "[REDACTED]"),
+            (
+                "O cartão 4111 1111 1111 1111 vence 12/29",
+                "O cartão [REDACTED] vence 12/29",
+            ),
+            ("pague com 5500005555555559.", "pague com [REDACTED]."),
+            ("amex 378282246310005", "amex [REDACTED]"),
+            ("visa antigo 4222222222222", "visa antigo [REDACTED]"),
+            ("4111 1111 1111 1111 12", "[REDACTED] 12"),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // numbers that are not cards stay: wrong Luhn, unknown prefix, glued to a word, decimals, dates
+        for keep in [
+            "pedido 4539148803436468",
+            "timestamp 1700000000003",
+            "ordem 1234567890123452",
+            "isbn 9780306406157",
+            "id_4539148803436467",
+            "valor 4539148803436467.50",
+            "uuid 4539148803436467abc",
+            "4111-1111-1111-1112",
+            "em 2026-11-26 às 10:30",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
         }
     }
 
