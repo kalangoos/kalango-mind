@@ -761,6 +761,7 @@ fn analyze(
             if gives_orders(&h.text) {
                 a.quarantine.push(("ordem_escondida", h.text.clone()));
                 bad_headings.push(h.text.clone());
+                quarantined_spans.push(h.span);
             }
         }
         for b in &a.body.blocks {
@@ -806,6 +807,54 @@ fn analyze(
                 sensitivity,
                 span: Some(b.span),
             });
+        }
+        // a command split over blocks (paragraphs, a line the parser reads as a table): consecutive blocks of
+        // external text are judged together as shell text, and the whole window goes to the quarantine
+        if tainted {
+            let content: Vec<(usize, usize)> = a
+                .body
+                .blocks
+                .iter()
+                .filter(|b| !matches!(b.kind, "cabecalho" | "comentario"))
+                .map(|b| b.span)
+                .collect();
+            for i in 0..content.len() {
+                for n in 2..=3 {
+                    let Some(win) = content.get(i..i + n) else {
+                        break;
+                    };
+                    if win.iter().any(|w| quarantined_spans.contains(w)) {
+                        break;
+                    }
+                    let joined: Vec<&str> = win.iter().map(|w| &text[w.0..w.1]).collect();
+                    let joined = joined.join("\n");
+                    if know_core::defense::hidden_command(&joined).is_some() {
+                        a.quarantine.push(("ordem_escondida", joined));
+                        quarantined_spans.extend(win.iter().copied());
+                        a.units
+                            .retain(|u| !u.span.is_some_and(|s| win.contains(&s)));
+                        break;
+                    }
+                }
+            }
+            // blocks under a quarantined heading keep their text but lose the heading's words
+            let bad_path = |p: &str| {
+                bad_paths.iter().any(|b| b == p)
+                    || bad_headings.iter().any(|h| p.contains(h.as_str()))
+            };
+            let spans = quarantined_spans.clone();
+            let covered = |sp: (usize, usize)| {
+                spans
+                    .iter()
+                    .any(|q| q.0 <= sp.0 && sp.1 <= q.1 || sp.0 <= q.0 && q.1 <= sp.1)
+            };
+            a.body.blocks.retain(|b| !covered(b.span));
+            for b in &mut a.body.blocks {
+                if bad_path(&b.heading_path) {
+                    b.heading_path.clear();
+                }
+            }
+            a.body.headings.retain(|h| !bad_headings.contains(&h.text));
         }
         if a.units.is_empty() {
             a.units.push(UnitText {
