@@ -711,3 +711,38 @@ fn only_an_untainted_typed_remember_is_confirmable_even_with_a_matching_hash() {
     let st = know_store::Store::open(&db).unwrap();
     assert_eq!(st.stats().unwrap().confirmed, 1);
 }
+
+#[test]
+fn a_client_that_trickles_bytes_hits_a_total_deadline() {
+    use std::io::{BufRead, Write};
+    let e = Env::new();
+    let mut d = e.daemon(60, &[]);
+    let s = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    let mut w = s.try_clone().unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let st = stop.clone();
+    let t = std::thread::spawn(move || {
+        // one byte every 300 ms: each read succeeds, the line never ends
+        while !st.load(std::sync::atomic::Ordering::Relaxed) {
+            if w.write_all(b"a").is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    });
+    s.set_read_timeout(Some(Duration::from_secs(25))).unwrap();
+    let start = Instant::now();
+    let mut a = String::new();
+    let _ = std::io::BufReader::new(&s).read_line(&mut a);
+    let took = start.elapsed();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    t.join().unwrap();
+    assert!(
+        took < Duration::from_secs(14),
+        "the whole request has a deadline: {took:?}"
+    );
+    let o: serde_json::Value = serde_json::from_str(&a).unwrap_or_default();
+    assert_eq!(o["ok"], false, "{a}");
+    d.kill().unwrap();
+    d.wait().unwrap();
+}

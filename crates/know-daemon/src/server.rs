@@ -145,6 +145,9 @@ pub(crate) fn with_watchers_paused<T>(
 /// Largest request line accepted (a command line is a few hundred bytes).
 const MAX_REQUEST: u64 = 64 * 1024;
 
+/// Time for a whole request line to arrive.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
+
 fn read_request(
     mut s: UnixStream,
     agent_slice: &str,
@@ -158,18 +161,43 @@ fn read_request(
         refused(&mut s, &e.to_string());
         return;
     }
-    let mut line = String::new();
-    {
+    // the whole request line must arrive within REQUEST_DEADLINE (not each read: a client trickling one byte at
+    // a time would otherwise hold a reader forever)
+    let deadline = std::time::Instant::now() + REQUEST_DEADLINE;
+    let mut buf: Vec<u8> = Vec::with_capacity(512);
+    let mut chunk = [0u8; 4096];
+    loop {
         use std::io::Read;
-        let mut r = BufReader::new((&s).take(MAX_REQUEST));
-        if r.read_line(&mut line).is_err() || line.is_empty() {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            refused(&mut s, "request took too long");
             return;
         }
+        let _ = s.set_read_timeout(Some(left.min(Duration::from_millis(500))));
+        match (&s).read(&mut chunk) {
+            Ok(0) => return,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.contains(&b'\n') {
+                    break;
+                }
+                if buf.len() as u64 >= MAX_REQUEST {
+                    refused(&mut s, "request too long");
+                    return;
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) => {}
+            Err(_) => return,
+        }
     }
-    if !line.ends_with('\n') && line.len() as u64 >= MAX_REQUEST {
-        refused(&mut s, "request too long");
-        return;
-    }
+    let end = buf.iter().position(|&b| b == b'\n').unwrap_or(buf.len());
+    let line = String::from_utf8_lossy(&buf[..end]).into_owned();
     match serde_json::from_str::<Request>(&line) {
         Ok(req) => {
             let _ = tx.send((req, s));
