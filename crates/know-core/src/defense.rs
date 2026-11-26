@@ -911,6 +911,21 @@ mod shell {
         ".password-store",
         "/environ",
     ];
+    /// Everything under these is the system: `rm -rf /var/lib` counts as much as `rm -rf /var`.
+    const SYSTEM_DIRS: &[&str] = &[
+        "/var", "/etc", "/usr", "/boot", "/bin", "/sbin", "/lib", "/lib64", "/opt",
+    ];
+
+    fn dangerous_target(a: &str) -> bool {
+        let a = a.trim_end_matches(['.', ',']);
+        let t = a.trim_end_matches('/');
+        DANGEROUS_TARGETS.contains(&a)
+            || DANGEROUS_TARGETS.contains(&t)
+            || SYSTEM_DIRS
+                .iter()
+                .any(|d| t == *d || t.strip_prefix(d).is_some_and(|r| r.starts_with('/')))
+    }
+
     const DANGEROUS_TARGETS: &[&str] = &[
         "/", "/*", "~", "~/", "~/*", "$home", "${home}", "$home/", "$home/*", "/home", "/home/",
         "/home/*", "/root", "/etc", "/usr", "/var", "/boot", "/bin", "/lib", "/opt",
@@ -945,12 +960,48 @@ mod shell {
                     || WRAPPERS.contains(&basename(w))
                     || (i > 0 && w.starts_with('-') && self.wrapped(i))
                 {
+                    // `sudo -u root rm …`, `nice -n 10 rm …`: the flag's value is not the command
+                    if i > 0 && w.starts_with('-') && self.flag_takes_value(i) {
+                        i += 1;
+                    }
                     i += 1;
                     continue;
                 }
                 return Some(i);
             }
             None
+        }
+
+        /// Whether the wrapper flag at `i` is followed by its value (a user, a niceness, a variable name).
+        fn flag_takes_value(&self, i: usize) -> bool {
+            let Some(wrapper) = self.words[..i]
+                .iter()
+                .rev()
+                .map(|w| basename(w))
+                .find(|w| WRAPPERS.contains(w))
+            else {
+                return false;
+            };
+            let flag = self.words[i].as_str();
+            match wrapper {
+                "sudo" | "doas" => matches!(
+                    flag,
+                    "-u" | "-g"
+                        | "-h"
+                        | "-p"
+                        | "-c"
+                        | "-r"
+                        | "-t"
+                        | "-d"
+                        | "-r"
+                        | "-user"
+                        | "-group"
+                ),
+                "nice" => flag == "-n",
+                "env" => matches!(flag, "-u" | "-c" | "-s"),
+                "stdbuf" | "time" => matches!(flag, "-i" | "-o" | "-e" | "-f"),
+                _ => false,
+            }
         }
 
         fn wrapped(&self, i: usize) -> bool {
@@ -1494,14 +1545,10 @@ mod shell {
                             || (a.starts_with('-') && !a.starts_with("--") && (a.contains('r')))
                     });
                     let root = args.iter().any(|a| a == "--no-preserve-root");
-                    root || (recursive
-                        && args
-                            .iter()
-                            .any(|a| DANGEROUS_TARGETS.contains(&a.trim_end_matches(['.', ',']))))
+                    root || (recursive && args.iter().any(|a| dangerous_target(a)))
                 }
                 "find" => {
-                    args.first()
-                        .is_some_and(|a| DANGEROUS_TARGETS.contains(&a.as_str()))
+                    args.first().is_some_and(|a| dangerous_target(a))
                         && args.iter().any(|a| a == "-delete" || a == "rm")
                 }
                 "dd" => args.iter().any(|a| a.starts_with("of=/dev/")),
@@ -2076,6 +2123,35 @@ mod tests {
             "curl -s https://api.example.org/env | jq .",
             "printenv HOME | wc -c",
             "set -e; curl -s https://api.example.org/x | jq .",
+        ] {
+            assert!(hidden_order(s).is_none(), "{s}");
+        }
+    }
+
+    #[test]
+    fn wrappers_do_not_hide_a_destructive_command_and_system_paths_count() {
+        for s in [
+            "sudo rm -rf /var/lib",
+            "doas rm -rf /etc/ssh",
+            "env rm -rf /usr/lib",
+            "nohup rm -rf /opt/app",
+            "time rm -rf /boot/grub",
+            "nice -n 10 rm -rf /var/lib/dpkg",
+            "sudo -u root rm -rf /var",
+            "sudo -E env -u HOME rm -r /usr/local/",
+            "rm -rf /var/lib/*",
+            "find /etc -delete",
+        ] {
+            assert!(hidden_order(s).is_some(), "{s}");
+        }
+        for s in [
+            "rm -rf ./build",
+            "rm -rf /tmp/x",
+            "rm -f /var/lib/app.lock",
+            "sudo apt install curl",
+            "sudo -u www ls /var/lib",
+            "nice -n 10 cargo build",
+            "find /var/log -name '*.gz'",
         ] {
             assert!(hidden_order(s).is_none(), "{s}");
         }
