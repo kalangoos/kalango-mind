@@ -227,6 +227,8 @@ struct Slots {
     open: Arc<Pool>,
     first: Arc<Pool>,
     reading: Arc<Pool>,
+    /// `REQUEST_DEADLINE` (`KALANGO_KNOWD_REQUEST_DEADLINE_MS` overrides it: tests only).
+    deadline: Duration,
 }
 
 impl Slots {
@@ -235,6 +237,11 @@ impl Slots {
             open: Arc::new(Pool::new(8 * max, 2 * max)),
             first: Arc::new(Pool::new(4 * max, max)),
             reading: Arc::new(Pool::new(max, max / 4)),
+            deadline: std::env::var("KALANGO_KNOWD_REQUEST_DEADLINE_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .map(Duration::from_millis)
+                .unwrap_or(REQUEST_DEADLINE),
         }
     }
 }
@@ -272,17 +279,25 @@ fn read_request(
     let mut deadline = std::time::Instant::now() + FIRST_BYTE;
     let mut buf: Vec<u8> = Vec::with_capacity(512);
     let mut chunk = [0u8; 4096];
+    let mut expired = false;
     loop {
         use std::io::Read;
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
-            // a connection that sends nothing right away is dropped quietly; one that started and stalled is told
-            if !buf.is_empty() {
-                refused(&mut s, "request took too long");
+            // one last read before giving up: under load this thread may have been scheduled late, and bytes
+            // already waiting in the socket must not be thrown away for a deadline that passed while it slept
+            if expired {
+                // a connection that sends nothing is dropped quietly; one that started and stalled is told
+                if !buf.is_empty() {
+                    refused(&mut s, "request took too long");
+                }
+                return;
             }
-            return;
+            expired = true;
         }
-        let _ = s.set_read_timeout(Some(left.min(Duration::from_millis(500))));
+        let _ = s.set_read_timeout(Some(
+            left.clamp(Duration::from_millis(1), Duration::from_millis(500)),
+        ));
         match (&s).read(&mut chunk) {
             Ok(0) => return,
             Ok(n) => {
@@ -298,7 +313,8 @@ fn read_request(
                         None => return busy(&mut s),
                     };
                     drop(waiting.take());
-                    deadline = std::time::Instant::now() + REQUEST_DEADLINE;
+                    deadline = std::time::Instant::now() + slots.deadline;
+                    expired = false;
                 }
                 if buf.len() as u64 >= MAX_REQUEST {
                     refused(&mut s, "request too long");

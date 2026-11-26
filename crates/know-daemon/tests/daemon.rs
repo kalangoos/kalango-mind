@@ -888,8 +888,31 @@ fn helper_process_for_connection_tests() {
             c.write_all(b"{").unwrap();
             println!("ready");
             let _ = std::io::stdout().flush();
-            let mut sink = Vec::new();
-            let _ = c.read_to_end(&mut sink);
+            // closes its request when told on stdin (frees its slot at a moment the test chooses), else when the
+            // service does
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                let _ = std::io::stdin().read_line(&mut line);
+                let _ = tx.send(());
+            });
+            let _ = c.set_read_timeout(Some(Duration::from_millis(50)));
+            let mut sink = [0u8; 256];
+            loop {
+                if rx.try_recv().is_ok() {
+                    return;
+                }
+                match c.read(&mut sink) {
+                    Ok(0) => return,
+                    Ok(_) => {}
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) => {}
+                    Err(_) => return,
+                }
+            }
         }
         _ => unreachable!(),
     }
@@ -904,8 +927,45 @@ fn helper(mode: &str, sock: &Path) -> Child {
         ])
         .env("KALANGO_TEST_HELPER", format!("{mode}:{}", sock.display()))
         .stdout(Stdio::piped())
+        .stdin(Stdio::piped())
         .spawn()
         .unwrap()
+}
+
+/// Four other processes, each holding one half-sent request (all 4 reading slots of a service with
+/// `KALANGO_KNOWD_MAX_CONN=4`), kept for as long as the test wants: the service's progress deadline is 60 s here.
+fn four_holders(e: &Env) -> (Child, Vec<Child>) {
+    use std::io::{BufRead, BufReader};
+    let d = e.daemon(
+        120,
+        &[
+            ("KALANGO_KNOWD_MAX_CONN", "4"),
+            ("KALANGO_KNOWD_REQUEST_DEADLINE_MS", "60000"),
+        ],
+    );
+    let mut holders: Vec<_> = (0..4).map(|_| helper("hold", &e.sock())).collect();
+    for h in &mut holders {
+        let mut out = BufReader::new(h.stdout.as_mut().unwrap());
+        let mut line = String::new();
+        while !line.contains("ready") {
+            line.clear();
+            assert!(out.read_line(&mut line).unwrap() > 0, "helper died");
+        }
+    }
+    (d, holders)
+}
+
+fn release(mut d: Child, holders: Vec<Child>) {
+    drop_stdin_and_wait(holders);
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+fn drop_stdin_and_wait(mut holders: Vec<Child>) {
+    for h in &mut holders {
+        drop(h.stdin.take());
+        h.wait().unwrap();
+    }
 }
 
 #[test]
@@ -961,29 +1021,48 @@ fn silent_connections_are_dropped_after_the_first_byte_deadline() {
 fn busy_is_answered_end_to_end_when_other_processes_hold_every_reading_slot() {
     use std::io::{BufRead, BufReader, Write};
     let e = Env::new();
-    let mut d = e.daemon(60, &[("KALANGO_KNOWD_MAX_CONN", "4")]);
-    // 4 reading slots, one per process: four other processes hold one half-sent request each
-    let mut holders: Vec<_> = (0..4).map(|_| helper("hold", &e.sock())).collect();
-    for h in &mut holders {
-        let mut out = BufReader::new(h.stdout.as_mut().unwrap());
-        let mut line = String::new();
-        while !line.contains("ready") {
-            line.clear();
-            assert!(out.read_line(&mut line).unwrap() > 0, "helper died");
-        }
-    }
-    // my own partial request finds no slot: told "busy" (not left open, not served)
+    let (d, mut holders) = four_holders(&e);
+    // a helper's "ready" only says it wrote its byte, not that the service already took its slot (late under load):
+    // give them time, and check none was turned away (a refused holder exits)
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        holders.iter_mut().all(|h| h.try_wait().unwrap().is_none()),
+        "a helper lost its slot"
+    );
+    // my own partial request finds no slot for the whole wait (400 ms): then told "busy"
     let mut c = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let t = Instant::now();
     c.write_all(b"{").unwrap();
     let mut told = String::new();
     BufReader::new(&c).read_line(&mut told).unwrap();
+    let waited = t.elapsed();
     assert!(told.contains("busy"), "{told:?}");
+    assert!(
+        waited >= Duration::from_millis(350),
+        "waited for a slot before refusing: {waited:?}"
+    );
     // a whole request still goes through
     assert!(e.run(&["status"], false).ok);
-    for h in &mut holders {
-        h.wait().unwrap();
-    }
-    d.kill().unwrap();
-    d.wait().unwrap();
+    release(d, holders);
+}
+
+#[test]
+fn a_request_finding_the_slots_busy_for_less_than_the_wait_is_served() {
+    use std::io::{BufRead, BufReader, Write};
+    let e = Env::new();
+    let (d, mut holders) = four_holders(&e);
+    let mut c = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    c.write_all(b"{").unwrap();
+    // a slot frees 150 ms later, inside the 400 ms wait: the request is accepted, not refused
+    std::thread::sleep(Duration::from_millis(150));
+    drop(holders[0].stdin.take());
+    holders[0].wait().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    c.write_all(b"\"args\":[\"status\"]}\n").unwrap();
+    let mut got = String::new();
+    BufReader::new(&c).read_line(&mut got).unwrap();
+    assert!(got.contains("\"ok\":true"), "{got:?}");
+    release(d, holders);
 }
