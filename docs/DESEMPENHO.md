@@ -107,7 +107,10 @@ cofres maiores pedirem.
   abertos por `openat(O_DIRECTORY|O_NOFOLLOW)`, com dono e 0700 conferidos; o código é criado relativo ao descritor.
   `kalango-mind confirmar <revisão>` lê o código da entrada padrão (fora da linha de comando, que o `ps` mostra).
 - **Lápides** com HMAC-SHA-256 e uma chave por instalação em `mind.db.tombkey` (0600, fora do arquivo do banco).
-  Lápides antigas (feitas com o hash simples) deixam de valer: não há conteúdo para refazê-las.
+  Lápides antigas (feitas com o hash simples) deixam de valer: não há conteúdo para refazê-las. O banco guarda um
+  valor de conferência da chave: sem a chave (com algo já esquecido) ou com outra chave, o banco **não abre** e diz
+  por quê (uma cópia de segurança sem a chave não reaprende o que a pessoa esqueceu); chave nova só num banco que
+  nada esqueceu. Esquecer um item da quarentena também deixa lápide do trecho.
 - **Esquecer** deixa lápide de cada afirmação do fecho (a Memória esquecida não volta), acha a nota-espelho pelos
   registros de escrita mesmo sem sincronizar, apaga as revisões que a nomeiam; itens da quarentena são esquecíveis
   (`qua-…`).
@@ -115,7 +118,11 @@ cofres maiores pedirem.
   exfiltração; variantes em inglês; cabeçalhos, código e propriedades de notas grandes em conteúdo externo; lembranças
   da Memória que dão ordens vão para a quarentena.
 - **Nota de outra instalação**: as linhas `^c-` ficam com procedência `unknown`, fora dos fatos, sem links e na fila.
-- **Serviço**: no máximo 32 pedidos lidos ao mesmo tempo (`KALANGO_KNOWD_MAX_CONN`), linha de até 64 KiB, esquecer
+- **Detector** (terceira revisão): `sh -c "$(curl …)"`, `eval`, crase, baixar e depois rodar (`&&`, `;`), letras
+  cirílicas e gregas que imitam latinas, mais variantes em inglês e exfiltração por e-mail; em notas externas também o
+  nome do arquivo, os aliases, as etiquetas, todas as propriedades e o caminho de cabeçalhos juntado.
+- **Serviço**: no máximo 32 pedidos lidos ao mesmo tempo (`KALANGO_KNOWD_MAX_CONN`), linha de até 64 KiB chegando
+  inteira em até 10 s, esquecer
   recusado com aviso se a sincronização não para em 10 s. A busca por recência põe conteúdo externo depois do da
   pessoa (§14.14).
 
