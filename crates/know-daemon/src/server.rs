@@ -23,6 +23,8 @@ pub struct Config {
     /// Callers inside this cgroup slice are refused.
     pub agent_slice: String,
     pub watch_vaults: bool,
+    /// Requests being read at the same time (`KALANGO_KNOWD_MAX_CONN`, default 32).
+    pub max_connections: usize,
 }
 
 impl Config {
@@ -43,6 +45,10 @@ impl Config {
             agent_slice: std::env::var("KALANGO_KNOWD_AGENT_SLICE")
                 .unwrap_or_else(|_| peer::AGENTS_SLICE.into()),
             watch_vaults: std::env::var("KALANGO_KNOWD_WATCH").as_deref() != Ok("0"),
+            max_connections: std::env::var("KALANGO_KNOWD_MAX_CONN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(32),
         })
     }
 }
@@ -123,6 +129,22 @@ fn refused(s: &mut UnixStream, e: &str) {
 
 /// One connection, read in its own thread: a client that connects and says nothing (or slowly) never holds the
 /// service; the request goes to the main loop, which owns the store.
+/// Runs `f` with the vault watchers stopped; `None` (and `f` not run) when a running sync does not finish within
+/// `limit`: forgetting never runs next to a sync that could read back what it removes.
+pub(crate) fn with_watchers_paused<T>(
+    gate: &know_vault::sync::Gate,
+    limit: Duration,
+    f: impl FnOnce() -> T,
+) -> Option<T> {
+    let stopped = gate.pause_for(limit);
+    let r = stopped.then(f);
+    gate.resume();
+    r
+}
+
+/// Largest request line accepted (a command line is a few hundred bytes).
+const MAX_REQUEST: u64 = 64 * 1024;
+
 fn read_request(
     mut s: UnixStream,
     agent_slice: &str,
@@ -137,7 +159,15 @@ fn read_request(
         return;
     }
     let mut line = String::new();
-    if BufReader::new(&s).read_line(&mut line).is_err() || line.is_empty() {
+    {
+        use std::io::Read;
+        let mut r = BufReader::new((&s).take(MAX_REQUEST));
+        if r.read_line(&mut line).is_err() || line.is_empty() {
+            return;
+        }
+    }
+    if !line.ends_with('\n') && line.len() as u64 >= MAX_REQUEST {
+        refused(&mut s, "request too long");
         return;
     }
     match serde_json::from_str::<Request>(&line) {
@@ -160,13 +190,22 @@ fn execute(req: Request, mut s: UnixStream, store: &mut Store, gate: &know_vault
             // while forgetting, the watchers hold still (no WAL readers, no re-reading a mirror being removed)
             let forgetting = matches!(cli.cmd, commands::Cmd::Forget { yes: true, .. });
             if forgetting {
-                gate.pause();
+                match with_watchers_paused(gate, Duration::from_secs(10), || {
+                    commands::execute(&cli, store, &Ctx { served: true })
+                }) {
+                    Some(o) => o,
+                    None => Output {
+                        ok: false,
+                        out: String::new(),
+                        err: know_core::i18n::tr(
+                            "A vault sync is still running; nothing was forgotten. Try again in a moment.",
+                        )
+                        .into(),
+                    },
+                }
+            } else {
+                commands::execute(&cli, store, &Ctx { served: true })
             }
-            let o = commands::execute(&cli, store, &Ctx { served: true });
-            if forgetting {
-                gate.resume();
-            }
-            o
         }
         Err(e) => Output {
             ok: !e.use_stderr(),
@@ -289,14 +328,31 @@ pub fn serve(cfg: Config) -> Result<(), String> {
     let mut watchers = HashMap::new();
     spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
     let mut last_upkeep = now_s();
+    let reading = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     loop {
         let mut idle_tick = true;
         match listener.accept() {
             Ok((s, _)) => {
                 idle_tick = false;
                 activity.store(now_s(), Ordering::Relaxed);
-                let (tx, slice) = (jobs_tx.clone(), cfg.agent_slice.clone());
-                std::thread::spawn(move || read_request(s, &slice, &tx));
+                // at most `max_connections` requests being read at once: silent clients cannot pile up threads
+                if reading.load(Ordering::SeqCst) >= cfg.max_connections {
+                    let mut s = s;
+                    let _ = s.set_nonblocking(false);
+                    let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
+                    refused(
+                        &mut s,
+                        "kalango-knowd is busy (too many open requests); try again",
+                    );
+                } else {
+                    reading.fetch_add(1, Ordering::SeqCst);
+                    let (tx, slice, reading) =
+                        (jobs_tx.clone(), cfg.agent_slice.clone(), reading.clone());
+                    std::thread::spawn(move || {
+                        read_request(s, &slice, &tx);
+                        reading.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -331,4 +387,21 @@ pub fn serve(cfg: Config) -> Result<(), String> {
         let _ = std::fs::remove_file(&cfg.socket);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_forget_is_refused_when_the_watchers_do_not_stop_in_time() {
+        let gate = know_vault::sync::Gate::default();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        assert!(gate.enter(&stop), "a sync is running");
+        let r = super::with_watchers_paused(&gate, std::time::Duration::from_millis(50), || 1);
+        assert!(r.is_none(), "not run while a sync holds the database");
+        gate.leave();
+        assert_eq!(
+            super::with_watchers_paused(&gate, std::time::Duration::from_millis(50), || 1),
+            Some(1)
+        );
+    }
 }

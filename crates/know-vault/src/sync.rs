@@ -200,9 +200,13 @@ pub struct Gate {
 impl Gate {
     /// Stops new syncs and waits (up to 10 s) for the running ones to finish. Returns whether they did.
     pub fn pause(&self) -> bool {
+        self.pause_for(std::time::Duration::from_secs(10))
+    }
+    /// [`Gate::pause`] with another time limit.
+    pub fn pause_for(&self, limit: std::time::Duration) -> bool {
         use std::sync::atomic::Ordering;
         self.paused.store(true, Ordering::SeqCst);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let end = std::time::Instant::now() + limit;
         while self.busy.load(Ordering::SeqCst) > 0 {
             if std::time::Instant::now() > end {
                 return false;
@@ -216,7 +220,7 @@ impl Gate {
             .store(false, std::sync::atomic::Ordering::SeqCst);
     }
     /// Waits until not paused, then marks one sync as running.
-    fn enter(&self, stop: &std::sync::atomic::AtomicBool) -> bool {
+    pub fn enter(&self, stop: &std::sync::atomic::AtomicBool) -> bool {
         use std::sync::atomic::Ordering;
         loop {
             if stop.load(Ordering::Relaxed) {
@@ -232,7 +236,7 @@ impl Gate {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
-    fn leave(&self) {
+    pub fn leave(&self) {
         self.busy.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }

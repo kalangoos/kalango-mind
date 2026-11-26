@@ -576,3 +576,35 @@ fn symlinked_runtime_folders_are_refused_and_nothing_outside_is_touched() {
     );
     assert_eq!(std::fs::read_dir(&out2).unwrap().count(), 0);
 }
+
+#[test]
+fn connections_are_capped_and_requests_are_size_limited() {
+    use std::io::{BufRead, Write};
+    let e = Env::new();
+    let mut d = e.daemon(30, &[("KALANGO_KNOWD_MAX_CONN", "2")]);
+    let _a = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    let _b = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let busy = e.run(&["status"], false);
+    assert!(
+        !busy.ok && busy.err.contains("ocupado") || busy.err.contains("busy"),
+        "{busy:?}"
+    );
+    drop(_a);
+    drop(_b);
+    // a huge line without an end is refused, not buffered forever
+    let mut s = std::os::unix::net::UnixStream::connect(e.sock()).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let _ = s.write_all(&vec![b'a'; 200 * 1024]);
+    let mut a = String::new();
+    std::io::BufReader::new(&s).read_line(&mut a).unwrap();
+    let o: serde_json::Value = serde_json::from_str(&a).unwrap();
+    assert_eq!(o["ok"], false, "{o}");
+    // and the service still answers
+    wait_for(
+        || e.run(&["status"], false).ok,
+        "service after the refusals",
+    );
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
