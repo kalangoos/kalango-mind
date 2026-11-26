@@ -133,6 +133,7 @@ fn to_document(
             .map(|f| {
                 f.props
                     .iter()
+                    .filter(|p| !a.blocked_properties.contains(&p.key))
                     .map(|p| NewProperty {
                         key: p.key.clone(),
                         ord: p.ord,
@@ -220,6 +221,15 @@ fn in_foreign_claim(a: &Analysis, span: (usize, usize)) -> bool {
         u.span.is_some_and(|s| s.0 <= span.0 && span.1 <= s.1)
             && foreign_claim(a, u.block_ref.as_deref())
     })
+}
+
+/// The entity name of a file: its stem, or `…` when the stem of external content gives orders.
+fn display_name(a: &Analysis) -> String {
+    if a.entity_name.is_empty() {
+        a.stem().to_owned()
+    } else {
+        a.entity_name.clone()
+    }
 }
 
 fn doc_ref(path: &str) -> String {
@@ -417,7 +427,7 @@ pub fn import(
                     &eid,
                     &NewEntity {
                         kind: kind.into(),
-                        name: a.stem().to_owned(),
+                        name: display_name(a),
                         aliases: a.aliases.clone(),
                         scope: opts.scope.clone(),
                         sensitivity: a.sensitivity,
@@ -511,7 +521,7 @@ pub fn import(
                         predicate,
                         label,
                         object: Object::Entity(to),
-                        text: format!("{} → {target_stem}", a.stem()),
+                        text: format!("{} → {target_stem}", display_name(a)),
                         status: Unconfirmed::Fact,
                         kind: AssertionKind::Link,
                         validity: Validity::recorded_now(),

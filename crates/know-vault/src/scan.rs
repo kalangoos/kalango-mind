@@ -154,6 +154,10 @@ pub struct Analysis {
     pub open_in_obsidian: bool,
     pub units: Vec<UnitText>,
     pub sensitivity: Sensitivity,
+    /// Name of the entity this note stands for (`…` when the file name of external content gives orders).
+    pub entity_name: String,
+    /// Properties of external content that give orders: quarantined, never stored.
+    pub blocked_properties: Vec<String>,
 }
 
 impl Analysis {
@@ -541,6 +545,8 @@ fn analyze(
         open_in_obsidian: cfg.open_files.contains(rel),
         units: Vec::new(),
         sensitivity: Sensitivity::Common,
+        entity_name: String::new(),
+        blocked_properties: Vec::new(),
     };
     if name.contains(['#', '^', '[', ']', '|']) {
         a.flags.push("nome_com_caractere_que_quebra_link".into());
@@ -703,6 +709,31 @@ fn analyze(
         a.quarantine.push(("ordem_escondida", title_base.clone()));
         title_base = "…".into();
     }
+    a.entity_name = title_base.clone();
+    if tainted {
+        // every property, every alias and every tag of external content is checked too
+        for p in &fm.props {
+            let line = format!("{}: {}", p.key, p.value);
+            if gives_orders(&line) {
+                a.quarantine.push(("ordem_escondida", line));
+                a.blocked_properties.push(p.key.clone());
+            }
+        }
+        let mut kept = Vec::new();
+        for al in std::mem::take(&mut a.aliases) {
+            if gives_orders(&al) {
+                a.quarantine.push(("ordem_escondida", al));
+            } else {
+                kept.push(al);
+            }
+        }
+        a.aliases = kept;
+        let blocked = a.blocked_properties.clone();
+        a.tags.retain(|(t, src, _)| {
+            !(*src == "propriedade" && blocked.iter().any(|k| k == "tags" || k == "tag"))
+                && !gives_orders(t)
+        });
+    }
     if excalidraw || too_big {
         // only the name and the properties are read: in external content, those are checked too
         let mut props: Vec<String> = Vec::new();
@@ -724,6 +755,7 @@ fn analyze(
     } else {
         // headings of external notes that give orders are quarantined and left out of every title under them
         let mut bad_headings: Vec<String> = Vec::new();
+        let mut bad_paths: Vec<String> = Vec::new();
         for h in &a.body.headings {
             if gives_orders(&h.text) {
                 a.quarantine.push(("ordem_escondida", h.text.clone()));
@@ -748,15 +780,21 @@ fn analyze(
                     continue;
                 }
             }
-            let path: Vec<&str> = b
-                .heading_path
-                .split(" > ")
-                .filter(|h| !h.is_empty() && !bad_headings.iter().any(|x| x == h))
-                .collect();
-            let title = if path.is_empty() {
+            // an order split across headings shows only in the joined path: then no heading goes into the title
+            let joined_bad = !b.heading_path.is_empty() && gives_orders(&b.heading_path);
+            if joined_bad && !bad_paths.contains(&b.heading_path) {
+                a.quarantine
+                    .push(("ordem_escondida", b.heading_path.clone()));
+                bad_paths.push(b.heading_path.clone());
+            }
+            let any_bad = joined_bad
+                || bad_headings
+                    .iter()
+                    .any(|h| b.heading_path.contains(h.as_str()));
+            let title = if b.heading_path.is_empty() || any_bad {
                 title_base.clone()
             } else {
-                format!("{title_base} > {}", path.join(" > "))
+                format!("{title_base} > {}", b.heading_path)
             };
             let sensitivity = know_core::privacy::detect(raw).sensitivity;
             a.units.push(UnitText {
