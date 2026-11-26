@@ -324,6 +324,7 @@ dependencies = [
  "know-store",
  "libc",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

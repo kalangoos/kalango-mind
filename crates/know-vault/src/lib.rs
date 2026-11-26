@@ -18,6 +18,7 @@ pub mod merge;
 pub mod resolve;
 pub mod scan;
 pub mod sync;
+pub mod watch;
 pub mod write;
 
 pub use scan::{scan, Analysis, FileKind, ScanOptions, VaultScan};

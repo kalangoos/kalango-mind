@@ -173,3 +173,25 @@ pub fn sync(
     let import = import::import(store, &s, opts)?;
     Ok(SyncReport { import, renamed })
 }
+
+/// Watches the vault and syncs after every batch that touches it, until `stop` is set. `on_sync` sees each report
+/// (the daemon logs it; tests wait on it). A batch whose plan has no path (only ignored files) does nothing.
+pub fn watch_and_sync(
+    store: &mut Store,
+    root: &Path,
+    scan_opts: &ScanOptions,
+    opts: &ImportOptions,
+    stop: &std::sync::atomic::AtomicBool,
+    mut on_sync: impl FnMut(&SyncPlan, &SyncReport),
+) -> Result<(), SyncError> {
+    let mut w = crate::watch::Watcher::new(root).map_err(WriteError::Io)?;
+    while let Some(plan) = w.next_plan(stop).map_err(WriteError::Io)? {
+        let empty = matches!(&plan, SyncPlan::Paths { changed, renamed } if changed.is_empty() && renamed.is_empty());
+        if empty {
+            continue;
+        }
+        let r = sync(store, root, scan_opts, opts)?;
+        on_sync(&plan, &r);
+    }
+    Ok(())
+}
