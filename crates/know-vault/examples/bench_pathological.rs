@@ -11,7 +11,6 @@
 use know_core::Scope;
 use know_store::NodeRef;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 const PATTERNS: &[(&str, &str)] = &[
     ("lbracket", "[ "),
@@ -97,6 +96,20 @@ const PATTERNS: &[(&str, &str)] = &[
     ("amp", "&amp; "),
 ];
 
+/// CPU time of this thread: the numbers do not depend on what else the machine is doing.
+fn cpu_time() -> std::time::Duration {
+    let ns = std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|s| s.split_whitespace().next()?.parse::<u64>().ok());
+    match ns {
+        Some(ns) => std::time::Duration::from_nanos(ns),
+        None => {
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            START.get_or_init(std::time::Instant::now).elapsed()
+        }
+    }
+}
+
 fn copy_tree(src: &Path, dst: &Path) {
     std::fs::create_dir_all(dst).unwrap();
     for e in std::fs::read_dir(src).unwrap() {
@@ -144,12 +157,12 @@ fn time_note(base: &Path, body: &str, clipping: bool) -> (f64, f64, f64, f64, i6
         instance_id: "inst-81d0".into(),
     };
     let mut st = know_store::Store::open(&tmp.path().join("mind/mind.db")).unwrap();
-    let t = Instant::now();
+    let t = cpu_time();
     let s = know_vault::scan(&v, &so).unwrap();
-    let scan = t.elapsed().as_secs_f64();
-    let t = Instant::now();
+    let scan = (cpu_time() - t).as_secs_f64();
+    let t = cpu_time();
     let rep = know_vault::import::import(&mut st, &s, &io).unwrap();
-    let import = t.elapsed().as_secs_f64();
+    let import = (cpu_time() - t).as_secs_f64();
     let doc = st.document_by_path(rep.vault_id, rel).unwrap().unwrap();
     let units: i64 = st
         .conn()
@@ -159,13 +172,13 @@ fn time_note(base: &Path, body: &str, clipping: bool) -> (f64, f64, f64, f64, i6
             |r| r.get(0),
         )
         .unwrap();
-    let t = Instant::now();
+    let t = cpu_time();
     let all = know_core::ScopeFilter::person(vec![Scope::Personal]);
     let _ = st.search("a", &all, 5).unwrap();
-    let search = t.elapsed().as_secs_f64();
-    let t = Instant::now();
+    let search = (cpu_time() - t).as_secs_f64();
+    let t = cpu_time();
     st.forget(&NodeRef::Document(doc.id)).unwrap();
-    let forget = t.elapsed().as_secs_f64();
+    let forget = (cpu_time() - t).as_secs_f64();
     (scan, import, search, forget, units)
 }
 

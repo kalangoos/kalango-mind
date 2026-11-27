@@ -245,3 +245,94 @@ fn unique_block_ids_are_scanned_in_linear_time() {
         "took {took:?}"
     );
 }
+
+/// Indexed units are cut at `UNIT_MAX_BYTES`; a secret longer than that, or across the cut, must have been removed
+/// before the cut, and not leave a half in each unit.
+#[test]
+fn a_secret_across_the_cut_is_removed_before_the_unit_is_split() {
+    let sig: String = "aB3_-dEf9"
+        .chars()
+        .cycle()
+        .take(UNIT_MAX_BYTES * 3 / 2)
+        .collect();
+    let jwt = format!("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.{sig}");
+    let pem_body: String = (0..120)
+        .map(|k| {
+            format!("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC{k:04}XyZabcdefghijklmnopqrstuvwxyz0123\n")
+        })
+        .collect();
+    let pem = format!("-----BEGIN PRIVATE KEY-----\n{pem_body}-----END PRIVATE KEY-----");
+    assert!(
+        know_core::privacy::redact_secrets(&jwt).is_some(),
+        "the JWT is a secret"
+    );
+    assert!(
+        know_core::privacy::redact_secrets(&pem).is_some(),
+        "the PEM is a secret"
+    );
+    // a filler of the size that puts the start of the secret just before the cut, with no blank near it
+    let filler = "x ".repeat(UNIT_MAX_BYTES / 2 - 10);
+    for (name, secret) in [("jwt", &jwt), ("pem", &pem), ("jwt_in_fence", &jwt)] {
+        let body = match name {
+            "jwt_in_fence" => format!("```\n{filler}{secret}\n```"),
+            _ => format!("{filler}{secret}\n\nfim"),
+        };
+        let i = import_note(&body, false);
+        let units: Vec<String> = {
+            let mut st =
+                i.st.conn()
+                    .prepare("SELECT body FROM units WHERE document_id = ?1")
+                    .unwrap();
+            st.query_map([i.doc], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        if name != "jwt_in_fence" {
+            assert!(units.len() >= 2, "{name}: split into {} units", units.len());
+        }
+        let probes = [
+            &secret[secret.len() - 40..secret.len() - 8],
+            &secret[60..92],
+        ];
+        for u in &units {
+            for p in probes {
+                assert!(!u.contains(p), "{name}: half of the secret in a unit");
+            }
+        }
+        for suf in ["", "-wal", "-shm"] {
+            if let Ok(b) = std::fs::read(format!("{}{suf}", i.st.path().display())) {
+                for p in probes {
+                    assert!(
+                        !b.windows(p.len()).any(|w| w == p.as_bytes()),
+                        "{name}: half of the secret on disk ({suf})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_secret_in_a_long_heading_is_removed_before_the_path_is_cut() {
+    // a token of 40 bytes that ends past the 256-byte cut of the path: cut short it matches nothing
+    let token = "ghp_aB3dEf9hIjKlMnOpQrStUvWxYz0123456789";
+    assert!(know_core::privacy::redact_secrets(token).is_some());
+    assert!(know_core::privacy::redact_secrets(&token[..8]).is_none());
+    let body = format!("# {}{token}\n\ntexto abaixo\n", "a ".repeat(124));
+    let i = import_note(&body, false);
+    let mut st =
+        i.st.conn()
+            .prepare("SELECT heading_path FROM blocks WHERE document_id = ?1")
+            .unwrap();
+    let paths: Vec<String> = st
+        .query_map([i.doc], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert!(!paths.is_empty());
+    for p in &paths {
+        assert!(!p.contains(&token[..8]), "half of the secret in {p:?}");
+        assert!(p.len() <= know_vault::body::HEADING_PATH_MAX);
+    }
+}

@@ -919,7 +919,9 @@ fn cap_records(a: &mut Analysis) {
                 out.push(u);
                 continue;
             }
-            let mut rest = u.body.as_str();
+            // the secrets go first: a key or a token cut in two would match nothing in either half
+            let cleaned = know_core::privacy::clean_for_storage(&u.body).0;
+            let mut rest = cleaned.as_str();
             let mut first = true;
             while !rest.is_empty() {
                 let mut cut = rest.len().min(UNIT_MAX_BYTES);

@@ -747,6 +747,10 @@ pub fn parse(text: &str, from: usize) -> Body {
             .collect::<Vec<_>>()
             .join(" > ");
         if p.len() > HEADING_PATH_MAX {
+            // a secret in a heading is removed before the cut: cut in two it would match in neither half
+            p = know_core::privacy::clean_for_storage(&p).0;
+        }
+        if p.len() > HEADING_PATH_MAX {
             let mut k = HEADING_PATH_MAX;
             while !p.is_char_boundary(k) {
                 k -= 1;
