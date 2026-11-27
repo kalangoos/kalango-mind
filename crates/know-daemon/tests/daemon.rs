@@ -107,9 +107,11 @@ fn wait_exit(c: &mut Child, secs: u64) -> bool {
 }
 
 #[test]
-fn the_service_answers_owns_the_database_watches_the_vault_and_exits_when_idle() {
+fn the_service_answers_owns_the_database_and_watches_the_vault() {
     let e = Env::new();
-    let mut d = e.daemon(4, &[]);
+    // a long idle time: under load the gaps between requests here (an import, the watcher's sync) must never be
+    // taken for idleness (the idle exit has its own test)
+    let mut d = e.daemon(300, &[]);
     let st = e.json(&["status"], false);
     assert_eq!(st["via"], "kalango-knowd");
     assert_eq!(st["pid"], d.id());
@@ -184,13 +186,26 @@ fn the_service_answers_owns_the_database_watches_the_vault_and_exits_when_idle()
         .unwrap()
         .is_empty());
 
-    // idle: the service exits, removes its socket and releases the lock
+    // the lock goes with the process
+    d.kill().unwrap();
+    d.wait().unwrap();
+    let direct = e.run(&["--db", &db, "--json", "status"], false);
+    assert!(direct.ok, "{direct:?}");
+    assert!(direct.out.contains("\"direto\""));
+}
+
+#[test]
+fn the_service_exits_when_idle_removes_its_socket_and_releases_the_lock() {
+    let e = Env::new();
+    let mut d = e.daemon(6, &[]);
+    assert!(e.run(&["status"], false).ok);
     assert!(
-        wait_exit(&mut d, 20),
+        wait_exit(&mut d, 60),
         "kalango-knowd did not exit when idle"
     );
     assert!(d.wait().unwrap().success());
     assert!(!e.sock().exists());
+    let db = e.db().to_string_lossy().into_owned();
     let direct = e.run(&["--db", &db, "--json", "status"], false);
     assert!(direct.ok, "{direct:?}");
     assert!(direct.out.contains("\"direto\""));
@@ -1065,4 +1080,55 @@ fn a_request_finding_the_slots_busy_for_less_than_the_wait_is_served() {
     BufReader::new(&c).read_line(&mut got).unwrap();
     assert!(got.contains("\"ok\":true"), "{got:?}");
     release(d, holders);
+}
+
+#[test]
+fn searching_a_hostile_note_is_fast_and_never_holds_other_requests() {
+    // one line of ~1 MB where the searched word repeats: FTS5's snippet() took over a minute on this
+    let e = Env::new();
+    let mut d = e.daemon(120, &[]);
+    e.json(&["init", "--vault", e.vault.to_str().unwrap()], false);
+    std::fs::write(
+        e.vault.join("Notas/hostil.md"),
+        "palavra a ".repeat(100_000),
+    )
+    .unwrap();
+    let r = e.json(&["vault", "import", e.vault.to_str().unwrap()], false);
+    assert!(r["import"]["added"].as_u64().unwrap() >= 30);
+
+    let sock = e.sock();
+    let searcher = std::thread::spawn(move || {
+        let t = Instant::now();
+        let a = vec!["--json".to_owned(), "search".to_owned(), "a".to_owned()];
+        let o = client::run(&a, false, Some(&sock), |_| true);
+        (o, t.elapsed())
+    });
+    // a status while the search runs
+    std::thread::sleep(Duration::from_millis(100));
+    let t = Instant::now();
+    let st = e.run(&["status"], false);
+    assert!(st.ok, "{st:?}");
+    assert!(
+        t.elapsed() < Duration::from_secs(1),
+        "status during a search: {:?}",
+        t.elapsed()
+    );
+    let (o, took) = searcher.join().unwrap();
+    assert!(o.ok, "{o:?}");
+    assert!(
+        took < Duration::from_secs(1),
+        "search of a 1 MB note: {took:?}"
+    );
+    let v: serde_json::Value = serde_json::from_str(&o.out).unwrap();
+    let hits = v["trechos"].as_array().unwrap();
+    assert!(
+        hits.iter()
+            .any(|h| h["snippet"].as_str().unwrap().contains("[a]")),
+        "{v}"
+    );
+    assert!(hits
+        .iter()
+        .all(|h| h["snippet"].as_str().unwrap().len() < 2000));
+    d.kill().unwrap();
+    d.wait().unwrap();
 }
