@@ -692,15 +692,26 @@ const KWARG_VALUES: &[&str] = &[
     "sha1", "sha256", "sha384", "sha512", "md5", "utf-8", "utf8", "ascii", "latin-1", "none",
 ];
 
-/// `--from-literal=password=$X`, `user=ana`: a `name=value` word. (Base64 padding is `=` at the end, never inside.)
+/// `--from-literal=password=$X`, `api_key_header=X-Api-Key`: a `name=value` word that is not itself a value. Not
+/// exempt: a tail made only of `=` (`password=dGhp…==` is base64, the name there is the key); a name that is a secret
+/// name (`password=…`), which is judged by its tail like any value (`password=$DB_PASS` stays,
+/// `password=dGhpc2lzYXNlY3JldA==` goes); and a short plain name (`ab=Zq8kLm2pQ7`), which is part of a secret, not
+/// a key. What is left is a name with a separator (`api_key_header`, `--from-literal`).
 fn name_value_word(v: &str) -> bool {
     v.split_once('=').is_some_and(|(n, rest)| {
-        !rest.is_empty()
-            && !rest.starts_with(['"', '\''])
-            && n.len() >= 2
+        let tail = rest.trim_start_matches('=');
+        let name_like = n.len() >= 2
             && n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
             && n.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        name_like
+            && !tail.is_empty()
+            && !rest.starts_with(['"', '\''])
+            && if secret_key_name(n) {
+                !looks_secret(tail)
+            } else {
+                n.contains(['_', '-', '.'])
+            }
     })
 }
 
@@ -1960,6 +1971,42 @@ mod tests {
             "session = requests.Session()",
             "git clone ssh://git@github.com/x/y.git",
             "password: \"changeme\"",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn name_value_words_are_judged_by_their_tail() {
+        // the word itself, as the keyword rules see it
+        assert!(looks_secret("password=dGhpc2lzYXNlY3JldA=="));
+        assert!(looks_secret("ab=Zq8kLm2pQ7"));
+        assert!(looks_secret("secret_key=Zq8kLm2pQ7"));
+        assert!(!looks_secret("password=$DB_PASS"));
+        assert!(!looks_secret("api_key_header=X-Api-Key"));
+        assert!(!name_value_word("pre_fix=="));
+        assert!(!name_value_word("password=dGhpc2lzYXNlY3JldA=="));
+        assert!(!name_value_word("ab=Zq8kLm2pQ7"));
+        assert!(name_value_word("--from-literal=password=$DB_PASS"));
+        for (input, want) in [
+            ("password=dGhpc2lzYXNlY3JldA==", "password=[REDACTED]"),
+            ("PASSWORD=ab=Zq8kLm2pQ7", "PASSWORD=[REDACTED]"),
+            (
+                "segredo: password=dGhpc2lzYXNlY3JldA==",
+                "segredo: password=[REDACTED]",
+            ),
+            (
+                "kubectl create secret generic db --from-literal=password=dGhpc2lzYXNlY3JldA==",
+                "kubectl create secret generic db --from-literal=password=[REDACTED]",
+            ),
+            ("token ab=Zq8kLm2pQ7", "token [REDACTED]"),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        for keep in [
+            "kubectl create secret generic db --from-literal=password=$DB_PASS",
+            "api_key_header=X-Api-Key",
+            "secret --from-literal=user=ana",
         ] {
             assert_eq!(r(keep), keep, "{keep}");
         }
