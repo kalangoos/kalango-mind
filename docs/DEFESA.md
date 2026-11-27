@@ -238,7 +238,7 @@ texto é julgado das duas maneiras** (`curl URL<br>| sh` é um comando partido n
 outra tag (`<important>`, `<system>`) vira um espaço. Entidades `&nbsp;` e `&Tab;` viram espaço, `&amp; &lt; &gt; &quot;
 &apos;` e os códigos ASCII `&#99;`/`&#x63;` viram o caractere; a quebra por entidade (`&#10;`, `&#13;`, `&NewLine;`) vale como a
 de `<br>` (quebra numa leitura, espaço na outra) e `&#9;`/`&Tab;` viram espaço. Limites: outras entidades nomeadas (`&hellip;`, `&middot;`), comentários dentro de uma palavra (`cu<!--x-->rl`),
-tags de mais de 400 caracteres, `<script>`/CDATA e entidades escritas sem o `;` passam.
+tags de mais de 400 caracteres, `<script>`/CDATA e entidades NOMEADAS escritas sem o `;` (`&nbsp`) passam; as numéricas sem `;` (`&#32`, `&#x0020`) são decodificadas e pegas.
 
 ### Falsos positivos conhecidos de "o assistente/agente deve" (limite)
 
@@ -570,6 +570,7 @@ colchete (`x_Zq8vK2(…`) passa a ser tomada por código: limite aceito.
   `[0u8; 32]`, `(0..10)`, `(F1-F12)`, `(PBKDF2)`, `Operator::new(…)`, `Field(min_length=8)`, `items[0]`, `key (F1-F12)`,
   `var(--spacing-16)`, `"$(openssl rand -hex 24)"`, e um valor que acaba num `(` aberto (`K8sTokenGenerator(`).
 - **Mais formas**: `--client_secret VALOR` / `--password VALOR` / `--api-key VALOR` (o nome da opção precisa acabar em
+- **Falsos positivos conhecidos do apagador** (rodada 16): `--client-secret env:CLIENT_SECRET` e `<secret>REPLACE_ME</secret>` são apagados; o primeiro é uma referência a variável, o segundo um marcador de exemplo.
   password, passwd, pass, pwd, secret, token, passphrase, senha ou ser `api-key`/`secret-key`/`private-key`; `--session-id`,
   `--secret-namespace`, `--credentials` e `--initial-cluster-token etcd-cluster-1` ficam), `db_password is VALOR` /
   `db_password é VALOR` (nome composto de segredo, depois `is`/`é`/`was`) e XML `<password>VALOR</password>` (um valor que
@@ -607,7 +608,7 @@ na rodada 15 (todos valores de exemplo sob chaves de senha: `NewPassword: 'new-p
 por `_` sob uma chave que não é `passphrase` (`password=correct_horse_battery`) continua passando, por parecer um
 identificador de código.
 
-### Taxas medidas (corpus do crítico, rodadas 6 a 15, `probe`, 2026-11-26)
+### Taxas medidas (corpus do crítico, rodadas 6 a 16, `probe`, 2026-11-26 e 27)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
 nos falsos positivos, texto normal que o apagador altera. "Antes" é a linha de base de cada rodada (o HEAD de main
