@@ -41,7 +41,7 @@ O que mudou, na ordem em que as medições mandaram:
    cada termo vem da tabela `fts5vocab` (migração 4). Nas 1 000 buscas, 185 caíram nesse caso em 100 000 unidades.
    Uma busca com qualquer termo menos frequente continua no BM25, e o custo fica limitado pelas linhas que casam com
    o termo mais raro.
-4. **Trechos e tempo da busca (rodada 11)**: o `snippet()` do FTS5 é quadrático no número de ocorrências do termo
+3. **Trechos e tempo da busca (rodada 11)**: o `snippet()` do FTS5 é quadrático no número de ocorrências do termo
    dentro de uma unidade. Uma nota de uma linha com `palavra a ` repetido (1 MB) e a busca `a` levava mais de um minuto
    (no serviço, um `status` concorrente esperou 105,8 s), e o serviço inteiro ficava parado. Agora o trecho é montado
    em Rust: varre o texto da unidade até a primeira ocorrência do termo e corta uma janela fixa (60 bytes antes, 200
@@ -50,11 +50,35 @@ O que mudou, na ordem em que as medições mandaram:
    HTML, `[[a]]`, `a:: b`, tabela, `#a`) e a busca `a`: **63 ms no total** (testes
    `a_one_megabyte_note_with_the_term_repeated_is_searched_in_milliseconds` e
    `searching_a_hostile_note_is_fast_and_never_holds_other_requests`). Além
-   disso a busca tem **orçamento de 800 ms** (`SEARCH_BUDGET`): uma thread vigia interrompe a consulta SQL e os laços
-   conferem o relógio; ao estourar, a busca devolve o erro "The search took too long" em vez de segurar o serviço (teste
-   `a_search_that_runs_out_of_its_budget_stops_with_an_error`). **Limite**: a busca ainda roda no mesmo fio que os
-   demais pedidos do serviço, então uma busca que chegue ao orçamento atrasa os outros em até 0,8 s; o pior caso por
-   unidade é uma varredura linear de até 2 MiB (o teto de uma nota) por trecho devolvido.
+   disso a busca tem **orçamento de 800 ms** (`SEARCH_BUDGET`): uma thread vigia interrompe a consulta SQL (repetindo
+   o `interrupt` a cada 1 ms, porque o SQLite esquece uma interrupção que cai entre duas consultas) e o laço dos
+   trechos confere o relógio; ao estourar, a busca devolve o erro "The search took too long" em vez de segurar o
+   serviço. Com o orçamento de 1 ms e de 5 ms numa consulta de 63 ms (120 000 unidades, `alfa beta`), a busca volta em
+   1,2 ms e 5,2 ms (teste `a_budget_of_a_few_milliseconds_cuts_a_slow_query_short`; sem o `interrupt` ele falha). O
+   pior caso por unidade é uma varredura linear de até 2 MiB (o teto de uma nota) por trecho devolvido.
+
+## Serviço: operações longas fora do laço principal (rodada 12)
+
+Antes, o laço do `kalango-knowd` executava um pedido por vez, então um `forget` ou um `vault import` paralisava o
+serviço inteiro. Medido com um `status` a cada 100 ms durante a operação (um `forget` de uma nota de 1 MB de palavras
+todas diferentes, e a importação de 40 notas de 250 KB de palavras diferentes):
+
+| Operação | Duração | `status` mais lento, antes | `status` mais lento, depois |
+| --- | --- | --- | --- |
+| `forget` de 1 MB | 4,5 s | 4,37 s | 41 ms |
+| `vault import` de 40 notas de 250 KB | 10,1 s a 10,4 s | 10,06 s | 43 ms |
+
+Agora tudo o que pode escrever (`forget`, `vault import/sync/export`, `remember`, `confirmar`, `memoria importar`,
+`init`, a limpeza e a retenção) roda em **uma única thread de escrita**, em ordem de chegada, com a sua própria conexão
+SQLite (WAL: os leitores não esperam o escritor). O laço principal atende só leituras curtas (`status`, `search`,
+`show`, `stats`) com a conexão dele. A verificação do usuário e do cgroup, o token de confirmação, os tombstones e o
+esquecer são o mesmo código de antes, apenas executado na thread de escrita. **Custos e limites**: uma segunda conexão
+SQLite (poucos MB); `stats` e `search` enxergam uma escrita só depois do commit; uma leitura que chegue enquanto o
+`forget` faz `wal_checkpoint(TRUNCATE)` pode esperar o checkpoint (até 5 s de `busy_timeout`) e o checkpoint espera
+leitores. A importação em si continua cara (a primeira importação de notas hostis é de CPU), mas não segura mais o
+serviço. Testes: `a_forget_of_a_hostile_note_does_not_hold_the_service`,
+`an_import_of_many_hostile_notes_does_not_hold_the_service` e
+`writes_run_one_at_a_time_in_arrival_order_while_reads_are_served`.
 
 ## Esquecer
 
