@@ -1,0 +1,71 @@
+//! Development and test aid: draws the window into a PNG and dumps the geometry of the named widgets, then closes.
+//! Off unless `KALANGO_MIND_CAPTURA=<file.png>` is set (`KALANGO_MIND_CAPTURA_MS` waits for the data, 1500 by
+//! default; `KALANGO_MIND_GEOMETRIA=<file.json>` writes the rectangles). The capture is `WidgetPaintable` →
+//! texture → PNG, the "rápida" capture of docs/TELAS.md §8.3.
+
+use gtk::glib;
+use gtk::prelude::*;
+
+pub fn schedule(window: &gtk::ApplicationWindow) {
+    let Some(png) = std::env::var_os("KALANGO_MIND_CAPTURA") else {
+        return;
+    };
+    let after = std::env::var("KALANGO_MIND_CAPTURA_MS")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1500);
+    let win = window.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(u64::from(after)), move || {
+        if let Err(e) = capture(&win, std::path::Path::new(&png)) {
+            eprintln!("kalango-mind-app: captura falhou: {e}");
+        }
+        if let Some(json) = std::env::var_os("KALANGO_MIND_GEOMETRIA") {
+            if let Err(e) = std::fs::write(&json, geometry(&win)) {
+                eprintln!("kalango-mind-app: geometria falhou: {e}");
+            }
+        }
+        if let Some(app) = win.application() {
+            app.quit();
+        }
+    });
+}
+
+fn capture(win: &gtk::ApplicationWindow, path: &std::path::Path) -> Result<(), String> {
+    let (w, h) = (win.width(), win.height());
+    let paintable = gtk::WidgetPaintable::new(Some(win));
+    let snapshot = gtk::Snapshot::new();
+    paintable.snapshot(&snapshot, f64::from(w), f64::from(h));
+    let node = snapshot.to_node().ok_or("janela sem conteúdo")?;
+    let renderer = win
+        .native()
+        .and_then(|n| n.renderer())
+        .ok_or("sem renderizador")?;
+    let texture = renderer.render_texture(&node, None);
+    texture
+        .save_to_png(path)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// `{"nome": {"x":..,"y":..,"w":..,"h":..}}` for every widget that has a name, relative to the window.
+fn geometry(win: &gtk::ApplicationWindow) -> String {
+    let mut out = serde_json::Map::new();
+    fn walk(w: &gtk::Widget, root: &gtk::Widget, out: &mut serde_json::Map<String, serde_json::Value>) {
+        let name = w.widget_name();
+        if !name.is_empty() && w.is_mapped() && !name.starts_with("Gtk") {
+            if let Some(r) = w.compute_bounds(root) {
+                out.insert(
+                    name.to_string(),
+                    serde_json::json!({"x": r.x(), "y": r.y(), "w": r.width(), "h": r.height()}),
+                );
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(ch) = c {
+            walk(&ch, root, out);
+            c = ch.next_sibling();
+        }
+    }
+    let root: gtk::Widget = win.clone().upcast();
+    walk(&root, &root, &mut out);
+    serde_json::to_string_pretty(&out).unwrap_or_default()
+}

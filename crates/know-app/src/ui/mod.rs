@@ -1,0 +1,661 @@
+//! The window: the 64 px rail with the app icon and the sections, the 48 px toolbar (breadcrumb, "Buscar no
+//! conhecimento ou pedir…" and the window controls drawn as the sibling Kalango apps do), the pages, and the
+//! adaptive layout: **wide** (rail + breadcrumb + search) from 700 px, **narrow** below (no rail, a page selector in
+//! the toolbar). No fixed window size: the layout follows the width the window gets.
+//!
+//! Structure and measures follow the Design System page "39 · Kalango Mind" (see `testes/design/*.json`); the shell
+//! is the pattern of `kalango-train-app/src/ui/mod.rs`.
+
+pub mod anim;
+pub mod clamp;
+pub mod explorer;
+pub mod widgets;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gtk::glib;
+use gtk::prelude::*;
+
+use crate::i18n::tr;
+use crate::vm::{EngineState, Probe, Tone};
+use crate::worker::{Req, Resp, Worker};
+use anim::Anims;
+use widgets::{hbox, icon, label, vbox};
+
+/// Width classes: wide (rail, breadcrumb, search) and narrow (page selector, one column).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Wide,
+    Narrow,
+}
+
+impl Layout {
+    pub fn of(width: i32) -> Layout {
+        if width >= 700 {
+            Layout::Wide
+        } else {
+            Layout::Narrow
+        }
+    }
+}
+
+/// The destinations of the rail, in the design's order (Ajustes at the foot).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Explorer,
+    Review,
+    Timeline,
+    Vault,
+    Context,
+    Permissions,
+    Quarantine,
+    Forget,
+    Settings,
+}
+
+impl Section {
+    pub const RAIL: [Section; 8] = [
+        Section::Explorer,
+        Section::Review,
+        Section::Timeline,
+        Section::Vault,
+        Section::Context,
+        Section::Permissions,
+        Section::Quarantine,
+        Section::Forget,
+    ];
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Explorer => tr("Explorer"),
+            Section::Review => tr("Review"),
+            Section::Timeline => tr("Timeline"),
+            Section::Vault => tr("Vault"),
+            Section::Context => tr("Context"),
+            Section::Permissions => tr("Permissions"),
+            Section::Quarantine => tr("Quarantine"),
+            Section::Forget => tr("Forget and export"),
+            Section::Settings => tr("Settings"),
+        }
+    }
+    fn icon(self) -> &'static str {
+        match self {
+            Section::Explorer => "graph",
+            Section::Review => "check",
+            Section::Timeline => "clock",
+            Section::Vault => "folder",
+            Section::Context => "eye",
+            Section::Permissions => "shield",
+            Section::Quarantine => "alert",
+            Section::Forget => "trash",
+            Section::Settings => "gear",
+        }
+    }
+    pub fn key(self) -> &'static str {
+        match self {
+            Section::Explorer => "explorer",
+            Section::Review => "review",
+            Section::Timeline => "timeline",
+            Section::Vault => "vault",
+            Section::Context => "context",
+            Section::Permissions => "permissions",
+            Section::Quarantine => "quarantine",
+            Section::Forget => "forget",
+            Section::Settings => "settings",
+        }
+    }
+    /// From the `--section` argument.
+    pub fn from_key(k: &str) -> Option<Section> {
+        Self::RAIL
+            .iter()
+            .copied()
+            .chain([Section::Settings])
+            .find(|s| s.key() == k)
+    }
+}
+
+/// What every page shares: the worker, the animations and the engine state.
+pub struct Ctx {
+    pub window: gtk::ApplicationWindow,
+    pub worker: Worker,
+    pub anims: Anims,
+    pub layout: Cell<Layout>,
+    pub state: RefCell<EngineState>,
+    pub probe: RefCell<Option<Probe>>,
+    generation: Cell<u64>,
+    toast: RefCell<Option<Rc<dyn Fn(&str, Tone)>>>,
+}
+
+impl Ctx {
+    pub fn toast(&self, text: &str, tone: Tone) {
+        let f = self.toast.borrow().clone();
+        if let Some(f) = f {
+            f(text, tone);
+        }
+    }
+    /// Asks for a fresh probe; only the newest answer is applied.
+    pub fn refresh(&self) {
+        let g = self.generation.get() + 1;
+        self.generation.set(g);
+        self.worker.send(Req::Probe { generation: g });
+    }
+}
+
+struct Shell {
+    ctx: Rc<Ctx>,
+    rail: gtk::WindowHandle,
+    nav_buttons: Vec<(Section, gtk::Button, gtk::Box)>,
+    stack: gtk::Stack,
+    small_icon: gtk::Image,
+    crumb: gtk::Label,
+    search: gtk::Box,
+    page_button: gtk::MenuButton,
+    page_label: gtk::Label,
+    menu_button: gtk::MenuButton,
+    section: Cell<Section>,
+    explorer: Rc<explorer::Explorer>,
+    toast_box: gtk::Box,
+    toast_label: gtk::Label,
+    toast_serial: Cell<u64>,
+}
+
+/// The app icon (the lilac graph of the system's icon family).
+pub fn app_icon(px: i32) -> gtk::Image {
+    let bytes = glib::Bytes::from_static(include_bytes!("../../assets/icone-kalango-mind.png"));
+    let img = match gtk::gdk::Texture::from_bytes(&bytes) {
+        Ok(t) => gtk::Image::from_paintable(Some(&t)),
+        Err(_) => gtk::Image::new(),
+    };
+    img.set_pixel_size(px);
+    img
+}
+
+/// `(width, height)` of the first window: `$KALANGO_MIND_TAMANHO` (`1640x930`) or 1280 × 800.
+pub fn initial_size() -> (i32, i32) {
+    std::env::var("KALANGO_MIND_TAMANHO")
+        .ok()
+        .and_then(|s| {
+            let (a, b) = s.split_once('x')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+        .unwrap_or((1280, 800))
+}
+
+fn probe_interval() -> u32 {
+    std::env::var("KALANGO_MIND_SONDA_S")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|s| (1..=3600).contains(s))
+        .unwrap_or(5)
+}
+
+pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::ApplicationWindow {
+    let display = gtk::gdk::Display::default().expect("display");
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(&format!(
+        "{}\nflowboxchild {{ padding: 0; }}",
+        crate::style::css(crate::style::wants_light())
+    ));
+    // above the user's gtk.css so a desktop theme cannot round the buttons or strip their padding
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_USER + 1,
+    );
+
+    let (w, h) = initial_size();
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title(tr("Kalango Mind"))
+        .default_width(w)
+        .default_height(h)
+        .build();
+    window.add_css_class("mind");
+    window.set_icon_name(Some("kalango-mind"));
+    // a titlebar of nothing: the window keeps the client-side frame (resize edges) and draws its own toolbar
+    let no_titlebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    no_titlebar.set_visible(false);
+    window.set_titlebar(Some(&no_titlebar));
+
+    let (worker, answers) = Worker::start();
+    let anims = Anims::new(&window);
+    let ctx = Rc::new(Ctx {
+        window: window.clone(),
+        worker,
+        anims,
+        layout: Cell::new(Layout::of(w)),
+        state: RefCell::new(EngineState::Starting),
+        probe: RefCell::new(None),
+        generation: Cell::new(0),
+        toast: RefCell::new(None),
+    });
+
+    // rail (64 px: icon, divider, the 8 destinations, a gap, Ajustes)
+    let rail = vbox(4);
+    rail.add_css_class("rail");
+    rail.set_size_request(64, -1);
+    rail.set_hexpand(false);
+    let big_icon = app_icon(36);
+    big_icon.set_halign(gtk::Align::Center);
+    rail.append(&big_icon);
+    let div = hbox(0);
+    div.add_css_class("divider");
+    div.set_halign(gtk::Align::Center);
+    rail.append(&div);
+    let mut nav_buttons = Vec::new();
+    let mk_nav = |s: Section| {
+        let b = gtk::Button::new();
+        b.add_css_class("nav");
+        b.set_widget_name(&format!("nav-{}", s.key()));
+        b.set_tooltip_text(Some(s.title()));
+        b.set_halign(gtk::Align::Center);
+        let ov = gtk::Overlay::new();
+        let ic = icon(s.icon(), 24, &[]);
+        ic.set_size_request(44, 40);
+        ov.set_child(Some(&ic));
+        let marker = hbox(0);
+        marker.add_css_class("nav-marker");
+        marker.set_halign(gtk::Align::Start);
+        marker.set_valign(gtk::Align::Center);
+        marker.set_visible(false);
+        ov.add_overlay(&marker);
+        b.set_child(Some(&ov));
+        b.update_property(&[gtk::accessible::Property::Label(s.title())]);
+        (s, b, marker)
+    };
+    for s in Section::RAIL {
+        let t = mk_nav(s);
+        rail.append(&t.1);
+        nav_buttons.push(t);
+    }
+    let gap = vbox(0);
+    gap.set_vexpand(true);
+    rail.append(&gap);
+    let t = mk_nav(Section::Settings);
+    rail.append(&t.1);
+    nav_buttons.push(t);
+    let rail_handle = gtk::WindowHandle::new();
+    rail_handle.set_child(Some(&rail));
+
+    // toolbar (48 px)
+    let toolbar = hbox(10);
+    toolbar.add_css_class("toolbar");
+    toolbar.set_widget_name("toolbar");
+    let small_icon = app_icon(24);
+    toolbar.append(&small_icon);
+    let brand = label(tr("Kalango Mind"), &["app-title"]);
+    brand.set_widget_name("brand");
+    toolbar.append(&brand);
+    let crumb = label("", &["muted", "t13"]);
+    toolbar.append(&crumb);
+    toolbar.append(&widgets::spacer());
+    let search = hbox(8);
+    search.add_css_class("searchbox");
+    search.set_widget_name("search");
+    search.set_size_request(380, 32);
+    search.set_hexpand(false);
+    search.set_valign(gtk::Align::Center);
+    search.append(&icon("spark", 13, &["accent-fg"]));
+    let entry = gtk::Entry::new();
+    entry.set_placeholder_text(Some(tr("Search knowledge or ask…")));
+    entry.set_hexpand(true);
+    search.append(&entry);
+    search.append(&label("Ctrl K", &["kbd"]));
+    toolbar.append(&search);
+    let page_label = label("", &[]);
+    let page_inner = hbox(6);
+    page_inner.append(&page_label);
+    page_inner.append(&icon("chevdown", 8, &["muted-fg"]));
+    let page_button = gtk::MenuButton::new();
+    page_button.add_css_class("pagesel");
+    page_button.set_widget_name("pagesel");
+    page_button.set_child(Some(&page_inner));
+    page_button.set_valign(gtk::Align::Center);
+    page_button.set_always_show_arrow(false);
+    toolbar.append(&page_button);
+    let menu_button = gtk::MenuButton::new();
+    menu_button.add_css_class("toolbtn");
+    menu_button.set_widget_name("menu");
+    menu_button.set_child(Some(&icon("list", 30, &["text2"])));
+    menu_button.set_valign(gtk::Align::Center);
+    menu_button.set_tooltip_text(Some(tr("Go to")));
+    toolbar.append(&menu_button);
+    let controls = hbox(8);
+    controls.set_widget_name("controls");
+    controls.set_valign(gtk::Align::Center);
+    for (name, tip) in [
+        ("min", tr("Minimize")),
+        ("max", tr("Maximize")),
+        ("close", tr("Close")),
+    ] {
+        let b = gtk::Button::new();
+        b.add_css_class("winctl");
+        if name == "close" {
+            b.add_css_class("close");
+        }
+        b.set_child(Some(&icon(name, 16, &[])));
+        b.set_tooltip_text(Some(tip));
+        let win = window.clone();
+        b.connect_clicked(move |_| match name {
+            "min" => win.minimize(),
+            "max" => {
+                if win.is_maximized() {
+                    win.unmaximize()
+                } else {
+                    win.maximize()
+                }
+            }
+            _ => win.close(),
+        });
+        controls.append(&b);
+    }
+    toolbar.append(&controls);
+    let toolbar_handle = gtk::WindowHandle::new();
+    toolbar_handle.set_child(Some(&toolbar));
+
+    // pages
+    let explorer = explorer::Explorer::new(ctx.clone());
+    let stack = gtk::Stack::new();
+    stack.set_hhomogeneous(false);
+    stack.set_vhomogeneous(false);
+    stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+    stack.set_transition_duration(if crate::motion::reduced() { 90 } else { 180 });
+    stack.set_hexpand(true);
+    stack.set_vexpand(true);
+    stack.add_named(&explorer.root, Some(Section::Explorer.key()));
+    for s in Section::RAIL.iter().skip(1).chain([&Section::Settings]) {
+        stack.add_named(&not_yet(*s), Some(s.key()));
+    }
+    let content = vbox(0);
+    content.add_css_class("content");
+    content.append(&stack);
+
+    let main = vbox(0);
+    main.set_hexpand(true);
+    main.append(&toolbar_handle);
+    main.append(&content);
+    let root = hbox(0);
+    root.append(&rail_handle);
+    root.append(&main);
+
+    // overlay: width watcher, toast
+    let over = gtk::Overlay::new();
+    over.set_child(Some(&root));
+    let watcher = gtk::DrawingArea::new();
+    watcher.set_can_target(false);
+    watcher.set_hexpand(true);
+    watcher.set_vexpand(true);
+    over.add_overlay(&watcher);
+    over.set_measure_overlay(&watcher, false);
+    let toast_box = hbox(8);
+    toast_box.add_css_class("toast");
+    toast_box.set_halign(gtk::Align::Center);
+    toast_box.set_valign(gtk::Align::End);
+    toast_box.set_margin_bottom(16);
+    toast_box.set_visible(false);
+    let toast_label = widgets::wrapping("", &["t12"]);
+    toast_label.set_max_width_chars(60);
+    toast_box.append(&toast_label);
+    over.add_overlay(&toast_box);
+    window.set_child(Some(&over));
+
+    let shell = Rc::new(Shell {
+        ctx: ctx.clone(),
+        rail: rail_handle,
+        nav_buttons,
+        stack,
+        small_icon,
+        crumb,
+        search,
+        page_button,
+        page_label,
+        menu_button,
+        section: Cell::new(Section::Explorer),
+        explorer,
+        toast_box,
+        toast_label,
+        toast_serial: Cell::new(0),
+    });
+    shell.build_menus();
+
+    // wiring
+    {
+        let s = Rc::downgrade(&shell);
+        *ctx.toast.borrow_mut() = Some(Rc::new(move |t, tone| {
+            if let Some(s) = s.upgrade() {
+                s.show_toast(t, tone);
+            }
+        }));
+    }
+    for (sec, b, _) in &shell.nav_buttons {
+        let s = Rc::downgrade(&shell);
+        let sec = *sec;
+        b.connect_clicked(move |_| {
+            if let Some(s) = s.upgrade() {
+                s.navigate(sec);
+            }
+        });
+    }
+    {
+        // Ctrl K: the search field, from anywhere in the window
+        let e2 = entry.clone();
+        let sc = gtk::ShortcutController::new();
+        sc.set_scope(gtk::ShortcutScope::Global);
+        sc.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("<Control>k"),
+            Some(gtk::CallbackAction::new(move |_, _| {
+                e2.grab_focus();
+                glib::Propagation::Stop
+            })),
+        ));
+        window.add_controller(sc);
+    }
+    {
+        let s = Rc::downgrade(&shell);
+        watcher.connect_resize(move |_, width, _| {
+            if let Some(s) = s.upgrade() {
+                let l = Layout::of(width);
+                if l != s.ctx.layout.get() {
+                    let s2 = s.clone();
+                    glib::idle_add_local_once(move || s2.apply_layout(l));
+                }
+            }
+        });
+    }
+    {
+        let s = Rc::downgrade(&shell);
+        glib::spawn_future_local(async move {
+            while let Ok(r) = answers.recv().await {
+                let Some(s) = s.upgrade() else { break };
+                s.dispatch(r);
+            }
+        });
+    }
+    {
+        // the engine is polled only while the window is visible and active: a closed or minimised window sends
+        // nothing, so it never keeps alive a service that would exit by itself after 10 minutes (R11)
+        let s = Rc::downgrade(&shell);
+        glib::timeout_add_seconds_local(probe_interval(), move || {
+            let Some(s) = s.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if s.ctx.window.is_visible() && s.ctx.window.is_active() {
+                s.ctx.refresh();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    if std::env::var_os("KALANGO_MIND_DEBUG_WIDTH").is_some() {
+        let win = window.clone();
+        glib::timeout_add_seconds_local_once(4, move || {
+            fn walk(w: &gtk::Widget, depth: usize) {
+                let (min, nat, _, _) = w.measure(gtk::Orientation::Horizontal, -1);
+                if min > 440 {
+                    eprintln!(
+                        "{:depth$}{} {:?} min={min} nat={nat} vis={}",
+                        "",
+                        w.type_().name(),
+                        w.css_classes(),
+                        w.is_visible(),
+                        depth = depth * 2
+                    );
+                }
+                let mut c = w.first_child();
+                while let Some(ch) = c {
+                    if ch.is_visible() {
+                        walk(&ch, depth + 1);
+                    }
+                    c = ch.next_sibling();
+                }
+            }
+            eprintln!("window {}x{}", win.width(), win.height());
+            walk(win.upcast_ref(), 0);
+        });
+    }
+    shell.apply_layout(ctx.layout.get());
+    shell.navigate(start.unwrap_or(Section::Explorer));
+    ctx.refresh();
+    window.present();
+    // the shell lives as long as the window (its callbacks hold weak references)
+    std::mem::forget(shell);
+    window
+}
+
+/// A destination whose screen is not built yet: said plainly, never with made-up data.
+fn not_yet(s: Section) -> gtk::Box {
+    let b = vbox(12);
+    b.add_css_class("state-area");
+    b.set_vexpand(true);
+    b.set_hexpand(true);
+    let inner = vbox(12);
+    inner.set_valign(gtk::Align::Center);
+    inner.set_halign(gtk::Align::Center);
+    inner.set_vexpand(true);
+    let ic = hbox(0);
+    ic.add_css_class("state-icon");
+    ic.set_halign(gtk::Align::Center);
+    ic.append(&icon("spark", 24, &["accent-fg"]));
+    inner.append(&ic);
+    let t = label(s.title(), &["state-title"]);
+    t.set_halign(gtk::Align::Center);
+    inner.append(&t);
+    let x = widgets::wrapping(
+        tr("This screen is not in this version yet. What it needs from the engine is not there either."),
+        &["state-text"],
+    );
+    x.set_justify(gtk::Justification::Center);
+    x.set_max_width_chars(48);
+    inner.append(&x);
+    b.append(&inner);
+    b
+}
+
+impl Shell {
+    fn build_menus(self: &Rc<Self>) {
+        // the page selector (narrow) and the menu (wide) list every destination
+        let mk = |button: &gtk::MenuButton| {
+            let pop = gtk::Popover::new();
+            pop.set_has_arrow(false);
+            let col = vbox(2);
+            for s in Section::RAIL.iter().copied().chain([Section::Settings]) {
+                let item = gtk::Button::new();
+                item.add_css_class("menuitem");
+                item.add_css_class("flat");
+                let row = hbox(10);
+                row.append(&icon(s.icon(), 16, &["text2"]));
+                let l = label(s.title(), &[]);
+                l.set_halign(gtk::Align::Start);
+                row.append(&l);
+                item.set_child(Some(&row));
+                let me = Rc::downgrade(self);
+                let pop2 = pop.clone();
+                item.connect_clicked(move |_| {
+                    pop2.popdown();
+                    if let Some(me) = me.upgrade() {
+                        me.navigate(s);
+                    }
+                });
+                col.append(&item);
+            }
+            pop.set_child(Some(&col));
+            button.set_popover(Some(&pop));
+        };
+        mk(&self.page_button);
+        mk(&self.menu_button);
+    }
+
+    fn navigate(self: &Rc<Self>, s: Section) {
+        self.section.set(s);
+        self.stack.set_visible_child_name(s.key());
+        for (sec, b, marker) in &self.nav_buttons {
+            let on = *sec == s;
+            marker.set_visible(on);
+            if on {
+                b.add_css_class("selected");
+            } else {
+                b.remove_css_class("selected");
+            }
+        }
+        self.crumb.set_text(&format!("›  {}", s.title()));
+        self.page_label.set_text(s.title());
+    }
+
+    fn apply_layout(self: &Rc<Self>, l: Layout) {
+        self.ctx.layout.set(l);
+        let wide = l == Layout::Wide;
+        self.rail.set_visible(wide);
+        self.small_icon.set_visible(!wide);
+        self.crumb.set_visible(wide);
+        self.search.set_visible(wide);
+        self.menu_button.set_visible(wide);
+        self.page_button.set_visible(!wide);
+        if wide {
+            self.ctx.window.remove_css_class("narrow");
+        } else {
+            self.ctx.window.add_css_class("narrow");
+        }
+        self.explorer.set_layout(l);
+    }
+
+    fn dispatch(self: &Rc<Self>, r: Resp) {
+        match r {
+            Resp::Probe { generation, result } => {
+                // an answer that is not the newest request's is old news
+                if generation != self.ctx.generation.get() {
+                    return;
+                }
+                let state = EngineState::from_probe(&result);
+                *self.ctx.probe.borrow_mut() = result.ok();
+                *self.ctx.state.borrow_mut() = state.clone();
+                self.explorer.set_state(&state);
+            }
+            Resp::EngineStarted(r) => {
+                match r {
+                    Ok(()) => self.ctx.toast(tr("The engine is running."), Tone::Ok),
+                    Err(e) => self.ctx.toast(&e, Tone::Error),
+                }
+                self.ctx.refresh();
+            }
+        }
+    }
+
+    fn show_toast(self: &Rc<Self>, text: &str, tone: Tone) {
+        self.toast_label.set_text(text);
+        for c in ["ok", "warn", "error", "info", "accent"] {
+            self.toast_box.remove_css_class(c);
+        }
+        self.toast_box.add_css_class(tone.class());
+        self.toast_box.set_visible(true);
+        let serial = self.toast_serial.get() + 1;
+        self.toast_serial.set(serial);
+        let s = Rc::downgrade(self);
+        glib::timeout_add_seconds_local_once(4, move || {
+            if let Some(s) = s.upgrade() {
+                if s.toast_serial.get() == serial {
+                    s.toast_box.set_visible(false);
+                }
+            }
+        });
+    }
+}
