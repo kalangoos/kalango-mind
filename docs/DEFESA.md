@@ -761,6 +761,9 @@ a mescla e a prova na VM, vale o limite aberto do README).
 
 ### Continua aberto
 
+- O `/etc/kalango/kalangod.toml` substitui a lista padrão e o pacote não o atualiza: o `kalangod` acrescenta sempre as duas entradas do Mind ao carregá-lo (aviso no log); as demais linhas novas dependem de o arquivo as ter.
+- Os testes de cgroup e de D-Bus são `#[ignore]` (só provados no host/VM, com `--ignored`).
+
 - **Um processo do mesmo usuário fora de toda caixa de areia continua sendo a própria pessoa para o sistema**: o portão vale para
   tarefas, conectores e navegadores que o `kalangod` lança. Quem lança um agente por fora dele (um terminal da pessoa, um
   programa que ela abriu) lhe dá a mesma capacidade que ela tem.
