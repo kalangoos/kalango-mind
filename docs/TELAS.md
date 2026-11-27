@@ -1,0 +1,426 @@
+# Kalango Mind — plano das telas (o app GTK)
+
+Plano de construção do app GTK do Kalango Mind a partir do design aprovado (página **39 · Kalango Mind** do FigCraft,
+mesclada em `kalangoos/design`, PR #5). Complementa a seção 13 do [`PLANO.md`](PLANO.md); onde os dois divergem, este
+documento diz e pede decisão (seção 10). Escrito em 2026-11-27, **sem compilar nada**: tudo o que aparece como "o P1
+tem" foi lido no código de `main` (commit `bebc738`), não executado agora. A seção 11 lista o que não foi verificado.
+
+## 1. Fontes e o que foi lido
+
+- Design: `exports/vitrine/39-Kalango_Mind/` (82 PNGs; a cópia local `kalangoos-design` está atrás do `origin/main`,
+  use o `origin/main` ou o worktree `kalangoos-design-worktrees/conhecimento`), `tokens/tokens-{dark,light}.css`,
+  `README.md` e `CHANGELOG.md` do repositório do design. A especificação em texto de cada tela **não existe fora do
+  FigCraft**: o que há em texto é o `PLANO.md §13` e o painel "Componentes" (PNG). Medidas exatas saem do arquivo
+  `KalangoOS-DesignSystem.figcraft` (ver 8.2), não dos PNGs.
+- **Os PNGs da vitrine não servem de ouro para comparar pixel.** São miniaturas: as telas largas (quadro 1640) saem a
+  1152 px de largura (escala 0,70) e as estreitas (480) a 288 px (escala 0,60); além disso o quadro largo inclui a
+  área de trabalho (barra superior, dock, papel de parede) em volta da janela. O ouro tem de ser exportado a 1x do
+  nó da janela (8.2).
+- Código do Mind: `crates/know-daemon` (`lib.rs`, `server.rs`, `commands.rs`, `confirm.rs`, `client.rs`),
+  `crates/know-store` (migrações 0001 a 0005, `lib.rs`, `search.rs`), `docs/DESEMPENHO.md`, `AGENTS.md`.
+- Referência de app: `kalango-train/crates/kalango-train-app` (`ui/`, `style.rs`, `i18n.rs`, `motion.rs`, `vm.rs`,
+  `data.rs`, `daemon.rs`, `worker.rs`, `tests.rs`, `scripts/capturas.sh`), e no KalangoOS os crates `kalango-i18n` e
+  `kalango-movimento`.
+
+## 2. O que o P1 oferece de verdade (a base de tudo)
+
+**O protocolo do serviço é a linha de comando, não uma API.** O soquete `$XDG_RUNTIME_DIR/kalango/know.sock` recebe
+uma linha JSON `{"args": [...]}` (os argumentos da CLI) e devolve uma linha `{"ok", "out", "err"}`, onde `out` é texto
+ou, com `--json` na frente dos argumentos, JSON. Uma conexão por pedido, resposta de uma vez, **sem eventos, sem
+progresso e sem cursor/paginação**. O serviço confere `SO_PEERCRED` (mesmo uid) e o cgroup do par (recusa quem está em
+`kalango-agentes.slice`). Há uma única thread de escrita com fila de 64 (cheia: "ocupado" na hora), até 32 conexões
+de leitura, e a busca tem orçamento de 800 ms. O serviço é ativado pelo soquete e sai depois de 10 min sem pedidos.
+
+| Comando | Argumentos | O que devolve em `--json` (lido no código) |
+|---|---|---|
+| `status` | — | `via` (`kalango-knowd` ou `direto`), `pid`, `db` |
+| `stats` | — | contagens: cofres, documentos, unidades, entidades, afirmações, fatos, hipóteses, confirmados, registros, evidências, links, etiquetas, revisões pendentes, quarentena, tamanho |
+| `search <q> --limit n` | só texto e limite | `entidades[]` e `trechos[]` (unidade, caminho, bloco, título, trecho, pontuação, procedência, `taint_kinds`, `in_facts`, `ranking`) |
+| `show <alvo>` | documento, entidade ou afirmação | documento: caminho, tipo, procedência, taint, marcas, entidade, afirmações; entidade: id, nome, tipo, aliases, afirmações; afirmação: id, texto, estado, confiança, taint e **só a referência** de cada evidência |
+| `forget <alvo> [--preview] [--yes]` | nota, entidade ou afirmação | `resumo` e `itens` da cascata (a prévia existe) |
+| `remember <texto> --about --kind [--pasted]` | — | cria item **pendente** + revisão; `id`, `revisao` e o **caminho** do arquivo com o token; texto colado vai para a fila sem token; texto com ordem escondida vai para a quarentena |
+| `confirmar <revisão> --token` | — | confirma **só** revisões `lembrar` de fato limpo (sem taint) e só com o token cujo hash o serviço guardou |
+| `vault import/sync/export` | pasta, modo (`leitura`, `pasta_kalango`, `notas_da_pessoa`), `--allow-large`, `--include-tainted/--include-sensitive`, `--json-file` | resumo do que fez; bloqueia o pedido até terminar |
+| `memoria importar` | `--dir` | importa a `memoria.json`; repetir só traz mudanças |
+| `init` | `--vault` | cria o banco e a pasta do cofre |
+
+Medido (DESEMPENHO.md): busca de texto com 100 000 unidades p50 6 ms, p95 17 ms; serviço responde `status` em ~40 ms
+durante um `forget` de 1 MB. O armazém já tem tabelas para `reviews`, `quarantine`, `grants`, `context_log`,
+`derivations`, `links` e validade bitemporal das afirmações (`valid_from`, `valid_to`, `recorded_ns`, `retracted_ns`,
+`superseded_by`), mas **nenhum comando as expõe** (só `Store::reviews()`, `Store::quarantine()` etc. dentro do
+processo do serviço). Não existem ainda os crates `know-graph`, `know-embed`, `know-extract`, `know-context`.
+
+## 3. Inventário de telas
+
+Fonte: nomes dos 82 PNGs e o `PLANO.md §13`. Janela larga (quadro 1640, a janela ocupa ~1400 px) e estreita
+(480 px, a janela inteira; a barra lateral de ícones vira o seletor "Explorador ▾" no cabeçalho). "Claro" = existe
+versão no tema claro. Marcas de capacidade: **TEM** = o P1 já oferece; **PARCIAL** = o P1 tem parte (descrita);
+**FALTA** = precisa de trabalho no serviço (P2+ ou "P1.x", pequenas leituras sobre tabelas que já existem).
+
+A barra lateral tem 8 destinos mais Ajustes (no pé): Explorador, Revisão, Linha do tempo, Cofre, Contexto,
+Permissões, Quarentena, Esquecer. Cabeçalho: marca, migalhas ("Kalango Mind › Explorador"), campo "Buscar no
+conhecimento ou pedir… Ctrl K", controles da janela.
+
+### 3.1 Telas
+
+| # | Tela | Mostra | Variantes no design | Estados | Comandos e capacidades |
+|---|---|---|---|---|---|
+| 1 | **Explorador** | Busca, abas Grafo/Lista, filtros (Tipo, Estado, Fonte, Tempo, Escopo), lista de resultados à esquerda, grafo no centro (foco "Em Orla · vizinhança de 1 salto · 8 de 1 284 nós", zoom, minimapa, legenda), inspetor do nó à direita (resumo, afirmações, validade, procedência, ações "Por que você acredita nisso?", "Abrir detalhe", "Esquecer…"); chave "Com taint" | larga, estreita, clara larga, clara estreita, **nó com taint** (larga, estreita) | vazio, carregando, sem resultado, nó selecionado, nó com taint, foco ligado | `search` **PARCIAL** (só texto e limite; sem filtros de tipo/estado/fonte/tempo/escopo, sem paginação, sem vetores nem "pedir" = P2); `show` **PARCIAL**; grafo **FALTA** (3.2, fatia V6) |
+| 2 | **Detalhe do fato** | Estado epistêmico (Registro › Hipótese › Fato › Confirmado) com cor e rótulo, medidor de confiança com a conta, validade no tempo, evidências como cartões (fonte, trecho, SHA-256 conferido, procedência, taint), ações Confirmar / Está errado / Esquecer | larga, estreita, clara larga, clara estreita | fato com fonte, hipótese, confirmado, com taint (sem Confirmar) | `show` **PARCIAL**: estado, confiança, taint e referências existem; faltam no JSON o trecho, a procedência por evidência, a validade, escopo, sensibilidade e a **conta da confiança** (a função pura existe em `know-core/confidence.rs`, sem comando); Confirmar **PARCIAL** (seção 6); "Está errado" **FALTA** (não há comando que rejeite/retrate) |
+| 3 | **Por que você acredita nisso?** | Caminho destacado no grafo, passo a passo (passo 1 a 3 no protótipo), cartão de evidência por aresta, o que pesou na confiança | larga, clara larga, passo 2 de 3 estreita e clara | passo N de M | derivação (`derivations` + `evidence`) **FALTA** o comando `why`; conta da confiança **PARCIAL** (função existe) |
+| 4 | **Fila de revisão** | Abas Tudo/Lições/Fatos/Fusões/Conflitos/Cofre, lista com tipo, origem, confiança; painel central com "De onde veio (a fonte primeiro)", texto editável (Quando/Fazer/Porque, escopo, "vale para"), aviso "Onde entra se você aprovar"; ações Aprovar na memória, Editar e aprovar, Manter como hipótese, Rejeitar; "Aprovar em lote…" só com filtro e amostra; itens com taint com cadeado e **nunca em lote**; faixa da quarentena ao lado | larga, estreita, clara larga, clara estreita; "revisar lição" (estreita, clara); "aprovado na memória" (larga, estreita) | vazia, item selecionado, aprovado (voa para a memória), próximo item, lote com amostra | listar revisões **FALTA** (só `Stats.reviews_pending`); aprovar **PARCIAL** (só `lembrar` limpo); editar e aprovar, manter como hipótese, rejeitar, lote, fusões e conflitos **FALTA** (P1.x/P3) |
+| 5 | **Linha do tempo de um fato** | Tempo do mundo e tempo do registro, versões, quem mudou e por quê; marcador "hoje" | larga, clara larga, estreita | com uma versão, com várias, retratado | `timeline` **FALTA**; os dados existem no esquema (`valid_*`, `recorded_ns`, `retracted_ns`, `superseded_by`); "quem mudou e por quê" depende do registro de ações (**FALTA** conferir se `approval_json` basta) |
+| 6 | **Sincronização do cofre** | Pasta, estado (lendo, em dia, pausado), notas novas/alteradas, conflitos com diff, o que o motor escreveu | larga, clara larga, estreita | em dia, lendo, pausado, com conflito | `vault import/sync/export` **TEM** (resultado só no fim, sem progresso); listar cofres e estado **FALTA** (`Store::vaults()` existe, sem comando); conflitos com diff **FALTA** (fusão em três vias existe em `know-vault/merge.rs`, sem lista); "o que o motor escreveu" **PARCIAL** (`vault_writes`, sem comando) |
+| 7 | **Inspetor de contexto** | Tarefas dos agentes à esquerda; orçamento de tokens (fixo, da tarefa, livre), bloco fixo, bloco da tarefa com citações e pontuações, cortado por orçamento, resposta do agente com citações usadas, estado do motor; "Abrir no Train" | larga, clara larga, estreita, clara estreita | com tarefa, sem registro | **FALTA tudo (P5)**: só há a tabela `context_log`; quem a escreve é o `know-context` (não existe). Tela sem dado real até lá |
+| 8 | **Permissões por agente** | Agentes e Fluxos à esquerda; escopos lidos e propostos por chave, sensibilidades (comum, pessoal, sensível; segredo nunca), "o que é ferramenta e o que é só seu", faixa "Aplicado no banco, não na tela"; "Ver o que ele leu" | larga, clara larga, estreita, clara estreita | por agente | concessões (`grants`) **FALTA** ler e gravar (nenhum comando); a lista de agentes e Fluxos vem do `kalangod`/Fluxos, **não do Mind** (dependência do KalangoOS) |
+| 9 | **Quarentena** | Cartões "Ordem escondida" / "Imita o sistema" com trecho, fonte e motivo; nunca vai a agente; "abrir" | larga, estreita (sem claro) | vazia, com itens | listar **FALTA** (`Store::quarantine()` existe, "só a pessoa vê, nenhuma ferramenta lê"); o app é o único leitor legítimo; apagar/liberar **FALTA** |
+| 10 | **Esquecer e exportar** | Esquecer item, fonte, pessoa ou tudo, com a cascata visível; exportar (cofre Markdown, JSON) sem os itens com taint por padrão. Protótipo: confirmar, some aos poucos, esquecido | larga, clara larga, estreita | prévia, confirmando, esquecido | `forget --preview/--yes` **TEM** (item/nota/entidade/afirmação); esquecer **fonte, pessoa, tudo** **PARCIAL** (sem alvo "fonte"/"tudo"); `vault export` **TEM** (flags de taint e sensível) |
+| 11 | **Ajustes** | Modelos (vetores, reordenação, d1), indexação que cede à pessoa, orçamento de contexto, armazenamento e retenção, aprender com conversas/episódios | larga, clara larga, estreita | — | retenção **PARCIAL** (`retention.rs` no armazém, sem comando); armazenamento **PARCIAL** (`stats`); modelos P2; orçamento P5; aprender com episódios P4 |
+| 12 | **Primeiro uso** | Escolher ou criar o cofre, importar a Memória atual, o que o motor vai e não vai fazer | larga, estreita | — | `init`, `vault import`, `memoria importar` **TEM** |
+| 13 | **Estados** | Vazio, indexando, motor desligado ("o serviço é ativado pelo soquete e sai depois de 10 minutos… não respondeu em 5 s"), erro ("não consegui abrir o banco… `SQLITE_BUSY`"), modelo ausente ("busca só por texto, falta o modelo de vetores") | cada um em larga, estreita, clara larga, clara estreita | os cinco | motor desligado **TEM** (conexão recusada/tempo); erro do banco **TEM** (a mensagem do serviço); **indexando** com progresso **FALTA** (nada informa andamento); **modelo ausente** **FALTA** (P2) |
+| 14 | **Integração com o sistema** | "Agentes › Memória" leva ao app; chip "por quê?" na conversa; aviso "Lembrado"; ilha de atividade ao indexar | larga e estreita | — | fora do app: patches no KalangoOS (`PATCH-KALANGOOS.md`), 5.4 |
+
+Painéis de apoio do design (não são telas, são a especificação): **Componentes** (nó do grafo por tipo/estado/taint,
+arestas, chips de estado e procedência, medidor de confiança, cartão de evidência, filtros e legenda, item de fila e de
+quarentena, linha do tempo bitemporal), **Movimento** (linguagem), **Princípios de design**, **Ícone do app**, **logo**.
+Os nove quadros de "Fluxo 1/2/3" são protótipos (Por quê, Aprovar, Esquecer): viram os testes de interação (8.1).
+
+### 3.2 Capacidades que o app precisa e o P1 não tem
+
+| Capacidade | Situação | O que falta, concretamente |
+|---|---|---|
+| Resultado tipado (não texto) | PARCIAL | `--json` existe, mas o contrato é "a saída da CLI". Falta um conjunto de respostas JSON versionadas (`api: 1`) com os campos das telas |
+| Busca com filtros e paginação | PARCIAL | filtros de tipo, estado, fonte, tempo e escopo; `offset`/cursor; contagem total ("8 de 14"); busca vetorial/híbrida e "pedir" = P2 |
+| Vizinhança / grafo | FALTA | comando `neighbors <nó> --depth ≤2 --max 50` (consulta SQL sobre `assertions.subject_id/object_id`, `links` e `derivations`; o crate `know-graph` não existe). Meta do PLANO P6 (2 mil nós visíveis) exige o grafo em memória (P6) |
+| Caminho / "por quê" | FALTA | `why <afirmação>` (árvore de derivação + evidências + conta da confiança); `path <a> <b>` (P6) |
+| Linha do tempo de um fato | FALTA | `timeline <afirmação>` sobre as versões encadeadas por `superseded_by` |
+| Fila de revisão | FALTA | `reviews [--kind --state]`; `review <id>`; `reject <id>`; `approve --edited`; `keep-hypothesis` (todos pedem a mesma regra: só a pessoa; sem token para itens com taint, e itens com taint **não podem ser confirmados** hoje) |
+| Reemitir token | FALTA | o token vive em `$XDG_RUNTIME_DIR` (tmpfs): **some no reinício ou ao sair da sessão** e o item `lembrar` pendente fica impossível de confirmar. Precisa de `reissue <revisão>` (seção 6) |
+| Quarentena | FALTA | `quarantine [list]`, `quarantine release/drop` |
+| Cofres e sincronização | PARCIAL | `vaults` (lista, modo, último escaneamento, estado, contagens), progresso de `import/sync`, lista de conflitos |
+| Permissões | FALTA | `grants list/set` (só o app grava); o roteiro de agentes vem do `kalangod` |
+| Contexto de agentes | FALTA (P5) | `context list/show` sobre `context_log` |
+| Eventos / atualização ao vivo | FALTA | o protocolo é pedido e resposta; o app faz sondagem leve (5.2). Um `subscribe` (P2+) evitaria isso |
+| Estado do motor e modelos | FALTA | `status` só diz quem respondeu; falta: indexando N de M, fila de vetorização, modelo presente, GPU (P2) |
+| Esquecer por fonte, pessoa, tudo | PARCIAL | alvos além de nota/entidade/afirmação |
+| Atalho de abertura / deep link | FALTA | nada no Mind; é do app (5.4) |
+
+Essas leituras novas são pequenas (tabelas e funções do armazém já existem), mas **mexem no `know-daemon` e no
+protocolo**, e o P1 está em validação por críticos: nada disso entra antes de o P1 ser aprovado (seção 7, trilha S).
+
+## 4. Regras que valem para toda tela (do KalangoOS e do `AGENTS.md`)
+
+Design primeiro (pixel match com o FigCraft; nenhuma tela existe em código antes de existir no design: o design está
+aprovado); tokens do design (`tokens-dark.css`, `tokens-light.css`) e tema claro; **sem sombras**; cantos 8
+(janela e painéis), 6 (cartões, chaves), 4 (controles); círculos só em pontos, chaves e botões da janela; telas que se
+auto-ajustam (colunas que cabem, conteúdo que rola, painéis que cedem; nenhuma largura fixa de janela); strings em
+pt-BR por `tr("English")` com catálogo, identificadores em inglês; sem tela duplicada; nunca apps ou telas de outro
+sistema; testes que capturam e comparam; ícones comparados ampliados (borda desenhada, tamanho, vão); CSS do usuário
+em `~/.config/gtk-4.0` não pode redondear botões nem tirar o preenchimento (carregar em
+`STYLE_PROVIDER_PRIORITY_USER + 1`; usar `auditar-botoes.py`); desempenho medido antes e depois.
+
+## 5. Arquitetura do app
+
+### 5.1 Onde mora e como se chama
+
+Crate **`know-app`** no workspace do Mind (como o `PLANO.md §5.1`), binário **`kalango-mind-app`** (acompanha o
+`kalango-mind` da CLI e o `kalango-train-app` do Train), id do aplicativo `os.kalango.Mind`. É **cliente fino**: não
+abre o banco, não contém regra de conhecimento; fechar a janela não para nada. Depende de `know-core` (tipos,
+confiança, i18n) e de `know-daemon` só pelo cliente do soquete (nunca de `know-store` no código de produção: o
+serviço segura o `mind.db.lock`, o app **não pode** abrir o banco como o Train faz com o dele). Dependências
+novas: `gtk4` 0.9 (`v4_14`), `async-channel`, `serde_json`, e `rustix` (já no workspace) para o token.
+
+### 5.2 Módulos (espelham o Train, com as trocas necessárias)
+
+```
+crates/know-app/
+  src/main.rs          argumentos, GApplication única, ações (--section, --node, --why, --review)
+  src/daemon.rs        cliente do soquete: pedido {args}, resposta {ok,out,err}, tempos por tipo, "motor desligado",
+                       iniciar o serviço quando o soquete não responde (sem root, sem shell, como o Train faz)
+  src/api.rs           funções tipadas sobre o soquete: search(), show(), stats()... (monta os args, lê o JSON)
+  src/worker.rs        uma thread que dona as conexões; fila de pedidos com geração (descarta resposta velha);
+                       respostas voltam ao laço do GTK por async-channel
+  src/data.rs          tipos de linha (o que a tela lê), conversões do JSON do serviço
+  src/vm/<tela>.rs     modelos de visão: estado → texto, cor, tom (funções puras, testadas sem GTK)
+  src/ui/mod.rs        janela, barra lateral/seletor (larga ↔ estreita), roteamento das telas
+  src/ui/<tela>.rs     uma tela por arquivo
+  src/ui/widgets.rs    rótulos, chips, botões, cartão, faixa, estado vazio, esqueleto, medidor de confiança
+  src/ui/graph.rs      widget do grafo (8.4)
+  src/ui/anim.rs       relógio de quadros e molas (copiado do Train)
+  src/confirm.rs       entrega segura do token (seção 6)
+  src/style.rs         tokens escuro/claro + regras CSS (uma constante por tela em src/style/<tela>.rs)
+  src/i18n.rs          tr()/trf() com catálogo; locales/pt_BR/<tela>.json (um arquivo por tela)
+  src/motion.rs        molas do "Movimento" do design (rápida, suave, elástica, lenta), movimento reduzido
+  src/icon_data.rs     ícones desenhados (mesma técnica do Train; comparar ampliado)
+  src/sample.rs        (só teste) cofre e fatos inventados; src/tests/<tela>.rs
+  tests/               captura e comparação (8.3), tamanho de janela, fluxos do protótipo
+  goldens/<tela>/      PNG 1x exportados do FigCraft + geometria (8.2)
+```
+
+**Fio de interface.** Nenhuma chamada ao serviço, nenhuma leitura de arquivo e nenhum cálculo de layout do grafo no
+fio principal do GTK. Toda interação com o serviço passa pelo `worker`; cada pedido carrega uma `gen` e a tela só
+aplica a resposta mais nova (digitar na busca com atraso de 120 ms; resposta velha é jogada fora). Pedidos longos
+(`vault import/sync/export`, `forget --yes`) vão em conexão própria e a tela mostra andamento indeterminado até o
+serviço informar progresso (FALTA, 3.2).
+
+**Atualização.** Sem eventos, o app sonda `stats` (ou `status`) a cada 5 s **só enquanto a janela está visível e
+ativa**; fechada ou minimizada, não manda nada, para não manter vivo um serviço que sairia sozinho depois de 10 min.
+
+**Estados do motor** (as cinco telas de "Estados") viram um `EngineState` único no modelo de visão: `Ready`,
+`Starting`, `Off` (conexão recusada ou resposta > 5 s), `Error { code }` (`SQLITE_BUSY` etc., mensagem do serviço
+traduzida), `Indexing { done, total }` (quando o serviço informar), `ModelMissing { name, size }` (P2). Todas as telas
+leem esse estado e mostram a faixa do design; nenhuma tela inventa o seu.
+
+### 5.3 Reaproveitamento (Train, shell, KalangoOS)
+
+- **Copiar do Train, com a origem anotada em comentário**: `anim.rs`, `motion.rs`, `i18n.rs`, `widgets.rs` (rótulo,
+  chip, botão, segmentado, cartão, faixa, estado vazio, esqueleto, `flow`/`Packed`/`Wrap` das telas que se ajustam),
+  `style.rs` (a estrutura; os valores vêm dos tokens), técnica de ícones desenhados, `worker.rs` (padrão), `daemon.rs`
+  (padrão de "iniciar como processo da pessoa"). O Train já copia o padrão de `kalango-i18n` e de `kalango-movimento`
+  em vez de depender deles; seguimos igual para a primeira versão.
+- **Decisão pedida (10.5)**: extrair um crate comum `kalango-ui` (widgets, tokens, anim, ícones) no repositório do
+  KalangoOS quando o Mind for o terceiro app a copiar. Até lá, um teste confere que os tokens do `style.rs` são iguais
+  aos arquivos `tokens-*.css` do design (vendorizados em `design/tokens/`).
+- **O que é só do Mind** (nada no Train): o widget do grafo, o cartão de evidência com SHA, a linha do tempo bitemporal,
+  o medidor de confiança com a conta, a faixa de nó com taint.
+- **Shell** (Configurações › Agentes › Memória): fica como cliente do `status`/`stats` e ganha o botão "Abrir Kalango
+  Mind"; não vira outra tela de conhecimento (sem tela duplicada). Hoje essa página lê a `memoria.json`; passa a ler o
+  serviço quando os nomes antigos `memoria.*` chamarem as novas ferramentas (P2).
+
+### 5.4 Como o app abre
+
+- **Aplicativo único** (`GApplication` sem `NON_UNIQUE`, ao contrário do Train, que abre uma janela por execução): uma
+  segunda chamada só traz a janela à frente e muda de seção. Ações: `--section explorer|review|timeline|vault|context|
+  permissions|quarantine|forget|settings`, `--node <id>`, `--why <id da afirmação>`, `--review <id>`, e o esquema
+  `kalango-mind://node/<id>` pelo `.desktop` (`MimeType=x-scheme-handler/kalango-mind`).
+- **Abridores**: Configurações › Agentes › Memória (botão); lançador/dock (ícone `kalango-mind` já em `icones/`);
+  atalho **Ctrl K** dentro do app (campo de busca); "Abrir no Kalango Mind" no Train (um rastro → `--node` ou, a partir
+  da P4, a lista de episódios); chip "por quê?" na conversa do shell (`--why`); aviso "Lembrado" (`--review`); ilha de
+  atividade (abre `--section vault`). Os quatro últimos são patches no KalangoOS (`PATCH-KALANGOOS.md`).
+
+## 6. Fluxo seguro de confirmação (o token)
+
+Regra do projeto: **nada que um chamador diga confirma**. Um pedido "lembre que…" cria um item pendente e um token de
+uso único; o serviço guarda só o SHA-256 em `reviews.token_sha256`; o token vai uma vez para
+`$XDG_RUNTIME_DIR/kalango/mind-confirm/<revisão>.token` (pasta 0700, arquivo 0600, aberto com `openat` e
+`O_NOFOLLOW`, sem seguir links) só como **entrega** à sessão da pessoa; a confirmação é conferida contra o hash, nunca
+contra o arquivo. O sandbox do `kalangod` nega essa pasta aos agentes.
+
+O app é o cliente legítimo. Fluxo:
+
+1. A fila mostra o item `lembrar` pendente (texto, origem, "orienta agentes?", escopo) vindo de `reviews` (FALTA, 3.2).
+2. A pessoa clica **Aprovar na memória**. O clique é a única ação que lê o token; nada é lido ao abrir a tela.
+3. `confirm.rs` abre `$XDG_RUNTIME_DIR/kalango/mind-confirm` pelo mesmo caminho seguro do serviço (`know_daemon::confirm`
+   expõe `confirm_dir`/`private_dir_at`; falta uma função pública `read` que abra `<revisão>.token` relativo ao
+   descritor com `O_NOFOLLOW`, confira dono = uid e modo 0600, e leia até 64 bytes; hoje só há `issue`/`burn`/
+   `matches`), recusa links, arquivo de outro dono ou permissão frouxa.
+4. Envia `{"args":["confirmar","<revisão>","--token","<token>"]}` **pelo soquete** (o token nunca vai em argv de
+   processo, em variável de ambiente, em registro, em modelo de visão, em texto de widget ou em captura de tela),
+   apaga a cópia da memória (`zeroize` do buffer) e mostra o resultado. O serviço queima o arquivo.
+5. Sem arquivo (reinício da máquina, saída da sessão, itens antigos): o app **não confirma**; mostra "Sem chave de
+   confirmação: peça de novo" e oferece `reissue` (FALTA; decisão 10.4). Itens colados e itens com taint **não têm token
+   e nunca podem ser confirmados pelo app**: só Manter como hipótese, Editar, Rejeitar.
+6. Aprovação em lote: só itens sem taint, com filtro explícito e amostra obrigatória (o design diz "Conferir amostra de
+   2"); cada item usa o seu token, um pedido por item, parando no primeiro erro.
+
+O que esse desenho **não** impede, e que o plano deve dizer em voz alta: (a) um processo do mesmo uid **fora** do slice
+dos agentes que leia o arquivo do token consegue confirmar; (b) uma sessão de controle de tela do agente
+(`kalango-tela`, que injeta ponteiro e teclado pelo protocolo com portão do niri) poderia **clicar** em "Aprovar".
+Mitigações propostas, a validar com o `kalangod`: o controle de tela não age em janelas do `os.kalango.Mind` (regra de
+janela no portão do niri), ou o botão exige um segundo gesto que o injetor não faz (decisão do mantenedor, 10.6). Isso
+é do KalangoOS, não do app; fica registrado como risco R2.
+
+## 7. Ordem de construção: fatias verticais pequenas
+
+Cada fatia = tela + dados reais do serviço + testes + captura comparada com o design + revisão cega (gauntlet:
+"APROVADO/REPROVADO" por um crítico sem contexto; o construtor corrige; novo crítico julga de novo, até aprovar).
+Duas trilhas:
+
+- **Trilha S (serviço)**: pequenas leituras e escritas no `know-daemon`/`know-store` que o app precisa (3.2), cada
+  uma com teste de escopo e de não-confirmação. Só começa depois de o P1 ser aprovado. Um agente por vez, mexe em
+  `crates/know-daemon` e `crates/know-store`.
+- **Trilha A (app)**: `crates/know-app`. Não toca o código do serviço; quando precisa de comando que não existe,
+  desenvolve contra o que existe e registra o pedido na trilha S.
+
+### 7.1 Fatia F0 (sequencial, 1 agente): fundação
+
+Esqueleto do crate; `style.rs` com os tokens escuro e claro e as regras da janela; `i18n` + catálogo por tela;
+`motion`; `widgets` base; `daemon.rs` + `api.rs` + `worker.rs` (status, stats); janela com barra lateral (larga) e
+seletor no cabeçalho (estreita), troca larga/estreita por largura do espaço (sem tamanhos fixos); campo de busca do
+cabeçalho; **faixa de estado do motor** (`EngineState`); o cofre de teste inventado; o **harness**: serviço de teste
+em pasta temporária, captura, exportação dos ouros do FigCraft, comparador, medida de geometria (seção 8). Saída:
+janela vazia do design (cabeçalho, barra, faixa de estado) bate com o ouro "Estado · vazio" e "Estado · motor
+desligado", largo/estreito/claro; `cargo test -p know-app` verde; nenhum acesso ao home real.
+
+### 7.2 Ondas (depois da F0)
+
+Telas **só com dados do P1** primeiro; as que pedem a trilha S depois. No máximo **2 construtores ao mesmo tempo**
+(regra da fila noturna; se a pessoa liberar 3, a onda 1 cabe em 3). Cada construtor é dono dos arquivos da sua tela
+(`ui/<tela>.rs`, `vm/<tela>.rs`, `style/<tela>.rs`, `locales/pt_BR/<tela>.json`, `tests/<tela>.rs`,
+`goldens/<tela>/`), então não há conflito de arquivo; os pontos compartilhados (`ui/mod.rs`, `style.rs`,
+`i18n.rs`, `ui/widgets.rs`) mudam só na F0 ou pelo integrador, que registra uma linha por tela. Um widget que duas telas
+precisam sobe para `widgets.rs` pelo integrador, não por quem o inventou.
+
+| Onda | Fatias (uma tela por agente) | Dados | Depende de |
+|---|---|---|---|
+| 1 | **V1 Primeiro uso + Estados** (vazio, motor desligado, erro; "indexando" e "modelo ausente" só a casca) — **V2 Esquecer e exportar** | `init`, `vault import`, `memoria importar`, `status`, `stats`, `forget --preview/--yes`, `vault export` (**TEM**) | F0 |
+| 2 | **V3 Cofre** (pasta, importar, sincronizar, exportar; estado e conflitos só quando a trilha S entregar `vaults`) — **V4 Explorador: busca, lista e inspetor + Detalhe do fato** (sem grafo) | `search`, `show` (**PARCIAL**), `vault sync`; S1: `search` com filtros/offset, `show` completo, `vaults` | F0; S1 |
+| 3 | **V5 Fila de revisão + Quarentena + confirmar** — **V6 Grafo** (widget + foco por vizinhança, filtros, minimapa) | S2: `reviews`, `reject`, `reissue`, `quarantine`; S3: `neighbors` | V4 (inspetor); S2; S3 |
+| 4 | **V7 Por quê + Linha do tempo** — **V8 Permissões + Ajustes** | S4: `why`, `timeline`, `grants`; retenção | V4, V6; S4 |
+| 5 | **V9 Inspetor de contexto** (P5) — **V10 Integração com o sistema** (patches no KalangoOS: botão, chip, aviso, ilha; app único e esquemas) | `context_log` (P5); PR no KalangoOS | P5; V5 |
+
+O que fica **para depois do P1** (e não é construído pelas ondas 1 a 2 além da casca): grafo de verdade, "pedir"
+(pergunta em linguagem natural), busca vetorial e híbrida (P2), extração, fusões e conflitos (P3), episódios do Train
+(P4), inspetor de contexto com dados (P5), comunidades e mapas (P7), e os aviso/ilha/chip do shell. Cada tela entregue
+mostra o **estado vazio verdadeiro** do que ainda não tem dado, nunca dado inventado (o design do inspetor com
+tarefas só existe com dado real).
+
+## 8. Estratégia de testes e de desempenho
+
+### 8.1 O serviço de teste
+
+Nunca o home real, nunca o cofre real, nunca a GPU sem `KALANGO_KNOW_GPU=1`, dados sempre inventados (a família do
+design: Marina Duarte, Orla, Maré Alta, `exemplo.test`; o mesmo vocabulário nos ouros e no fixture).
+
+- **O serviço roda como subprocesso** (`kalango-knowd`) com `XDG_RUNTIME_DIR` e `XDG_DATA_HOME` numa pasta temporária
+  curta e 0700 (limite de caminho de soquete), `KALANGO_KNOWD_WATCH=0`, `KALANGO_KNOWD_IDLE_SECS` alto. Subprocesso e
+  não em processo: `XDG_RUNTIME_DIR` é variável global e o fluxo do token depende dela; testes em paralelo
+  se atropelariam.
+- **O fixture é produzido pela mesma porta da produção**: `init`, `vault import` do corpus `testes/corpus-cofre`
+  ampliado com as notas inventadas do design, `remember` (cria o pendente e o token), `memoria importar`. O que a P1 não
+  consegue produzir (hipótese de lição, fusão, conflito, afirmação com versões, taint de página, quarentena) entra por
+  um ajudante de teste que usa a **API pública do armazém** (`insert_assertion`, `add_review`, `add_quarantine`) com
+  o serviço parado; nenhum modelo falso, nenhum atalho no app (`AGENTS.md`: testes de modelo usam o modelo real;
+  aqui não há modelo na P1).
+- Camadas: (1) funções puras dos modelos de visão (sem GTK; a maior parte dos testes, como o `tests.rs` do Train);
+  (2) o cliente contra o serviço de teste (mensagens, tempos, "ocupado", motor desligado, resposta > 5 s com um
+  `kalango-knowd` com `test-hooks`); (3) o fluxo do token (item pendente → arquivo → clique → confirmado; arquivo
+  falso/link/permissão frouxa → recusa; token errado → recusa; item com taint → sem botão); (4) GTK com display
+  (`KALANGO_MIND_GTK=1`, `#[ignore]` como o `gtk_smoke` do Train); (5) captura e comparação (8.3); (6) os três
+  fluxos do protótipo como roteiros (Por quê passo 1→3, Aprovar 1→3, Esquecer 1→3).
+- Testes de tradução: todo `tr("…")` tem entrada no catálogo pt-BR; nenhuma string de pessoa fora de `tr()`.
+- Testes do `AGENTS.md` que o app herda: a lista do banco nunca mostra o que o escopo da pessoa não cobre; esquecer pela
+  tela some dos bytes do banco depois do checkpoint (o teste do serviço roda; o do app confere a tela).
+
+### 8.2 Ouros (goldens) do FigCraft
+
+Slice F0 exporta, do `KalangoOS-DesignSystem.figcraft` (servidor headless do FigCraft, `export` do nó, **não** do
+aplicativo aberto: a regra do projeto é editar só pelo aplicativo, e aqui só se lê), **o nó da janela do app** de cada
+quadro (sem papel de parede, barra nem dock) a 1x, em PNG, mais um JSON de geometria por tela (`x, y, w, h` e cor de
+preenchimento dos nós nomeados: barra lateral, cabeçalho, cartões, botões, chips, ícones). Vão para
+`testes/design/<tela>/<variante>.{png,json}`, com o SHA-256 do `.figcraft` de origem no manifesto. Se o export em 1x do
+nó da janela não for possível, o fallback é exportar o quadro todo e recortar pelo retângulo do nó, e isso fica
+registrado no manifesto. (Não verificado: nada disso foi executado; ver 11.)
+
+### 8.3 Captura e comparação
+
+Duas fontes de captura, a mesma comparação:
+
+- **Rápida (todo teste de tela)**: GTK com display virtual (Xvfb) e `WidgetPaintable` → textura → PNG, no tamanho da
+  variante (largo ≈ 1400 × ~790 como a janela do quadro; estreito 480 × ~516; medir no nó), fonte Inter e JetBrains
+  Mono instaladas, sem animação, relógio e dados congelados (hora do quadro: "dom 15 nov 02:00"; o fixture grava as
+  datas relativas ao mesmo "agora").
+- **Fiel (por onda, antes de aprovar)**: a sessão aninhada do niri do KalangoOS sobre Xvfb, como o
+  `scripts/capturas.sh` do Train (`niri msg action screenshot-window`, janelas flutuantes, sem sombra nem animação,
+  `prefer-no-csd`), porque só ela mostra a janela como o sistema a mostra.
+
+**Comparação** (um binário de teste, `know-app/tests/pixel.rs`, ou `scripts/comparar.py` com `python3 -I`):
+
+1. Geometria: para cada nó nomeado do JSON do design, o widget de mesmo nome (`set_widget_name`) tem retângulo
+   dentro de **±1 px** e, para cor de preenchimento chapada, o pixel central da captura difere **≤ 3 por canal**.
+   Esta é a verificação que pega desalinhamento de ícone e de coluna, a que o PNG sozinho esconde.
+2. Pixel: diferença por pixel em RGB, depois de **reduzir os dois a metade com filtro de caixa** (para absorver a
+   suavização de texto, que o FigCraft e o Pango desenham diferente). Falha se **mais de 1,5 %** dos pixels
+   diferirem mais de **12/255** em algum canal, ou se algum bloco de 32 × 32 px passar de **8 %**. Dentro do
+   canvas do grafo a tolerância é de **4 %** dos pixels (as posições dos nós vêm da geometria do design no teste, com
+   semente fixa; o resto é texto antialiasado).
+3. Estas são **tolerâncias iniciais**: a F0 calibra uma vez numa tela que já foi aprovada a olho (o Train tem as
+   suas comparações em `docs/capturas/comparacao`), congela os números em `tests/pixel.toml` e **qualquer
+   aumento por tela precisa de uma nota no commit** explicando o motivo (texto, fonte).
+4. Em falha, o teste grava o par e o mapa de diferença em `target/mind-capturas/` (nunca no repositório) e imprime a
+   porcentagem e o bloco pior.
+5. Além do pixel, o olhar: ampliar lado a lado e conferir o alinhamento de cada ícone (borda desenhada, tamanho,
+   vão), como pedem as regras do KalangoOS; as comparações aprovadas ficam em `docs/capturas/` (JPG, como no Train).
+
+Auto-ajuste: varredura de largura de janela de 480 a 1640 em passos que cruzam os pontos de quebra; o teste falha se
+algum widget ficar cortado ou com largura mínima maior que o espaço (como o `KALANGO_TRAIN_DEBUG_WIDTH` do Train), se
+houver rolagem horizontal, ou se o tamanho mínimo da janela passar de 480 px.
+
+### 8.4 Desempenho
+
+Orçamentos a medir e escrever em `docs/DESEMPENHO.md` (antes e depois, números, máquina de referência):
+
+- **Busca e lista**: o serviço faz a busca com 100 000 unidades em p95 17 ms; a lista de resultados e a fila usam
+  `gtk::ListView` com `gio::ListStore`, **virtualizadas** (só as linhas visíveis existem como widget), carregando por
+  janelas de 50 a 200 (o serviço ainda não pagina: até lá, `--limit` maior e "mostrar mais"). Meta: rolar 100 000 itens
+  sem quadro acima de 16 ms; memória do app em repouso com 100 000 resultados carregados em janelas < 80 MB (a medir).
+- **Nada síncrono no fio de interface**: nenhuma chamada ao soquete, nada de `std::fs` e nenhum layout de grafo no fio
+  principal; um teste com um serviço de teste lento (`test-hooks`) confere que o fio responde (quadro < 50 ms) enquanto
+  a busca demora.
+- **Grafo**: começa pelo caso de uso do design (foco por vizinhança, ≤ 50 nós por pedido, ≤ 300 visíveis) com o
+  `gtk::Snapshot` (nós de renderização GSK, GPU quando o renderizador for GL/Vulkan, cairo como queda); texto do nó em
+  `pango::Layout` em cache; só desenha o que está na área visível; layout de forças incremental (Barnes-Hut a partir
+  de ~500 nós) numa thread, posições devolvidas por canal, com orçamento de 4 ms por quadro. Meta da P6 do plano:
+  **2 mil nós a 60 qps**, a medir na máquina de referência com um teste `#[ignore]`; a versão 1 só promete 300.
+- **Arranque e repouso**: a janela abre antes do primeiro dado (esqueleto do design) e a primeira busca não bloqueia;
+  o app não sonda enquanto está oculto; RSS em repouso com a janela aberta e vazia a medir (alvo declarado só depois da
+  medida, sem número inventado).
+- **Anti-vazamento**: reutilizar as técnicas do KalangoOS (`testar-memoria.sh`, janelas escondidas, ciclo de referência
+  do dock) e rodar o app 200 trocas de tela e conferir que o RSS não cresce.
+
+## 9. Riscos
+
+| # | Risco | Efeito | Resposta |
+|---|---|---|---|
+| R1 | O serviço é uma CLI em soquete: texto/JSON frouxo, sem eventos nem progresso | O app vira um parser frágil; estados "indexando" e "andamento" não têm dado | Trilha S entrega respostas JSON versionadas e `status` com andamento **antes** das telas que dependem; até lá o app só usa campos que um teste de contrato fixa; um teste de contrato por comando quebra se o serviço mudar |
+| R2 | Clique do app confirma; um injetor de entrada (`kalango-tela`) ou processo do mesmo uid fora do slice pode confirmar | A garantia "nada confirma sozinho" depende do sandbox do `kalangod`, não do app | Seção 6; regra de janela no portão do niri e/ou gesto extra; teste de fumaça no KalangoOS com o controle de tela tentando aprovar |
+| R3 | O token some no reinício (tmpfs) | Itens `lembrar` pendentes ficam inconfirmáveis; a pessoa acha que "não funciona" | `reissue` (decisão 10.4); o app explica o estado; o serviço pode reemitir ao subir |
+| R4 | Ouro e captura não são comparáveis (fonte, antialiasing, escala dos PNGs da vitrine) | Teste de pixel instável ou frouxo demais | Exportar do `.figcraft` a 1x; geometria por nó como verificação principal; calibração única e congelada (8.2–8.3) |
+| R5 | A janela larga do design é um quadro de desktop 1640, a janela real do sistema pode ter outro tamanho | Comparar com tamanho errado | Medir o nó da janela no `.figcraft`; testar também 3 larguras intermediárias só por auto-ajuste (sem ouro) |
+| R6 | Grafo com 2 mil nós a 60 qps é a parte de maior risco técnico | Atraso; tentação de "imagem" do grafo | Versão 1 só com foco por vizinhança (≤ 300); P6 mede a meta cheia; o grafo nunca é imagem (`AGENTS.md`) |
+| R7 | O P1 muda enquanto o app é construído (críticos ainda estão reprovando rodadas) | Contratos quebram | A trilha A começa pela F0 e pela onda 1 (comandos que o P1 já fechou); testes de contrato; congelar o protocolo na aprovação do P1 |
+| R8 | Telas sem dado real no P1 (inspetor de contexto, permissões, linha do tempo, indexando, modelo ausente) | Pressão para inventar dados | Regra: tela só com dado real; até lá, estado vazio verdadeiro; nada de dado de exemplo em produção |
+| R9 | Cópia de widgets entre Train, Cast, Audio e Mind | Divergência de aparência e correção em quatro lugares | Decisão 10.5; teste de tokens contra o design; anotar a origem de cada arquivo copiado |
+| R10 | Dados pessoais em captura | Vazamento | Fixture 100 % inventado; capturas só do serviço de teste; revisão cega confere |
+| R11 | A sondagem mantém o serviço vivo | Perde-se o ganho de memória em repouso | Sonda só com a janela visível e ativa |
+| R12 | Concorrência de agentes compilando (cadeado do cargo, oomd) | Lentidão, morte da sessão | Trabalho pesado por `kalango-limitado`, diretório de destino persistente por repositório, `sccache` ligado, no máximo 2 construtores |
+
+## 10. Decisões que dependem da pessoa
+
+1. **Nome do app e do binário.** Proposta: crate `know-app`, binário `kalango-mind-app`, id `os.kalango.Mind` (o
+   `PLANO.md §13` diz `kalango-know`, mas a CLI já virou `kalango-mind`). O nome "Kalango Mind" ainda é provisório.
+2. **Onde o app mora.** Proposta: no workspace do Mind (`crates/know-app`), como pede o plano, não em um repositório
+   próprio. Alternativa: repositório separado como o Train, se for ser publicado com outro ritmo.
+3. **O grafo entra na primeira versão?** O PLANO diz P6. Proposta: **sim, em versão reduzida** (foco por vizinhança de
+   1 a 2 saltos, ≤ 300 nós, sobre `entities`/`assertions`/`links` que o P1 já grava, com o comando `neighbors`
+   simples) na onda 3; o grafo grande, caminhos e comunidades ficam P6/P7. Sem o grafo o Explorador do design
+   (a tela principal) não tem seu centro; com ele, adiantamos a P6 sobre dado real.
+4. **Reemitir token.** Aceita um `reissue <revisão>` que qualquer par autenticado (mesmo uid, fora do slice dos
+   agentes) peça? Ele só reescreve o arquivo (a decisão ainda é do clique); mas amplia a superfície do item (a).
+5. **Crate comum de UI** (`kalango-ui`) no KalangoOS, ou seguir copiando por app?
+6. **Proteção do clique** contra injeção de entrada (R2): regra no portão do niri, gesto extra ou aceitar o risco
+   documentado.
+7. **Antecipar as telas antes do P6** e **construtores simultâneos**: proposta de 2 (regra atual da fila noturna);
+   com 3 a onda 1 termina antes.
+8. **Atualização ao vivo**: aceitar a sondagem leve agora ou pedir `subscribe` no serviço antes da V3?
+9. **Telas sem dado (contexto, permissões, linha do tempo)**: entregar só a casca com o estado vazio ou esperar a
+   fase do dado (proposta: esperar, para não ter tela morta no produto).
+10. **Escopo de "esquecer tudo" e "esquecer uma pessoa"**: precisam de um alvo no serviço e de aprovação com cascata.
+
+## 11. Não verificado (leia antes de confiar)
+
+- Nada foi compilado, executado nem medido nesta rodada. As afirmações sobre o P1 vêm da leitura de `commands.rs`,
+  `confirm.rs`, `lib.rs`, `server.rs`, das migrações e de `DESEMPENHO.md` em `main` (`bebc738`); os campos exatos
+  do JSON de `show`/`search` foram lidos, não rodados, e o P1 ainda muda enquanto os críticos reprovam rodadas.
+- Os PNGs foram vistos reduzidos (Explorador, Fila, Inspetor, Permissões, Componentes, e estreitas de Explorador,
+  Fila, Estado erro/motor desligado/modelo ausente, Detalhe); **não vi** em imagem a Linha do tempo, o Cofre, a
+  Quarentena, Esquecer, Ajustes e Primeiro uso, nem os claros: as linhas deles na seção 3.1 vêm do plano e dos
+  nomes dos arquivos. As dimensões da janela (≈ 1400 px) e a lista de destinos da barra são estimativas dos PNGs.
+- Não abri o `.figcraft`: a exportação em 1x do nó da janela e o JSON de geometria (8.2) são o plano, não um fato.
+- Tolerâncias de pixel (8.3) e orçamentos de desempenho (8.4) são propostas a calibrar; nenhum número do app existe.
+- O comportamento de `niri screenshot-window`, `WidgetPaintable` e do renderizador GSK no Xvfb foi tirado do que o
+  Train faz e do que o plano diz, não testado aqui. Se o GSK GL não existir no Xvfb, a captura rápida usa o
+  renderizador Cairo.
+- Se o controle de tela do agente consegue de fato clicar numa janela do app (R2) e como o portão do niri trata
+  isso, não foi verificado.
+- O que "quem mudou e por quê" pode mostrar na linha do tempo (a partir de `approval_json`) não foi conferido.
