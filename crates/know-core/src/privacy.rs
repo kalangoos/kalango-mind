@@ -721,7 +721,7 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
                 || looks_secret_q(v, quoted)
                 || v.len() >= long
                     && !closed_by_tag
-                    && !kebab_words(v)
+                    && !(kebab_words(v) && kebab_is_a_name(&lk, v))
                     && !code_or_path_q(v, quoted)
                     && (quoted || capped || !identifier_like(v)))
         {
@@ -953,6 +953,21 @@ fn numeric_notation(v: &str) -> bool {
                         p.len() == 3
                     })
             })
+}
+
+/// Whether a value of lower-case words joined by `-`, `/` or `_` is a name under the key `lk`, and not a diceware
+/// passphrase. Under a key that names a password (`pass`, `pwd`, `senha`) it never is (`password=correct-horse-battery`);
+/// under `secret`, `token`, `key` or `credential` only a path of that kind (`pullsecret: argocd/dockerhub-secret`) is.
+fn kebab_is_a_name(lk: &str, v: &str) -> bool {
+    // a key that is just `pass` is as often a test result (`--- PASS: TestName`, "all pass: …") as a password
+    let password = ["pwd", "senha", "passw", "passp"]
+        .iter()
+        .any(|w| lk.contains(w))
+        || lk.contains("pass") && lk != "pass";
+    let secret = ["secret", "token", "key", "credential"]
+        .iter()
+        .any(|w| lk.contains(w));
+    !password && (!secret || v.contains('/'))
 }
 
 /// `argocd/dockerhub-secret`, `has-terminal-scrollback-sync`: lower-case words joined by `-`, `/` or `_`, no digit: a
@@ -3547,6 +3562,56 @@ mod tests {
             "<username>admin</username>",
             "<passwordPolicy>strict</passwordPolicy>",
             "<br>text</br>",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn diceware_passphrases_are_secrets_and_names_are_names() {
+        for (input, want) in [
+            (
+                "password=correct-horse-battery-staple",
+                "password=[REDACTED]",
+            ),
+            (
+                "passphrase: purple_monkey_dishwasher",
+                "passphrase: [REDACTED]",
+            ),
+            ("senha=cavalo-bateria-grampo-certo", "senha=[REDACTED]"),
+            ("DB_PASS=correct-horse-battery-staple", "DB_PASS=[REDACTED]"),
+            (
+                "user_pass=correct-horse-battery-staple",
+                "user_pass=[REDACTED]",
+            ),
+            ("db_pwd: correct/horse/battery/staple", "db_pwd: [REDACTED]"),
+            ("secret=correct-horse-battery-staple", "secret=[REDACTED]"),
+            (
+                "clientsecret=correct-horse-battery-staple",
+                "clientsecret=[REDACTED]",
+            ),
+            (
+                "githubtoken=correct-horse-battery-staple",
+                "githubtoken=[REDACTED]",
+            ),
+            ("app_key=correct-horse-battery-staple", "app_key=[REDACTED]"),
+            (
+                "API_TOKEN=correct-horse-battery-staple",
+                "API_TOKEN=[REDACTED]",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        for keep in [
+            "service: my-app-backend",
+            "namespace=team-payments",
+            "image: nginx-proxy",
+            "--- PASS: test-name-with-dashes",
+            "all pass: my-test-suite",
+            "pullsecret:argocd/dockerhub-secret",
+            "session:has-terminal-scrollback-sync",
+            "--initial-cluster-token etcd-cluster-1",
+            "secret_ref: team-payments/db-credentials",
         ] {
             assert_eq!(r(keep), keep, "{keep}");
         }
