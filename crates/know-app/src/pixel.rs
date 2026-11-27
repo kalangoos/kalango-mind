@@ -23,6 +23,8 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
+use gtk::gdk::prelude::TextureExt;
+
 impl Image {
     /// Decodes a PNG (no display needed).
     pub fn load(path: &std::path::Path) -> Result<Image, String> {

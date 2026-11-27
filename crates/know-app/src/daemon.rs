@@ -25,15 +25,6 @@ pub fn timeout() -> Duration {
         .map_or(QUICK, Duration::from_millis)
 }
 
-/// The quick-read timeout: [`QUICK`], or `$KALANGO_MIND_TIMEOUT_MS` (tests and development).
-pub fn timeout() -> Duration {
-    std::env::var("KALANGO_MIND_TIMEOUT_MS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|ms| (50..=60_000).contains(ms))
-        .map_or(QUICK, Duration::from_millis)
-}
-
 /// `$KALANGO_MIND_KNOWD`: the `kalango-knowd` to start (tests and development).
 pub const BIN_ENV: &str = "KALANGO_MIND_KNOWD";
 
@@ -147,7 +138,7 @@ pub fn start() -> Result<(), String> {
     let mut child = Command::new(&bin)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(log_file().map_or_else(Stdio::null, Stdio::from))
         .process_group(0)
         .spawn()
         .map_err(|e| format!("{}: {e}", bin.display()))?;
@@ -168,6 +159,35 @@ pub fn start() -> Result<(), String> {
         let _ = child.wait();
     });
     Err(tr("The engine did not answer within 4 s.").into())
+}
+
+/// Where the engine writes when this window starts it: `$XDG_STATE_HOME/kalango/mind-app/knowd.log`.
+pub fn log_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".local/state"))
+        })?;
+    Some(base.join("kalango/mind-app/knowd.log"))
+}
+
+fn log_file() -> Option<std::fs::File> {
+    let p = log_path()?;
+    std::fs::create_dir_all(p.parent()?).ok()?;
+    std::fs::OpenOptions::new().create(true).append(true).open(p).ok()
+}
+
+/// The folder of the engine's data (`$XDG_DATA_HOME/kalango`), for "Abrir a pasta".
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .unwrap_or_default()
+        .join("kalango")
 }
 
 #[cfg(test)]

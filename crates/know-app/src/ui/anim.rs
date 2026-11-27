@@ -4,6 +4,9 @@
 //! themselves follow [`crate::motion`]: springs for panels, rows and lists, ease-out for numbers; with reduced
 //! motion every one of them ends in a 90 ms fade or a jump.
 
+// The component library of the design: some pieces wait for the slices that use them.
+#![allow(dead_code)]
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

@@ -10,10 +10,13 @@ import json, os, subprocess, sys, tempfile, shutil, unicodedata
 src = sys.argv[1]
 tmp = tempfile.mkdtemp(prefix="mind-icones-")
 js = os.path.join(tmp, "ds.json")
-subprocess.run(["figcraft-cli", "convert", src, js], check=True, stdout=subprocess.DEVNULL)
+if src.endswith(".json"):  # an already converted file (the .figcraft is 200 MB and the conversion 360 MB of JSON)
+    js = src
+else:
+    subprocess.run(["figcraft-cli", "convert", src, js], check=True, stdout=subprocess.DEVNULL)
 d = json.load(open(js))
 N = d["nodes"]
-page = [p for p in d["pages"] if "Kalango Mind" in p["name"]][0]
+page = [N[str(p)] for p in d["pages"] if "Kalango Mind" in N[str(p)]["name"]][0]
 
 # nome no design -> nome no codigo (ingles)
 WANT = {
@@ -29,7 +32,7 @@ def walk(i):
         found[WANT[n["name"]]] = n
     for c in n.get("children", []):
         walk(c)
-for c in page["children"] if isinstance(page, dict) and "children" in page else N[str(page["id"])]["children"]:
+for c in page["children"]:
     walk(c)
 shutil.rmtree(tmp, ignore_errors=True)
 

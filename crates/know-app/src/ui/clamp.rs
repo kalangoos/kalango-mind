@@ -53,7 +53,8 @@ mod imp {
             };
             let (cmin, _, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
             let w = width.min(self.max.get().max(1)).max(cmin);
-            child.allocate((width - w) / 2, 0, w, height, baseline, None);
+            let shift = gtk::graphene::Point::new(((width - w) / 2) as f32, 0.0);
+            child.allocate(w, height, baseline, Some(gtk::gsk::Transform::new().translate(&shift)));
         }
     }
 }

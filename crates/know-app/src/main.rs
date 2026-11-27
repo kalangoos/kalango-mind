@@ -1,14 +1,66 @@
 //! Kalango Mind's window: a thin client of the `kalango-knowd` service (it never opens the database; closing the
 //! window stops nothing). See docs/TELAS.md.
 //!
-//! `kalango-mind-app`. For development and the screenshots: `KALANGO_MIND_TAMANHO=1400x790` (window size),
-//! `KALANGO_MIND_TEMA=claro|escuro`, `KALANGO_MIND_SOCKET` (the service socket; tests use their own),
-//! `KALANGO_MIND_KNOWD` (the `kalango-knowd` to start), `KALANGO_MIND_DEBUG_WIDTH=1`.
+//! `kalango-mind-app [--section explorer|review|timeline|vault|context|permissions|quarantine|forget|settings]`.
+//! For development and the screenshots: `KALANGO_MIND_TAMANHO=1400x790` (window size), `KALANGO_MIND_TEMA=claro|escuro`,
+//! `KALANGO_MIND_KNOWD` (the `kalango-knowd` to start), `KALANGO_MIND_SONDA_S` (probe period),
+//! `KALANGO_MIND_CAPTURA=<png>` (draw the window to a file and quit), `KALANGO_MIND_DEBUG_WIDTH=1`.
+//! The service socket is `$XDG_RUNTIME_DIR/kalango/know.sock`; tests point `XDG_RUNTIME_DIR` at a private folder.
 
+mod api;
+mod capture;
+mod daemon;
 mod i18n;
 #[rustfmt::skip]
 mod icon_data;
 mod motion;
 mod style;
+mod ui;
+mod vm;
+mod worker;
 
-fn main() {}
+#[cfg(test)]
+mod i18n_tests;
+#[cfg(test)]
+mod pixel;
+#[cfg(test)]
+mod service_tests;
+
+use gtk::prelude::*;
+
+fn main() -> gtk::glib::ExitCode {
+    let mut args = std::env::args().skip(1);
+    let mut section: Option<ui::Section> = None;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--section" => {
+                let Some(s) = args.next().and_then(|k| ui::Section::from_key(&k)) else {
+                    eprintln!("kalango-mind-app: --section pede um de: explorer review timeline vault context permissions quarantine forget settings");
+                    return gtk::glib::ExitCode::FAILURE;
+                };
+                section = Some(s);
+            }
+            "--help" | "-h" => {
+                println!("kalango-mind-app [--section <seção>]");
+                return gtk::glib::ExitCode::SUCCESS;
+            }
+            other => {
+                eprintln!("kalango-mind-app: argumento desconhecido: {other}");
+                return gtk::glib::ExitCode::FAILURE;
+            }
+        }
+    }
+    // one window per person: a second call only brings it forward (docs/TELAS.md §5.4)
+    let app = gtk::Application::builder()
+        .application_id("os.kalango.Mind")
+        .build();
+    app.connect_activate(move |app| {
+        if let Some(w) = app.active_window() {
+            w.present();
+            return;
+        }
+        let win = ui::build(app, section);
+        capture::schedule(&win);
+    });
+    app.run_with_args::<&str>(&[])
+}

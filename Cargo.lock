@@ -707,6 +707,8 @@ dependencies = [
  "async-channel",
  "gtk4",
  "know-daemon",
+ "rustix",
+ "serde",
  "serde_json",
  "tempfile",
 ]

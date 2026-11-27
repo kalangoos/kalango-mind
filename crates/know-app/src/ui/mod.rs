@@ -124,6 +124,7 @@ pub struct Ctx {
     pub probe: RefCell<Option<Probe>>,
     generation: Cell<u64>,
     toast: RefCell<Option<Rc<dyn Fn(&str, Tone)>>>,
+    first_use: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl Ctx {
@@ -131,6 +132,13 @@ impl Ctx {
         let f = self.toast.borrow().clone();
         if let Some(f) = f {
             f(text, tone);
+        }
+    }
+    /// Opens the first-use page ("Primeiro uso").
+    pub fn go_first_use(&self) {
+        let f = self.first_use.borrow().clone();
+        if let Some(f) = f {
+            f();
         }
     }
     /// Asks for a fresh probe; only the newest answer is applied.
@@ -228,6 +236,7 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         probe: RefCell::new(None),
         generation: Cell::new(0),
         toast: RefCell::new(None),
+        first_use: RefCell::new(None),
     });
 
     // rail (64 px: icon, divider, the 8 destinations, a gap, Ajustes)

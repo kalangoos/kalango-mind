@@ -204,6 +204,13 @@ scale slider { background: @k_knob; border-radius: 99px; min-width: 14px; min-he
 .toast { background: @k_surface2; border: 1px solid @k_border; border-radius: 6px; padding: 8px 12px; }
 .drawer { background: @k_surface; border-left: 1px solid @k_border; border-radius: 8px; }
 .scrim { background: alpha(#0B0C10, 0.35); }
+/* state pages (Estado: vazio / motor desligado / erro): sunken area, icon box, title, text, error detail */
+.state-area { background: @k_sunken; border: 1px solid @k_border; border-radius: 8px; padding: 16px; }
+.state-icon { background: @k_surface2; border-radius: 6px; min-width: 52px; min-height: 52px; }
+.state-title { font-size: 16px; font-weight: 600; }
+.state-text { font-size: 11px; color: @k_muted; }
+.error-detail { background: @k_field; border: 1px solid @k_border; border-radius: 4px; padding: 6px 8px; font-size: 10px; color: @k_text2; }
+button.menuitem { padding: 6px 10px; border-radius: 4px; min-height: 28px; }
 scrolledwindow, viewport { background: transparent; }
 scrolledwindow undershoot, scrolledwindow overshoot { background: none; }
 scrollbar { background: transparent; border: none; }
