@@ -113,6 +113,38 @@ já eram lineares e continuam: a razão do tempo cheio pelo da metade fica em 2 
 pior caso com 0,4 s. O teste `linear_time_on_pathological_lines` (200 KB de cada fragmento, limite de 1,5 s em build de
 teste) falhava no código antigo (25 s em `$(curl …`) e passa em cerca de 3 s no total.
 
+### Importação de notas de linha única (décima revisão)
+
+O parser do corpo (`crates/know-vault/src/body.rs`) era quadrático numa linha: `scan_fields` procurava `::` para cada
+`[` e `(`; os wikilinks procuravam `]]` (e `[[` e quebra de linha dentro) para cada `[[`; os links Markdown procuravam
+`)` ou espaço para cada `[`; a matemática `$…$` procurava o `$` de fechar para cada `$`; cada tag HTML procurava `>` e
+copiava o resto da linha em minúsculas para achar o fechamento; e a regra de campo de linha varria todos os campos da
+nota a cada linha. Agora cada uma pergunta "o próximo à frente" a um cache por linha (`Ahead`: a resposta que ainda está
+à frente é reaproveitada, e uma nova busca começa depois da última), e o fecho de `[`/`(` vem de uma pilha em uma
+passada. Medido com `bench_pathological` (release; `scan + import + esquecer` de uma nota de uma linha, por padrão
+repetido, 2026-11-26):
+
+| Padrão repetido | Antes: 100 KB / 200 KB | Agora: 100 KB / 200 KB | Agora: 1 MB / 2 MB |
+|---|---:|---:|---:|
+| `$( ` | 1,61 s / 6,34 s | 0,031 s / 0,048 s | 0,13 s / 0,23 s |
+| `[[a ` (sem fechar) | 1,23 s / 4,78 s | 0,034 s / 0,048 s | 0,13 s / 0,25 s |
+| `![[a ` | 0,98 s / 3,83 s | 0,033 s / 0,041 s | 0,12 s / 0,24 s |
+| `(a:: ` | 0,97 s / 3,77 s | 0,034 s / 0,047 s | 0,16 s / 0,28 s |
+| `[a:: ` | 0,96 s / 3,81 s | 0,032 s / 0,047 s | 0,15 s / 0,27 s |
+| `[ ` | 0,71 s / 2,67 s | 0,032 s / 0,045 s | 0,14 s / 0,25 s |
+| `$(curl x ` | 0,52 s / 1,98 s | 0,034 s / 0,043 s | 0,13 s / 0,25 s |
+
+Os 63 padrões (todos os gatilhos de Markdown pedidos, mais links, tags, blocos, tabelas, callouts, tarefas, campos e
+linhas curtas), simples e como recorte da web: razão do tempo cheio pelo da metade entre 1,8 e 2,1 (só `blockid` e
+`table` ficam acima, 2,4 a 3,4, em tempos de 1 a 2 s dominados pelo esquecer, que depende do disco). Em 2 MiB **os padrões
+sem registros** (colchetes, parênteses, `$`, `<`, `%%`, `---`, crase, `>`, `|`) levam 0,2 a 0,4 s no total. Os que geram
+um registro por gatilho continuam lineares mas com custo de banco: 2 MiB de `[[a]] ` (350 mil links) levam 4,2 s
+(importar 3,4 s, esquecer 0,4 s), `#tag ` 3,5 s (recorte: 8,5 s), e um arquivo de 200 KB de linhas `- a` (50 mil
+unidades) importa em 1,9 s e esquece em 3,6 s. Isso **não** cumpre o "< 2 s em 2 MiB" para notas cheias de links, tags ou
+linhas: o limite que fica é o custo por registro no banco (e o esquecer, que reescreve o índice de texto), não a análise.
+O teste `one_line_notes_of_repeated_triggers_import_in_linear_time` (150 KB de cada um de 14 padrões, 600 KB para linhas
+curtas, limite de 2 s por padrão em build de teste) falhava no código antigo (54 s em `$( `) e passa em cerca de 6 s.
+
 ## Apagador de segredos em entradas patológicas (oitava revisão)
 
 `redact_secrets` é linear no tamanho do texto, também numa linha só de ~1 MB (o teto de nota é 2 MiB). A busca da aspa

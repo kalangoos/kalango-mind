@@ -643,10 +643,10 @@ fn scan_fields(text: &str, vis: &[u8], s: usize, e: usize, out: &mut Vec<InlineF
             break;
         }
         let mut stack: Vec<usize> = Vec::new();
-        for i in s..e {
-            if b[i] == open {
+        for (i, &c) in b.iter().enumerate().take(e).skip(s) {
+            if c == open {
                 stack.push(i);
-            } else if b[i] == close {
+            } else if c == close {
                 if let Some(o) = stack.pop() {
                     closer[o - s] = i;
                 }
