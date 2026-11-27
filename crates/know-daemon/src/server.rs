@@ -366,36 +366,37 @@ fn read_request(
     }
 }
 
-fn execute(req: Request, mut s: UnixStream, store: &mut Store, gate: &know_vault::sync::Gate) {
+/// What the main loop does with a request.
+enum Plan {
+    /// Answered at once (parse errors, `--help`, refusals).
+    Now(Output),
+    /// A short read: served by the main loop with its own connection.
+    Read(commands::Cli),
+    /// Anything that may write (and so may take long): the single writer thread, in arrival order.
+    Write(commands::Cli),
+}
+
+/// Commands that only read and finish quickly (a search has its own time budget): they never wait behind a
+/// `forget` or an import.
+fn reads_only(cmd: &commands::Cmd) -> bool {
+    use commands::Cmd;
+    matches!(
+        cmd,
+        Cmd::Search { .. } | Cmd::Show { .. } | Cmd::Status | Cmd::Stats
+    )
+}
+
+fn plan(req: Request) -> Plan {
     let args = std::iter::once("kalango-mind".to_owned()).chain(req.args);
-    let o = match <commands::Cli as clap::Parser>::try_parse_from(args) {
-        Ok(cli) if cli.db.is_some() => Output {
+    match <commands::Cli as clap::Parser>::try_parse_from(args) {
+        Ok(cli) if cli.db.is_some() => Plan::Now(Output {
             ok: false,
             out: String::new(),
             err: "--db opens another database directly; the service serves only its own".into(),
-        },
-        Ok(cli) => {
-            // while forgetting, the watchers hold still (no WAL readers, no re-reading a mirror being removed)
-            let forgetting = matches!(cli.cmd, commands::Cmd::Forget { yes: true, .. });
-            if forgetting {
-                match with_watchers_paused(gate, Duration::from_secs(10), || {
-                    commands::execute(&cli, store, &Ctx { served: true })
-                }) {
-                    Some(o) => o,
-                    None => Output {
-                        ok: false,
-                        out: String::new(),
-                        err: know_core::i18n::tr(
-                            "A vault sync is still running; nothing was forgotten. Try again in a moment.",
-                        )
-                        .into(),
-                    },
-                }
-            } else {
-                commands::execute(&cli, store, &Ctx { served: true })
-            }
-        }
-        Err(e) => Output {
+        }),
+        Ok(cli) if reads_only(&cli.cmd) => Plan::Read(cli),
+        Ok(cli) => Plan::Write(cli),
+        Err(e) => Plan::Now(Output {
             ok: !e.use_stderr(),
             out: if e.use_stderr() {
                 String::new()
@@ -407,9 +408,80 @@ fn execute(req: Request, mut s: UnixStream, store: &mut Store, gate: &know_vault
             } else {
                 String::new()
             },
-        },
-    };
-    answer(&mut s, &o);
+        }),
+    }
+}
+
+fn run_cli(cli: &commands::Cli, store: &mut Store, gate: &know_vault::sync::Gate) -> Output {
+    // while forgetting, the watchers hold still (no WAL readers, no re-reading a mirror being removed)
+    let forgetting = matches!(cli.cmd, commands::Cmd::Forget { yes: true, .. });
+    if forgetting {
+        match with_watchers_paused(gate, Duration::from_secs(10), || {
+            commands::execute(cli, store, &Ctx { served: true })
+        }) {
+            Some(o) => o,
+            None => Output {
+                ok: false,
+                out: String::new(),
+                err: know_core::i18n::tr(
+                    "A vault sync is still running; nothing was forgotten. Try again in a moment.",
+                )
+                .into(),
+            },
+        }
+    } else {
+        commands::execute(cli, store, &Ctx { served: true })
+    }
+}
+
+/// Work for the writer thread.
+enum Job {
+    Cmd(commands::Cli, UnixStream),
+    /// Pending cleanup and the daily retention.
+    Upkeep,
+}
+
+/// The single writer: every request that may write or take long runs here, one at a time and in the order it
+/// arrived, on its own connection (WAL: the main loop keeps answering short reads meanwhile). The confirmation
+/// token, the peer checks and the forget itself are exactly the code that ran in the main loop before.
+fn writer_thread(
+    db: PathBuf,
+    jobs: std::sync::mpsc::Receiver<Job>,
+    gate: Arc<know_vault::sync::Gate>,
+    activity: Arc<AtomicI64>,
+    pending: Arc<std::sync::atomic::AtomicUsize>,
+    changed: Arc<AtomicBool>,
+) {
+    let mut store = Store::open(&db);
+    for job in jobs {
+        match job {
+            Job::Cmd(cli, mut s) => {
+                let o = match store.as_mut() {
+                    Ok(st) => run_cli(&cli, st, &gate),
+                    Err(e) => Output {
+                        ok: false,
+                        out: String::new(),
+                        err: e.to_string(),
+                    },
+                };
+                answer(&mut s, &o);
+            }
+            Job::Upkeep => {
+                if let Ok(st) = store.as_mut() {
+                    if st.cleanup_pending().unwrap_or(false) {
+                        let _ = st.finish_cleanup();
+                    }
+                    retention_if_due(st);
+                }
+            }
+        }
+        activity.store(now_s(), Ordering::Relaxed);
+        changed.store(true, Ordering::SeqCst);
+        pending.fetch_sub(1, Ordering::SeqCst);
+    }
+    if let Ok(st) = store.as_mut() {
+        let _ = st.finish_cleanup();
+    }
 }
 
 fn spawn_watchers(
@@ -515,6 +587,19 @@ pub fn serve(cfg: Config) -> Result<(), String> {
     let (jobs_tx, jobs) = std::sync::mpsc::channel::<(Request, UnixStream)>();
     let mut watchers = HashMap::new();
     spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
+    let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let changed = Arc::new(AtomicBool::new(false));
+    let (writer_tx, writer_rx) = std::sync::mpsc::channel::<Job>();
+    let writer = {
+        let (db, gate, activity, pending, changed) = (
+            cfg.db.clone(),
+            gate.clone(),
+            activity.clone(),
+            pending.clone(),
+            changed.clone(),
+        );
+        std::thread::spawn(move || writer_thread(db, writer_rx, gate, activity, pending, changed))
+    };
     let mut last_upkeep = now_s();
     let slots = Arc::new(Slots::new(cfg.max_connections));
     loop {
@@ -547,31 +632,47 @@ pub fn serve(cfg: Config) -> Result<(), String> {
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e.to_string()),
         }
-        while let Ok((req, s)) = jobs.try_recv() {
+        while let Ok((req, mut s)) = jobs.try_recv() {
             idle_tick = false;
-            execute(req, s, &mut store, &gate);
-            activity.store(now_s(), Ordering::Relaxed);
+            match plan(req) {
+                Plan::Now(o) => answer(&mut s, &o),
+                Plan::Read(cli) => {
+                    let o = commands::execute(&cli, &mut store, &Ctx { served: true });
+                    answer(&mut s, &o);
+                    activity.store(now_s(), Ordering::Relaxed);
+                }
+                Plan::Write(cli) => {
+                    pending.fetch_add(1, Ordering::SeqCst);
+                    if writer_tx.send(Job::Cmd(cli, s)).is_err() {
+                        pending.fetch_sub(1, Ordering::SeqCst);
+                    }
+                }
+            }
+        }
+        if changed.swap(false, Ordering::SeqCst) {
             spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
         }
         if idle_tick {
-            if now_s() - last_upkeep >= 10 {
+            let busy_writing = pending.load(Ordering::SeqCst) > 0;
+            if now_s() - last_upkeep >= 10 && !busy_writing {
                 last_upkeep = now_s();
-                if store.cleanup_pending().unwrap_or(false) {
-                    let _ = store.finish_cleanup();
-                }
-                retention_if_due(&mut store);
+                pending.fetch_add(1, Ordering::SeqCst);
+                let _ = writer_tx.send(Job::Upkeep);
             }
-            if now_s() - activity.load(Ordering::Relaxed) >= cfg.idle.as_secs() as i64 {
+            if !busy_writing
+                && now_s() - activity.load(Ordering::Relaxed) >= cfg.idle.as_secs() as i64
+            {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+    drop(writer_tx);
+    let _ = writer.join();
     stop.store(true, Ordering::Relaxed);
     for (_, h) in watchers {
         let _ = h.join();
     }
-    let _ = store.finish_cleanup();
     if bound {
         let _ = std::fs::remove_file(&cfg.socket);
     }
