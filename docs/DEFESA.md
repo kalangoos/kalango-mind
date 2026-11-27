@@ -267,6 +267,12 @@ forma. Também ficam (rodada 8): placeholders (`<your-key>`, `your-api-key-here`
 `xxxxxxxx`, `$VAR`, `${PASSWORD:-changeme}`), PINs de exemplo de quatro algarismos iguais ou `1234`/`0000`, argumentos nomeados
 de chamada (`algorithm="HS256"`), `curl -u "$USER:$PASS"`, e sequências longas de algarismos que não são senha (chave de
 NF-e de 44 dígitos, mesmo precedida de "Chave de acesso:"). Uma senha fraca de verdade (`senha=123456`) continua apagada.
+As isenções são estreitas (revisão de segurança da rodada 8): o default de `${NAME:-default}` é testado como
+qualquer valor (`${PW:-hunter2xyz}` é apagado; `changeme`, `<password>`, `xxxx`, `your-password` ficam); `$` só
+isenta o nome de variável em maiúsculas (`$PASS`, `${DB_PASSWORD}`; `$ecret123` é apagado); `your-…`, `<…>` e `…-here`
+só com palavras de placeholder dentro (key, token, password, secret, here, value…; `your-hunter2xyz` é apagado);
+argumento nomeado só com nome de algoritmo/codificação conhecido (HS256, RS256, sha256, utf-8…). Medido de novo: as
+taxas de `sec`, `sec2`, `sec7`, `sec8`, `benign_s`, `ben7` e `ben8` não mudaram (nenhum falso positivo voltou).
 Mais: um valor que é chamada de função
 (`lexer.next_token()`, `Field(min_length=8)`) ou caminho de arquivo (`~/.ssh/id_ed25519.pub`, `./config.toml`,
 `/run/secrets/db`, `*.pub`, `*.pem`…) não é segredo; "com/with/using/usando/via" interrompem a busca do valor
