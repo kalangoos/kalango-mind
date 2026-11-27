@@ -241,6 +241,10 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
             return None;
         }
         let (mut st, mut end, quoted) = value_span(s, j + 1);
+        // `"private_key": "-----BEGIN PRIVATE KEY-----\n…`: the PEM rule, at its own position, takes the whole block
+        if s[st..].starts_with("-----BEGIN") {
+            return None;
+        }
         // `${DB_PASSWORD:-default}`: the default is the value
         if in_default {
             let d = s[st..end].trim_start_matches(['-', '=', '+']);
@@ -262,9 +266,9 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
         }
         let v = &s[st..end];
         // `token: "refresh"` is not a secret: a token needs a value with the look of one (or a long one)
-        let weak_token = *k == "token" && !looks_secret(v) && v.len() < 20;
+        let weak_token = *k == "token" && !looks_secret_q(v, quoted) && v.len() < 20;
         let capped = !quoted && end - st >= VALUE_CAP;
-        let code = code_or_path(v)
+        let code = code_or_path_q(v, quoted)
             || !quoted && !capped && identifier_like(v)
             || echoes_key(k, v)
             || placeholder(v);
@@ -492,7 +496,11 @@ const VALUE_CAP: usize = 256;
 fn scan_unquoted(s: &str, st: usize, limit: usize) -> usize {
     let b = s.as_bytes();
     let mut e = st;
-    while e < limit && !b[e].is_ascii_whitespace() && !matches!(b[e], b'"' | b'\'') {
+    while e < limit && !b[e].is_ascii_whitespace() && !matches!(b[e], b'"' | b'\'' | b'`') {
+        // `</code>`, `</kbd>`: the closing tag of inline code is not part of the value
+        if b[e] == b'<' && b.get(e + 1) == Some(&b'/') {
+            break;
+        }
         if matches!(b[e], b'&' | b';' | b',' | b'}' | b')') {
             let closes = match b.get(e + 1) {
                 None => true,
@@ -586,8 +594,10 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             && !placeholder(v)
             && !(example_pin(v) && lk.split(['_', '-', '.']).any(|p| p == "pin"))
             && (passphrase
-                || looks_secret(v)
-                || v.len() >= long && !code_or_path(v) && (quoted || capped || !identifier_like(v)))
+                || looks_secret_q(v, quoted)
+                || v.len() >= long
+                    && !code_or_path_q(v, quoted)
+                    && (quoted || capped || !identifier_like(v)))
         {
             let end = if !quoted && !passphrase && end - st >= VALUE_CAP {
                 extend_unquoted(s, end)
@@ -737,12 +747,43 @@ const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", 
 /// A value that is code or a file name, not a secret: a call (`lexer.next_token()`, `Field(min_length=8)`) or a path
 /// (`~/.ssh/id_ed25519.pub`, `./config.toml`, `/run/secrets/db`).
 fn code_or_path(v: &str) -> bool {
+    code_or_path_q(v, false)
+}
+
+/// A call as code writes it: a name of letters, `_` and `.` (no digits), `(`, arguments of the same kind separated by
+/// commas (or none), `)`; parentheses balanced, no space. `getToken()` and `os.getenv(DB_PASS)`, not `Zq8(vK2)`.
+fn call_like(v: &str) -> bool {
+    let Some(open) = v.find('(') else {
+        return false;
+    };
+    let (name, args) = (&v[..open], &v[open + 1..]);
+    let Some(inner) = args.strip_suffix(')') else {
+        return false;
+    };
+    let word = |t: &str| {
+        t.chars()
+            .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.'))
+    };
+    !name.is_empty() && word(name) && inner.split(',').all(word) && !inner.contains(['(', ')'])
+}
+
+/// `code_or_path` for a value that may have been written inside quotes. A quoted string is a literal, so `(`, `[` and a
+/// backtick inside it prove nothing (`password = "Zq8(vK2mXp9aB3"`): only a real call, a template reference or a path
+/// exempts it.
+fn code_or_path_q(v: &str, quoted: bool) -> bool {
     const EXTENSIONS: &[&str] = &[
         ".pub", ".pem", ".crt", ".txt", ".md", ".json", ".toml", ".yaml", ".yml", ".rs", ".py",
         ".sh", ".log", ".conf", ".cfg",
     ];
     // calls, subscripts, shell/template references: `getToken()`, `os.environ["X"]`, `${X}`, `$(cmd)`, `{{ x }}`
-    if v.contains(['(', '[', '`']) || v.contains("${") || v.contains("{{") {
+    if v.contains("${") || v.contains("{{") {
+        return true;
+    }
+    if quoted {
+        if call_like(v) {
+            return true;
+        }
+    } else if v.contains(['(', '[', '`']) {
         return true;
     }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')'));
@@ -912,8 +953,13 @@ fn echoes_key(key: &str, v: &str) -> bool {
 /// segredo" or "o token é renovado" stay as they are). This is a pattern: a secret written as a plain word
 /// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
 fn looks_secret(v: &str) -> bool {
+    looks_secret_q(v, false)
+}
+
+/// `looks_secret` for a value that was written inside quotes (`quoted`) or not.
+fn looks_secret_q(v: &str, quoted: bool) -> bool {
     // `secretName:` is a label and `--from-literal=password=$X` a `name=value` pair: neither is the value itself
-    if code_or_path(v)
+    if code_or_path_q(v, quoted)
         || identifier_like(v)
         || placeholder(v)
         || kwarg(v)
@@ -2482,6 +2528,88 @@ mod tests {
         }
         // while a short identifier is still code
         assert_eq!(r("password=getPassword"), "password=getPassword");
+    }
+
+    #[test]
+    fn quoted_values_with_brackets_and_inline_code() {
+        for (input, want) in [
+            ("password = \"Zq8(vK2mXp9aB3\"", "password = \"[REDACTED]\""),
+            (
+                "DB_PASSWORD='Zq8vK2(mXp9aB3cD4e'",
+                "DB_PASSWORD='[REDACTED]'",
+            ),
+            (
+                "SECRET_KEY = ')W7hV(k2mXp9aB3cD4e'",
+                "SECRET_KEY = '[REDACTED]'",
+            ),
+            (
+                "api_key = \"Zq8[vK2mXp9aB3cD4e\"",
+                "api_key = \"[REDACTED]\"",
+            ),
+            (
+                "token = \"Zq8`vK2mXp9aB3cD4eAAAAAA\"",
+                "token = \"[REDACTED]\"",
+            ),
+            ("password = \"Zq8(vK2)\"", "password = \"[REDACTED]\""),
+            (
+                "password = \"getX(Zq8vK2mXp9)\"",
+                "password = \"[REDACTED]\"",
+            ),
+            ("password = \"(abcdefgh)\"", "password = \"[REDACTED]\""),
+            // inline code in Markdown and HTML: the closing mark is not part of the value
+            (
+                "`SECRET_KEY=4nEHtjNXmbiAQdNC9v2yUCybF8o5VpxobxnRC`",
+                "`SECRET_KEY=[REDACTED]`",
+            ),
+            ("`password: xHddpq9zVifaYPWha`", "`password: [REDACTED]`"),
+            (
+                "use `DB_PASSWORD=Zq8vK2mXp9aB3` no .env",
+                "use `DB_PASSWORD=[REDACTED]` no .env",
+            ),
+            (
+                "<code>SECRET_KEY=4nEHtjNXmbiAQdNC9v2yUCybF8o5VpxobxnRC</code>",
+                "<code>SECRET_KEY=[REDACTED]</code>",
+            ),
+            (
+                "<kbd>password=Zq8vK2mXp9aB3</kbd>",
+                "<kbd>password=[REDACTED]</kbd>",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // a quoted real call, and calls and subscripts without quotes, stay
+        for keep in [
+            "password = \"getpass.getpass()\"",
+            "password = \"os.getenv(DB_PASS)\"",
+            "password = getpass.getpass()",
+            "token = lexer.next_token()",
+            "SECRET_KEY = os.environ[\"SECRET_KEY\"]",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn pem_after_a_keyword_is_redacted_whole() {
+        let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\nZq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6\n";
+        let pem = format!("-----BEGIN PRIVATE KEY-----\n{body}-----END PRIVATE KEY-----\n");
+        let escaped = pem.replace('\n', "\\n");
+        for (input, want) in [
+            // a GCP service-account JSON, newlines escaped as in the file
+            (format!("{{\"type\":\"service_account\",\"private_key\": \"{escaped}\",\"client_email\":\"a@b.c\"}}"), "{\"type\":\"service_account\",\"private_key\": \"[REDACTED]\\n\",\"client_email\":\"a@b.c\"}".to_owned()),
+            (format!("PRIVATE_KEY=\"{escaped}\""), "PRIVATE_KEY=\"[REDACTED]\\n\"".to_owned()),
+            // real newlines inside the value (YAML, a pasted file)
+            (format!("private_key: \"{pem}\""), "private_key: \"[REDACTED]\n\"".to_owned()),
+            (format!("PRIVATE_KEY=\"{pem}\""), "PRIVATE_KEY=\"[REDACTED]\n\"".to_owned()),
+            (format!("key: |\n  {}", pem.replace('\n', "\n  ").trim_end()), "key: |\n  [REDACTED]".to_owned()),
+            // `\r\n` escaped, and doubly escaped `\\n`
+            (format!("\"private_key\": \"{}\"", pem.replace('\n', "\\r\\n")), "\"private_key\": \"[REDACTED]\\r\\n\"".to_owned()),
+            (format!("\"private_key\": \"{}\"", pem.replace('\n', "\\\\n")), "\"private_key\": \"[REDACTED]\\\\n\"".to_owned()),
+        ] {
+            let got = r(&input);
+            assert!(!got.contains("MIIEvQ") && !got.contains("Zq8Lm3"), "{input} -> {got}");
+            assert_eq!(got, want, "{input}");
+        }
     }
 
     #[test]
