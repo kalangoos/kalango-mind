@@ -320,8 +320,15 @@ Pego (testes em `privacy.rs`: `round5_secret_shapes`, `keyword_led_secrets`, `co
 
 - prefixos conhecidos (`sk-`, `ghp_`, `github_pat_`, `xoxb-`, `xapp-`, `glpat-`, `AKIA`/`ASIA`, `AIza`, `hf_`, `npm_`,
   `whsec_`, `shpat_`, `dop_v1_`, `lin_api_`, `SG.<id>.<segredo>`, `ya29.`, `hvs.`, `AGE-SECRET-KEY-`…), JWT, blocos
-  PEM, `Bearer …` e o blob `AAAA…` de uma linha `ssh-ed25519`/`ssh-rsa`/`ecdsa-sha2-nistp256` (a chave pública também
-  vai: não faz mal esconder);
+  PEM de chave **privada**, `Bearer …`;
+  uma chave **pública** não é segredo: `-----BEGIN PUBLIC KEY-----`, `-----BEGIN CERTIFICATE-----` (e `RSA PUBLIC KEY`, `X509 CRL`,
+  `DH PARAMETERS`) e a linha `ssh-ed25519 AAAA… comentário` / `ssh-rsa AAAA…` ficam (qualquer rótulo PEM com `PRIVATE`, ou
+  desconhecido, é apagado: `PRIVATE KEY`, `RSA/EC/OPENSSH/ENCRYPTED PRIVATE KEY`);
+  formas de fornecedor reconhecidas **sem rótulo**: Twilio `SK`+32 hex, Mailgun `key-`+32 hex, token do PyPI
+  (`pypi-AgEIcHlwaS5vcmc…`), token de bot do Telegram (`123456789:AA…`, 8 a 10 algarismos e 35 caracteres depois dos dois
+  pontos); com rótulo: `AccountKey=`/`SharedAccessKey=` de connection string do Azure (o `;` só separa antes de `Nome=`),
+  `APP_KEY=base64:…` (Laravel) e cookies de sessão de nome conhecido (`sid`, `sessionid`, `session_id`, `PHPSESSID`,
+  `JSESSIONID`, `session`) com valor de 16 ou mais caracteres;
 - **nome de chave com cara de segredo**, em qualquer caixa e separado por `_`, `-` ou `.`, com `=` ou `:`:
   `senha=`, `SENHA_BANCO=`, `DB_PASS=`, `db_pwd =`, `secret_key=`, `AWS_SECRET_ACCESS_KEY=`, `API_TOKEN=`, `PIN=`,
   `credenciais:`, `psk=`, `"password": "…"`; também **sem separador**, quando o nome termina na palavra
@@ -396,7 +403,17 @@ tomado por identificador (`password=` + 255 `a` + `Zq8!` é apagado inteiro; `pa
 palavras curtas repetidas (`abc abc abc …`: cada palavra de três letras é curta demais para ser segredo); `PIN: 1234` (de
 propósito).
 
-### Taxas medidas (corpus do crítico, rodadas 6 a 11, `probe`, 2026-11-26)
+**Rodada 12.** O que passa e fica documentado: `echo SENHA | docker login -u ana --password-stdin` (o segredo vem de outro
+programa pela entrada padrão; nenhum texto do comando o contém), `PIN: 1234`. Uma **linha de chave pública** (`ssh-ed25519
+AAAA… ana@host`, `ssh-rsa AAAA…`), um bloco `PUBLIC KEY` e um certificado **não** são mais apagados: não são segredo, e
+apagá-los estragava o texto (nos corpora de rodadas anteriores, as linhas `ssh-…` públicas contam agora como "vazam",
+de propósito, e subiram em 1 em `sec`, `sec2`, `sec7`, `sec8` e `sec11`). Uma chave **privada** continua sendo apagada,
+em qualquer rótulo PEM com `PRIVATE`. Formas de fornecedor **não** cobertas: qualquer chave sem prefixo conhecido nem rótulo
+(um hex de 40 caracteres solto, um UUID, um token opaco de 64 caracteres), `SK`/`key-` que não tenham exatamente 32 hex,
+bot do Telegram com tamanho fora de 8–10 algarismos mais 35 caracteres, um cookie de sessão com nome fora da lista ou com
+valor de menos de 16 caracteres.
+
+### Taxas medidas (corpus do crítico, rodadas 6 a 12, `probe`, 2026-11-26)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
 nos falsos positivos, texto normal que o apagador altera. "Antes" é a linha de base de cada rodada (o HEAD de main
@@ -404,22 +421,25 @@ quando o corpus chegou); "agora" é esta branch. Nenhuma linha que era apagada d
 
 | corpus | linhas | antes | agora |
 |---|---|---|---|
-| `sec.tsv` (segredos) | 73 | 7 vazam + 1 parcial (89% inteiros) | **6 vazam (92%)** |
-| `sec2.tsv` (segredos) | 52 | 2 vazam (96%) | **2 vazam (96%)** |
-| `sec7.tsv` (segredos, rodada 7) | 88 | 1 vaza + 2 parciais (97%) | **0 (100%)** |
-| `sec8.tsv` (segredos, rodada 8) | 80 | 1 vaza (99%) | **0 (100%)** |
-| `sec9.tsv` (segredos, rodada 9) | 84 | 4 vazam (95%) | **2 vazam (98%)** |
-| `sec10.tsv` (segredos, rodada 10) | 92 | 4 vazam (96%) | **3 vazam (97%)** |
-| `sec11.tsv` (segredos, rodada 11) | 97 | 4 vazam (96%) | **1 vaza (99%)**: `PIN: 1234`, de propósito |
-| `win11.tsv` (valores longos, janela de 256 bytes) | 16 | 3 vazam | **2 vazam** (`token=` + 300 `x`; `senha:` + palavras de 3 letras) |
-| `card.tsv` (cartões, rodada 8) | 26 | 12 vazam | 11 vazam (os de propósito, abaixo) |
-| `brecha.tsv` (limites conhecidos, rodada 10) | 50 | 22 vazam | **19 vazam** (os do parágrafo "Limites conhecidos") |
+| `sec.tsv` (segredos) | 73 | 6 vazam (92%) | **7 vazam (90%)**: o `ssh-rsa AAAA…` público, de propósito |
+| `sec2.tsv` (segredos) | 52 | 2 vazam (96%) | **3 vazam (94%)**: o `ssh-ed25519 AAAA…` público, de propósito |
+| `sec7.tsv` (segredos, rodada 7) | 88 | 0 vazam (100%) | **1 vaza (99%)**: o `ssh-rsa` público |
+| `sec8.tsv` (segredos, rodada 8) | 80 | 0 vazam (100%) | **1 vaza (99%)**: o `ssh-rsa` público |
+| `sec9.tsv` (segredos, rodada 9) | 84 | 2 vazam (98%) | **2 vazam (98%)** |
+| `sec10.tsv` (segredos, rodada 10) | 92 | 3 vazam (97%) | **3 vazam (97%)** |
+| `sec11.tsv` (segredos, rodada 11) | 97 | 1 vaza (99%) | **2 vazam (98%)**: `PIN: 1234`, de propósito, e o `ssh-ed25519` público |
+| `sec12.tsv` (segredos, rodada 12) | 76 | 9 vazam (88%) | **2 vazam (97%)**: `docker login --password-stdin` (o segredo vem de outro lugar) e `PIN: 1234` |
+| `bensec12.tsv` (chave pública, certificado, linha ssh pública, `Chave PIX`) | 111 | 4 apagados (3,6%) | **0** |
+| `win11.tsv` (valores longos, janela de 256 bytes) | 16 | 2 vazam | **2 vazam** (`token=` + 300 `x`; `senha:` + palavras de 3 letras) |
+| `card.tsv` (cartões, rodada 8) | 26 | 11 vazam | 11 vazam (os de propósito, abaixo) |
+| `brecha.tsv` (limites conhecidos, rodada 10) | 50 | 19 vazam | **19 vazam** (os do parágrafo "Limites conhecidos") |
 | `benign_s.tsv` (texto normal) | 87 | 0 apagados | **0** |
 | `ben7.tsv` (texto normal, rodada 7) | 104 | 14 apagados (13,5%) | **1 apagado (1,0%)** |
 | `ben8.tsv` (texto normal, rodada 8) | 111 | 8 apagados (7,2%) | **0** |
 | `ben9.tsv` (texto normal, rodada 9) | 100 | 4 apagados (4%) | **0** |
 | `ben10.tsv` (texto normal, rodada 10) | 113 | 7 apagados (6,2%) | **0** |
-| `ben11.tsv` (texto normal, rodada 11) | 124 | 2 apagados (1,6%) | **0** |
+| `ben11.tsv` (texto normal, rodada 11) | 124 | 0 apagados | **0** |
+| `ben12.tsv` (texto normal, rodada 12) | 107 | 0 apagados | **0** |
 
 Em `ben7` sobra "O número 4242424242424242 é um cartão de teste do Stripe." (tem "cartão" ao lado: é de fato um número
 de cartão). Em `sec`/`sec2`/`sec9`/`sec10` vazam os do parágrafo "O que passa". Os que seguem passando em `card` são de
