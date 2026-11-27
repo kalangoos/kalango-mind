@@ -183,6 +183,26 @@ estão na revisão seguinte e na rodada 12. O teste `one_line_notes_of_repeated_
 cada um de 14 padrões, 300 KB para linhas curtas, limite de 2 s de CPU por padrão em build de teste) falhava no código
 antigo (54 s em `$( `) e passa em cerca de 6 s.
 
+### Detector em HTML e JSON reais (décima quinta revisão)
+
+A regressão da rodada 13: o valor dos atributos passou a entrar no texto, e uma página de tabelas (`<td align=center>`,
+`<font color="#0000B0">`) virou milhares de etiquetas `#0000B0`; cada etiqueta era julgada contra o texto **inteiro**, então o
+custo crescia com o quadrado da página (513 KB em 2,7 s de CPU, 1 MB em 10 s, 2 MB em 38 s; a base de antes da rodada 13 levava
+0,13 s, 0,56 s para 2 MB). O JSON com `"hc_light": "x.y: #HEX",` tinha o mesmo defeito desde antes (346 KB em 3,1 s). Correção:
+cada etiqueta distinta é julgada uma vez, com as próprias palavras na checagem barata, e cada valor de atributo também uma vez.
+Medido (release, `prt`, relógio com a máquina carregada; a razão por dobro é o que vale):
+
+| Texto | Antes (107ea64) | Depois |
+|---|---:|---:|
+| `sane-backends-external.html`, 513 KB | 5,9 s | 0,6 s |
+| a mesma repetida, 1 MB / 2 MB | 20 s / 38 s | 1,0 s / 1,5 s |
+| trecho de tabela de 242 KB, repetido até 968 KB / 1,9 MB | 5,3 s / 20,8 s | 0,57 s / 1,2 s |
+| JSON de cores, 262 KB / 1 MB / 2 MB | 3,7 s / 50,9 s / — | 0,07 s / 0,24 s / 0,47 s |
+
+Em um recorte da web de 1 MB (front matter com `source:` mais essa página), o `vault import` levava 76 s em debug: era o mesmo
+detector, por bloco. O teste `real_html_and_json_are_judged_in_linear_time` (`crates/know-core/tests/`, fixtures reais) falha
+com o quadrático (quatro vezes o texto: 16 vezes a CPU contra o limite de 6,8) e passa em cerca de 3 s em build de teste.
+
 ### Tetos de registros por nota (rodadas 11 e 12)
 
 Uma nota de 2 MB de linhas curtas fazia centenas de milhares de registros: `- a\n` importava em 19,7 s e esquecia em 58 s
