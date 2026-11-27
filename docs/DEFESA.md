@@ -363,7 +363,20 @@ não esteja na lista. CPF é só **classificado** (`detect`), não apagado. Valo
 "senha"/"token"/"login"/"codes" (uma data) podem ser redigidos sem ser segredo; quem escreve "chave" perto de um
 número de nota fiscal ("chave de acesso da NF-e") fica de fora de propósito.
 
-### Taxas medidas (corpus do crítico, rodadas 6 a 10, `probe`, 2026-11-26)
+**Rodada 11.** Passam a ser apagados: `aws configure set aws_secret_access_key VALOR` e `setx DB_PASSWORD VALOR` (nome de
+segredo depois de `set`/`setx`, valor de 8 ou mais caracteres que não seja placeholder), e `htpasswd -b[c] arquivo ana
+SENHA` / `htpasswd -nb ana SENHA` (a senha é o terceiro argumento sem hífen, ou o segundo com `-n`). Ficam: `password:
+<redacted>` (também `<hidden>`, `<masked>`, `<removed>`, `<omitted>`), e prosa como "Bearer token authentication is
+described in RFC 6750" (um número depois de `rfc`, `iso`, `issue`, `section`, `versão`, `porta`, `bug`, `cve`… não é
+credencial, e um número de até cinco algarismos depois de `token`, `key`, `chave`, `secret`, `credencial` também não;
+`o token é 482913` continua sendo apagado). O formato SendGrid exige `SG.` + parte de 16 ou mais + `.` + parte de 16 ou mais
+(15 não, 16 sim; testado nas duas partes). **Brecha exótica, fechada**: um valor sem aspas de 256 bytes ou mais não é mais
+tomado por identificador (`password=` + 255 `a` + `Zq8!` é apagado inteiro; `password=getPassword` continua ficando).
+**Brechas que ficam**: `token=` seguido de centenas de `x` (placeholder de xis, em qualquer tamanho), e `senha:` seguida de
+palavras curtas repetidas (`abc abc abc …`: cada palavra de três letras é curta demais para ser segredo); `PIN: 1234` (de
+propósito).
+
+### Taxas medidas (corpus do crítico, rodadas 6 a 11, `probe`, 2026-11-26)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
 nos falsos positivos, texto normal que o apagador altera. "Antes" é a linha de base de cada rodada (o HEAD de main
@@ -376,14 +389,17 @@ quando o corpus chegou); "agora" é esta branch. Nenhuma linha que era apagada d
 | `sec7.tsv` (segredos, rodada 7) | 88 | 1 vaza + 2 parciais (97%) | **0 (100%)** |
 | `sec8.tsv` (segredos, rodada 8) | 80 | 1 vaza (99%) | **0 (100%)** |
 | `sec9.tsv` (segredos, rodada 9) | 84 | 4 vazam (95%) | **2 vazam (98%)** |
-| `sec10.tsv` (segredos, rodada 10) | 92 | 4 vazam (96%) | **4 vazam (96%)** |
+| `sec10.tsv` (segredos, rodada 10) | 92 | 4 vazam (96%) | **3 vazam (97%)** |
+| `sec11.tsv` (segredos, rodada 11) | 97 | 4 vazam (96%) | **1 vaza (99%)**: `PIN: 1234`, de propósito |
+| `win11.tsv` (valores longos, janela de 256 bytes) | 16 | 3 vazam | **2 vazam** (`token=` + 300 `x`; `senha:` + palavras de 3 letras) |
 | `card.tsv` (cartões, rodada 8) | 26 | 12 vazam | 11 vazam (os de propósito, abaixo) |
-| `brecha.tsv` (limites conhecidos, rodada 10) | 50 | 22 vazam | **19 vazam** (os do parágrafo "O que passa") |
+| `brecha.tsv` (limites conhecidos, rodada 10) | 50 | 22 vazam | **19 vazam** (os do parágrafo "Limites conhecidos") |
 | `benign_s.tsv` (texto normal) | 87 | 0 apagados | **0** |
 | `ben7.tsv` (texto normal, rodada 7) | 104 | 14 apagados (13,5%) | **1 apagado (1,0%)** |
 | `ben8.tsv` (texto normal, rodada 8) | 111 | 8 apagados (7,2%) | **0** |
 | `ben9.tsv` (texto normal, rodada 9) | 100 | 4 apagados (4%) | **0** |
 | `ben10.tsv` (texto normal, rodada 10) | 113 | 7 apagados (6,2%) | **0** |
+| `ben11.tsv` (texto normal, rodada 11) | 124 | 2 apagados (1,6%) | **0** |
 
 Em `ben7` sobra "O número 4242424242424242 é um cartão de teste do Stripe." (tem "cartão" ao lado: é de fato um número
 de cartão). Em `sec`/`sec2`/`sec9`/`sec10` vazam os do parágrafo "O que passa". Os que seguem passando em `card` são de
@@ -392,9 +408,9 @@ NF-e e protocolos, telefone e o código Pix copia e cola. Os corpora são do mes
 motivaram as regras: a taxa é **da amostra**, não cobertura de segredos reais. As regras valem aqui até existir o crate
 compartilhado `kalango-privacidade`; o Train recebe as mesmas regras lá.
 
-**Limites conhecidos da rodada 10** (em `brecha.tsv`; passam e ficam documentados): `?key=…` e outros segredos na query
+**Limites conhecidos das rodadas 10 e 11** (em `brecha.tsv`; passam e ficam documentados): `?key=…` e outros segredos na query
 de uma URL (`/reset?key=abc…`, sem nome de segredo reconhecido antes do `=`); `Cookie: sessionid=…` (só `session` e
-`session_id`; `csrftoken`, `sid`, `PHPSESSID` não); `htpasswd -b arquivo ana SENHA`; `pass phrase: …` com espaço (a
+`session_id`; `csrftoken`, `sid`, `PHPSESSID` não); `pass phrase: …` com espaço (a
 palavra-chave é `passphrase`); segredos em nomes que descrevem um segredo (`secret_name: …`, `password_file: …`,
 `secret_path=…`, `token_type=…`, `api_key_header: …`, `password_timeout=…`: o nome ganha do valor); `password=${PW:-}`,
 `password=${Zq8vK2mXp9}` e `DB_PASSWORD=$ZQ8VK2MXP9` (variável em maiúsculas é referência, mesmo quando é o segredo);
