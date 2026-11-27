@@ -12,6 +12,28 @@ use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
 pub const MAX_NOTE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Most records one note can leave in the database. Past a ceiling the note is not rejected: the units after the last one
+/// kept go together into a single unit, the other records past it are dropped, and the note carries the flag
+/// `limite_de_registros` (plus one `limite_*` flag for each ceiling it passed). Forgetting the note removes all of it as
+/// usual.
+pub const MAX_UNITS: usize = 10_000;
+/// Longest text of one unit (bytes): a longer block is split into units of at most this size. The text index builds a
+/// snippet in time quadratic in the matches inside one unit (80 KB of `a ` took 24 s to search), so units stay small.
+pub const UNIT_MAX_BYTES: usize = 4096;
+/// Units past `MAX_UNITS - UNIT_TAIL_ROOM` go together in groups of at most [`UNIT_MAX_BYTES`].
+const UNIT_TAIL_ROOM: usize = 1_500;
+/// Rows of the `blocks` table (and headings) per note.
+pub const MAX_BLOCKS: usize = 20_000;
+/// Links of the body, of the properties and of the inline fields, together.
+pub const MAX_LINKS: usize = 20_000;
+/// Tags per note.
+pub const MAX_TAGS: usize = 5_000;
+/// Block ids (`^id`) per note, and inline fields.
+pub const MAX_BLOCK_IDS: usize = 5_000;
+pub const MAX_FIELDS: usize = 5_000;
+/// Quarantine items per note: the rest is joined into one.
+pub const MAX_QUARANTINE: usize = 1_000;
 pub const MAX_NOTES: usize = 20_000;
 pub const KALANGO_DIR: &str = "Kalango/";
 
@@ -875,6 +897,7 @@ fn analyze(
     if !a.quarantine.is_empty() {
         a.flags.push("quarentena".into());
     }
+    cap_records(&mut a);
     a.sensitivity = a
         .units
         .iter()
@@ -883,6 +906,135 @@ fn analyze(
         .unwrap_or_default();
     a.frontmatter = Some(fm);
     Ok(Some(a))
+}
+
+/// Applies the ceilings of [`MAX_UNITS`] and the others to a finished analysis (see there).
+fn cap_records(a: &mut Analysis) {
+    let mut passed: Vec<&'static str> = Vec::new();
+    // a long unit becomes several short ones (the first keeps the id and the span)
+    if a.units.iter().any(|u| u.body.len() > UNIT_MAX_BYTES) {
+        let mut out = Vec::with_capacity(a.units.len());
+        for u in std::mem::take(&mut a.units) {
+            if u.body.len() <= UNIT_MAX_BYTES {
+                out.push(u);
+                continue;
+            }
+            let mut rest = u.body.as_str();
+            let mut first = true;
+            while !rest.is_empty() {
+                let mut cut = rest.len().min(UNIT_MAX_BYTES);
+                if cut < rest.len() {
+                    while !rest.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    // at the last blank in the window, if there is one past its first half
+                    if let Some(k) = rest[..cut].rfind(char::is_whitespace) {
+                        if k > cut / 2 {
+                            cut = k + 1;
+                        }
+                    }
+                }
+                out.push(UnitText {
+                    block_ref: if first { u.block_ref.clone() } else { None },
+                    title: u.title.clone(),
+                    body: rest[..cut].to_owned(),
+                    sensitivity: u.sensitivity,
+                    span: if first { u.span } else { None },
+                });
+                first = false;
+                rest = &rest[cut..];
+            }
+        }
+        a.units = out;
+    }
+    if a.units.len() > MAX_UNITS {
+        // the units past the room go together, a few KB at a time: no text is lost, there are only fewer rows
+        let tail = a.units.split_off(MAX_UNITS - UNIT_TAIL_ROOM);
+        let mut group: Option<UnitText> = None;
+        for u in tail {
+            match group.as_mut() {
+                Some(g) if g.body.len() + 1 + u.body.len() <= UNIT_MAX_BYTES => {
+                    g.body.push('\n');
+                    g.body.push_str(&u.body);
+                    g.sensitivity = g.sensitivity.max(u.sensitivity);
+                }
+                _ => {
+                    a.units.extend(group.take());
+                    group = Some(UnitText {
+                        block_ref: None,
+                        span: None,
+                        ..u
+                    });
+                }
+            }
+        }
+        a.units.extend(group);
+        passed.push("limite_unidades");
+    }
+    if a.body.blocks.len() > MAX_BLOCKS || a.body.headings.len() > MAX_BLOCKS {
+        a.body.blocks.truncate(MAX_BLOCKS);
+        a.body.headings.truncate(MAX_BLOCKS);
+        passed.push("limite_blocos");
+    }
+    // block ids: the first MAX_BLOCK_IDS stay, later blocks and units lose theirs
+    let mut ids = 0;
+    for b in &mut a.body.blocks {
+        if b.block_ref.is_some() {
+            ids += 1;
+            if ids > MAX_BLOCK_IDS {
+                b.block_ref = None;
+            }
+        }
+    }
+    let mut unit_ids = 0;
+    for u in &mut a.units {
+        if u.block_ref.is_some() {
+            unit_ids += 1;
+            if unit_ids > MAX_BLOCK_IDS {
+                u.block_ref = None;
+            }
+        }
+    }
+    if ids > MAX_BLOCK_IDS || a.body.block_ids.len() > MAX_BLOCK_IDS {
+        passed.push("limite_ids");
+    }
+    a.body.block_ids.truncate(MAX_BLOCK_IDS);
+    a.body.invalid_ids.truncate(MAX_BLOCK_IDS);
+    a.body.repeated_ids.truncate(MAX_BLOCK_IDS);
+    if a.links.len() + a.property_links.len() + a.field_links.len() > MAX_LINKS {
+        a.links.truncate(MAX_LINKS);
+        let room = MAX_LINKS - a.links.len();
+        a.property_links.truncate(room);
+        let room = room - a.property_links.len();
+        a.field_links.truncate(room);
+        passed.push("limite_links");
+    }
+    a.body.links.truncate(MAX_LINKS);
+    a.body.field_links.truncate(MAX_LINKS);
+    if a.tags.len() > MAX_TAGS {
+        a.tags.truncate(MAX_TAGS);
+        passed.push("limite_tags");
+    }
+    a.body.tags.truncate(MAX_TAGS);
+    if a.body.fields.len() > MAX_FIELDS {
+        a.body.fields.truncate(MAX_FIELDS);
+        passed.push("limite_campos");
+    }
+    if a.quarantine.len() > MAX_QUARANTINE {
+        let tail = a.quarantine.split_off(MAX_QUARANTINE - 1);
+        let reason = tail[0].0;
+        let excerpt = tail
+            .into_iter()
+            .map(|(_, e)| e)
+            .collect::<Vec<_>>()
+            .join("\n");
+        a.quarantine.push((reason, excerpt));
+        passed.push("limite_quarentena");
+    }
+    if !passed.is_empty() {
+        a.flags.push("limite_de_registros".into());
+        a.flags.extend(passed.into_iter().map(String::from));
+    }
 }
 
 fn read_canvas(bytes: &[u8], index: &FileIndex, rel: &str) -> CanvasInfo {

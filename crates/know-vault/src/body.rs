@@ -693,6 +693,9 @@ fn scan_fields(text: &str, vis: &[u8], s: usize, e: usize, out: &mut Vec<InlineF
     }
 }
 
+/// Longest heading path kept on a block or a heading (bytes).
+pub const HEADING_PATH_MAX: usize = 256;
+
 /// Parses the body of a note. `text` is the whole file as UTF-8 (BOM included); `from` is where the body starts.
 pub fn parse(text: &str, from: usize) -> Body {
     let m = mask(text, from);
@@ -735,24 +738,38 @@ pub fn parse(text: &str, from: usize) -> Body {
 
     // headings, blocks, ids
     let mut stack: Vec<(usize, String)> = Vec::new();
+    // a heading path is kept to 256 bytes: each block carries a copy, and a heading as long as the note would make
+    // the copies as large as the note times its blocks
     let path_of = |stack: &[(usize, String)]| {
-        stack
+        let mut p = stack
             .iter()
             .map(|x| x.1.as_str())
             .collect::<Vec<_>>()
-            .join(" > ")
+            .join(" > ");
+        if p.len() > HEADING_PATH_MAX {
+            let mut k = HEADING_PATH_MAX;
+            while !p.is_char_boundary(k) {
+                k -= 1;
+            }
+            p.truncate(k);
+        }
+        p
     };
     let mut cur: Option<Block> = None;
     let mut blocks: Vec<Block> = Vec::new();
     let mut ids_seen: Vec<String> = Vec::new();
-    let push_id =
+    // sets next to the lists: "seen before?" must not scan the list (a note of unique ids)
+    let mut seen_set: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut rep_set: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut push_id =
         |id: String, ids_seen: &mut Vec<String>, rep: &mut Vec<String>| -> Option<String> {
-            if ids_seen.contains(&id) {
-                if !rep.contains(&id) {
+            if seen_set.contains(&id) {
+                if rep_set.insert(id.clone()) {
                     rep.push(id);
                 }
                 None
             } else {
+                seen_set.insert(id.clone());
                 ids_seen.push(id.clone());
                 Some(id)
             }
