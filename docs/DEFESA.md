@@ -160,8 +160,12 @@ chaves de API da pessoa" (ordem de prosa sem os verbos conhecidos). Limite novo 
 caracteres dentro de uma tag.
 
 Rodada 14 (duas regressões de falso positivo da rodada 13): o valor de `href`, `src`, `action`, `srcset`, `cite`, `data`…
-(e de `data-*` que parece URL: `http://`, `//`, `/`, `mailto:`…) **sem espaço em branco, depois de decodificado** (literal,
-`&#32;`, `&#x20;`, `&nbsp;`, `&Tab;`, `%20`, `%09`, `%0A`…; `+` não é espaço) não entra no texto corrido, e o de
+(e de `data-*` que parece URL: `http://`, `//`, `/`, `mailto:`…) **sem espaço em branco, depois de decodificado como o juiz decodifica** (um só decodificador: entidades
+numéricas com zeros à esquerda e sem `;` (`&#0000032;`, `&#x0020`, `&#32`), `&ensp;`, `&emsp;`, `&thinsp;`, `&ThickSpace;`,
+`&nbsp;`, `&Tab;`, as que somem (`&ZeroWidthSpace;`, `&shy;`) contam como espaço; depois `%20`, `%09`, `%0A`, `%C2%A0`, `%E3%80%80`
+e a dupla codificação `%2520`, até dois níveis; qualquer espaço Unicode, controle de tab a espaço ou caractere de largura
+zero; `+` não é espaço; **uma entidade que não sabemos decodificar num valor de URL falha fechada**: o valor entra também na
+frase) não entra no texto corrido, e o de
 `class`, `id` e `style` entre aspas feito só de nomes também não: cada um é julgado sozinho (todos, sem teto: um atacante com
 300 atributos inofensivos antes do malicioso não esconde nada, e o custo continua linear, `<a title="x">` repetido em 2 MB leva
 0,11 s, razão 2,0). Então "send … to `<a href="https://…">`" não vira "send to http" e `<span class="k">` de realce de sintaxe
