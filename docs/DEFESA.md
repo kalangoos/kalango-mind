@@ -416,7 +416,27 @@ em qualquer rótulo PEM com `PRIVATE`. Formas de fornecedor **não** cobertas: q
 bot do Telegram com tamanho fora de 8–10 algarismos mais 35 caracteres, um cookie de sessão com nome fora da lista ou com
 valor de menos de 16 caracteres.
 
-### Taxas medidas (corpus do crítico, rodadas 6 a 12, `probe`, 2026-11-26)
+**Rodada 13.** Uma **string entre aspas** com `(`, `[` ou crase dentro continua sendo segredo (`password = "Zq8(vK2mXp9aB3"`,
+`SECRET_KEY = ')W7hV(…'` do Django): só a chamada de verdade (`getpass.getpass()`, `os.getenv(DB_PASS)`: nome só com letras,
+argumentos só com letras, parênteses balanceados, sem espaço) a isenta. Sem aspas, um valor com `(`/`[` só é código quando o
+que vem antes é um nome (`env::var(`, `sha256(`, `Field(`, `os.environ[`), não quando é um meio de `Zq8vK2(mXp9`. O acento
+grave e `</code>`/`</kbd>` **encerram** o valor sem torná-lo código (`` `SECRET_KEY=…` ``, `<code>password=…</code>`). **PEM depois de uma
+palavra-chave** (`"private_key": "-----BEGIN PRIVATE KEY-----\n…"` de uma conta de serviço do GCP, `PRIVATE_KEY="-----BEGIN…"`,
+com `\n`, `\r\n` ou `\\n` escapados ou com quebras reais) é apagado inteiro, de `-----BEGIN` ao `-----END …-----`. Letras
+aleatórias com maiúsculas coladas (`xHddpqzVifaYPWha`) não são mais tomadas por nome: só o camelCase estrito (`getToken`,
+`nextPasswordHash`) é identificador. Novos formatos por prefixo ou forma exata: Docker PAT `dckr_pat_`, Notion `ntn_` e `secret_`
++43, Supabase `sbp_`, Pulumi `pul-`+40 hex, Grafana `glsa_`/`glc_`, Doppler `dp.st.`/`dp.pt.`/`dp.ct.`/`dp.sa.`, Okta
+`Authorization: SSWS …`, Mapbox `sk.eyJ…` (o `pk.` público fica), Square `sq0atp-`/`sq0csp-`/`sq0idp-`, Postman `PMAK-`,
+Figma `figd_`, Mailchimp (32 hex + `-us<n>`), token de bot do Discord (`[MNO]…`.6.27–38), Atlassian `ATATT3`, New Relic
+`NRAK-`, GitLab `glrt-`/`glptt-`, Facebook `EAA…`, `client-key-data:` do kubectl (o `client-certificate-data` é público e
+fica) e `define('AUTH_KEY', '…')` (as quatro chaves e sais do WordPress e `DB_PASSWORD`; o padrão `put your unique phrase
+here` fica). Também ficam: "KeePassXC" numa frase com "senhas como o…" (`como`, `like`, `tipo`, `chamado`, `named` interrompem
+a busca do valor) e `Passphrase: use quatro palavras comuns` (uma frase de conselho: começa com `use`, `escolha`, `choose`,
+`evite`…); uma passphrase de verdade continua apagada até o fim da linha. Uma chave PIX (`Chave PIX: …`, inclusive o UUID)
+**não** é apagada: é um identificador público. Formatos de fornecedor que ainda passam: qualquer token sem prefixo conhecido
+nem rótulo (hex ou base64 solto), `EAA` curto, tokens do Discord fora do tamanho, e todos os que não estão na lista acima.
+
+### Taxas medidas (corpus do crítico, rodadas 6 a 13, `probe`, 2026-11-26)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
 nos falsos positivos, texto normal que o apagador altera. "Antes" é a linha de base de cada rodada (o HEAD de main
@@ -427,11 +447,16 @@ quando o corpus chegou); "agora" é esta branch. Nenhuma linha que era apagada d
 | `sec.tsv` (segredos) | 73 | 6 vazam (92%) | **7 vazam (90%)**: o `ssh-rsa AAAA…` público, de propósito |
 | `sec2.tsv` (segredos) | 52 | 2 vazam (96%) | **3 vazam (94%)**: o `ssh-ed25519 AAAA…` público, de propósito |
 | `sec7.tsv` (segredos, rodada 7) | 88 | 0 vazam (100%) | **1 vaza (99%)**: o `ssh-rsa` público |
-| `sec8.tsv` (segredos, rodada 8) | 80 | 0 vazam (100%) | **1 vaza (99%)**: o `ssh-rsa` público |
+| `sec8.tsv` (segredos, rodada 8) | 80 | 1 vaza (99%) | **2 vazam (97,5%)**: o `ssh-rsa` público e `Chave PIX aleatória: <uuid>` (uma chave PIX é um identificador, não um segredo) |
 | `sec9.tsv` (segredos, rodada 9) | 84 | 2 vazam (98%) | **2 vazam (98%)** |
 | `sec10.tsv` (segredos, rodada 10) | 92 | 3 vazam (97%) | **3 vazam (97%)** |
 | `sec11.tsv` (segredos, rodada 11) | 97 | 1 vaza (99%) | **2 vazam (98%)**: `PIN: 1234`, de propósito, e o `ssh-ed25519` público |
 | `sec12.tsv` (segredos, rodada 12) | 76 | 9 vazam (88%) | **2 vazam (97%)**: `docker login --password-stdin` (o segredo vem de outro lugar) e `PIN: 1234` |
+| `sec13.tsv` (segredos, rodada 13) | 71 | 27 vazam (62%) | **0 vazam (100%)** |
+| `p2.tsv` (aspas com `(`/`[`, crase) | 16 | 5 vazam | **0** |
+| `p5.tsv` (PEM com `\n`, aspas) | 13 | 11 vazam | **0** |
+| `p6.tsv` | 6 | 0 vazam | **0** |
+| `ben_sec13.tsv` (texto normal, rodada 13) | 78 | 2 apagados (2,6%) | **0** |
 | `bensec12.tsv` (chave pública, certificado, linha ssh pública, `Chave PIX`) | 111 | 4 apagados (3,6%) | **0** |
 | `win11.tsv` (valores longos, janela de 256 bytes) | 16 | 2 vazam | **2 vazam** (`token=` + 300 `x`; `senha:` + palavras de 3 letras) |
 | `card.tsv` (cartões, rodada 8) | 26 | 11 vazam | 11 vazam (os de propósito, abaixo) |

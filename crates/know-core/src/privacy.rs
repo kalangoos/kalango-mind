@@ -2376,7 +2376,6 @@ mod tests {
         assert_eq!(r("password: Zq8kLm2pQ7&x"), "password: [REDACTED]");
     }
 
-    /// Pathological single-line inputs of about 1 MB must redact in linear time (the note ceiling is 2 MiB); the old search to the end of the text took 16 s to 30 s on the first two.
     /// CPU time of this thread (so that other processes on the machine do not fail the timing test); wall time where
     /// `/proc` has no per-thread scheduler statistics.
     fn cpu_time() -> std::time::Duration {
@@ -2392,6 +2391,10 @@ mod tests {
         }
     }
 
+    /// Pathological single-line inputs of 0.1 to 2 MB must redact in linear time (the note ceiling is 2 MiB). Measured in
+    /// CPU time of the thread, with a limit of 6 s per pattern: the current code takes 0.1 to 1.5 s; the old search to
+    /// the end of the text took 16 s to 30 s on the first two, and the other old forms (unbounded value, `rfind('}')`,
+    /// JWT and SendGrid runs measured again at every occurrence) 30 s to minutes.
     #[test]
     fn linear_time_on_pathological_lines() {
         // sizes chosen so that the old quadratic search takes tens of seconds in a test build
