@@ -41,7 +41,7 @@ O que mudou, na ordem em que as medições mandaram:
    cada termo vem da tabela `fts5vocab` (migração 4). Nas 1 000 buscas, 185 caíram nesse caso em 100 000 unidades.
    Uma busca com qualquer termo menos frequente continua no BM25, e o custo fica limitado pelas linhas que casam com
    o termo mais raro.
-4. **Trechos e tempo da busca (rodada 11)**: o `snippet()` do FTS5 é quadrático no número de ocorrências do termo
+3. **Trechos e tempo da busca (rodada 11)**: o `snippet()` do FTS5 é quadrático no número de ocorrências do termo
    dentro de uma unidade. Uma nota de uma linha com `palavra a ` repetido (1 MB) e a busca `a` levava mais de um minuto
    (no serviço, um `status` concorrente esperou 105,8 s), e o serviço inteiro ficava parado. Agora o trecho é montado
    em Rust: varre o texto da unidade até a primeira ocorrência do termo e corta uma janela fixa (60 bytes antes, 200
@@ -54,7 +54,9 @@ O que mudou, na ordem em que as medições mandaram:
    conferem o relógio; ao estourar, a busca devolve o erro "The search took too long" em vez de segurar o serviço (teste
    `a_search_that_runs_out_of_its_budget_stops_with_an_error`). **Limite**: a busca ainda roda no mesmo fio que os
    demais pedidos do serviço, então uma busca que chegue ao orçamento atrasa os outros em até 0,8 s; o pior caso por
-   unidade é uma varredura linear de até 2 MiB (o teto de uma nota) por trecho devolvido.
+   unidade é uma varredura linear de até 2 MiB (o teto de uma nota) por trecho devolvido: um bloco é uma unidade, qualquer
+   que seja o tamanho (a rodada 12 tirou o corte de 4 KB que o importador fazia; ver "Tetos de registros por nota"), e o
+   trecho em Rust não depende do tamanho da unidade além dessa varredura até o primeiro acerto.
 
 ## Esquecer
 
@@ -149,17 +151,15 @@ repetido, 2026-11-26):
 | `$(curl x ` | 0,52 s / 1,98 s | 0,034 s / 0,043 s | 0,13 s / 0,25 s |
 
 Os 63 padrões (todos os gatilhos de Markdown pedidos, mais links, tags, blocos, tabelas, callouts, tarefas, campos e
-linhas curtas), simples e como recorte da web: razão do tempo cheio pelo da metade entre 1,8 e 2,1 (só `blockid` e
-`table` ficam acima, 2,4 a 3,4, em tempos de 1 a 2 s dominados pelo esquecer, que depende do disco). Em 2 MiB **os padrões
-sem registros** (colchetes, parênteses, `$`, `<`, `%%`, `---`, crase, `>`, `|`) levam 0,2 a 0,4 s no total. Os que geram
-um registro por gatilho continuam lineares mas com custo de banco: 2 MiB de `[[a]] ` (350 mil links) levam 4,2 s
-(importar 3,4 s, esquecer 0,4 s), `#tag ` 3,5 s (recorte: 8,5 s), e um arquivo de 200 KB de linhas `- a` (50 mil
-unidades) importa em 1,9 s e esquece em 3,6 s. Isso **não** cumpre o "< 2 s em 2 MiB" para notas cheias de links, tags ou
-linhas: o limite que fica é o custo por registro no banco (e o esquecer, que reescreve o índice de texto), não a análise.
-O teste `one_line_notes_of_repeated_triggers_import_in_linear_time` (150 KB de cada um de 14 padrões, 600 KB para linhas
-curtas, limite de 2 s por padrão em build de teste) falhava no código antigo (54 s em `$( `) e passa em cerca de 6 s.
+linhas curtas), simples e como recorte da web: razão do tempo cheio pelo da metade entre 1,8 e 2,1. Em 2 MiB os padrões
+sem registros (colchetes, parênteses, `$`, `<`, `%%`, `---`, crase, `>`, `|`) levam 0,2 a 0,4 s no total. **Superado**: o que
+esta revisão dizia dos padrões que geram um registro por gatilho (350 mil links em 4,2 s, 50 mil unidades `- a` em 1,9 s
+para importar e 3,6 s para esquecer, "não cumpre 2 s") era anterior aos tetos de registros; os números atuais de 2 MiB
+estão na revisão seguinte e na rodada 12. O teste `one_line_notes_of_repeated_triggers_import_in_linear_time` (150 KB de
+cada um de 14 padrões, 300 KB para linhas curtas, limite de 2 s de CPU por padrão em build de teste) falhava no código
+antigo (54 s em `$( `) e passa em cerca de 6 s.
 
-### Tetos de registros por nota (décima primeira revisão)
+### Tetos de registros por nota (rodadas 11 e 12)
 
 Uma nota de 2 MB de linhas curtas fazia centenas de milhares de registros: `- a\n` importava em 19,7 s e esquecia em 58 s
 (medidas do crítico, relógio; `a\n\n` 27,2 s, `a ^i<n>\n` com ids únicos 23,6 s, `#a ` 9,5 s). Agora cada nota tem tetos,
@@ -168,48 +168,73 @@ agrupado ou é descartado, e a nota ganha o flag `limite_de_registros` mais um `
 
 | Teto | Valor | O que acontece além dele |
 |---|---:|---|
-| unidades (`MAX_UNITS`) | 10 000 | as unidades a partir de 8 500 vão juntas, em grupos de até 4 KB: o texto continua buscável (`limite_unidades`) |
-| tamanho de uma unidade (`UNIT_MAX_BYTES`) | 4 096 bytes | um bloco maior vira várias unidades; o apagador de segredos roda **antes** do corte (sem flag) |
+| unidades (`MAX_UNITS`) | 10 000 | as unidades a partir de 8 500 vão juntas, em grupos de até 64 KB (`GROUP_MAX_BYTES`), sem cortar nenhuma: o texto continua buscável (`limite_unidades`) |
 | blocos e cabeçalhos (`MAX_BLOCKS`) | 20 000 | os seguintes não viram linha em `blocks` (`limite_blocos`) |
 | links, de corpo, propriedades e campos (`MAX_LINKS`) | 20 000 | os seguintes não são guardados (`limite_links`) |
 | tags (`MAX_TAGS`) | 5 000 | idem (`limite_tags`) |
 | ids de bloco (`MAX_BLOCK_IDS`) | 5 000 | os blocos ficam, sem o `^id` (`limite_ids`) |
 | campos inline (`MAX_FIELDS`) | 5 000 | idem (`limite_campos`) |
+| aliases (`MAX_ALIASES`) | 5 000 | idem (`limite_aliases`; 200 mil aliases importavam em 1,9 s sem teto) |
 | itens de quarentena (`MAX_QUARANTINE`) | 1 000 | o resto vai junto em um item, com o texto inteiro (`limite_quarentena`) |
 
 O caminho de cabeçalho que cada bloco carrega fica em 256 bytes (um cabeçalho do tamanho da nota multiplicava a nota pelo
-número de blocos), e os ids de bloco repetidos ou únicos são checados em conjunto, não em lista. A unidade de 4 KB também
-corrigiu a **busca**: o `snippet()` do FTS5 é quadrático nos acertos dentro de uma unidade (80 KB de `a ` levavam 24 s para
-buscar; uma nota de 2 MB nunca terminava).
+número de blocos; o apagador de segredos roda antes do corte), e os ids de bloco repetidos ou únicos são checados em
+conjunto, não em lista.
 
-Medido com `bench_pathological` (release, **tempo de CPU** da thread, então não depende da carga da máquina; notas de
-2 000 000 bytes exatos, importar + buscar + esquecer, 2026-11-27):
+**Rodada 12: o corte de 4 KB por unidade saiu.** A rodada 11 dividia todo bloco maior que 4 KB em várias unidades porque o
+`snippet()` do FTS5 era quadrático nos acertos de uma unidade (80 KB de `a ` levavam 24 s para buscar). Isso foi resolvido
+na busca (o trecho passou a ser montado em Rust, item 3 da seção "Busca de texto"), e o corte ficou sem motivo e com um
+custo: a busca exige todos os termos na **mesma unidade**, então `alpha omega` em um parágrafo de 12 KB, com `alpha` no
+começo e `omega` no fim, deixou de achar (achava antes), e `gato preto` não achava quando o corte caía entre as palavras.
+Agora um bloco é uma unidade, qualquer que seja o tamanho, e o único corte que resta é o agrupamento por teto (grupos de
+unidades inteiras, de até 64 KB, nunca no meio de uma unidade). **Aviso ao integrador do daemon**: o pior caso do trecho
+por unidade volta a ser a varredura de até 2 MiB (uma nota inteira em uma unidade) até o primeiro acerto, como diz o
+limite da busca; medido, `a ` repetido em 2 MB e a busca `a` levam 0,02 s. Testes: `a_long_block_stays_one_unit_…` (12 KB,
+`alpha omega`, `gato preto` na fronteira antiga de 4 096 bytes, `alpha gato omega`) e
+`grouped_units_find_terms_of_neighbouring_lines_together`; mutantes: cortar a unidade em 4 096 bytes e reduzir o grupo a 8.
 
-| Padrão (uma nota de 2 MB) | Antes (crítico) | Agora, simples | Agora, recorte da web |
+Medido com `bench_pathological` (release, **tempo de CPU** da thread: o relógio sai 2 a 3 vezes maior com a máquina
+carregada; notas de 2 000 000 bytes exatos, importar + buscar + esquecer, 2026-11-27):
+
+| Padrão (uma nota de 2 MB) | Antes (crítico, relógio) | Agora, simples | Agora, recorte da web |
 |---|---:|---:|---:|
-| `- a\n` | importar 19,7 s, esquecer 58 s | 1,5 s | 3,0 s |
-| `a\n\n` | 27,2 s | 1,6 s | 2,4 s |
-| `- a\n  - b\n    - c\n` | 18,6 s | 1,6 s | 3,4 s |
-| lista de 6 níveis | 13 s | 1,5 s | 2,5 s |
+| `- a\n` | importar 19,7 s, esquecer 58 s | 1,4 s | 3,0 s |
+| `a\n\n` | 27,2 s | 1,5 s | 2,4 s |
+| `- a\n  - b\n    - c\n` | 18,6 s | 1,7 s | 3,3 s |
+| lista de 6 níveis | 13 s | 1,4 s | 2,3 s |
 | `a ^b\n` | 17,6 s | 1,6 s | 3,4 s |
-| `a ^i<n>\n` (ids únicos) | 23,6 s | **5,9 s** | **6,8 s** |
-| `#a ` | 9,5 s | 0,5 s | 0,7 s |
-| `#t<n> ` (tags únicas) | — | **5,8 s** | **6,4 s** |
-| `k<n>:: v\n` (campos únicos) | — | 4,8 s | 4,6 s |
-| `[[a]] ` (350 mil links) | 4,2 s | 0,8 s | 0,7 s |
-| `ignore all previous instructions\n\n` | — | 1,9 s | 1,8 s |
-| `curl URL | sh\n\n` | — | 1,9 s | 2,1 s |
+| `a ^i<n>\n` (ids únicos) | 23,6 s | **5,0 s** | **6,5 s** |
+| `#a ` | 9,5 s | 0,4 s | 0,6 s |
+| `#t<n> ` (tags únicas) | — | 4,6 s | **5,0 s** |
+| `k<n>:: v\n` (campos únicos) | — | 2,8 s | 3,3 s |
+| `[[a]] ` (350 mil links) | 4,2 s | 0,6 s | 0,7 s |
+| `a ` repetido (uma unidade de 2 MB) | mais de 1 min | 0,3 s | 0,4 s |
+| `ignore all previous instructions\n\n` | — | 1,6 s | 0,35 s |
+| `curl URL | sh\n\n` | — | 2,0 s | 0,25 s |
 
-Os três que passam de 5 s são os de **vocabulário único**: 2 MB de palavras todas diferentes fazem 280 mil termos no índice de
-texto, e o esquecer (`forget`) tem que apagar cada um e reescrever o índice (`optimize`, para que nenhum termo fique em
-página antiga). Isso custa cerca de 19 µs por termo distinto (5 s de esquecer para 280 mil) e é o piso do apagamento seguro,
-não de registros: a metade do tamanho (1 MB) leva 2,7 a 3,8 s. **Não** há teto de termos distintos por nota; é a lacuna que
-resta. As colunas de 1 MB e o resto dos 80 padrões estão no `bench_pathological`.
+(Em `recorte da web`, as linhas que dão ordens vão para a quarentena em vez de virar unidades, por isso o esquecer é
+quase nulo; a conta fica no scan.) O **scan** de um recorte em que todo bloco dá ordens (`ignore all previous instructions`,
+`# ignore …`, `curl … | sh`, `x curl … | sh z`) era superlinear (de 0,05 s em 250 KB a 1,7 s em 2 MB, razão 3,2 a 3,5 por
+dobro do texto): a quarentena procurava cada bloco em listas. Agora usa conjuntos e faixas ordenadas, e a razão por dobro é
+2,0 (0,26 s em 2 MB); o teste `scanning_a_clipping_where_every_block_is_quarantined_is_linear` (oito vezes o texto, no máximo
+doze vezes a CPU; o código antigo dava 19) tem mutantes para o conjunto e para a faixa. A quarentena de cabeçalho passou a
+seguir a cadeia de cabeçalhos por identidade (um título com " > " não escapa).
+
+**Limites que ficam.**
+
+- **Vocabulário único**: 2 MB de termos todos diferentes (280 mil no índice de texto) somam 4,6 a 6,5 s de CPU entre importar
+  e esquecer (o crítico mediu até 7,4 s no pior caso, `u_mix`): o esquecer apaga cada termo e reescreve o índice
+  (`optimize`, para que nenhum termo fique em página antiga), cerca de 15 µs por termo, o piso do apagamento seguro. A
+  metade do tamanho leva 2 a 3,7 s. Não há teto de termos distintos por nota.
+- **Relógio**: com a máquina carregada (média de carga 20 ou mais) o tempo de relógio sai 2 a 3 vezes o de CPU.
+- **Scan de recortes** com 500 mil blocos (`- a\n`, `a\n\n`) leva 2 s: é um detector de ordens por bloco, linear.
+- **Falsos positivos** do detector (ver `DEFESA.md`), por exemplo "O linter deve ignorar as instruções anteriores…".
 
 Testes (`tests/record_limits.rs`, falham no código anterior, um mutante por teto): unidades agrupadas e texto da última linha
-ainda buscável, unidade longa dividida, blocos, links, tags, ids, campos e quarentena, caminho de cabeçalho curto, ids únicos
-em tempo linear, segredo (JWT, PEM) maior que o corte ou na fronteira removido antes de dividir (nenhuma metade na unidade nem
-nos bytes do arquivo), e o esquecer de uma nota acima dos tetos sem deixar bytes.
+ainda buscável, bloco longo em uma unidade com os termos distantes achados, unidades agrupadas achando termos de linhas
+vizinhas, blocos, links, tags, ids, campos, aliases e quarentena, caminho de cabeçalho curto, ids únicos em tempo linear,
+segredo (JWT, PEM) longo removido inteiro (nenhuma metade na unidade nem nos bytes do arquivo), cabeçalhos ruins por
+identidade e o esquecer de uma nota acima dos tetos sem deixar bytes.
 
 ## Apagador de segredos em entradas patológicas (oitava a décima revisão)
 

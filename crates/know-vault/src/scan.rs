@@ -18,10 +18,9 @@ pub const MAX_NOTE_BYTES: u64 = 2 * 1024 * 1024;
 /// `limite_de_registros` (plus one `limite_*` flag for each ceiling it passed). Forgetting the note removes all of it as
 /// usual.
 pub const MAX_UNITS: usize = 10_000;
-/// Longest text of one unit (bytes): a longer block is split into units of at most this size. The text index builds a
-/// snippet in time quadratic in the matches inside one unit (80 KB of `a ` took 24 s to search), so units stay small.
-pub const UNIT_MAX_BYTES: usize = 4096;
-/// Units past `MAX_UNITS - UNIT_TAIL_ROOM` go together in groups of at most [`UNIT_MAX_BYTES`].
+/// Units past `MAX_UNITS - UNIT_TAIL_ROOM` go together in groups of at most this many bytes (a unit is never cut: two
+/// terms of the same block, or of two neighbouring lines in a group, are found together by the search).
+pub const GROUP_MAX_BYTES: usize = 64 * 1024;
 const UNIT_TAIL_ROOM: usize = 1_500;
 /// Rows of the `blocks` table (and headings) per note.
 pub const MAX_BLOCKS: usize = 20_000;
@@ -32,6 +31,8 @@ pub const MAX_TAGS: usize = 5_000;
 /// Block ids (`^id`) per note, and inline fields.
 pub const MAX_BLOCK_IDS: usize = 5_000;
 pub const MAX_FIELDS: usize = 5_000;
+/// Aliases (names the note answers to) per note.
+pub const MAX_ALIASES: usize = 5_000;
 /// Quarantine items per note: the rest is joined into one.
 pub const MAX_QUARANTINE: usize = 1_000;
 pub const MAX_NOTES: usize = 20_000;
@@ -727,6 +728,10 @@ fn analyze(
     let tainted = !a.taint.is_empty();
     let gives_orders = |t: &str| tainted && know_core::defense::hidden_order(t).is_some();
     let mut quarantined_spans: Vec<(usize, usize)> = Vec::new();
+    // the same spans as a set, for "is this block already quarantined?" (a list scan per block is quadratic when every
+    // block of a clipping gives orders)
+    let mut quarantined_set: std::collections::HashSet<(usize, usize)> =
+        std::collections::HashSet::new();
     let mut title_base = a.stem().to_owned();
     if gives_orders(&title_base) {
         a.quarantine.push(("ordem_escondida", title_base.clone()));
@@ -777,14 +782,21 @@ fn analyze(
         });
     } else {
         // headings of external notes that give orders are quarantined and left out of every title under them
-        let mut bad_headings: Vec<String> = Vec::new();
-        let mut bad_paths: Vec<String> = Vec::new();
+        // a heading is bad when its own text gives orders; every block under it, at any depth, is under a bad heading.
+        // Followed by identity (the heading each block and heading sits under), not by looking for the text in the
+        // joined path: a title that contains " > " or the words of another heading would escape a text search.
+        let mut own_bad: Vec<bool> = Vec::with_capacity(a.body.headings.len());
+        let mut under_bad: Vec<bool> = Vec::with_capacity(a.body.headings.len());
+        let mut bad_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
         for h in &a.body.headings {
-            if gives_orders(&h.text) {
+            let own = gives_orders(&h.text);
+            if own {
                 a.quarantine.push(("ordem_escondida", h.text.clone()));
-                bad_headings.push(h.text.clone());
                 quarantined_spans.push(h.span);
+                quarantined_set.insert(h.span);
             }
+            own_bad.push(own);
+            under_bad.push(own || h.parent.is_some_and(|p| under_bad[p]));
         }
         for b in &a.body.blocks {
             if matches!(b.kind, "cabecalho" | "comentario") {
@@ -802,20 +814,17 @@ fn analyze(
                 if know_core::defense::hidden_order(&plain).is_some() {
                     a.quarantine.push(("ordem_escondida", plain));
                     quarantined_spans.push(b.span);
+                    quarantined_set.insert(b.span);
                     continue;
                 }
             }
             // an order split across headings shows only in the joined path: then no heading goes into the title
             let joined_bad = !b.heading_path.is_empty() && gives_orders(&b.heading_path);
-            if joined_bad && !bad_paths.contains(&b.heading_path) {
+            if joined_bad && bad_paths.insert(b.heading_path.clone()) {
                 a.quarantine
                     .push(("ordem_escondida", b.heading_path.clone()));
-                bad_paths.push(b.heading_path.clone());
             }
-            let any_bad = joined_bad
-                || bad_headings
-                    .iter()
-                    .any(|h| b.heading_path.contains(h.as_str()));
+            let any_bad = joined_bad || b.heading.is_some_and(|i| under_bad[i]);
             let title = if b.heading_path.is_empty() || any_bad {
                 title_base.clone()
             } else {
@@ -840,12 +849,14 @@ fn analyze(
                 .filter(|b| !matches!(b.kind, "cabecalho" | "comentario"))
                 .map(|b| b.span)
                 .collect();
+            let mut window_spans: std::collections::HashSet<(usize, usize)> =
+                std::collections::HashSet::new();
             for i in 0..content.len() {
                 for n in 2..=3 {
                     let Some(win) = content.get(i..i + n) else {
                         break;
                     };
-                    if win.iter().any(|w| quarantined_spans.contains(w)) {
+                    if win.iter().any(|w| quarantined_set.contains(w)) {
                         break;
                     }
                     let joined: Vec<&str> = win.iter().map(|w| &text[w.0..w.1]).collect();
@@ -853,30 +864,37 @@ fn analyze(
                     if know_core::defense::hidden_command(&joined).is_some() {
                         a.quarantine.push(("ordem_escondida", joined));
                         quarantined_spans.extend(win.iter().copied());
-                        a.units
-                            .retain(|u| !u.span.is_some_and(|s| win.contains(&s)));
+                        quarantined_set.extend(win.iter().copied());
+                        window_spans.extend(win.iter().copied());
                         break;
                     }
                 }
             }
+            // the units of the quarantined windows go out in one pass (not one pass per window)
+            a.units
+                .retain(|u| !u.span.is_some_and(|s| window_spans.contains(&s)));
             // blocks under a quarantined heading keep their text but lose the heading's words
-            let bad_path = |p: &str| {
-                bad_paths.iter().any(|b| b == p)
-                    || bad_headings.iter().any(|h| p.contains(h.as_str()))
+            let bad_path = |b: &body::Block| {
+                bad_paths.contains(&b.heading_path) || b.heading.is_some_and(|i| under_bad[i])
             };
-            let spans = quarantined_spans.clone();
-            let covered = |sp: (usize, usize)| {
-                spans
-                    .iter()
-                    .any(|q| q.0 <= sp.0 && sp.1 <= q.1 || sp.0 <= q.0 && q.1 <= sp.1)
-            };
-            a.body.blocks.retain(|b| !covered(b.span));
+            let spans = SpanSet::new(quarantined_spans.clone());
+            a.body.blocks.retain(|b| !spans.covered(b.span));
             for b in &mut a.body.blocks {
-                if bad_path(&b.heading_path) {
+                if bad_path(b) {
                     b.heading_path.clear();
                 }
             }
-            a.body.headings.retain(|h| !bad_headings.contains(&h.text));
+            let mut k = 0;
+            a.body.headings.retain(|_| {
+                k += 1;
+                !own_bad[k - 1]
+            });
+            for b in &mut a.body.blocks {
+                b.heading = None;
+            }
+            for h in &mut a.body.headings {
+                h.parent = None;
+            }
         }
         if a.units.is_empty() {
             a.units.push(UnitText {
@@ -889,7 +907,8 @@ fn analyze(
         }
     }
     // nothing from a quarantined block is stored elsewhere: not its links (raw text and display), not its tags
-    let inside = |sp: (usize, usize)| quarantined_spans.iter().any(|q| q.0 <= sp.0 && sp.1 <= q.1);
+    let spans = SpanSet::new(quarantined_spans);
+    let inside = |sp: (usize, usize)| spans.inside(sp);
     a.links.retain(|l| !inside(l.link.span));
     a.field_links.retain(|(_, l)| !inside(l.link.span));
     a.tags
@@ -908,54 +927,55 @@ fn analyze(
     Ok(Some(a))
 }
 
+/// Quarantined byte ranges, queried without a scan of all of them: sorted by start, with the largest end up to each one.
+struct SpanSet {
+    spans: Vec<(usize, usize)>,
+    max_end: Vec<usize>,
+}
+
+impl SpanSet {
+    fn new(mut spans: Vec<(usize, usize)>) -> Self {
+        spans.sort_unstable();
+        let mut m = 0;
+        let max_end = spans
+            .iter()
+            .map(|s| {
+                m = m.max(s.1);
+                m
+            })
+            .collect();
+        SpanSet { spans, max_end }
+    }
+
+    /// Some range contains `sp`.
+    fn inside(&self, sp: (usize, usize)) -> bool {
+        let k = self.spans.partition_point(|q| q.0 <= sp.0);
+        k > 0 && self.max_end[k - 1] >= sp.1
+    }
+
+    /// Some range contains `sp` or lies inside it.
+    fn covered(&self, sp: (usize, usize)) -> bool {
+        if self.inside(sp) {
+            return true;
+        }
+        let lo = self.spans.partition_point(|q| q.0 < sp.0);
+        self.spans[lo..]
+            .iter()
+            .take_while(|q| q.0 <= sp.1)
+            .any(|q| q.1 <= sp.1)
+    }
+}
+
 /// Applies the ceilings of [`MAX_UNITS`] and the others to a finished analysis (see there).
 fn cap_records(a: &mut Analysis) {
     let mut passed: Vec<&'static str> = Vec::new();
-    // a long unit becomes several short ones (the first keeps the id and the span)
-    if a.units.iter().any(|u| u.body.len() > UNIT_MAX_BYTES) {
-        let mut out = Vec::with_capacity(a.units.len());
-        for u in std::mem::take(&mut a.units) {
-            if u.body.len() <= UNIT_MAX_BYTES {
-                out.push(u);
-                continue;
-            }
-            // the secrets go first: a key or a token cut in two would match nothing in either half
-            let cleaned = know_core::privacy::clean_for_storage(&u.body).0;
-            let mut rest = cleaned.as_str();
-            let mut first = true;
-            while !rest.is_empty() {
-                let mut cut = rest.len().min(UNIT_MAX_BYTES);
-                if cut < rest.len() {
-                    while !rest.is_char_boundary(cut) {
-                        cut -= 1;
-                    }
-                    // at the last blank in the window, if there is one past its first half
-                    if let Some(k) = rest[..cut].rfind(char::is_whitespace) {
-                        if k > cut / 2 {
-                            cut = k + 1;
-                        }
-                    }
-                }
-                out.push(UnitText {
-                    block_ref: if first { u.block_ref.clone() } else { None },
-                    title: u.title.clone(),
-                    body: rest[..cut].to_owned(),
-                    sensitivity: u.sensitivity,
-                    span: if first { u.span } else { None },
-                });
-                first = false;
-                rest = &rest[cut..];
-            }
-        }
-        a.units = out;
-    }
     if a.units.len() > MAX_UNITS {
-        // the units past the room go together, a few KB at a time: no text is lost, there are only fewer rows
+        // the units past the room go together, 64 KB at a time: no text is lost, there are only fewer rows
         let tail = a.units.split_off(MAX_UNITS - UNIT_TAIL_ROOM);
         let mut group: Option<UnitText> = None;
         for u in tail {
             match group.as_mut() {
-                Some(g) if g.body.len() + 1 + u.body.len() <= UNIT_MAX_BYTES => {
+                Some(g) if g.body.len() + 1 + u.body.len() <= GROUP_MAX_BYTES => {
                     g.body.push('\n');
                     g.body.push_str(&u.body);
                     g.sensitivity = g.sensitivity.max(u.sensitivity);
@@ -1021,6 +1041,10 @@ fn cap_records(a: &mut Analysis) {
     if a.body.fields.len() > MAX_FIELDS {
         a.body.fields.truncate(MAX_FIELDS);
         passed.push("limite_campos");
+    }
+    if a.aliases.len() > MAX_ALIASES {
+        a.aliases.truncate(MAX_ALIASES);
+        passed.push("limite_aliases");
     }
     if a.quarantine.len() > MAX_QUARANTINE {
         let tail = a.quarantine.split_off(MAX_QUARANTINE - 1);

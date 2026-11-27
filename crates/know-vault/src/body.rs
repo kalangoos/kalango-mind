@@ -309,6 +309,8 @@ pub fn list_marker(line: &str) -> Option<usize> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heading {
+    /// Index in `Body::headings` of the heading this one sits under.
+    pub parent: Option<usize>,
     pub level: usize,
     pub text: String,
     pub path: String,
@@ -321,6 +323,8 @@ pub struct Block {
     pub kind: &'static str,
     pub block_ref: Option<String>,
     pub heading_path: String,
+    /// Index in `Body::headings` of the heading this block sits under (the innermost one).
+    pub heading: Option<usize>,
     pub span: (usize, usize),
 }
 
@@ -737,10 +741,10 @@ pub fn parse(text: &str, from: usize) -> Body {
     body.fields = fields;
 
     // headings, blocks, ids
-    let mut stack: Vec<(usize, String)> = Vec::new();
+    let mut stack: Vec<(usize, String, usize)> = Vec::new();
     // a heading path is kept to 256 bytes: each block carries a copy, and a heading as long as the note would make
     // the copies as large as the note times its blocks
-    let path_of = |stack: &[(usize, String)]| {
+    let path_of = |stack: &[(usize, String, usize)]| {
         let mut p = stack
             .iter()
             .map(|x| x.1.as_str())
@@ -798,6 +802,7 @@ pub fn parse(text: &str, from: usize) -> Body {
                         kind: "codigo",
                         block_ref: None,
                         heading_path: path_of(&stack),
+                        heading: stack.last().map(|x| x.2),
                         span: (s, e),
                     });
                 }
@@ -817,6 +822,7 @@ pub fn parse(text: &str, from: usize) -> Body {
                         kind: "comentario",
                         block_ref: None,
                         heading_path: path_of(&stack),
+                        heading: stack.last().map(|x| x.2),
                         span: (s, e),
                     });
                 }
@@ -836,10 +842,13 @@ pub fn parse(text: &str, from: usize) -> Body {
             if trimmed.len() < h.len() && (trimmed.is_empty() || trimmed.ends_with(' ')) {
                 h = trimmed.trim_end();
             }
-            stack.retain(|(l, _)| *l < hashes);
-            stack.push((hashes, h.to_owned()));
+            stack.retain(|(l, _, _)| *l < hashes);
+            let parent = stack.last().map(|x| x.2);
+            let idx = body.headings.len();
+            stack.push((hashes, h.to_owned(), idx));
             let p = path_of(&stack);
             body.headings.push(Heading {
+                parent,
                 level: hashes,
                 text: h.to_owned(),
                 path: p.clone(),
@@ -849,6 +858,7 @@ pub fn parse(text: &str, from: usize) -> Body {
                 kind: "cabecalho",
                 block_ref: None,
                 heading_path: p,
+                heading: stack.last().map(|x| x.2),
                 span: (s, e),
             });
             continue;
@@ -865,10 +875,13 @@ pub fn parse(text: &str, from: usize) -> Body {
                 let level = if tt.starts_with('=') { 1 } else { 2 };
                 let h = text[b.span.0..b.span.1].trim().to_owned();
                 if !h.contains('\n') {
-                    stack.retain(|(l, _)| *l < level);
-                    stack.push((level, h.clone()));
+                    stack.retain(|(l, _, _)| *l < level);
+                    let parent = stack.last().map(|x| x.2);
+                    let idx = body.headings.len();
+                    stack.push((level, h.clone(), idx));
                     let p = path_of(&stack);
                     body.headings.push(Heading {
+                        parent,
                         level,
                         text: h,
                         path: p.clone(),
@@ -879,6 +892,7 @@ pub fn parse(text: &str, from: usize) -> Body {
                         kind: "cabecalho",
                         block_ref: None,
                         heading_path: p,
+                        heading: stack.last().map(|x| x.2),
                         span: (s, e),
                     });
                     continue;
@@ -905,6 +919,7 @@ pub fn parse(text: &str, from: usize) -> Body {
                         kind: "paragrafo",
                         block_ref: r,
                         heading_path: path_of(&stack),
+                        heading: stack.last().map(|x| x.2),
                         span: (s, e),
                     });
                 }
@@ -948,6 +963,7 @@ pub fn parse(text: &str, from: usize) -> Body {
                 kind: lk,
                 block_ref: None,
                 heading_path: path_of(&stack),
+                heading: stack.last().map(|x| x.2),
                 span: (s, e),
             });
         }
