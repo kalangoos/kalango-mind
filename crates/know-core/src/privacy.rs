@@ -342,6 +342,9 @@ const NOT_SECRET_LAST: &[&str] = &[
     "expiry",
     "expires",
     "timeout",
+    "url",
+    "uri",
+    "endpoint",
     "policy",
     "provider",
     "algorithm",
@@ -538,6 +541,7 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             && !v.starts_with(MARK)
             && !echoes_key(key, v)
             && !placeholder(v)
+            && !(example_pin(v) && lk.split(['_', '-', '.']).any(|p| p == "pin"))
             && (passphrase
                 || looks_secret(v)
                 || v.len() >= long && !code_or_path(v) && (quoted || !identifier_like(v)))
@@ -683,6 +687,10 @@ fn code_or_path(v: &str) -> bool {
     }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')'));
     v.starts_with(['~', '/'])
+        // a generic type (`Option<String>`), a reference to a field (`&config.secret`), a YAML tag (`!vault`)
+        || v.starts_with(|c: char| c.is_ascii_alphabetic()) && v.contains('<') && v.ends_with('>')
+        || v.strip_prefix('&').is_some_and(identifier_like)
+        || v.strip_prefix('!').is_some_and(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_alphabetic()))
         || v.starts_with("./")
         || v.starts_with("../")
         || EXTENSIONS
@@ -690,14 +698,13 @@ fn code_or_path(v: &str) -> bool {
             .any(|e| v.len() > e.len() && v.to_ascii_lowercase().ends_with(e))
 }
 
-/// A placeholder or example value, not a secret: `<your-key>`, `your-api-key-here`, `changeme`, `xxxxxxxx`, `$VAR`,
-/// and the obvious example PINs (`1234`, `0000`).
+/// A placeholder or example value, not a secret: `<your-key>`, `<API_KEY>`, `your-api-key-here`, `changeme`,
+/// `xxxxxxxx`, `$VAR`. (The example PINs are `example_pin`, and only for a `PIN` label.)
 fn placeholder(v: &str) -> bool {
     let t = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
     let l = t.to_ascii_lowercase();
-    let digits = !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
     // `<your-key>`: the inside must read as a placeholder, not as `<hunter2xyz>`
-    t.starts_with('<') && t.ends_with('>') && placeholder_words(&t[1..t.len() - 1])
+    t.starts_with('<') && t.ends_with('>') && placeholder_words(&l[1..l.len() - 1])
         || shell_var(t)
         || (l.starts_with("your-") || l.starts_with("your_")) && placeholder_words(&l[5..])
         || (l.ends_with("-here") || l.ends_with("_here")) && placeholder_words(&l[..l.len() - 5])
@@ -720,10 +727,25 @@ fn placeholder(v: &str) -> bool {
                 | "undefined"
                 | "todo"
                 | "tbd"
+                | "obrigatório"
+                | "obrigatória"
+                | "obrigatorio"
+                | "obrigatoria"
+                | "opcional"
+                | "vazio"
+                | "nenhum"
+                | "nenhuma"
         )
         || t.len() >= 3 && t.chars().all(|c| matches!(c, 'x' | 'X' | '*' | '•'))
-        // example PINs only: a longer run (`senha=123456`) is a real, if weak, password
-        || digits && t.len() == 4 && (t.bytes().all(|c| c == t.as_bytes()[0]) || t == "1234")
+}
+
+/// The example PIN everybody writes (`1234`, `0000`, `1111`…). Exempt only under a `PIN` label: under `senha`/`password`
+/// the same digits are the most common real password.
+fn example_pin(v: &str) -> bool {
+    let t = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
+    t.len() == 4
+        && t.bytes().all(|c| c.is_ascii_digit())
+        && (t.bytes().all(|c| c == t.as_bytes()[0]) || t == "1234")
 }
 
 /// Words a placeholder is made of (`your-api-key-here`, `<password>`, `put-1-here`).
@@ -1187,6 +1209,9 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
                 let v = s[a..b].trim_end_matches(['.', ',', ';']);
                 if numeric_code {
                     return (5..=8).contains(&v.len()) && v.bytes().all(|c| c.is_ascii_digit());
+                }
+                if key == "pin" && example_pin(v) {
+                    return false;
                 }
                 looks_secret(v)
                     || cvv && (3..=4).contains(&v.len()) && v.bytes().all(|c| c.is_ascii_digit())
@@ -2097,6 +2122,50 @@ mod tests {
             "secret --from-literal=user=ana",
         ] {
             assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn round_ten_false_positives_and_the_common_password() {
+        for keep in [
+            "password: <PASSWORD>",
+            "PASSWORD=<YOUR_PASSWORD>",
+            "api_key: <API_KEY>",
+            "password: Option<String>,",
+            "senha: obrigatória",
+            "token_url = \"https://e.example/token\"",
+            "token_endpoint = \"https://auth.example.org/oauth/token\"",
+            "let secret = &config.secret;",
+            "password: !vault |",
+            "PIN: 1234",
+            "pin=0000",
+            "PIN 1111",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+        // the most common password is a password, not an example PIN
+        for (input, want) in [
+            ("PASSWORD=1234", "PASSWORD=[REDACTED]"),
+            ("senha: 1234", "senha: [REDACTED]"),
+            ("password: \"1234\"", "password: \"[REDACTED]\""),
+            ("PIN: 4821", "PIN: [REDACTED]"),
+            ("password: <hunter2xyz>", "password: [REDACTED]"),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn long_unquoted_values_are_redacted_to_their_end() {
+        let secret = "Zq8".repeat(3000);
+        for (key, sep) in [
+            ("PASSWORD", "="),
+            ("password", ": "),
+            ("api_key", "="),
+            ("db_pass", "="),
+        ] {
+            let text = format!("{key}{sep}{secret} next=ok");
+            assert_eq!(r(&text), format!("{key}{sep}[REDACTED] next=ok"), "{key}");
         }
     }
 

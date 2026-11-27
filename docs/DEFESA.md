@@ -320,27 +320,46 @@ não esteja na lista. CPF é só **classificado** (`detect`), não apagado. Valo
 "senha"/"token"/"login"/"codes" (uma data) podem ser redigidos sem ser segredo; quem escreve "chave" perto de um
 número de nota fiscal ("chave de acesso da NF-e") fica de fora de propósito.
 
-### Taxas medidas (corpus do crítico, rodadas 6 a 9, `probe`, 2026-11-26)
+### Taxas medidas (corpus do crítico, rodadas 6 a 10, `probe`, 2026-11-26)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
-nos falsos positivos, texto normal que o apagador altera.
+nos falsos positivos, texto normal que o apagador altera. "Antes" é a linha de base de cada rodada (o HEAD de main
+quando o corpus chegou); "agora" é esta branch. Nenhuma linha que era apagada deixou de ser em nenhuma rodada.
 
-| corpus | linhas | antes (main d7404f0) | depois |
+| corpus | linhas | antes | agora |
 |---|---|---|---|
-| `sec.tsv` (segredos) | 73 | 7 vazam + 1 parcial (89% inteiros) | **7 vazam, 0 parciais (90%)** |
+| `sec.tsv` (segredos) | 73 | 7 vazam + 1 parcial (89% inteiros) | **6 vazam (92%)** |
 | `sec2.tsv` (segredos) | 52 | 2 vazam (96%) | **2 vazam (96%)** |
 | `sec7.tsv` (segredos, rodada 7) | 88 | 1 vaza + 2 parciais (97%) | **0 (100%)** |
+| `sec8.tsv` (segredos, rodada 8) | 80 | 1 vaza (99%) | **0 (100%)** |
+| `sec9.tsv` (segredos, rodada 9) | 84 | 4 vazam (95%) | **2 vazam (98%)** |
+| `sec10.tsv` (segredos, rodada 10) | 92 | 4 vazam (96%) | **4 vazam (96%)** |
+| `card.tsv` (cartões, rodada 8) | 26 | 12 vazam | 11 vazam (os de propósito, abaixo) |
+| `brecha.tsv` (limites conhecidos, rodada 10) | 50 | 22 vazam | **19 vazam** (os do parágrafo "O que passa") |
 | `benign_s.tsv` (texto normal) | 87 | 0 apagados | **0** |
 | `ben7.tsv` (texto normal, rodada 7) | 104 | 14 apagados (13,5%) | **1 apagado (1,0%)** |
-| `sec8.tsv` (segredos, rodada 8) | 80 | 1 vaza | **0** |
 | `ben8.tsv` (texto normal, rodada 8) | 111 | 8 apagados (7,2%) | **0** |
+| `ben9.tsv` (texto normal, rodada 9) | 100 | 4 apagados (4%) | **0** |
+| `ben10.tsv` (texto normal, rodada 10) | 113 | 7 apagados (6,2%) | **0** |
 
-Da rodada 8 (HEAD 4dbd944 → esta branch): `debit 6011111111111117` e "Código de verificação: 482913" (quatro a oito algarismos depois de verificação/verification) agora são apagados; os que seguem passando em `sec8`/`card` são de propósito: número só de algarismos sem palavra de cartão (`4111111111111111`, `Pedido 4111…`, `id: 4111…`), chave de NF-e e protocolos, telefone e o código Pix copia e cola. Falsos positivos simples que ficam, se aparecerem: um valor sem aspas que seja uma palavra que parece segredo mas é exemplo fora da lista de placeholders. O que sobra em `ben7`: "O número 4242424242424242 é um cartão de teste do Stripe." (tem "cartão" ao lado, é de fato
-um número de cartão). Em `sec`/`sec2` vazam os 9 do parágrafo "O que passa". Nenhuma linha que era apagada deixou de ser.
-Em `sec2` uma linha mudou de forma: `"Authorization": "Bearer X"` entre aspas agora apaga também a palavra `Bearer`
-(o valor entre aspas inteiro). Os corpora são do mesmo crítico que escolheu os casos que motivaram as regras: a taxa é
-**da amostra**, não cobertura de segredos reais. As regras valem aqui até existir o crate compartilhado
-`kalango-privacidade`; o Train recebe as mesmas regras lá.
+Em `ben7` sobra "O número 4242424242424242 é um cartão de teste do Stripe." (tem "cartão" ao lado: é de fato um número
+de cartão). Em `sec`/`sec2`/`sec9`/`sec10` vazam os do parágrafo "O que passa". Os que seguem passando em `card` são de
+propósito: número só de algarismos sem palavra de cartão (`4111111111111111`, `Pedido 4111…`, `id: 4111…`), chave de
+NF-e e protocolos, telefone e o código Pix copia e cola. Os corpora são do mesmo crítico que escolheu os casos que
+motivaram as regras: a taxa é **da amostra**, não cobertura de segredos reais. As regras valem aqui até existir o crate
+compartilhado `kalango-privacidade`; o Train recebe as mesmas regras lá.
+
+**Limites conhecidos da rodada 10** (em `brecha.tsv`; passam e ficam documentados): `?key=…` e outros segredos na query
+de uma URL (`/reset?key=abc…`, sem nome de segredo reconhecido antes do `=`); `Cookie: sessionid=…` (só `session` e
+`session_id`; `csrftoken`, `sid`, `PHPSESSID` não); `htpasswd -b arquivo ana SENHA`; `pass phrase: …` com espaço (a
+palavra-chave é `passphrase`); segredos em nomes que descrevem um segredo (`secret_name: …`, `password_file: …`,
+`secret_path=…`, `token_type=…`, `api_key_header: …`, `password_timeout=…`: o nome ganha do valor); `password=${PW:-}`,
+`password=${Zq8vK2mXp9}` e `DB_PASSWORD=$ZQ8VK2MXP9` (variável em maiúsculas é referência, mesmo quando é o segredo);
+`password=your-secret-here`; `jwt.encode(payload, key="Zq8…", algorithm="HS256")` (argumento de chamada);
+`login(user, password=pw)`; `password = "required"`, `password: required`, `password: kwarg` (valor que é palavra de
+exemplo); `--from-literal=password=$DB_PASS`. **`PIN: 1234`, `PIN 1111` e `pin=0000` ficam** (exemplo comum de PIN);
+`PASSWORD=1234`, `senha: 1234` e `password: "1234"` **são apagados** (a senha mais comum não é exemplo). Um valor sem
+aspas é julgado nos primeiros 256 bytes e, se for apagado, até o fim.
 
 ## Serviço: conexões ociosas e pedidos pela metade
 

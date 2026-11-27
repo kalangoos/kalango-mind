@@ -113,17 +113,42 @@ já eram lineares e continuam: a razão do tempo cheio pelo da metade fica em 2 
 pior caso com 0,4 s. O teste `linear_time_on_pathological_lines` (200 KB de cada fragmento, limite de 1,5 s em build de
 teste) falhava no código antigo (25 s em `$(curl …`) e passa em cerca de 3 s no total.
 
-## Apagador de segredos em entradas patológicas (oitava revisão)
+## Apagador de segredos em entradas patológicas (oitava a décima revisão)
 
-`redact_secrets` é linear no tamanho do texto, também numa linha só de ~1 MB (o teto de nota é 2 MiB). A busca da aspa
-de fechamento de `chave="valor"` olhava até o fim da linha para cada chave, então `password="a" ` × 60 000 (0,8 MB)
-levava 4,3 s, `"password":"a",` × 140 000 (2 MB, um JSON) 26,9 s e `password="` × 100 000 (aspa sem fechar) 5,3 s (build
-release, pela sonda do crítico). Agora a busca é uma varredura que para na aspa ou no fim da linha: 0,05 s, 0,13 s e
-0,08 s. Teste `linear_time_on_pathological_lines`: seis padrões de linha única (`password="a" ` × 150 000, `"password":"a",` ×
-140 000, `password="` × 100 000, mais `token='x password="y `, `password_` e `a_token`), limite de 4 s cada, em build de teste.
-Medido em build de teste, com a máquina carregada: o código atual leva 0,4 a 1,3 s por padrão; o código antigo (busca até
-o fim do texto, restaurado como mutante) leva 16,9 s só no primeiro padrão e o teste falha. (Uma versão anterior do teste
-usava 70 000 repetições e limite de 8 s, e o código antigo passava nela; por isso os tamanhos e o limite mudaram.)
+`redact_secrets` é linear no tamanho do texto, também numa linha só de 2 MiB (o teto de nota). Medido por varredura:
+96 gatilhos e prefixos conhecidos (`ghp_`, `github_pat_`, `sk-`, `AKIA`, `ya29.`, `xox`, `npm_`, `SG.`, `eyJ`, `-----BEGIN`,
+`://`, `@`, `Bearer`, `Basic`, `token`, `key`, `secret`, `auth`, `:`, `=`, aspas, `&`, `;`, `,`, `}`, `${`, `$(`, `${X:-`,
+`password=${PW:-x}`…) cada um repetido até 0,25 MiB, 1 MiB e 2 MiB (build release, `sonda` do crítico); a razão tempo
+cheio/metade fica entre 1,7 e 2,7 em todos, o mais lento leva 1,7 s em 2 MiB (`token: ` repetido, uma palavra por vez).
+
+Quadráticos achados e corrigidos (build release, 256 KiB de uma linha, antes → depois):
+
+| padrão | antes | depois |
+|---|---|---|
+| `password="a" ` × 60 000 (0,8 MB) | 4,3 s | 0,05 s |
+| `"password":"a",` × 140 000 (2 MB) | 26,9 s | 0,13 s |
+| `password="` × 100 000 | 5,3 s | 0,08 s |
+| `${TOKEN:-` repetido | 19,2 s | 0,16 s |
+| `password=${PW:-x}` repetido | 15,6 s | 0,10 s |
+| `password=${PW:-` repetido | 10,7 s | 0,08 s |
+| `password=${PW:-${PW:-` repetido | 7,6 s | 0,06 s |
+| `.eyJ` / `-eyJ` / `eyJ.` repetido | 29,2 / 11,7 / 28,6 s | 0,015 / 0,012 / 0,012 s |
+| `SG.` / `.SG.` / `.SG.a.` repetido | 79,9 / 77,3 / 51,8 s | 0,013 s |
+
+Causas: (1) a busca da aspa de fechamento ia até o fim do texto para cada chave; (2) um valor sem aspas era varrido e
+julgado até o fim da linha para cada chave, e o valor `${NAME:-default}` placeholder não cortava nada, então cada chave
+reescaneava a linha; (3) cada ocorrência de `eyJ` ou `SG.` media de novo a mesma corrida de caracteres até o fim.
+Correções: uma varredura que para na aspa ou no fim da linha; um valor sem aspas é julgado nos primeiros 256 bytes e só
+é estendido até o fim real quando vai ser apagado (um valor de 3 KB é apagado inteiro; teste
+`long_unquoted_values_are_redacted_to_their_end`); a busca do default de `${…}` olha 256 bytes; a corrida de
+caracteres de JWT/SendGrid é medida uma vez e os pontos contados por soma de prefixos.
+
+Teste `linear_time_on_pathological_lines`: 16 padrões de linha única de 0,1 a 2 MB, limite de 3 s cada em build de teste
+(o código novo leva 0,1 a 1,4 s sob carga alta). Prova de que falha no código antigo, com o código antigo restaurado
+como mutante: sem o limite do valor (varredura até o fim da linha) o teste não termina em 240 s; sem o cache da corrida
+de JWT, `.eyJ` × 60 000 leva 66 s; sem o cache da corrida de `SG.`, `.SG.` × 40 000 leva 29 s; a busca da aspa antiga
+leva 16,9 s em `password="a" ` × 150 000. (Uma versão anterior do teste usava 70 000 repetições e limite de 8 s, e o
+código antigo passava nela; por isso os tamanhos e o limite mudaram.)
 
 ## RAM
 
