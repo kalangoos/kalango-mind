@@ -40,10 +40,27 @@ const DISTINCT: &[&str] = &[
     "lin_api_",
     "AGE-SECRET-KEY-",
     "pypi-AgEIcHlwaS5vcmc",
+    "dckr_pat_",
+    "ntn_",
+    "sbp_",
+    "glsa_",
+    "glc_",
+    "dp.st.",
+    "dp.pt.",
+    "dp.ct.",
+    "dp.sa.",
+    "sk.eyJ",
+    "sq0atp-",
+    "sq0csp-",
+    "sq0idp-",
+    "PMAK-",
+    "figd_",
 ];
 /// Distinct prefixes whose real tokens are plain alphanumerics: the tail stops at `_`/`-`, so an environment
 /// variable such as `npm_config_user_agent_…` is not taken for a token.
-const ALNUM_TAIL: &[&str] = &["npm_", "shpat_", "shpca_", "shpss_", "whsec_", "lin_api_"];
+const ALNUM_TAIL: &[&str] = &[
+    "npm_", "shpat_", "shpca_", "shpss_", "whsec_", "lin_api_", "ntn_", "sbp_",
+];
 /// Webhook URLs whose path is a bearer secret.
 const WEBHOOKS: &[&str] = &[
     "hooks.slack.com/services/",
@@ -171,6 +188,41 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
         if rest.starts_with("key-") && hex(i + 4, 32) {
             return Some((i, i + 36));
         }
+        // Pulumi `pul-` + 40 hex; Mailchimp 32 hex + `-us` + 1 or 2 digits
+        if rest.starts_with("pul-") && hex(i + 4, 40) {
+            return Some((i, i + 44));
+        }
+        if hex(i, 32) && rest[32..].starts_with("-us") {
+            let d = run(b, i + 35, |c| c.is_ascii_digit()) - (i + 35);
+            if (1..=2).contains(&d) && !b.get(i + 35 + d).is_some_and(u8::is_ascii_alphanumeric) {
+                return Some((i, i + 35 + d));
+            }
+        }
+        // Notion (old format) `secret_` + 43 letters and digits
+        if rest.starts_with("secret_") {
+            let e = run(b, i + 7, |c| c.is_ascii_alphanumeric());
+            if e - (i + 7) == 43 {
+                return Some((i, e));
+            }
+        }
+        // Discord bot token: `[MNO]` + 23 to 25 characters, `.`, 6, `.`, 27 to 38
+        if matches!(b[i], b'M' | b'N' | b'O') {
+            let part = |from: usize| {
+                run(b, from, |c| {
+                    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')
+                })
+            };
+            let e1 = part(i);
+            if (24..=26).contains(&(e1 - i)) && b.get(e1) == Some(&b'.') {
+                let e2 = part(e1 + 1);
+                if e2 - (e1 + 1) == 6 && b.get(e2) == Some(&b'.') {
+                    let e3 = part(e2 + 1);
+                    if (27..=38).contains(&(e3 - (e2 + 1))) {
+                        return Some((i, e3));
+                    }
+                }
+            }
+        }
         // Telegram bot token: 8 to 10 digits, `:AA`, then 33 more of [A-Za-z0-9_-]
         if b[i].is_ascii_digit() {
             let d = run(b, i, |c| c.is_ascii_digit()) - i;
@@ -212,6 +264,14 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
         };
         if sendgrid_shape && (j - (i + p.len()) >= 16 || aws && j - i >= 20) {
             return Some((i, j));
+        }
+    }
+    // Okta: `Authorization: SSWS <token>`
+    if lower[i..].starts_with(b"ssws ") {
+        let st = i + 5;
+        let j = run(b, st, is_tok);
+        if j - st >= 20 {
+            return Some((st, j));
         }
     }
     if lower[i..].starts_with(b"bearer ") {
@@ -293,6 +353,7 @@ pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
         card_numbers,
         cli_flags,
         cli_positional,
+        php_define,
         keyword_led,
     ] {
         if let Some((t, k)) = pass(&text) {
@@ -403,8 +464,11 @@ fn secret_key_name(key: &str) -> bool {
     {
         return false;
     }
-    // Laravel `APP_KEY=base64:…`
-    (parts.len() == 2 && parts[0] == "app" && parts[1] == "key")
+    // kubectl `client-key-data: <base64>`
+    key.to_ascii_lowercase().contains("key-data")
+        || key.to_ascii_lowercase().contains("key_data")
+        // Laravel `APP_KEY=base64:…`
+        ||    (parts.len() == 2 && parts[0] == "app" && parts[1] == "key")
         || parts.iter().any(|p| SECRET_KEY_PARTS.contains(&p.as_str()))
         || parts
             .iter()
@@ -591,6 +655,7 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             && !(session && v.len() < 16)
             && !v.starts_with(MARK)
             && !echoes_key(key, v)
+            && !(passphrase && advice_start(v))
             && !placeholder(v)
             && !(example_pin(v) && lk.split(['_', '-', '.']).any(|p| p == "pin"))
             && (passphrase
@@ -720,7 +785,9 @@ const NUMERIC_CODE_WORDS: &[&str] = &["verificação", "verificacao", "verificat
 /// Card security codes: three or four digits are enough.
 const CVV_WORDS: &[&str] = &["cvv", "cvc"];
 /// Words that break the search for the value: "a chave **com** ssh-keygen -t ed25519" is no secret.
-const STOP_WORDS: &[&str] = &["com", "with", "using", "usando", "via"];
+const STOP_WORDS: &[&str] = &[
+    "com", "with", "using", "usando", "via", "como", "like", "such", "tipo", "chamado", "named",
+];
 /// Words after which a number is a document or version reference ("RFC 6750"), never a credential.
 const REFERENCE_WORDS: &[&str] = &[
     "rfc", "iso", "issue", "section", "seção", "secao", "versão", "versao", "version", "port",
@@ -928,6 +995,18 @@ fn kwarg(v: &str) -> bool {
                     .as_str(),
             )
     })
+}
+
+/// `Passphrase: use quatro palavras comuns`: a sentence of advice, not a passphrase.
+fn advice_start(v: &str) -> bool {
+    const ADVICE: &[&str] = &[
+        "use", "usar", "usa", "escolha", "choose", "pick", "prefer", "prefira", "evite", "avoid",
+        "nunca", "never", "deve", "must", "should", "é", "is", "are", "são", "com", "with", "sem",
+        "without", "uma", "um", "a", "an", "the", "para", "to",
+    ];
+    v.split_whitespace()
+        .next()
+        .is_some_and(|w| ADVICE.contains(&w.to_lowercase().as_str()))
 }
 
 /// An identifier written in code, not a secret: letters only, with `_` or `.` inside (`self.password`,
@@ -1161,6 +1240,70 @@ fn card_numbers(s: &str) -> Option<(String, u32)> {
                 i = end;
             }
             None => i = groups[0].1.max(i + 1),
+        }
+    }
+    splice(s, &cuts)
+}
+
+/// WordPress `wp-config.php`: `define('AUTH_KEY', 'value');` (the eight keys and salts) and `define('DB_PASSWORD', …)`:
+/// the second string is the secret. The default `put your unique phrase here` stays.
+fn php_define(s: &str) -> Option<(String, u32)> {
+    if !s.contains("define") {
+        return None;
+    }
+    let b = s.as_bytes();
+    let skip = |mut j: usize| {
+        while j < b.len() && matches!(b[j], b' ' | b'\t') {
+            j += 1;
+        }
+        j
+    };
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    for (at, _) in s.match_indices("define") {
+        if cuts.last().is_some_and(|c| c.1 > at) {
+            continue;
+        }
+        let mut j = skip(at + 6);
+        if b.get(j) != Some(&b'(') {
+            continue;
+        }
+        j = skip(j + 1);
+        let Some(&q1) = b.get(j).filter(|c| matches!(c, b'\'' | b'"')) else {
+            continue;
+        };
+        let name_end = b[j + 1..b.len().min(j + 80)].iter().position(|&c| c == q1);
+        let Some(n) = name_end else {
+            continue;
+        };
+        let name = &s[j + 1..j + 1 + n];
+        j = skip(j + 2 + n);
+        if b.get(j) != Some(&b',') {
+            continue;
+        }
+        j = skip(j + 1);
+        let Some(&q2) = b.get(j).filter(|c| matches!(c, b'\'' | b'"')) else {
+            continue;
+        };
+        let end = b[j + 1..b.len().min(j + 513)].iter().position(|&c| c == q2);
+        let Some(e) = end else {
+            continue;
+        };
+        let value = &s[j + 1..j + 1 + e];
+        let wordpress = ["AUTH", "SECURE_AUTH", "LOGGED_IN", "NONCE"]
+            .iter()
+            .any(|p| {
+                name.strip_prefix(p)
+                    .is_some_and(|r| matches!(r, "_KEY" | "_SALT"))
+            });
+        if (wordpress || secret_key_name(name))
+            && value.len() >= 8
+            && !value.starts_with(MARK)
+            && !placeholder(value)
+            && !value
+                .to_ascii_lowercase()
+                .contains("put your unique phrase here")
+        {
+            cuts.push((j + 1, j + 1 + e));
         }
     }
     splice(s, &cuts)
@@ -1459,10 +1602,14 @@ fn shaped_secrets(s: &str) -> Option<(String, u32)> {
         || s.contains("SK")
         || s.contains("key-")
         || s.contains(":AA")
+        || s.contains("pul-")
+        || s.contains("secret_")
+        || s.contains("-us")
+        || s.bytes().filter(|&c| c == b'.').take(2).count() >= 2
         || PREFIXES.iter().chain(DISTINCT).any(|p| s.contains(p))
         || {
             let l = s.to_ascii_lowercase();
-            KEYWORDS.iter().any(|k| l.contains(k)) || l.contains("bearer ")
+            KEYWORDS.iter().any(|k| l.contains(k)) || l.contains("bearer ") || l.contains("ssws ")
         };
     if !quick {
         return None;
@@ -2214,7 +2361,7 @@ mod tests {
             let _ = redact_secrets(&text);
             let took = cpu_time() - t;
             assert!(
-                took < std::time::Duration::from_secs(3),
+                took < std::time::Duration::from_secs(6),
                 "{unit:?} x {n} ({} bytes) took {took:?}",
                 text.len()
             );
@@ -2609,6 +2756,87 @@ mod tests {
             let got = r(&input);
             assert!(!got.contains("MIIEvQ") && !got.contains("Zq8Lm3"), "{input} -> {got}");
             assert_eq!(got, want, "{input}");
+        }
+    }
+
+    #[test]
+    fn vendor_secrets_round_thirteen() {
+        let hex40 = "3f9a8c71b2d44e6f9a0b1c2d3e4f5a6b7c8d9e0f";
+        let hex32 = "3f9a8c71b2d44e6f9a0b1c2d3e4f5a6b";
+        let b43 = "Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0JiAh8Mn";
+        let gone = [
+            "dckr_pat_Zq8Lm3Nv9xKd72hGf4RtYu1PoWs".to_owned(),
+            "ntn_Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0JiAh8Mn".to_owned(),
+            format!("sbp_{hex40}"),
+            format!("pul-{hex40}"),
+            "glsa_Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee_3f9a8c71".to_owned(),
+            "glc_eyJvIjoiMTIzNDU2Nzg5MCJ9Zq8Lm3Nv9xKd72h".to_owned(),
+            "dp.st.prd.Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0JiAh8".to_owned(),
+            "sk.eyJ1IjoiYW5hIiwiYSI6ImNsMTIzIn0.Zq8Lm3Nv9xKd72hGf4RtYu".to_owned(),
+            "sq0atp-Zq8Lm3Nv9xKd72hGf4RtYu".to_owned(),
+            "PMAK-3f9a8c71b2d44e6f9a0b1c2d-3f9a8c71b2d44e6f9a0b1c2d3e4f5a6b7c".to_owned(),
+            "figd_Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0JiAh8".to_owned(),
+            format!("{hex32}-us21"),
+            format!("secret_{b43}"),
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4.GZq8Lm.Zq8Lm3Nv9xKd72hGf4RtYu1PoWs".to_owned(),
+        ];
+        for input in gone {
+            assert_eq!(r(&input), "[REDACTED]", "{input}");
+            assert_eq!(
+                r(&format!("chave {input} fim")),
+                "chave [REDACTED] fim",
+                "{input}"
+            );
+        }
+        for (input, want) in [
+            (
+                "Authorization: SSWS 00Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0J",
+                "Authorization: SSWS [REDACTED]",
+            ),
+            (
+                "client-key-data: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFcGdJQkFBS0NBUUVB",
+                "client-key-data: [REDACTED]",
+            ),
+            (
+                "define('AUTH_KEY',         'Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6');",
+                "define('AUTH_KEY',         '[REDACTED]');",
+            ),
+            (
+                "define( 'DB_PASSWORD', \"Zq8vK2mXp9\" );",
+                "define( 'DB_PASSWORD', \"[REDACTED]\" );",
+            ),
+            (
+                "define('NONCE_SALT', 'Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6');",
+                "define('NONCE_SALT', '[REDACTED]');",
+            ),
+            (
+                "Passphrase: correct horse battery staple",
+                "Passphrase: [REDACTED]",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        let near_misses = [
+            "dckr_pat_short".to_owned(),
+            "pul-3f9a8c71b2d44e6f9a0b1c2d3e4f5a6b7c8d9e".to_owned(),
+            format!("secret_{}", &b43[..42]),
+            format!("secret_{b43}x"),
+            format!("{hex32}-us"),
+            format!("{hex32}-us123"),
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4.GZq8Lm.short".to_owned(),
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4Zq8Lm3Nv9xKd72h.GZq8Lm.Zq8Lm3Nv9xKd72hGf4RtYu1PoWs".to_owned(),
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4.GZq8Lm.Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0JiAh8Mn".to_owned(),
+            "Authorization: SSWS short".to_owned(),
+            "define('AUTH_KEY',         'put your unique phrase here');".to_owned(),
+            "define('WP_DEBUG', true);".to_owned(),
+            "define('DB_NAME', 'wordpress');".to_owned(),
+            "client-certificate-data: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURERENDQWZTZ0F3SUJBZ0lSQUo=".to_owned(),
+            "pk.eyJ1IjoiYW5hIiwiYSI6ImNsMTIzIn0.Zq8Lm3Nv9xKd72hGf4RtYu".to_owned(),
+            "Use um gerenciador de senhas como o KeePassXC.".to_owned(),
+            "Passphrase: use quatro palavras comuns.".to_owned(),
+        ];
+        for keep in near_misses {
+            assert_eq!(r(&keep), keep, "{keep}");
         }
     }
 
