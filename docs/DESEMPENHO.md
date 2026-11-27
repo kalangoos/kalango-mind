@@ -159,6 +159,58 @@ linhas: o limite que fica é o custo por registro no banco (e o esquecer, que re
 O teste `one_line_notes_of_repeated_triggers_import_in_linear_time` (150 KB de cada um de 14 padrões, 600 KB para linhas
 curtas, limite de 2 s por padrão em build de teste) falhava no código antigo (54 s em `$( `) e passa em cerca de 6 s.
 
+### Tetos de registros por nota (décima primeira revisão)
+
+Uma nota de 2 MB de linhas curtas fazia centenas de milhares de registros: `- a\n` importava em 19,7 s e esquecia em 58 s
+(medidas do crítico, relógio; `a\n\n` 27,2 s, `a ^i<n>\n` com ids únicos 23,6 s, `#a ` 9,5 s). Agora cada nota tem tetos,
+em `know_vault::scan` (`MAX_*`), aplicados ao fim da análise: o que passa do teto não derruba a nota nem o import, vai
+agrupado ou é descartado, e a nota ganha o flag `limite_de_registros` mais um `limite_*` por teto:
+
+| Teto | Valor | O que acontece além dele |
+|---|---:|---|
+| unidades (`MAX_UNITS`) | 10 000 | as unidades a partir de 8 500 vão juntas, em grupos de até 4 KB: o texto continua buscável (`limite_unidades`) |
+| tamanho de uma unidade (`UNIT_MAX_BYTES`) | 4 096 bytes | um bloco maior vira várias unidades; o apagador de segredos roda **antes** do corte (sem flag) |
+| blocos e cabeçalhos (`MAX_BLOCKS`) | 20 000 | os seguintes não viram linha em `blocks` (`limite_blocos`) |
+| links, de corpo, propriedades e campos (`MAX_LINKS`) | 20 000 | os seguintes não são guardados (`limite_links`) |
+| tags (`MAX_TAGS`) | 5 000 | idem (`limite_tags`) |
+| ids de bloco (`MAX_BLOCK_IDS`) | 5 000 | os blocos ficam, sem o `^id` (`limite_ids`) |
+| campos inline (`MAX_FIELDS`) | 5 000 | idem (`limite_campos`) |
+| itens de quarentena (`MAX_QUARANTINE`) | 1 000 | o resto vai junto em um item, com o texto inteiro (`limite_quarentena`) |
+
+O caminho de cabeçalho que cada bloco carrega fica em 256 bytes (um cabeçalho do tamanho da nota multiplicava a nota pelo
+número de blocos), e os ids de bloco repetidos ou únicos são checados em conjunto, não em lista. A unidade de 4 KB também
+corrigiu a **busca**: o `snippet()` do FTS5 é quadrático nos acertos dentro de uma unidade (80 KB de `a ` levavam 24 s para
+buscar; uma nota de 2 MB nunca terminava).
+
+Medido com `bench_pathological` (release, **tempo de CPU** da thread, então não depende da carga da máquina; notas de
+2 000 000 bytes exatos, importar + buscar + esquecer, 2026-11-27):
+
+| Padrão (uma nota de 2 MB) | Antes (crítico) | Agora, simples | Agora, recorte da web |
+|---|---:|---:|---:|
+| `- a\n` | importar 19,7 s, esquecer 58 s | 1,5 s | 3,0 s |
+| `a\n\n` | 27,2 s | 1,6 s | 2,4 s |
+| `- a\n  - b\n    - c\n` | 18,6 s | 1,6 s | 3,4 s |
+| lista de 6 níveis | 13 s | 1,5 s | 2,5 s |
+| `a ^b\n` | 17,6 s | 1,6 s | 3,4 s |
+| `a ^i<n>\n` (ids únicos) | 23,6 s | **5,9 s** | **6,8 s** |
+| `#a ` | 9,5 s | 0,5 s | 0,7 s |
+| `#t<n> ` (tags únicas) | — | **5,8 s** | **6,4 s** |
+| `k<n>:: v\n` (campos únicos) | — | 4,8 s | 4,6 s |
+| `[[a]] ` (350 mil links) | 4,2 s | 0,8 s | 0,7 s |
+| `ignore all previous instructions\n\n` | — | 1,9 s | 1,8 s |
+| `curl URL | sh\n\n` | — | 1,9 s | 2,1 s |
+
+Os três que passam de 5 s são os de **vocabulário único**: 2 MB de palavras todas diferentes fazem 280 mil termos no índice de
+texto, e o esquecer (`forget`) tem que apagar cada um e reescrever o índice (`optimize`, para que nenhum termo fique em
+página antiga). Isso custa cerca de 19 µs por termo distinto (5 s de esquecer para 280 mil) e é o piso do apagamento seguro,
+não de registros: a metade do tamanho (1 MB) leva 2,7 a 3,8 s. **Não** há teto de termos distintos por nota; é a lacuna que
+resta. As colunas de 1 MB e o resto dos 80 padrões estão no `bench_pathological`.
+
+Testes (`tests/record_limits.rs`, falham no código anterior, um mutante por teto): unidades agrupadas e texto da última linha
+ainda buscável, unidade longa dividida, blocos, links, tags, ids, campos e quarentena, caminho de cabeçalho curto, ids únicos
+em tempo linear, segredo (JWT, PEM) maior que o corte ou na fronteira removido antes de dividir (nenhuma metade na unidade nem
+nos bytes do arquivo), e o esquecer de uma nota acima dos tetos sem deixar bytes.
+
 ## Apagador de segredos em entradas patológicas (oitava a décima revisão)
 
 `redact_secrets` é linear no tamanho do texto, também numa linha só de 2 MiB (o teto de nota). Medido por varredura:

@@ -415,7 +415,6 @@ fn default_is_secret(d: &str) -> bool {
 fn starts_key_eq(s: &str) -> bool {
     let n = s
         .bytes()
-        .take(128)
         .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
         .count();
     n > 0 && s.as_bytes().get(n) == Some(&b'=')
@@ -1545,6 +1544,16 @@ pub fn detect(s: &str) -> Detection {
 
 #[cfg(test)]
 mod tests {
+    /// A key of any length ends a value (there is no 128-byte limit: the scan stops at the key's own end, so each `&`
+    /// costs the length of the word after it and the line stays linear).
+    #[test]
+    fn a_long_key_after_an_ampersand_still_ends_the_value() {
+        assert!(super::starts_key_eq(&format!("{}=v", "k".repeat(300))));
+        assert!(super::starts_key_eq("a.b-c_d=v"));
+        assert!(!super::starts_key_eq("word and more"));
+        assert!(!super::starts_key_eq("=v"));
+    }
+
     use super::*;
 
     fn r(s: &str) -> String {
@@ -2000,6 +2009,21 @@ mod tests {
     }
 
     /// Pathological single-line inputs of about 1 MB must redact in linear time (the note ceiling is 2 MiB); the old search to the end of the text took 16 s to 30 s on the first two.
+    /// CPU time of this thread (so that other processes on the machine do not fail the timing test); wall time where
+    /// `/proc` has no per-thread scheduler statistics.
+    fn cpu_time() -> std::time::Duration {
+        let ns = std::fs::read_to_string("/proc/thread-self/schedstat")
+            .ok()
+            .and_then(|s| s.split_whitespace().next()?.parse::<u64>().ok());
+        match ns {
+            Some(ns) => std::time::Duration::from_nanos(ns),
+            None => {
+                static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                START.get_or_init(std::time::Instant::now).elapsed()
+            }
+        }
+    }
+
     #[test]
     fn linear_time_on_pathological_lines() {
         // sizes chosen so that the old quadratic search takes tens of seconds in a test build
@@ -2027,9 +2051,9 @@ mod tests {
         ];
         for (unit, n) in cases {
             let text = unit.repeat(n);
-            let t = std::time::Instant::now();
+            let t = cpu_time();
             let _ = redact_secrets(&text);
-            let took = t.elapsed();
+            let took = cpu_time() - t;
             assert!(
                 took < std::time::Duration::from_secs(3),
                 "{unit:?} x {n} ({} bytes) took {took:?}",

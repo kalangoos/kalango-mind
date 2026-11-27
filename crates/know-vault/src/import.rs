@@ -483,7 +483,10 @@ pub fn import(
             }
             let mut grouped: BTreeMap<LinkKey, Vec<(&ResolvedLink, String)>> = BTreeMap::new();
             for (key, l) in all_links(a) {
-                if l.res.state != LinkState::Resolved || in_foreign_claim(a, l.link.span) {
+                // (only a mirror from another installation has foreign claims: no scan of the units otherwise)
+                let foreign = a.generated.as_ref().is_some_and(|g| !g.own)
+                    && in_foreign_claim(a, l.link.span);
+                if l.res.state != LinkState::Resolved || foreign {
                     continue;
                 }
                 let Some(target) = l.res.target.as_deref() else { continue };
