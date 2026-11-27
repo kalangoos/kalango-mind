@@ -457,8 +457,10 @@ Figma `figd_`, Mailchimp (32 hex + `-us<n>`), token de bot do Discord (`[MNO]…
 `NRAK-`, GitLab `glrt-`/`glptt-`, Facebook `EAA…`, `client-key-data:` do kubectl (o `client-certificate-data` é público e
 fica) e `define('AUTH_KEY', '…')` (as quatro chaves e sais do WordPress e `DB_PASSWORD`; o padrão `put your unique phrase
 here` fica). Também ficam: "KeePassXC" numa frase com "senhas como o…" (`como`, `like`, `tipo`, `chamado`, `named` interrompem
-a busca do valor) e `Passphrase: use quatro palavras comuns` (uma frase de conselho: começa com `use`, `escolha`, `choose`,
-`evite`…); uma passphrase de verdade continua apagada até o fim da linha. Uma chave PIX (`Chave PIX: …`, inclusive o UUID)
+a busca do valor) e `Passphrase: use quatro palavras comuns` (uma frase de conselho: começa com um verbo de conselho (`use`, `escolha`,
+`choose`, `evite`, `nunca`, `prefira`…) **e** cita na mesma linha o assunto (`palavras`, `frase`, `gerenciador`, `senha`,
+`words`, `manager`…); artigos e cópulas não contam); `passphrase: a correct horse battery staple`, `Passphrase: the quick
+brown fox 4829` e `senha frase: uma frase muito secreta` são passphrases de verdade e continuam apagadas até o fim da linha. Uma chave PIX (`Chave PIX: …`, inclusive o UUID)
 **não** é apagada: é um identificador público. Formatos de fornecedor que ainda passam: qualquer token sem prefixo conhecido
 nem rótulo (hex ou base64 solto), `EAA` curto, tokens do Discord fora do tamanho, e todos os que não estão na lista acima.
 
