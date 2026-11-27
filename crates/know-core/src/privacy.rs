@@ -1711,14 +1711,15 @@ mod tests {
         assert_eq!(r("password: Zq8kLm2pQ7&x"), "password: [REDACTED]");
     }
 
-    /// Pathological single-line inputs of about 1 MB must redact in linear time (the note ceiling is 2 MiB).
+    /// Pathological single-line inputs of about 1 MB must redact in linear time (the note ceiling is 2 MiB); the old search to the end of the text took 16 s to 30 s on the first two.
     #[test]
     fn linear_time_on_pathological_lines() {
+        // sizes chosen so that the old quadratic search takes tens of seconds in a test build
         let cases: [(&str, usize); 6] = [
-            ("password=\"a\" ", 70_000),
-            ("\"password\":\"a\",", 60_000),
+            ("password=\"a\" ", 150_000),
+            ("\"password\":\"a\",", 140_000),
             ("password=\"", 100_000),
-            ("token='x password=\"y ", 40_000),
+            ("token='x password=\"y ", 60_000),
             ("password_", 150_000),
             ("a_token", 150_000),
         ];
@@ -1728,7 +1729,7 @@ mod tests {
             let _ = redact_secrets(&text);
             let took = t.elapsed();
             assert!(
-                took < std::time::Duration::from_secs(8),
+                took < std::time::Duration::from_secs(4),
                 "{unit:?} x {n} ({} bytes) took {took:?}",
                 text.len()
             );

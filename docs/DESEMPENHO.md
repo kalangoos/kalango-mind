@@ -97,8 +97,11 @@ cofres maiores pedirem.
 de fechamento de `chave="valor"` olhava até o fim da linha para cada chave, então `password="a" ` × 60 000 (0,8 MB)
 levava 4,3 s, `"password":"a",` × 140 000 (2 MB, um JSON) 26,9 s e `password="` × 100 000 (aspa sem fechar) 5,3 s (build
 release, pela sonda do crítico). Agora a busca é uma varredura que para na aspa ou no fim da linha: 0,05 s, 0,13 s e
-0,08 s. Teste `linear_time_on_pathological_lines` (quatro padrões de ~1 MB, limite folgado de 3 s por padrão em build de
-teste; o código antigo estoura).
+0,08 s. Teste `linear_time_on_pathological_lines`: seis padrões de linha única (`password="a" ` × 150 000, `"password":"a",` ×
+140 000, `password="` × 100 000, mais `token='x password="y `, `password_` e `a_token`), limite de 4 s cada, em build de teste.
+Medido em build de teste, com a máquina carregada: o código atual leva 0,4 a 1,3 s por padrão; o código antigo (busca até
+o fim do texto, restaurado como mutante) leva 16,9 s só no primeiro padrão e o teste falha. (Uma versão anterior do teste
+usava 70 000 repetições e limite de 8 s, e o código antigo passava nela; por isso os tamanhos e o limite mudaram.)
 
 ## RAM
 
