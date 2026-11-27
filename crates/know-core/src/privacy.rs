@@ -39,6 +39,7 @@ const DISTINCT: &[&str] = &[
     "dop_v1_",
     "lin_api_",
     "AGE-SECRET-KEY-",
+    "pypi-AgEIcHlwaS5vcmc",
 ];
 /// Distinct prefixes whose real tokens are plain alphanumerics: the tail stops at `_`/`-`, so an environment
 /// variable such as `npm_config_user_agent_…` is not taken for a token.
@@ -122,7 +123,17 @@ fn jwt_char(c: u8) -> bool {
 fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize, usize)> {
     let b = s.as_bytes();
     let rest = &s[i..];
-    if rest.starts_with("-----BEGIN") {
+    if let Some(header) = rest.strip_prefix("-----BEGIN") {
+        // public keys and certificates are not secrets; anything else (and any label with PRIVATE) is
+        let label = header.trim_start().split("-----").next().unwrap_or("");
+        let public = !label.contains("PRIVATE")
+            && (label.contains("PUBLIC KEY")
+                || label.contains("CERTIFICATE")
+                || label.contains("X509 CRL")
+                || label.contains("DH PARAMETERS"));
+        if public {
+            return None;
+        }
         let after = i + 10;
         let end = match s[after..].find("-----END") {
             Some(k) => {
@@ -144,6 +155,34 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
         let j = run(b, i + p.len(), is_tok);
         if j - (i + p.len()) >= 16 {
             return Some((i + p.len(), j));
+        }
+    }
+    // vendor keys that are plain hex or digits-and-letters, found by their exact shape
+    if word_start(b, i) {
+        let hex = |from: usize, n: usize| {
+            b.len() >= from + n
+                && b[from..from + n].iter().all(u8::is_ascii_hexdigit)
+                && !b.get(from + n).is_some_and(u8::is_ascii_alphanumeric)
+        };
+        // Twilio API key `SK` + 32 hex; Mailgun `key-` + 32 hex
+        if rest.starts_with("SK") && hex(i + 2, 32) {
+            return Some((i, i + 34));
+        }
+        if rest.starts_with("key-") && hex(i + 4, 32) {
+            return Some((i, i + 36));
+        }
+        // Telegram bot token: 8 to 10 digits, `:AA`, then 33 more of [A-Za-z0-9_-]
+        if b[i].is_ascii_digit() {
+            let d = run(b, i, |c| c.is_ascii_digit()) - i;
+            if (8..=10).contains(&d) && rest[d..].starts_with(":AA") {
+                let t = i + d + 1;
+                let e = run(b, t, |c| {
+                    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')
+                });
+                if e - t == 35 {
+                    return Some((i, e));
+                }
+            }
         }
     }
     if let Some(p) = DISTINCT.iter().find(|p| rest.starts_with(**p)) {
@@ -173,18 +212,6 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
         };
         if sendgrid_shape && (j - (i + p.len()) >= 16 || aws && j - i >= 20) {
             return Some((i, j));
-        }
-    }
-    // the base64 blob of an SSH key line: `ssh-ed25519 AAAAC3Nza… user@host`
-    for kind in ["ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-nistp256 "] {
-        if lower[i..].starts_with(kind.as_bytes()) {
-            let st = i + kind.len();
-            let j = run(b, st, |c| {
-                c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')
-            });
-            if s[st..j].starts_with("AAAA") && j - st >= 20 {
-                return Some((st, j));
-            }
         }
     }
     if lower[i..].starts_with(b"bearer ") {
@@ -291,6 +318,10 @@ const SECRET_KEY_PARTS: &[&str] = &[
     "privatekey",
     "psk",
     "session",
+    "sessionid",
+    "phpsessid",
+    "jsessionid",
+    "sid",
     "passwort",
     "kennwort",
     "contrasena",
@@ -312,6 +343,8 @@ const SECRET_KEY_SUFFIXES: &[&str] = &[
     "credential",
     "passwort",
     "contrasena",
+    "accountkey",
+    "sharedaccesskey",
 ];
 /// `key`/`chave` is a secret only with one of these (`api_key`, `AWS_SECRET_ACCESS_KEY`, `chave_privada`).
 const KEY_QUALIFIERS: &[&str] = &[
@@ -366,7 +399,9 @@ fn secret_key_name(key: &str) -> bool {
     {
         return false;
     }
-    parts.iter().any(|p| SECRET_KEY_PARTS.contains(&p.as_str()))
+    // Laravel `APP_KEY=base64:…`
+    (parts.len() == 2 && parts[0] == "app" && parts[1] == "key")
+        || parts.iter().any(|p| SECRET_KEY_PARTS.contains(&p.as_str()))
         || parts
             .iter()
             .any(|p| SECRET_KEY_SUFFIXES.iter().any(|w| p.ends_with(w)))
@@ -463,7 +498,7 @@ fn scan_unquoted(s: &str, st: usize, limit: usize) -> usize {
                 None => true,
                 Some(n) if n.is_ascii_whitespace() => true,
                 Some(b'"' | b'\'' | b',' | b';' | b'}' | b')' | b'&') => true,
-                Some(_) => b[e] == b'&' && starts_key_eq(&s[e + 1..]),
+                Some(_) => matches!(b[e], b'&' | b';') && starts_key_eq(&s[e + 1..]),
             };
             if closes {
                 break;
@@ -536,12 +571,16 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         }
         // a `token` key needs a value that looks like a secret; for other names a long word is enough
         let lk = key.to_ascii_lowercase();
-        let long = if lk.contains("token") || lk.contains("session") {
+        let session = lk.contains("session")
+            || lk.contains("sessid")
+            || lk.split(['_', '-', '.']).any(|p| p == "sid");
+        let long = if lk.contains("token") || session {
             20
         } else {
             8
         };
         if v.len() >= 4
+            && !(session && v.len() < 16)
             && !v.starts_with(MARK)
             && !echoes_key(key, v)
             && !placeholder(v)
@@ -691,7 +730,7 @@ const WEAK_LABELS: &[&str] = &[
 ];
 /// Words that make a "chave" a fiscal document key (44 digits), not a secret.
 const FISCAL_WORDS: &[&str] = &[
-    "nf-e", "nfe", "nf", "nfs-e", "nota", "fiscal", "danfe", "cte", "ct-e",
+    "pix", "nf-e", "nfe", "nf", "nfs-e", "nota", "fiscal", "danfe", "cte", "ct-e",
 ];
 const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", ":"];
 
@@ -1271,6 +1310,10 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
         if !LEAD_KEYWORDS.contains(&key) {
             continue;
         }
+        // `PUBLIC KEY-----` ends a PEM header line: the body that follows is not introduced by a keyword
+        if s[spans[i].0..spans[i].1].contains("-----") {
+            continue;
+        }
         // the keyword itself may end with ':' ("senha: X"), or a link word follows within 4 words
         let mut value = if w.ends_with(':') { Some(i + 1) } else { None };
         if value.is_none() {
@@ -1365,9 +1408,11 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
 fn shaped_secrets(s: &str) -> Option<(String, u32)> {
     let quick = s.contains("-----BEGIN")
         || s.contains("eyJ")
-        || s.contains("AAAA")
         || s.contains("/webhooks/")
         || s.contains("hooks.slack.com")
+        || s.contains("SK")
+        || s.contains("key-")
+        || s.contains(":AA")
         || PREFIXES.iter().chain(DISTINCT).any(|p| s.contains(p))
         || {
             let l = s.to_ascii_lowercase();
@@ -1737,16 +1782,84 @@ mod tests {
     }
 
     #[test]
-    fn ssh_key_blob() {
+    fn public_keys_and_certificates_are_not_secrets() {
+        // a public key line, a public PEM block and a certificate are not secrets
+        for keep in [
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl joao@pc",
+            "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC7 user@host",
+            "-----BEGIN PUBLIC KEY-----MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAL-----END PUBLIC KEY-----",
+            "-----BEGIN CERTIFICATE-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END CERTIFICATE-----",
+            "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEA\n-----END RSA PUBLIC KEY-----",
+            "ssh-keygen -t ed25519",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+        // a private key, in any of its labels, is still gone; a public block next to it stays
+        for label in [
+            "PRIVATE KEY",
+            "RSA PRIVATE KEY",
+            "OPENSSH PRIVATE KEY",
+            "ENCRYPTED PRIVATE KEY",
+            "EC PRIVATE KEY",
+        ] {
+            let pem = format!(
+                "-----BEGIN {label}-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END {label}-----"
+            );
+            assert_eq!(r(&pem), MARK, "{label}");
+        }
         assert_eq!(
-            r("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl joao@pc"),
-            "ssh-ed25519 [REDACTED] joao@pc"
+            r("-----BEGIN PUBLIC KEY-----\nMFww\n-----END PUBLIC KEY-----\n-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"),
+            "-----BEGIN PUBLIC KEY-----\nMFww\n-----END PUBLIC KEY-----\n[REDACTED]"
         );
+        // an unknown label is redacted (the safe side)
         assert_eq!(
-            r("ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC7 user@host"),
-            "ssh-rsa [REDACTED] user@host"
+            r("-----BEGIN SOMETHING-----\nabc\n-----END SOMETHING-----"),
+            MARK
         );
-        assert_eq!(r("ssh-keygen -t ed25519"), "ssh-keygen -t ed25519");
+    }
+
+    #[test]
+    fn vendor_keys_and_cookies_by_shape() {
+        let hex32 = "3f9a8c71b2d44e6f9a0b1c2d3e4f5a6b";
+        for (input, want) in [
+            (format!("SK{hex32}"), "[REDACTED]".to_owned()),
+            (format!("twilio SK{hex32} fim"), "twilio [REDACTED] fim".to_owned()),
+            (format!("key-{hex32}"), "[REDACTED]".to_owned()),
+            (format!("mailgun: key-{hex32}."), "mailgun: [REDACTED].".to_owned()),
+            (
+                "pypi-AgEIcHlwaS5vcmcCJDQ0ZjE5YjQ0LTRmMmYtNGRiZi04ZTVhLTRhYzJmZjVkYjQ2NQACKlszLCI".to_owned(),
+                "[REDACTED]".to_owned(),
+            ),
+            ("bot 123456789:AAHxQ7mP2nR9vB4kL8wT3yZxQ7mP2nR9vB4 ok".to_owned(), "bot [REDACTED] ok".to_owned()),
+            (
+                "DefaultEndpointsProtocol=https;AccountName=foo;AccountKey=xQ7mP2nR9vB4kL8wT3yZxQ7mP2nR9vB4==;EndpointSuffix=core.windows.net".to_owned(),
+                "DefaultEndpointsProtocol=https;AccountName=foo;AccountKey=[REDACTED];EndpointSuffix=core.windows.net".to_owned(),
+            ),
+            ("APP_KEY=base64:xQ7mP2nR9vB4kL8wT3yZxQ7mP2nR9vB4kL8wT3yZxQ7=".to_owned(), "APP_KEY=[REDACTED]".to_owned()),
+            ("Set-Cookie: sid=xQ7mP2nR9vB4kL8wT3yZxQ7mP2nR9vB4; HttpOnly".to_owned(), "Set-Cookie: sid=[REDACTED]; HttpOnly".to_owned()),
+            ("Cookie: PHPSESSID=0123456789abcdef0123456789abcdef; a=b".to_owned(), "Cookie: PHPSESSID=[REDACTED]; a=b".to_owned()),
+            ("Cookie: sessionid=9f8e7d6c5b4a39281706f5e4d3c2b1a0; csrf=1".to_owned(), "Cookie: sessionid=[REDACTED]; csrf=1".to_owned()),
+        ] {
+            assert_eq!(r(&input), want, "{input}");
+        }
+        // lookalikes: wrong length, not hex, glued to a word, short cookie values, other uses of the words
+        for keep in [
+            "SK3f9a8c71b2d44e6f9a0b1c2d3e4f5a6".to_owned(),
+            format!("SK{hex32}0"),
+            format!("SKU{hex32}"),
+            "key-3f9a8c71b2d44e6f9a0b1c2d3e4f5a6g1".to_owned(),
+            format!("monkey-{hex32}"),
+            "12345:AAHxQ7mP2nR9vB4kL8wT3yZxQ7mP2nR9vB4".to_owned(),
+            "123456789:AAHxQ7mP2nR9vB4kL8wT3yZxQ7mP2nR9vB".to_owned(),
+            "sid=abc".to_owned(),
+            "sid=abc12345678".to_owned(),
+            "123456789:AAHxQ7mP2nR9vB4kL8wT3yZxQ7mP2nR9vB4X".to_owned(),
+            "ORACLE_SID=XE".to_owned(),
+            "Set-Cookie: sid=short; HttpOnly".to_owned(),
+            "AccountName=foo;EndpointSuffix=core.windows.net".to_owned(),
+        ] {
+            assert_eq!(r(&keep), keep, "{keep}");
+        }
     }
 
     #[test]
@@ -2345,6 +2458,7 @@ mod tests {
             "password: <redacted>",
             "password: <hidden>",
             "Bearer token authentication is described in RFC 6750.",
+            "Chave PIX: 11999990000",
             "the token key is described in issue 12345",
             "token 6750",
         ] {
