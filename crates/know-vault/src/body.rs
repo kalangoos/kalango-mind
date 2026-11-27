@@ -29,6 +29,39 @@ fn blank(v: &mut [u8], a: usize, b: usize) {
     }
 }
 
+/// The next position at or after `from` where `find` succeeds, asked for again and again with a growing `from` on the same
+/// line: an answer that still lies ahead is kept, so a line of hundreds of thousands of `$(`, `[[` or `<b` costs one scan
+/// and not one per opener. Each rescan starts past the last answer, so the scans never overlap.
+struct Ahead {
+    asked: usize,
+    found: Option<usize>,
+    primed: bool,
+}
+
+impl Ahead {
+    fn new() -> Self {
+        Ahead {
+            asked: 0,
+            found: None,
+            primed: false,
+        }
+    }
+
+    fn at(&mut self, from: usize, find: impl FnOnce(usize) -> Option<usize>) -> Option<usize> {
+        if self.primed && from >= self.asked {
+            match self.found {
+                None => return None,
+                Some(r) if r >= from => return Some(r),
+                Some(_) => {}
+            }
+        }
+        self.primed = true;
+        self.asked = from;
+        self.found = find(from);
+        self.found
+    }
+}
+
 fn fence_open(line: &[u8]) -> Option<(u8, usize)> {
     let lead = line.iter().take_while(|&&c| c == b' ').count();
     if lead > 3 || lead >= line.len() {
@@ -102,6 +135,11 @@ pub fn mask(text: &str, from: usize) -> Masked {
             }
         }
         let started_in_comment = in_comment;
+        // per line: where the next `$` that closes inline math, the next `>`, the next closing tag of each name
+        let mut dollar = Ahead::new();
+        let mut gt_ahead = Ahead::new();
+        let mut closers: std::collections::HashMap<String, Ahead> =
+            std::collections::HashMap::new();
         let mut j = s;
         while j < e {
             if in_comment || in_math {
@@ -158,13 +196,15 @@ pub fn mask(text: &str, from: usize) -> Masked {
                 }
                 b'$' => {
                     let ok_open = j + 1 < e && !b[j + 1].is_ascii_whitespace();
-                    let close = ok_open
-                        .then(|| {
-                            (j + 2..e).find(|&k| {
+                    let close = if ok_open {
+                        dollar.at(j + 2, |from| {
+                            (from..e).find(|&k| {
                                 b[k] == b'$' && !b[k - 1].is_ascii_whitespace() && b[k - 1] != b'\\'
                             })
                         })
-                        .flatten();
+                    } else {
+                        None
+                    };
                     match close {
                         Some(k) => {
                             blank(&mut v, j, k + 1);
@@ -194,11 +234,9 @@ pub fn mask(text: &str, from: usize) -> Masked {
                             .iter()
                             .take_while(|c| c.is_ascii_alphanumeric() || **c == b'-')
                             .count();
-                    let Some(gt) = b[name_end..e]
-                        .iter()
-                        .position(|&c| c == b'>')
-                        .map(|k| name_end + k)
-                    else {
+                    let Some(gt) = gt_ahead.at(name_end, |from| {
+                        b[from..e].iter().position(|&c| c == b'>').map(|k| from + k)
+                    }) else {
                         j += 1;
                         continue;
                     };
@@ -216,9 +254,17 @@ pub fn mask(text: &str, from: usize) -> Masked {
                     let end_at = if self_closing {
                         tag_end
                     } else {
-                        let low = text[tag_end..e].to_ascii_lowercase();
-                        low.find(&closing)
-                            .map(|k| tag_end + k + closing.len())
+                        let cb = closing.as_bytes();
+                        closers
+                            .entry(name.clone())
+                            .or_insert_with(Ahead::new)
+                            .at(tag_end, |from| {
+                                b[from..e]
+                                    .windows(cb.len())
+                                    .position(|w| w.eq_ignore_ascii_case(cb))
+                                    .map(|k| from + k)
+                            })
+                            .map(|k| k + closing.len())
                             .unwrap_or(tag_end)
                     };
                     blank(&mut v, j, end_at);
@@ -430,17 +476,32 @@ fn has_scheme(s: &str) -> bool {
 fn scan_links(text: &str, vis: &[u8], a: usize, b: usize) -> Vec<RawLink> {
     let mut out = Vec::new();
     let mut taken = vec![false; b - a];
+    let (mut close_ahead, mut nl_ahead, mut open_ahead) =
+        (Ahead::new(), Ahead::new(), Ahead::new());
     let mut i = a;
     while i + 1 < b {
         if vis[i] == b'[' && vis[i + 1] == b'[' {
-            let close = vis[i + 2..b]
-                .windows(2)
-                .position(|w| w == b"]]")
-                .map(|k| i + 2 + k);
+            let close = close_ahead.at(i + 2, |from| {
+                vis[from..b]
+                    .windows(2)
+                    .position(|w| w == b"]]")
+                    .map(|k| from + k)
+            });
             if let Some(c) = close {
-                let inner_v = &vis[i + 2..c];
-                if !inner_v.contains(&b'\n') && !inner_v.windows(2).any(|w| w == b"[[") && c > i + 2
-                {
+                // no line break and no `[[` inside (the first of each at or after the opener lies at or past the closer)
+                let nl = nl_ahead.at(i + 2, |from| {
+                    vis[from..b]
+                        .iter()
+                        .position(|&x| x == b'\n')
+                        .map(|k| from + k)
+                });
+                let dbl = open_ahead.at(i + 2, |from| {
+                    vis[from..b]
+                        .windows(2)
+                        .position(|w| w == b"[[")
+                        .map(|k| from + k)
+                });
+                if nl.is_none_or(|k| k >= c) && dbl.is_none_or(|k| k + 2 > c) && c > i + 2 {
                     let embed = i > a && vis[i - 1] == b'!';
                     let st = if embed { i - 1 } else { i };
                     let inner = &text[i + 2..c];
@@ -468,17 +529,19 @@ fn scan_links(text: &str, vis: &[u8], a: usize, b: usize) -> Vec<RawLink> {
         i += 1;
     }
     // Markdown links [text](dest) outside wikilinks
+    let (mut rb_ahead, mut gt_ahead, mut par_ahead) = (Ahead::new(), Ahead::new(), Ahead::new());
     let mut i = a;
     while i < b {
         if vis[i] != b'[' || taken[i - a] || (i + 1 < b && vis[i + 1] == b'^') {
             i += 1;
             continue;
         }
-        let Some(rb) = vis[i + 1..b]
-            .iter()
-            .position(|&c| c == b']' || c == b'\n' || c == b'[')
-            .map(|k| i + 1 + k)
-        else {
+        let Some(rb) = rb_ahead.at(i + 1, |from| {
+            vis[from..b]
+                .iter()
+                .position(|&c| c == b']' || c == b'\n' || c == b'[')
+                .map(|k| from + k)
+        }) else {
             break;
         };
         if vis[rb] != b']' || rb + 1 >= b || vis[rb + 1] != b'(' {
@@ -487,11 +550,12 @@ fn scan_links(text: &str, vis: &[u8], a: usize, b: usize) -> Vec<RawLink> {
         }
         let ds = rb + 2;
         let (dest, end) = if ds < b && vis[ds] == b'<' {
-            match vis[ds..b]
-                .iter()
-                .position(|&c| c == b'>' || c == b'\n')
-                .map(|k| ds + k)
-            {
+            match gt_ahead.at(ds, |from| {
+                vis[from..b]
+                    .iter()
+                    .position(|&c| c == b'>' || c == b'\n')
+                    .map(|k| from + k)
+            }) {
                 Some(g) if vis[g] == b'>' && g + 1 < b && vis[g + 1] == b')' => {
                     (&text[ds + 1..g], g + 2)
                 }
@@ -501,11 +565,12 @@ fn scan_links(text: &str, vis: &[u8], a: usize, b: usize) -> Vec<RawLink> {
                 }
             }
         } else {
-            match vis[ds..b]
-                .iter()
-                .position(|&c| c == b')' || c == b' ' || c == b'\n')
-                .map(|k| ds + k)
-            {
+            match par_ahead.at(ds, |from| {
+                vis[from..b]
+                    .iter()
+                    .position(|&c| c == b')' || c == b' ' || c == b'\n')
+                    .map(|k| from + k)
+            }) {
                 Some(p) if vis[p] == b')' && p > ds => (&text[ds..p], p + 1),
                 _ => {
                     i += 1;
@@ -557,34 +622,52 @@ fn scan_fields(text: &str, vis: &[u8], s: usize, e: usize, out: &mut Vec<InlineF
     };
     // bracketed
     let b = vis;
+    // one pass over the line: the next `::` after each position, and the matching closer of each `[` and `(`
+    // (a note of one line can hold hundreds of thousands of them)
+    let tb = text.as_bytes();
+    let has_colons = text[s..e].contains("::");
+    let colons = {
+        let mut next = vec![usize::MAX; if has_colons { e - s + 1 } else { 0 }];
+        let mut at = usize::MAX;
+        for i in (s..e).rev().filter(|_| has_colons) {
+            if tb[i] == b':' && tb.get(i + 1) == Some(&b':') && i + 1 < e {
+                at = i;
+            }
+            next[i - s] = at;
+        }
+        next
+    };
+    let mut closer = vec![usize::MAX; if has_colons { e - s } else { 0 }];
+    for (open, close) in [(b'[', b']'), (b'(', b')')] {
+        if !has_colons {
+            break;
+        }
+        let mut stack: Vec<usize> = Vec::new();
+        for i in s..e {
+            if b[i] == open {
+                stack.push(i);
+            } else if b[i] == close {
+                if let Some(o) = stack.pop() {
+                    closer[o - s] = i;
+                }
+            }
+        }
+    }
     let mut i = s;
     while i < e {
         if b[i] == b'[' || b[i] == b'(' {
-            let (open, close) = if b[i] == b'[' {
-                (b'[', b']')
-            } else {
-                (b'(', b')')
-            };
-            if let Some(k) = text[i + 1..e].find("::") {
-                let key = &text[i + 1..i + 1 + k];
+            let k = colons.get(i + 1 - s).copied().unwrap_or(usize::MAX);
+            if k != usize::MAX {
+                let key = &text[i + 1..k];
                 if key_ok(key) && !key.starts_with(' ') && !key.contains('[') {
-                    let mut depth = 1;
-                    let mut j = i + 1;
-                    while j < e && depth > 0 {
-                        if b[j] == open {
-                            depth += 1;
-                        } else if b[j] == close {
-                            depth -= 1;
-                        }
-                        j += 1;
-                    }
-                    if depth == 0 {
+                    let j = closer[i - s];
+                    if j != usize::MAX {
                         out.push(InlineField {
                             key: key.trim().to_owned(),
-                            value: text[i + 1 + k + 2..j - 1].trim().to_owned(),
-                            span: (i, j),
+                            value: text[k + 2..j].trim().to_owned(),
+                            span: (i, j + 1),
                         });
-                        i = j;
+                        i = j + 1;
                         continue;
                     }
                 }
@@ -597,8 +680,9 @@ fn scan_fields(text: &str, vis: &[u8], s: usize, e: usize, out: &mut Vec<InlineF
     let rest = &line[lead.min(line.len())..];
     if let Some(k) = rest.find("::") {
         let key = &rest[..k];
-        if key_ok(key) && !key.ends_with(' ') && !out.iter().any(|f| f.span.0 >= s && f.span.0 < e)
-        {
+        // fields come in order: one on this line, if any, is the last (not a scan of every field of the note)
+        let on_this_line = out.last().is_some_and(|f| f.span.0 >= s && f.span.0 < e);
+        if key_ok(key) && !key.ends_with(' ') && !on_this_line {
             let vs = s + lead + k + 2;
             out.push(InlineField {
                 key: key.to_owned(),
