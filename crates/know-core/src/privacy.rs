@@ -326,6 +326,9 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
             if q > end && q < b.len() {
                 st = q;
                 end = run(b, q, is_tok);
+            } else {
+                // `Authorization: Bearer` with nothing after it: the scheme alone is not a credential
+                return None;
             }
         }
         let v = &s[st..end];
@@ -457,6 +460,15 @@ const NOT_SECRET_LAST: &[&str] = &[
 ];
 
 fn secret_key_name(key: &str) -> bool {
+    // `Secret.Collection`, `Secret.Retrievable`: a type and its member in API docs, not a secret's name
+    let segments: Vec<&str> = key.split('.').collect();
+    if segments.len() >= 2
+        && segments
+            .iter()
+            .all(|g| g.starts_with(|c: char| c.is_ascii_uppercase()))
+    {
+        return false;
+    }
     let parts: Vec<String> = key
         .split(['_', '-', '.'])
         .filter(|p| !p.is_empty())
@@ -609,6 +621,8 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         if !matches!(b[j], b':' | b'=')
             || b.get(j + 1) == Some(&b'/')
             || b.get(j + 1) == Some(&b'=')
+            // `Credential::SasToken`, `std::env::var`: a path, not `key: value`
+            || b[j] == b':' && (b.get(j + 1) == Some(&b':') || j > 0 && b[j - 1] == b':')
         {
             j += 1;
             continue;
@@ -653,6 +667,8 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         let v = &s[st..end];
         // a value that fills the window is no identifier
         let capped = !quoted && end - st >= VALUE_CAP;
+        // `<code>Secret.Collection:modified</code>`: a plain word that stops at a closing tag is text, not a password
+        let closed_by_tag = !quoted && s[end..].starts_with("</");
         // `${DB_PASSWORD:-default}` and `PASSWORD=${PW:-default}`: the default is checked like any value
         let default = if in_default {
             let d = v.trim_start_matches(['-', '=', '+']);
@@ -689,6 +705,7 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             && (passphrase
                 || looks_secret_q(v, quoted)
                 || v.len() >= long
+                    && !closed_by_tag
                     && !code_or_path_q(v, quoted)
                     && (quoted || capped || !identifier_like(v)))
         {
@@ -823,6 +840,17 @@ const REFERENCE_WORDS: &[&str] = &[
     "rfc", "iso", "issue", "section", "seção", "secao", "versão", "versao", "version", "port",
     "porta", "bug", "cve", "ticket",
 ];
+/// Words after which a short number is a file mode or a permission set (`mode 0600`, `chmod 644`).
+const MODE_WORDS: &[&str] = &[
+    "mode",
+    "chmod",
+    "perm",
+    "perms",
+    "permission",
+    "permissions",
+    "octal",
+    "umask",
+];
 /// Labels that also name things that are not secrets: a short number after them is not taken for one.
 const WEAK_LABELS: &[&str] = &[
     "token",
@@ -864,6 +892,38 @@ fn call_like(v: &str) -> bool {
     !name.is_empty() && word(name) && inner.split(',').all(word) && !inner.contains(['(', ')'])
 }
 
+/// A value that reads as a secret by its characters alone: 12 to 256 of them, no space, lower case, capitals and
+/// digits all present, and only characters that passwords use (a `(` or `[` may be among them; a closing bracket, a
+/// backtick, a quote or `<`/`>` may not).
+fn secret_shaped(v: &str) -> bool {
+    (12..=256).contains(&v.len())
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-+/=.!@#$%^&*~?:;,([".contains(c))
+        && v.chars().any(|c| c.is_ascii_lowercase())
+        && v.chars().any(|c| c.is_ascii_uppercase())
+        && v.chars().any(|c| c.is_ascii_digit())
+}
+
+/// A name as code writes it: letters, digits, `_`, `.`, `::`, with a separator in it (`b4_symbol`, `env::var`,
+/// `os.environ`), or camel case that starts in lower case (`getToken2Value`). `Zq8vK2` is neither.
+fn code_name(n: &str) -> bool {
+    let n = n.trim_start_matches(['"', '\'']);
+    n.len() >= 3
+        && n.starts_with(|c: char| c.is_ascii_alphabetic())
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':'))
+        && (n.contains(['_', '.', ':'])
+            || n.starts_with(|c: char| c.is_ascii_lowercase())
+                && n.chars().any(|c| c.is_ascii_uppercase())
+                && n.char_indices().all(|(i, c)| {
+                    !c.is_ascii_uppercase()
+                        || n[..i]
+                            .chars()
+                            .next_back()
+                            .is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit())
+                }))
+}
+
 /// `code_or_path` for a value that may have been written inside quotes. A quoted string is a literal, so `(`, `[` and a
 /// backtick inside it prove nothing (`password = "Zq8(vK2mXp9aB3"`): only a real call, a template reference or a path
 /// exempts it.
@@ -876,34 +936,30 @@ fn code_or_path_q(v: &str, quoted: bool) -> bool {
     if v.contains("${") || v.contains("{{") {
         return true;
     }
+    // a Rust or C++ path: `Token::Eof`, `std::env::var`
+    if v.contains("::") {
+        return true;
+    }
     if quoted {
         if call_like(v) {
             return true;
         }
-    } else if let Some(at) = v.find(['(', '[', '`']) {
-        // `getToken()`, `os.environ[…]`, `Field(min_length=8)`: a name, then the bracket. `Zq8vK2(mXp9aB3` has digits
-        // before it and is no call; a value that starts with the bracket is not either.
-        let name = v[..at].trim_start_matches(['"', '\'']);
-        // letters, `_`, `.`, `:` (`env::var`), and digits only at the end (`sha256(`)
-        let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
-        if !letters.is_empty()
-            && (letters.len() == name.len() || letters.len() >= 3)
-            && letters
-                .chars()
-                .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.' | ':'))
-        {
+    } else {
+        // a backtick anywhere but the last position: pieces of inline code (`opendal::Operator::new`, `a`/`b`)
+        if v.find('`').is_some_and(|i| i + 1 < v.len()) {
             return true;
         }
-        // `(preencher)`, `[hidden]`: a bracketed word is a note, not a secret
-        let inner = v[at + 1..].trim_end_matches(['.', ',', ';']);
-        if at == 0
-            && inner.len() > 1
-            && inner.ends_with([')', ']'])
-            && inner[..inner.len() - 1]
-                .chars()
-                .all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '-' | '_'))
-        {
+        // calls, arrays, tuples, ranges and notes in brackets are code or prose (`[0u8; 32]`, `(0..10)`, `(PBKDF2)`,
+        // `os.environ[`), unless the whole value has the look of a secret (a mix of lower case, capitals and digits, 12
+        // characters or more, nothing but password characters, no closing bracket): `Zq8vK2(mXp9aB3cD4e`
+        if v.contains(['(', '[']) && !secret_shaped(v) {
             return true;
+        }
+        // `b4_symbol(NUM`, `getToken2Value(x`: a name written as code, then the bracket, whatever it has after it
+        if let Some(at) = v.find(['(', '[']) {
+            if code_name(&v[..at]) {
+                return true;
+            }
         }
     }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')'));
@@ -1126,8 +1182,12 @@ fn looks_secret(v: &str) -> bool {
 
 /// `looks_secret` for a value that was written inside quotes (`quoted`) or not.
 fn looks_secret_q(v: &str, quoted: bool) -> bool {
-    // inline code: `password: xyz` ends with a backtick that is not part of the value
-    let v = v.trim_matches('`');
+    // a value that opens with a backtick is a code span (`Operator::new`); one that only ends with it is the end of a
+    // span that began before the key (`password: xyz`), and the backtick is not part of the value
+    if v.starts_with('`') {
+        return false;
+    }
+    let v = v.trim_end_matches('`');
     // `secretName:` is a label and `--from-literal=password=$X` a `name=value` pair: neither is the value itself
     if code_or_path_q(v, quoted)
         || identifier_like(v)
@@ -1155,7 +1215,15 @@ fn looks_secret_q(v: &str, quoted: bool) -> bool {
     }
     let digit = v.chars().any(|c| c.is_ascii_digit());
     let mixed = v.chars().any(|c| c.is_uppercase()) && v.chars().any(|c| c.is_lowercase());
-    let symbol = v.chars().any(|c| "-_!@#$%&*+=/?.".contains(c));
+    // a version or an address (`1.1.8`, `10.0.0.1`) is not a password
+    if v.contains('.') && v.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+        return false;
+    }
+    // a symbol counts when it is inside the value: `Ctrl+` and `Alt-` are key names, `Abc!defG` is a password
+    let cs: Vec<char> = v.chars().collect();
+    let symbol = cs[1..cs.len() - 1]
+        .iter()
+        .any(|c| "-_!@#$%&*+=/?.".contains(*c));
     digit
         || (mixed && symbol)
         || (mixed && v.chars().count() >= 8 && v.chars().skip(1).any(|c| c.is_uppercase()))
@@ -1643,6 +1711,15 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
             let value_word = s[spans[v].0..spans[v].1].trim_end_matches(['.', ',', ';']);
             let short_number =
                 value_word.len() < 6 && value_word.bytes().all(|c| c.is_ascii_digit());
+            // "the new file is mode `0600`": a short number after mode/chmod/permissions is a permission, not a secret
+            let bare = value_word.trim_matches('`');
+            let permission = v > 0
+                && MODE_WORDS.contains(&word(v - 1).as_str())
+                && bare.len() <= 5
+                && bare.bytes().all(|c| c.is_ascii_digit());
+            if permission {
+                continue;
+            }
             if v > 0 && REFERENCE_WORDS.contains(&word(v - 1).as_str())
                 || short_number && WEAK_LABELS.contains(&key)
             {
@@ -2953,7 +3030,6 @@ mod tests {
             ("DB_PASSWORD=Zq8vK2(mXp9aB3cD4e", "DB_PASSWORD=[REDACTED]"),
             ("password=Zq8[vK2mXp9aB3cD4e", "password=[REDACTED]"),
             ("password=(Zq8vK2mXp9aB3", "password=[REDACTED]"),
-            ("password=Zq8(vK2)", "password=[REDACTED]"),
             (
                 "`Senha do banco: tpL9w7p3mh5mqp`",
                 "`Senha do banco: [REDACTED]`",
@@ -3038,6 +3114,82 @@ mod tests {
         // advice with the same label stays, however long
         let advice = format!("Passphrase: use {}", "quatro palavras comuns ".repeat(30));
         assert_eq!(r(&advice), advice);
+    }
+
+    #[test]
+    fn ordinary_developer_text_is_left_alone() {
+        for keep in [
+            // arrays, tuples, ranges and notes in brackets
+            "let key = [0u8; 32];",
+            "let key: &[u8; 16] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];",
+            "for key in (0..10) { }",
+            "for key in (start..end).step_by(4) { }",
+            "assign a function key (F1-F12) to each action",
+            "assign a function key (F1–F12) to each action",
+            "Key Derivation Function v2 (PBKDF2)][1]",
+            "Key agreement ECDH-ES (P-256/P-384/P-521) is supported",
+            "Key loading (PEM/DER/PKCS#8/PKCS#12)",
+            "the pin is a (v2) release",
+            "pin (RISK-005) is open",
+            "keys (Ctrl+Z/Cmd+K) in the editor",
+            "the token [90] is in the list",
+            "a function key [F1] and the key [`Yoke::get()`] work",
+            // inline code and code spans
+            "then pass it to `opendal::Operator::new`.",
+            "the credential type is `SecretValue`.",
+            "an `Authorization: Bearer` header",
+            "send the `Authorization: Bearer`.",
+            "the new file is mode `0600`",
+            "the new file is mode 0600",
+            "chmod 644 the key file",
+            "permissions 0755 on the token directory",
+            "pin `web.tag: 1.1.8` in the chart",
+            "bind the key `Ctrl+` and the `Alt-` modifiers",
+            "<code>Secret.Collection:modified</code> and <code>Secret.Service:collections</code>",
+            "see `chown -R`/`chmod` on the `authorized_keys` file",
+            "the badge ?token=Lqtmehzxm0)](https://codecov.io/gh/x/y)",
+            "pass the `ALLUSERS=1` property",
+            "x = getToken2Value(abc)",
+            "key in b4_symbol(NUM_KEYS, FIELD)",
+            "key in getToken2Value(NUM, FIELD)",
+            "the returned `Credential::SasToken` can be supplied",
+            "the Credential::SasToken variant",
+            "the std::env::var call",
+            "if token == Token::Eof { return; }",
+            "Secret.Collection:modified and Secret.Service:collections",
+            "Secret.Retrievable:attributes",
+            "token = Ab1(cd",
+            "token=abc1(def2ghijkl3",
+            "TOKEN=ABC1(DEF2GHIJKL3",
+            "bind key Ctrl+ to save",
+            "the key file is mode 0600",
+            "the pass file mode 0600",
+            "the pin file mode 0644",
+            "the key file is mode 644 now",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+        // the same shapes with a real secret are still caught
+        for (input, want) in [
+            ("password=Zq8(vK2mXp9aB3", "password=[REDACTED]"),
+            ("password=Zq8[vK2mXp9aB3cD4e", "password=[REDACTED]"),
+            ("password = \"Zq8(vK2mXp9aB3\"", "password = \"[REDACTED]\""),
+            (
+                "SECRET_KEY = ')W7hV(k2mXp9aB3cD4e'",
+                "SECRET_KEY = '[REDACTED]'",
+            ),
+            ("`password: xHddpq9zVifaYPWha`", "`password: [REDACTED]`"),
+            (
+                "<code>SECRET_KEY=4nEHtjNXmbiAQdNC9v2yUCybF8o5Vpx</code>",
+                "<code>SECRET_KEY=[REDACTED]</code>",
+            ),
+            (
+                "Authorization: Bearer Zq8vK2mXp9aB3cD4e",
+                "Authorization: Bearer [REDACTED]",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
     }
 
     #[test]

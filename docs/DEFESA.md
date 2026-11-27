@@ -464,7 +464,40 @@ brown fox 4829` e `senha frase: uma frase muito secreta` são passphrases de ver
 **não** é apagada: é um identificador público. Formatos de fornecedor que ainda passam: qualquer token sem prefixo conhecido
 nem rótulo (hex ou base64 solto), `EAA` curto, tokens do Discord fora do tamanho, e todos os que não estão na lista acima.
 
-### Taxas medidas (corpus do crítico, rodadas 6 a 13, `probe`, 2026-11-26)
+**Rodada 14: taxa em texto de desenvolvimento real.** O corpus de vazamentos mede o que o apagador pega; faltava medir o
+que ele estraga num texto que ninguém escreveu para ele. Corpus: 47.798 parágrafos distintos (de 20 a 4.000 caracteres)
+de 2.508 arquivos `README`/`docs/*.md`/documentação instalada no sistema e nos repositórios locais (sem os do próprio
+Mind, que citam segredos de propósito), cada um passado direto por `redact_secrets`, comparando três versões:
+
+| versão | parágrafos com algum apagamento | por 10.000 |
+|---|---|---|
+| base da rodada 12 (antes da rodada 13) | 287 | 60 |
+| rodada 13 (main e557d2b) | 408 (+121) | 85 |
+| **esta** | **271** | **57** |
+
+A rodada 13 tinha criado 121 apagamentos novos em texto normal: valores que começam com `(`/`[`
+(`let key = [0u8; 32];`, `for key in (0..10)`, "assign a function key (F1-F12)", "Key Derivation Function v2
+(PBKDF2)"), código entre crases (`` `opendal::Operator::new` ``, `` `SecretValue` ``, "`Authorization: Bearer`"),
+`token=` de selos de cobertura, `Secret.Collection:modified`, `Credential::SasToken`, versões (`pin web.tag: 1.1.8`) e
+nomes de tecla (`Ctrl+`). Agora **nenhum parágrafo tem apagamento que a base não tinha** (0 novos) e 16 apagamentos da base
+somem (falsos positivos antigos, como `modifier key like Ctrl` e `passwd …` num comentário de código). **Honestidade**: os 271 que
+sobram não são todos erros, mas uma parte é: nos exemplos abertos ao acaso há segredos de verdade (`BASE_URL=postgres://
+user:SENHA@host`, `ADMIN_TOKEN=…`, `AZURE_STORAGE_SAS_TOKEN="…"`) e há ruído que vem de antes (`pass [REDACTED] to
+start`, `codes [REDACTED]`, `in [REDACTED] files`: a palavra `pass`/`codes`/`key` seguida de uma palavra com algarismo ou
+maiúscula). A taxa de apagamento indevido em texto de documentação é da ordem de **meio por cento dos parágrafos**
+(57 por 10.000, dos quais talvez metade é segredo de verdade): o erro vai para o lado de não guardar, e não há meta de
+zero. As regras da rodada 14: um valor **sem aspas** com `(` ou `[` é código ou prosa, salvo se o valor inteiro tem cara de
+segredo (minúsculas, maiúsculas e algarismos, 12 a 256 caracteres, só caracteres de senha, sem fechar o colchete:
+`password=Zq8(vK2mXp9aB3` é apagado) e não começa por um nome de código (`b4_symbol(`, `getToken2Value(`, `env::var(`);
+**entre aspas** continua valendo o que a rodada 13 disse; um acento grave no meio do valor, ou no começo dele, é código
+(só o acento que fecha um trecho aberto antes da chave, como `` `password: xyz` ``, é tirado do valor); `::` é caminho;
+`Authorization: Bearer` sozinho não é credencial; um número de até 5 algarismos depois de `mode`, `chmod`, `perm`,
+`permissions`, `octal` ou `umask` é permissão; `1.1.8` e `10.0.0.1` não são senha; um símbolo só conta no meio
+(`Ctrl+` é tecla, `Abc!defG` é senha); uma palavra simples que acaba num `</tag>` é texto; `Secret.Collection` (tipo e
+membro, todos os trechos com maiúscula) não é nome de segredo. Uma chave de fornecedor com um prefixo de código antes do
+colchete (`x_Zq8vK2(…`) passa a ser tomada por código: limite aceito.
+
+### Taxas medidas (corpus do crítico, rodadas 6 a 14, `probe`, 2026-11-26)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
 nos falsos positivos, texto normal que o apagador altera. "Antes" é a linha de base de cada rodada (o HEAD de main
