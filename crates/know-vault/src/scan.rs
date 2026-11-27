@@ -18,10 +18,9 @@ pub const MAX_NOTE_BYTES: u64 = 2 * 1024 * 1024;
 /// `limite_de_registros` (plus one `limite_*` flag for each ceiling it passed). Forgetting the note removes all of it as
 /// usual.
 pub const MAX_UNITS: usize = 10_000;
-/// Longest text of one unit (bytes): a longer block is split into units of at most this size. The text index builds a
-/// snippet in time quadratic in the matches inside one unit (80 KB of `a ` took 24 s to search), so units stay small.
-pub const UNIT_MAX_BYTES: usize = 4096;
-/// Units past `MAX_UNITS - UNIT_TAIL_ROOM` go together in groups of at most [`UNIT_MAX_BYTES`].
+/// Units past `MAX_UNITS - UNIT_TAIL_ROOM` go together in groups of at most this many bytes (a unit is never cut: two
+/// terms of the same block, or of two neighbouring lines in a group, are found together by the search).
+pub const GROUP_MAX_BYTES: usize = 64 * 1024;
 const UNIT_TAIL_ROOM: usize = 1_500;
 /// Rows of the `blocks` table (and headings) per note.
 pub const MAX_BLOCKS: usize = 20_000;
@@ -911,51 +910,13 @@ fn analyze(
 /// Applies the ceilings of [`MAX_UNITS`] and the others to a finished analysis (see there).
 fn cap_records(a: &mut Analysis) {
     let mut passed: Vec<&'static str> = Vec::new();
-    // a long unit becomes several short ones (the first keeps the id and the span)
-    if a.units.iter().any(|u| u.body.len() > UNIT_MAX_BYTES) {
-        let mut out = Vec::with_capacity(a.units.len());
-        for u in std::mem::take(&mut a.units) {
-            if u.body.len() <= UNIT_MAX_BYTES {
-                out.push(u);
-                continue;
-            }
-            // the secrets go first: a key or a token cut in two would match nothing in either half
-            let cleaned = know_core::privacy::clean_for_storage(&u.body).0;
-            let mut rest = cleaned.as_str();
-            let mut first = true;
-            while !rest.is_empty() {
-                let mut cut = rest.len().min(UNIT_MAX_BYTES);
-                if cut < rest.len() {
-                    while !rest.is_char_boundary(cut) {
-                        cut -= 1;
-                    }
-                    // at the last blank in the window, if there is one past its first half
-                    if let Some(k) = rest[..cut].rfind(char::is_whitespace) {
-                        if k > cut / 2 {
-                            cut = k + 1;
-                        }
-                    }
-                }
-                out.push(UnitText {
-                    block_ref: if first { u.block_ref.clone() } else { None },
-                    title: u.title.clone(),
-                    body: rest[..cut].to_owned(),
-                    sensitivity: u.sensitivity,
-                    span: if first { u.span } else { None },
-                });
-                first = false;
-                rest = &rest[cut..];
-            }
-        }
-        a.units = out;
-    }
     if a.units.len() > MAX_UNITS {
-        // the units past the room go together, a few KB at a time: no text is lost, there are only fewer rows
+        // the units past the room go together, 64 KB at a time: no text is lost, there are only fewer rows
         let tail = a.units.split_off(MAX_UNITS - UNIT_TAIL_ROOM);
         let mut group: Option<UnitText> = None;
         for u in tail {
             match group.as_mut() {
-                Some(g) if g.body.len() + 1 + u.body.len() <= UNIT_MAX_BYTES => {
+                Some(g) if g.body.len() + 1 + u.body.len() <= GROUP_MAX_BYTES => {
                     g.body.push('\n');
                     g.body.push_str(&u.body);
                     g.sensitivity = g.sensitivity.max(u.sensitivity);

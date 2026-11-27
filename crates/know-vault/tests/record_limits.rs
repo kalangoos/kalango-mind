@@ -9,8 +9,8 @@ use common::*;
 use know_core::{Scope, ScopeFilter};
 use know_store::NodeRef;
 use know_vault::scan::{
-    MAX_BLOCKS, MAX_BLOCK_IDS, MAX_FIELDS, MAX_LINKS, MAX_QUARANTINE, MAX_TAGS, MAX_UNITS,
-    UNIT_MAX_BYTES,
+    GROUP_MAX_BYTES, MAX_BLOCKS, MAX_BLOCK_IDS, MAX_FIELDS, MAX_LINKS, MAX_QUARANTINE, MAX_TAGS,
+    MAX_UNITS,
 };
 
 /// CPU time of this thread (so that other processes on the machine do not fail the timing tests); wall time where
@@ -99,12 +99,49 @@ fn units_past_the_ceiling_are_grouped_and_stay_searchable() {
     );
 }
 
+/// The search needs every term in one unit: a block is one unit however long, so two terms far apart in it are found
+/// together (cutting a block into short units lost `alpha omega` in a 12 KB paragraph).
 #[test]
-fn a_long_block_is_split_into_short_units() {
-    let body = "palavra ".repeat(3_000);
+fn a_long_block_stays_one_unit_and_its_distant_terms_are_found_together() {
+    let across = "x ".repeat(2_040); // puts "gato" just before byte 4096 and "preto" just after it
+    let body = format!(
+        "alpha {}{across}gato preto {}omega",
+        "meio ".repeat(1_000),
+        "fim ".repeat(1_000)
+    );
+    assert!(body.len() > 12_000);
     let i = import_note(&body, false);
-    let units = i.count("SELECT count(*) FROM units WHERE document_id = ?1");
-    assert!(units >= 24_000 / UNIT_MAX_BYTES, "{units} units");
+    assert_eq!(
+        i.count("SELECT count(*) FROM units WHERE document_id = ?1"),
+        1,
+        "one block, one unit"
+    );
+    let all = ScopeFilter::person(vec![Scope::Personal]);
+    for q in [
+        "alpha omega",
+        "gato preto",
+        "\"gato preto\"",
+        "alpha gato omega",
+    ] {
+        assert_eq!(i.st.search(q, &all, 5).unwrap().len(), 1, "{q}");
+    }
+    assert!(i.flags.iter().all(|f| f != "limite_de_registros"));
+}
+
+/// Units grouped by the ceiling keep the terms of neighbouring lines together too.
+#[test]
+fn grouped_units_find_terms_of_neighbouring_lines_together() {
+    let n = MAX_UNITS + 3_000;
+    let at = MAX_UNITS - 1_000; // inside the grouped tail
+    let body = lines(n, |k| match k {
+        _ if k == at => "- alpha".to_owned(),
+        _ if k == at + 1 => "- omega".to_owned(),
+        _ => "- a".to_owned(),
+    });
+    let i = import_note(&body, false);
+    assert!(flagged(&i, "limite_unidades"), "{:?}", i.flags);
+    let all = ScopeFilter::person(vec![Scope::Personal]);
+    assert_eq!(i.st.search("alpha omega", &all, 5).unwrap().len(), 1);
     let longest: i64 =
         i.st.conn()
             .query_row(
@@ -113,8 +150,7 @@ fn a_long_block_is_split_into_short_units() {
                 |r| r.get(0),
             )
             .unwrap();
-    assert!(longest as usize <= UNIT_MAX_BYTES, "{longest} bytes");
-    assert!(i.flags.iter().all(|f| f != "limite_de_registros"));
+    assert!(longest as usize <= GROUP_MAX_BYTES, "{longest} bytes");
 }
 
 #[test]
@@ -246,15 +282,11 @@ fn unique_block_ids_are_scanned_in_linear_time() {
     );
 }
 
-/// Indexed units are cut at `UNIT_MAX_BYTES`; a secret longer than that, or across the cut, must have been removed
-/// before the cut, and not leave a half in each unit.
+/// A secret bigger than any old cut (4 KB), or lying across it, is removed whole by the store: no half of it is left in a
+/// unit or in the file.
 #[test]
-fn a_secret_across_the_cut_is_removed_before_the_unit_is_split() {
-    let sig: String = "aB3_-dEf9"
-        .chars()
-        .cycle()
-        .take(UNIT_MAX_BYTES * 3 / 2)
-        .collect();
+fn a_long_secret_is_removed_whole_from_a_long_unit() {
+    let sig: String = "aB3_-dEf9".chars().cycle().take(6_000).collect();
     let jwt = format!("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.{sig}");
     let pem_body: String = (0..120)
         .map(|k| {
@@ -271,7 +303,7 @@ fn a_secret_across_the_cut_is_removed_before_the_unit_is_split() {
         "the PEM is a secret"
     );
     // a filler of the size that puts the start of the secret just before the cut, with no blank near it
-    let filler = "x ".repeat(UNIT_MAX_BYTES / 2 - 10);
+    let filler = "x ".repeat(2_038);
     for (name, secret) in [("jwt", &jwt), ("pem", &pem), ("jwt_in_fence", &jwt)] {
         let body = match name {
             "jwt_in_fence" => format!("```\n{filler}{secret}\n```"),
@@ -288,9 +320,7 @@ fn a_secret_across_the_cut_is_removed_before_the_unit_is_split() {
                 .map(|r| r.unwrap())
                 .collect()
         };
-        if name != "jwt_in_fence" {
-            assert!(units.len() >= 2, "{name}: split into {} units", units.len());
-        }
+        assert!(!units.is_empty(), "{name}: no unit");
         let probes = [
             &secret[secret.len() - 40..secret.len() - 8],
             &secret[60..92],
