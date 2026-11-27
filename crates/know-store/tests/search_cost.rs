@@ -7,6 +7,21 @@ use common::*;
 use know_core::{Scope, ScopeFilter, Taint};
 use std::time::{Duration, Instant};
 
+/// CPU time used so far by this thread (`/proc/thread-self/schedstat`), so that other processes on a loaded machine do
+/// not make these timing tests fail; wall time since the first call where `/proc` has no per-thread statistics.
+fn cpu_now() -> Duration {
+    let ns = std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|s| s.split_whitespace().next()?.parse::<u64>().ok());
+    match ns {
+        Some(ns) => Duration::from_nanos(ns),
+        None => {
+            static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            START.get_or_init(Instant::now).elapsed()
+        }
+    }
+}
+
 fn with_notes(bodies: &[String]) -> (tempfile::TempDir, know_store::Store) {
     let (d, mut s) = store();
     s.tx(|tx| {
@@ -46,9 +61,13 @@ fn a_one_megabyte_note_with_the_term_repeated_is_searched_in_milliseconds() {
         .collect();
     let (_d, s) = with_notes(&bodies);
     let person = ScopeFilter::person(vec![Scope::Personal]);
-    let t = Instant::now();
-    let hits = s.search("a", &person, 10).unwrap();
-    let took = t.elapsed();
+    let t = cpu_now();
+    // a long budget: this test measures the cost of the search in CPU time, and the default budget is wall time
+    // (a machine under load could run it out)
+    let hits = s
+        .search_within("a", &person, 10, Duration::from_secs(600))
+        .unwrap();
+    let took = cpu_now() - t;
     eprintln!("search of {} notes of 1 MB: {took:?}", shapes.len());
     assert_eq!(hits.len(), shapes.len());
     assert!(
@@ -78,7 +97,11 @@ fn a_search_that_runs_out_of_its_budget_stops_with_an_error() {
         );
     }
     // and the store is not left interrupted
-    assert_eq!(s.search("palavra", &person, 10).unwrap().len(), 1);
+    // (a long budget: the default one is wall time, and this only checks that the store is usable again)
+    let again = s
+        .search_within("palavra", &person, 10, Duration::from_secs(600))
+        .unwrap();
+    assert_eq!(again.len(), 1);
 }
 
 /// 120 000 small units, a quarter of them with both words: scoring them all takes on the order of 100 ms.
@@ -100,21 +123,21 @@ fn big_corpus() -> (tempfile::TempDir, know_store::Store) {
 fn a_budget_of_a_few_milliseconds_cuts_a_slow_query_short() {
     let (_d, s) = big_corpus();
     let person = ScopeFilter::person(vec![Scope::Personal]);
-    let t = Instant::now();
+    let t = cpu_now();
     s.search_within("alfa beta", &person, 10, Duration::from_secs(60))
         .unwrap();
-    let full = t.elapsed();
+    let full = cpu_now() - t;
     eprintln!("the whole query: {full:?}");
     assert!(
         full > Duration::from_millis(40),
         "the corpus is too small to prove an interrupt: {full:?}"
     );
     for budget in [Duration::from_millis(1), Duration::from_millis(5)] {
-        let t = Instant::now();
+        let t = cpu_now();
         let e = s
             .search_within("alfa beta", &person, 10, budget)
             .unwrap_err();
-        let took = t.elapsed();
+        let took = cpu_now() - t;
         eprintln!("budget {budget:?}: back in {took:?}");
         let msg = e.to_string();
         assert!(
@@ -128,7 +151,11 @@ fn a_budget_of_a_few_milliseconds_cuts_a_slow_query_short() {
         );
     }
     // not left interrupted
-    assert_eq!(s.search("alfa beta", &person, 10).unwrap().len(), 10);
+    // (a long budget: the default one is wall time, and this only checks that the store is usable again)
+    let again = s
+        .search_within("alfa beta", &person, 10, Duration::from_secs(600))
+        .unwrap();
+    assert_eq!(again.len(), 10);
 }
 
 /// Half of 120 000 units hold both words (so the search takes the "recent" path: a cheap first query), but only a
@@ -154,16 +181,16 @@ fn the_interrupt_is_repeated_until_the_search_stops() {
     // interrupted once would run to the end in some of these tries
     let (_d, s) = filtered_corpus();
     let person = ScopeFilter::person(vec![Scope::Personal]);
-    let t = Instant::now();
+    let t = cpu_now();
     s.search_within("alfa beta", &person, 4000, Duration::from_secs(60))
         .unwrap();
-    let full = t.elapsed();
+    let full = cpu_now() - t;
     eprintln!("whole search: {full:?}");
     assert!(full > Duration::from_millis(80), "too small: {full:?}");
     for i in 0..1200 {
-        let t = Instant::now();
+        let t = cpu_now();
         let r = s.search_within("alfa beta", &person, 4000, Duration::from_millis(5));
-        let took = t.elapsed();
+        let took = cpu_now() - t;
         assert!(r.is_err(), "try {i}: finished inside 5 ms?");
         assert!(
             took < full / 3,
