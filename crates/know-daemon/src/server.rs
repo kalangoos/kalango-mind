@@ -25,6 +25,9 @@ pub struct Config {
     pub watch_vaults: bool,
     /// Requests being read at the same time (`KALANGO_KNOWD_MAX_CONN`, default 32).
     pub max_connections: usize,
+    /// Writes waiting for the single writer thread (`KALANGO_KNOWD_WRITE_QUEUE`, default 64); beyond it the
+    /// client is told "busy" at once.
+    pub write_queue: usize,
 }
 
 impl Config {
@@ -49,11 +52,21 @@ impl Config {
                 .ok()
                 .and_then(|v| parse_max_conn(&v))
                 .unwrap_or(DEFAULT_MAX_CONN),
+            write_queue: std::env::var("KALANGO_KNOWD_WRITE_QUEUE")
+                .ok()
+                .and_then(|v| parse_write_queue(&v))
+                .unwrap_or(DEFAULT_WRITE_QUEUE),
         })
     }
 }
 
 const DEFAULT_MAX_CONN: usize = 32;
+const DEFAULT_WRITE_QUEUE: usize = 64;
+
+/// `KALANGO_KNOWD_WRITE_QUEUE`: 1 to 1024; anything else is ignored.
+fn parse_write_queue(v: &str) -> Option<usize> {
+    v.trim().parse().ok().filter(|n| (1..=1024).contains(n))
+}
 
 /// `KALANGO_KNOWD_MAX_CONN`: 1 to 1024; anything else (not a number, 0, huge) is ignored.
 fn parse_max_conn(v: &str) -> Option<usize> {
@@ -204,6 +217,15 @@ impl Pool {
         }
     }
 
+    /// Slots held right now.
+    fn in_use(&self) -> usize {
+        self.held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .sum()
+    }
+
     /// A slot for `pid`, waiting up to `wait` for one to free up.
     fn acquire(self: &Arc<Self>, pid: u32, wait: Duration) -> Option<Slot> {
         let until = std::time::Instant::now() + wait;
@@ -257,16 +279,25 @@ struct Slots {
     open: Arc<Pool>,
     first: Arc<Pool>,
     reading: Arc<Pool>,
+    /// Writes waiting for (or running on) the writer thread, a quarter of them at most per process. Each one holds
+    /// its client's socket, so this is also what keeps the file descriptors bounded.
+    write: Arc<Pool>,
     /// `REQUEST_DEADLINE` (`KALANGO_KNOWD_REQUEST_DEADLINE_MS` overrides it, 50 ms to 60 s; meant for tests).
     deadline: Duration,
 }
 
 impl Slots {
+    #[cfg(test)]
     fn new(max: usize) -> Self {
+        Self::with_queue(max, DEFAULT_WRITE_QUEUE)
+    }
+
+    fn with_queue(max: usize, queue: usize) -> Self {
         Slots {
             open: Arc::new(Pool::new(8 * max, 2 * max)),
             first: Arc::new(Pool::new(4 * max, max)),
             reading: Arc::new(Pool::new(max, max / 4)),
+            write: Arc::new(Pool::new(queue, queue / 4)),
             deadline: std::env::var("KALANGO_KNOWD_REQUEST_DEADLINE_MS")
                 .ok()
                 .and_then(|v| parse_deadline_ms(&v))
@@ -286,7 +317,7 @@ fn busy(s: &mut UnixStream) {
 fn read_request(
     mut s: UnixStream,
     agent_slice: &str,
-    tx: &std::sync::mpsc::Sender<(Request, UnixStream)>,
+    tx: &std::sync::mpsc::Sender<(Request, UnixStream, u32)>,
     slots: &Slots,
     pid: u32,
 ) {
@@ -360,7 +391,7 @@ fn read_request(
     drop(reading);
     match serde_json::from_str::<Request>(&line) {
         Ok(req) => {
-            let _ = tx.send((req, s));
+            let _ = tx.send((req, s, pid));
         }
         Err(_) => refused(&mut s, "bad request"),
     }
@@ -412,11 +443,23 @@ fn plan(req: Request) -> Plan {
     }
 }
 
+/// How long a forget waits for a running vault sync to finish before refusing.
+const FORGET_PAUSE: Duration = Duration::from_secs(10);
+
 fn run_cli(cli: &commands::Cli, store: &mut Store, gate: &know_vault::sync::Gate) -> Output {
+    run_cli_within(cli, store, gate, FORGET_PAUSE)
+}
+
+fn run_cli_within(
+    cli: &commands::Cli,
+    store: &mut Store,
+    gate: &know_vault::sync::Gate,
+    pause: Duration,
+) -> Output {
     // while forgetting, the watchers hold still (no WAL readers, no re-reading a mirror being removed)
     let forgetting = matches!(cli.cmd, commands::Cmd::Forget { yes: true, .. });
     if forgetting {
-        match with_watchers_paused(gate, Duration::from_secs(10), || {
+        match with_watchers_paused(gate, pause, || {
             commands::execute(cli, store, &Ctx { served: true })
         }) {
             Some(o) => o,
@@ -434,54 +477,115 @@ fn run_cli(cli: &commands::Cli, store: &mut Store, gate: &know_vault::sync::Gate
     }
 }
 
-/// Work for the writer thread.
+/// Work for the writer thread. Each job holds its slot of the write queue until it is done (or dropped).
 enum Job {
-    Cmd(commands::Cli, UnixStream),
+    Cmd(commands::Cli, UnixStream, Slot),
     /// Pending cleanup and the daily retention.
-    Upkeep,
+    Upkeep(Slot),
 }
 
 /// The single writer: every request that may write or take long runs here, one at a time and in the order it
 /// arrived, on its own connection (WAL: the main loop keeps answering short reads meanwhile). The confirmation
-/// token, the peer checks and the forget itself are exactly the code that ran in the main loop before.
+/// token, the peer checks and the forget itself are exactly the code that ran in the main loop before. A panic in
+/// one command is answered as an internal error and the thread goes on.
 fn writer_thread(
     db: PathBuf,
     jobs: std::sync::mpsc::Receiver<Job>,
     gate: Arc<know_vault::sync::Gate>,
     activity: Arc<AtomicI64>,
-    pending: Arc<std::sync::atomic::AtomicUsize>,
     changed: Arc<AtomicBool>,
 ) {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
     let mut store = Store::open(&db);
     for job in jobs {
         match job {
-            Job::Cmd(cli, mut s) => {
-                let o = match store.as_mut() {
+            Job::Cmd(cli, mut s, _slot) => {
+                let run = catch_unwind(AssertUnwindSafe(|| match store.as_mut() {
                     Ok(st) => run_cli(&cli, st, &gate),
                     Err(e) => Output {
                         ok: false,
                         out: String::new(),
                         err: e.to_string(),
                     },
+                }));
+                let (o, panicked) = match run {
+                    Ok(o) => (o, None),
+                    Err(p) => {
+                        eprintln!("kalango-knowd: a command panicked: {}", panic_text(&*p));
+                        (
+                            Output {
+                                ok: false,
+                                out: String::new(),
+                                err: know_core::i18n::tr("Internal error").into(),
+                            },
+                            Some(p),
+                        )
+                    }
                 };
                 answer(&mut s, &o);
+                #[cfg(feature = "test-hooks")]
+                if let (Some(p), commands::Cmd::TestPanic { fatal: true }) = (panicked, &cli.cmd) {
+                    // test only: the thread itself dies, to prove the main loop restarts it
+                    std::panic::resume_unwind(p);
+                }
+                #[cfg(not(feature = "test-hooks"))]
+                drop(panicked);
             }
-            Job::Upkeep => {
-                if let Ok(st) = store.as_mut() {
-                    if st.cleanup_pending().unwrap_or(false) {
-                        let _ = st.finish_cleanup();
+            Job::Upkeep(_slot) => {
+                let r = catch_unwind(AssertUnwindSafe(|| {
+                    if let Ok(st) = store.as_mut() {
+                        if st.cleanup_pending().unwrap_or(false) {
+                            let _ = st.finish_cleanup();
+                        }
+                        retention_if_due(st);
                     }
-                    retention_if_due(st);
+                }));
+                if let Err(p) = r {
+                    eprintln!("kalango-knowd: upkeep panicked: {}", panic_text(&*p));
                 }
             }
         }
         activity.store(now_s(), Ordering::Relaxed);
         changed.store(true, Ordering::SeqCst);
-        pending.fetch_sub(1, Ordering::SeqCst);
     }
     if let Ok(st) = store.as_mut() {
         let _ = st.finish_cleanup();
     }
+}
+
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "?".into())
+}
+
+type Writer = (std::sync::mpsc::Sender<Job>, std::thread::JoinHandle<()>);
+
+fn start_writer(
+    db: &Path,
+    gate: &Arc<know_vault::sync::Gate>,
+    activity: &Arc<AtomicI64>,
+    changed: &Arc<AtomicBool>,
+) -> Writer {
+    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    let (db, gate, activity, changed) = (
+        db.to_owned(),
+        gate.clone(),
+        activity.clone(),
+        changed.clone(),
+    );
+    let h = std::thread::spawn(move || writer_thread(db, rx, gate, activity, changed));
+    (tx, h)
+}
+
+/// Whether an `accept` error is the end of the listening socket (anything else is a passing condition of the
+/// machine: no descriptors left, a connection that gave up, a signal).
+fn accept_error_is_fatal(e: &std::io::Error) -> bool {
+    matches!(
+        e.raw_os_error(),
+        Some(libc::EBADF | libc::EINVAL | libc::ENOTSOCK | libc::EFAULT | libc::EOPNOTSUPP)
+    )
 }
 
 fn spawn_watchers(
@@ -584,24 +688,14 @@ pub fn serve(cfg: Config) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     let gate = Arc::new(know_vault::sync::Gate::default());
     let activity = Arc::new(AtomicI64::new(now_s()));
-    let (jobs_tx, jobs) = std::sync::mpsc::channel::<(Request, UnixStream)>();
+    let (jobs_tx, jobs) = std::sync::mpsc::channel::<(Request, UnixStream, u32)>();
     let mut watchers = HashMap::new();
     spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
-    let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let changed = Arc::new(AtomicBool::new(false));
-    let (writer_tx, writer_rx) = std::sync::mpsc::channel::<Job>();
-    let writer = {
-        let (db, gate, activity, pending, changed) = (
-            cfg.db.clone(),
-            gate.clone(),
-            activity.clone(),
-            pending.clone(),
-            changed.clone(),
-        );
-        std::thread::spawn(move || writer_thread(db, writer_rx, gate, activity, pending, changed))
-    };
+    let (mut writer_tx, mut writer) = start_writer(&cfg.db, &gate, &activity, &changed);
     let mut last_upkeep = now_s();
-    let slots = Arc::new(Slots::new(cfg.max_connections));
+    let mut last_accept_log = 0;
+    let slots = Arc::new(Slots::with_queue(cfg.max_connections, cfg.write_queue));
     loop {
         let mut idle_tick = true;
         match listener.accept() {
@@ -630,9 +724,17 @@ pub fn serve(cfg: Config) -> Result<(), String> {
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e.to_string()),
+            Err(e) if accept_error_is_fatal(&e) => return Err(e.to_string()),
+            Err(e) => {
+                // no descriptors left, a connection that gave up...: the service stays up and tries again soon
+                if now_s() != last_accept_log {
+                    last_accept_log = now_s();
+                    eprintln!("kalango-knowd: accept failed ({e}); trying again");
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
-        while let Ok((req, mut s)) = jobs.try_recv() {
+        while let Ok((req, mut s, pid)) = jobs.try_recv() {
             idle_tick = false;
             match plan(req) {
                 Plan::Now(o) => answer(&mut s, &o),
@@ -641,23 +743,40 @@ pub fn serve(cfg: Config) -> Result<(), String> {
                     answer(&mut s, &o);
                     activity.store(now_s(), Ordering::Relaxed);
                 }
-                Plan::Write(cli) => {
-                    pending.fetch_add(1, Ordering::SeqCst);
-                    if writer_tx.send(Job::Cmd(cli, s)).is_err() {
-                        pending.fetch_sub(1, Ordering::SeqCst);
+                Plan::Write(cli) => match slots.write.acquire(pid, Duration::ZERO) {
+                    // the queue (or this process's share of it) is full: told at once, nothing is held
+                    None => busy(&mut s),
+                    Some(slot) => {
+                        if let Err(std::sync::mpsc::SendError(job)) =
+                            writer_tx.send(Job::Cmd(cli, s, slot))
+                        {
+                            // the writer thread is gone: a new one, and the job goes to it
+                            eprintln!("kalango-knowd: the writer thread stopped; starting another");
+                            (writer_tx, writer) = start_writer(&cfg.db, &gate, &activity, &changed);
+                            if let Err(std::sync::mpsc::SendError(Job::Cmd(_, mut s, _))) =
+                                writer_tx.send(job)
+                            {
+                                refused(&mut s, know_core::i18n::tr("Internal error"));
+                            }
+                        }
                     }
-                }
+                },
             }
         }
         if changed.swap(false, Ordering::SeqCst) {
             spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
         }
         if idle_tick {
-            let busy_writing = pending.load(Ordering::SeqCst) > 0;
+            if writer.is_finished() {
+                eprintln!("kalango-knowd: the writer thread stopped; starting another");
+                (writer_tx, writer) = start_writer(&cfg.db, &gate, &activity, &changed);
+            }
+            let busy_writing = slots.write.in_use() > 0;
             if now_s() - last_upkeep >= 10 && !busy_writing {
                 last_upkeep = now_s();
-                pending.fetch_add(1, Ordering::SeqCst);
-                let _ = writer_tx.send(Job::Upkeep);
+                if let Some(slot) = slots.write.acquire(0, Duration::ZERO) {
+                    let _ = writer_tx.send(Job::Upkeep(slot));
+                }
             }
             if !busy_writing
                 && now_s() - activity.load(Ordering::Relaxed) >= cfg.idle.as_secs() as i64
@@ -759,5 +878,67 @@ mod tests {
             give_up(Duration::ZERO, &mut expired),
             "second time over: give up"
         );
+    }
+
+    #[test]
+    fn the_write_queue_variable_is_validated_and_accept_errors_are_not_fatal() {
+        use super::{accept_error_is_fatal, parse_write_queue};
+        assert_eq!(parse_write_queue("8"), Some(8));
+        for bad in ["0", "1025", "-1", "x", ""] {
+            assert_eq!(parse_write_queue(bad), None, "{bad:?}");
+        }
+        for passing in [
+            libc::EMFILE,
+            libc::ENFILE,
+            libc::ECONNABORTED,
+            libc::EINTR,
+            libc::ENOMEM,
+        ] {
+            let e = std::io::Error::from_raw_os_error(passing);
+            assert!(!accept_error_is_fatal(&e), "{e}");
+        }
+        for fatal in [libc::EBADF, libc::EINVAL, libc::ENOTSOCK] {
+            let e = std::io::Error::from_raw_os_error(fatal);
+            assert!(accept_error_is_fatal(&e), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_forget_pauses_the_vault_watchers_and_is_refused_while_a_sync_runs() {
+        use clap::Parser;
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = know_store::Store::open(&dir.path().join("m/mind.db")).unwrap();
+        let gate = know_vault::sync::Gate::default();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let cli =
+            crate::commands::Cli::try_parse_from(["kalango-mind", "forget", "nada.md", "--yes"])
+                .unwrap();
+        // a sync is running: the forget does not go ahead (it would run next to a writer that can bring it back)
+        assert!(gate.enter(&stop));
+        let o = super::run_cli_within(
+            &cli,
+            &mut store,
+            &gate,
+            std::time::Duration::from_millis(50),
+        );
+        assert!(!o.ok);
+        assert!(
+            o.err.contains("vault sync is still running") || o.err.contains("sincroniza"),
+            "{o:?}"
+        );
+        gate.leave();
+        // no sync: it runs (here: nothing to forget), and the watchers are let go again afterwards
+        let o = super::run_cli_within(
+            &cli,
+            &mut store,
+            &gate,
+            std::time::Duration::from_millis(50),
+        );
+        assert!(
+            !(o.err.contains("vault sync is still running") || o.err.contains("sincroniza")),
+            "{o:?}"
+        );
+        assert!(gate.enter(&stop), "the watchers can sync again");
+        gate.leave();
     }
 }

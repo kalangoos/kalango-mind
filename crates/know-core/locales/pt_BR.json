@@ -46,6 +46,7 @@
   "Show a note, an entity or an assertion": "Mostrar uma nota, uma entidade ou uma afirmação",
   "The agent's current Memória": "A Memória atual do agente",
   "The search took too long": "A busca demorou demais",
+  "Internal error": "Erro interno",
   "The database is in use by another process (kalango-knowd or kalango-mind)": "O banco está em uso por outro processo (kalango-knowd ou kalango-mind)",
   "The forgetting key of this database ({path}.tombkey) is missing or is not the one it was made with (a backup restored without its key?). Kalango Mind does not open it: with another key, what you forgot could come back. Put the original key file next to the database.": "A chave de esquecimento deste banco ({path}.tombkey) sumiu ou não é a mesma com que ele foi feito (uma cópia de segurança restaurada sem a chave?). O Kalango Mind não abre o banco assim: com outra chave, o que você esqueceu poderia voltar. Ponha o arquivo da chave original ao lado do banco.",
   "The Kalango Mind service: answers kalango-mind and kalangod on $XDG_RUNTIME_DIR/kalango/know.sock and exits when idle.": "O serviço do Kalango Mind: responde ao kalango-mind e ao kalangod em $XDG_RUNTIME_DIR/kalango/know.sock e sai quando fica ocioso.",

@@ -54,6 +54,13 @@ pub enum Cmd {
     Stats,
     #[command(about = tr("Whether the service answered this command"))]
     Status,
+    /// Test only (feature `test-hooks`, never built into the released service): panics inside the command.
+    #[cfg(feature = "test-hooks")]
+    #[command(hide = true)]
+    TestPanic {
+        #[arg(long)]
+        fatal: bool,
+    },
     #[command(about = tr("The agent's current Memória"))]
     Memoria {
         #[command(subcommand)]
@@ -472,6 +479,8 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             );
             print(cli, serde_json::to_value(&s).unwrap_or_default(), text);
         }
+        #[cfg(feature = "test-hooks")]
+        Cmd::TestPanic { .. } => panic!("test panic"),
         Cmd::Status => {
             let via = if ctx.served {
                 "kalango-knowd"
