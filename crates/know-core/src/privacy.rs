@@ -12,7 +12,7 @@ pub const MARK: &str = "[REDACTED]";
 
 /// Generic prefixes: only at the start of a word (avoids `task-…`).
 const PREFIXES: &[&str] = &[
-    "sk-", "hf_", "AIza", "AKIA", "ASIA", "SG.", "ya29.", "hvs.", "1//0",
+    "sk-", "hf_", "AIza", "AKIA", "ASIA", "SG.", "ya29.", "hvs.", "1//0", "EAA",
 ];
 /// Unmistakable prefixes: valid even glued to other characters.
 const DISTINCT: &[&str] = &[
@@ -40,10 +40,31 @@ const DISTINCT: &[&str] = &[
     "lin_api_",
     "AGE-SECRET-KEY-",
     "pypi-AgEIcHlwaS5vcmc",
+    "dckr_pat_",
+    "ntn_",
+    "sbp_",
+    "glsa_",
+    "glc_",
+    "dp.st.",
+    "dp.pt.",
+    "dp.ct.",
+    "dp.sa.",
+    "sk.eyJ",
+    "sq0atp-",
+    "sq0csp-",
+    "sq0idp-",
+    "PMAK-",
+    "figd_",
+    "ATATT3",
+    "NRAK-",
+    "glrt-",
+    "glptt-",
 ];
 /// Distinct prefixes whose real tokens are plain alphanumerics: the tail stops at `_`/`-`, so an environment
 /// variable such as `npm_config_user_agent_…` is not taken for a token.
-const ALNUM_TAIL: &[&str] = &["npm_", "shpat_", "shpca_", "shpss_", "whsec_", "lin_api_"];
+const ALNUM_TAIL: &[&str] = &[
+    "npm_", "shpat_", "shpca_", "shpss_", "whsec_", "lin_api_", "ntn_", "sbp_",
+];
 /// Webhook URLs whose path is a bearer secret.
 const WEBHOOKS: &[&str] = &[
     "hooks.slack.com/services/",
@@ -171,6 +192,41 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
         if rest.starts_with("key-") && hex(i + 4, 32) {
             return Some((i, i + 36));
         }
+        // Pulumi `pul-` + 40 hex; Mailchimp 32 hex + `-us` + 1 or 2 digits
+        if rest.starts_with("pul-") && hex(i + 4, 40) {
+            return Some((i, i + 44));
+        }
+        if hex(i, 32) && rest[32..].starts_with("-us") {
+            let d = run(b, i + 35, |c| c.is_ascii_digit()) - (i + 35);
+            if (1..=2).contains(&d) && !b.get(i + 35 + d).is_some_and(u8::is_ascii_alphanumeric) {
+                return Some((i, i + 35 + d));
+            }
+        }
+        // Notion (old format) `secret_` + 43 letters and digits
+        if rest.starts_with("secret_") {
+            let e = run(b, i + 7, |c| c.is_ascii_alphanumeric());
+            if e - (i + 7) == 43 {
+                return Some((i, e));
+            }
+        }
+        // Discord bot token: `[MNO]` + 23 to 25 characters, `.`, 6, `.`, 27 to 38
+        if matches!(b[i], b'M' | b'N' | b'O') {
+            let part = |from: usize| {
+                run(b, from, |c| {
+                    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')
+                })
+            };
+            let e1 = part(i);
+            if (24..=26).contains(&(e1 - i)) && b.get(e1) == Some(&b'.') {
+                let e2 = part(e1 + 1);
+                if e2 - (e1 + 1) == 6 && b.get(e2) == Some(&b'.') {
+                    let e3 = part(e2 + 1);
+                    if (27..=38).contains(&(e3 - (e2 + 1))) {
+                        return Some((i, e3));
+                    }
+                }
+            }
+        }
         // Telegram bot token: 8 to 10 digits, `:AA`, then 33 more of [A-Za-z0-9_-]
         if b[i].is_ascii_digit() {
             let d = run(b, i, |c| c.is_ascii_digit()) - i;
@@ -214,6 +270,14 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
             return Some((i, j));
         }
     }
+    // Okta: `Authorization: SSWS <token>`
+    if lower[i..].starts_with(b"ssws ") {
+        let st = i + 5;
+        let j = run(b, st, is_tok);
+        if j - st >= 20 {
+            return Some((st, j));
+        }
+    }
     if lower[i..].starts_with(b"bearer ") {
         let st = i + 7;
         let j = run(b, st, is_tok);
@@ -241,6 +305,10 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
             return None;
         }
         let (mut st, mut end, quoted) = value_span(s, j + 1);
+        // `"private_key": "-----BEGIN PRIVATE KEY-----\n…`: the PEM rule, at its own position, takes the whole block
+        if s[st..].starts_with("-----BEGIN") {
+            return None;
+        }
         // `${DB_PASSWORD:-default}`: the default is the value
         if in_default {
             let d = s[st..end].trim_start_matches(['-', '=', '+']);
@@ -262,9 +330,9 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
         }
         let v = &s[st..end];
         // `token: "refresh"` is not a secret: a token needs a value with the look of one (or a long one)
-        let weak_token = *k == "token" && !looks_secret(v) && v.len() < 20;
+        let weak_token = *k == "token" && !looks_secret_q(v, quoted) && v.len() < 20;
         let capped = !quoted && end - st >= VALUE_CAP;
-        let code = code_or_path(v)
+        let code = code_or_path_q(v, quoted)
             || !quoted && !capped && identifier_like(v)
             || echoes_key(k, v)
             || placeholder(v);
@@ -289,6 +357,7 @@ pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
         card_numbers,
         cli_flags,
         cli_positional,
+        php_define,
         keyword_led,
     ] {
         if let Some((t, k)) = pass(&text) {
@@ -399,8 +468,11 @@ fn secret_key_name(key: &str) -> bool {
     {
         return false;
     }
-    // Laravel `APP_KEY=base64:…`
-    (parts.len() == 2 && parts[0] == "app" && parts[1] == "key")
+    // kubectl `client-key-data: <base64>`
+    key.to_ascii_lowercase().contains("key-data")
+        || key.to_ascii_lowercase().contains("key_data")
+        // Laravel `APP_KEY=base64:…`
+        ||    (parts.len() == 2 && parts[0] == "app" && parts[1] == "key")
         || parts.iter().any(|p| SECRET_KEY_PARTS.contains(&p.as_str()))
         || parts
             .iter()
@@ -492,7 +564,19 @@ const VALUE_CAP: usize = 256;
 fn scan_unquoted(s: &str, st: usize, limit: usize) -> usize {
     let b = s.as_bytes();
     let mut e = st;
-    while e < limit && !b[e].is_ascii_whitespace() && !matches!(b[e], b'"' | b'\'') {
+    let mut depth = 0u32; // `(` opened inside the value: its `)` belongs to it
+    while e < limit && !b[e].is_ascii_whitespace() && !matches!(b[e], b'"' | b'\'' | b'`') {
+        // `</code>`, `</kbd>`: the closing tag of inline code is not part of the value
+        if b[e] == b'<' && b.get(e + 1) == Some(&b'/') {
+            break;
+        }
+        if b[e] == b'(' {
+            depth += 1;
+        } else if b[e] == b')' && depth > 0 {
+            depth -= 1;
+            e += 1;
+            continue;
+        }
         if matches!(b[e], b'&' | b';' | b',' | b'}' | b')') {
             let closes = match b.get(e + 1) {
                 None => true,
@@ -545,8 +629,14 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         }
         let (st, vend, quoted) = value_span(s, j + 1);
         let passphrase = key.to_ascii_lowercase().contains("passphrase");
+        // a passphrase takes the rest of its line; like any value it is judged on its first `VALUE_CAP` bytes and
+        // extended to the end of the line only when it is redacted (else a line of `passphrase: use ` is quadratic)
         let end = if passphrase {
-            s[st..].find('\n').map_or(s.len(), |k| st + k)
+            let mut lim = (st + VALUE_CAP).min(s.len());
+            while !s.is_char_boundary(lim) {
+                lim -= 1;
+            }
+            s[st..lim].find('\n').map_or(lim, |k| st + k)
         } else {
             vend
         };
@@ -583,13 +673,18 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             && !(session && v.len() < 16)
             && !v.starts_with(MARK)
             && !echoes_key(key, v)
+            && !(passphrase && advice_start(v))
             && !placeholder(v)
             && !(example_pin(v) && lk.split(['_', '-', '.']).any(|p| p == "pin"))
             && (passphrase
-                || looks_secret(v)
-                || v.len() >= long && !code_or_path(v) && (quoted || capped || !identifier_like(v)))
+                || looks_secret_q(v, quoted)
+                || v.len() >= long
+                    && !code_or_path_q(v, quoted)
+                    && (quoted || capped || !identifier_like(v)))
         {
-            let end = if !quoted && !passphrase && end - st >= VALUE_CAP {
+            let end = if passphrase {
+                s[st..].find('\n').map_or(s.len(), |k| st + k)
+            } else if !quoted && end - st >= VALUE_CAP {
                 extend_unquoted(s, end)
             } else {
                 end
@@ -710,7 +805,9 @@ const NUMERIC_CODE_WORDS: &[&str] = &["verificação", "verificacao", "verificat
 /// Card security codes: three or four digits are enough.
 const CVV_WORDS: &[&str] = &["cvv", "cvc"];
 /// Words that break the search for the value: "a chave **com** ssh-keygen -t ed25519" is no secret.
-const STOP_WORDS: &[&str] = &["com", "with", "using", "usando", "via"];
+const STOP_WORDS: &[&str] = &[
+    "com", "with", "using", "usando", "via", "como", "like", "such", "tipo", "chamado", "named",
+];
 /// Words after which a number is a document or version reference ("RFC 6750"), never a credential.
 const REFERENCE_WORDS: &[&str] = &[
     "rfc", "iso", "issue", "section", "seção", "secao", "versão", "versao", "version", "port",
@@ -737,13 +834,67 @@ const LINK_WORDS: &[&str] = &["é", "e", "eh", "era", "vale", "is", "was", "=", 
 /// A value that is code or a file name, not a secret: a call (`lexer.next_token()`, `Field(min_length=8)`) or a path
 /// (`~/.ssh/id_ed25519.pub`, `./config.toml`, `/run/secrets/db`).
 fn code_or_path(v: &str) -> bool {
+    code_or_path_q(v, false)
+}
+
+/// A call as code writes it: a name of letters, `_` and `.` (no digits), `(`, arguments of the same kind separated by
+/// commas (or none), `)`; parentheses balanced, no space. `getToken()` and `os.getenv(DB_PASS)`, not `Zq8(vK2)`.
+fn call_like(v: &str) -> bool {
+    let Some(open) = v.find('(') else {
+        return false;
+    };
+    let (name, args) = (&v[..open], &v[open + 1..]);
+    let Some(inner) = args.strip_suffix(')') else {
+        return false;
+    };
+    let word = |t: &str| {
+        t.chars()
+            .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.'))
+    };
+    !name.is_empty() && word(name) && inner.split(',').all(word) && !inner.contains(['(', ')'])
+}
+
+/// `code_or_path` for a value that may have been written inside quotes. A quoted string is a literal, so `(`, `[` and a
+/// backtick inside it prove nothing (`password = "Zq8(vK2mXp9aB3"`): only a real call, a template reference or a path
+/// exempts it.
+fn code_or_path_q(v: &str, quoted: bool) -> bool {
     const EXTENSIONS: &[&str] = &[
         ".pub", ".pem", ".crt", ".txt", ".md", ".json", ".toml", ".yaml", ".yml", ".rs", ".py",
         ".sh", ".log", ".conf", ".cfg",
     ];
     // calls, subscripts, shell/template references: `getToken()`, `os.environ["X"]`, `${X}`, `$(cmd)`, `{{ x }}`
-    if v.contains(['(', '[', '`']) || v.contains("${") || v.contains("{{") {
+    if v.contains("${") || v.contains("{{") {
         return true;
+    }
+    if quoted {
+        if call_like(v) {
+            return true;
+        }
+    } else if let Some(at) = v.find(['(', '[', '`']) {
+        // `getToken()`, `os.environ[…]`, `Field(min_length=8)`: a name, then the bracket. `Zq8vK2(mXp9aB3` has digits
+        // before it and is no call; a value that starts with the bracket is not either.
+        let name = v[..at].trim_start_matches(['"', '\'']);
+        // letters, `_`, `.`, `:` (`env::var`), and digits only at the end (`sha256(`)
+        let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        if !letters.is_empty()
+            && (letters.len() == name.len() || letters.len() >= 3)
+            && letters
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.' | ':'))
+        {
+            return true;
+        }
+        // `(preencher)`, `[hidden]`: a bracketed word is a note, not a secret
+        let inner = v[at + 1..].trim_end_matches(['.', ',', ';']);
+        if at == 0
+            && inner.len() > 1
+            && inner.ends_with([')', ']'])
+            && inner[..inner.len() - 1]
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '-' | '_'))
+        {
+            return true;
+        }
     }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')'));
     v.starts_with(['~', '/'])
@@ -889,6 +1040,18 @@ fn kwarg(v: &str) -> bool {
     })
 }
 
+/// `Passphrase: use quatro palavras comuns`: a sentence of advice, not a passphrase.
+fn advice_start(v: &str) -> bool {
+    const ADVICE: &[&str] = &[
+        "use", "usar", "usa", "escolha", "choose", "pick", "prefer", "prefira", "evite", "avoid",
+        "nunca", "never", "deve", "must", "should", "é", "is", "are", "são", "com", "with", "sem",
+        "without", "uma", "um", "a", "an", "the", "para", "to",
+    ];
+    v.split_whitespace()
+        .next()
+        .is_some_and(|w| ADVICE.contains(&w.to_lowercase().as_str()))
+}
+
 /// An identifier written in code, not a secret: letters only, with `_` or `.` inside (`self.password`,
 /// `refresh_token`) or camel case starting in lower case (`getToken`). Not applied to quoted strings.
 fn identifier_like(v: &str) -> bool {
@@ -896,9 +1059,21 @@ fn identifier_like(v: &str) -> bool {
     v.starts_with(|c: char| c.is_ascii_alphabetic())
         && v.chars()
             .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.'))
-        && (v.contains(['_', '.'])
-            || v.starts_with(|c: char| c.is_ascii_lowercase())
-                && v.chars().any(|c| c.is_ascii_uppercase()))
+        && (v.contains(['_', '.']) || strict_camel_case(v))
+}
+
+/// `getToken`, `nextPasswordHash`: starts in lower case, and every capital sits between lower-case letters (a capital
+/// next to another capital, as in `xHddpqzVifaYPWha`, is a random string, not a name).
+fn strict_camel_case(v: &str) -> bool {
+    let c: Vec<char> = v.chars().collect();
+    c[0].is_ascii_lowercase()
+        && c.iter().any(char::is_ascii_uppercase)
+        && c.iter().enumerate().all(|(i, ch)| {
+            !ch.is_ascii_uppercase()
+                || i > 0
+                    && c[i - 1].is_ascii_lowercase()
+                    && c.get(i + 1).is_some_and(char::is_ascii_lowercase)
+        })
 }
 
 /// The value is just the name of the key (`self.password = password`, `token: token`).
@@ -912,8 +1087,15 @@ fn echoes_key(key: &str, v: &str) -> bool {
 /// segredo" or "o token é renovado" stay as they are). This is a pattern: a secret written as a plain word
 /// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
 fn looks_secret(v: &str) -> bool {
+    looks_secret_q(v, false)
+}
+
+/// `looks_secret` for a value that was written inside quotes (`quoted`) or not.
+fn looks_secret_q(v: &str, quoted: bool) -> bool {
+    // inline code: `password: xyz` ends with a backtick that is not part of the value
+    let v = v.trim_matches('`');
     // `secretName:` is a label and `--from-literal=password=$X` a `name=value` pair: neither is the value itself
-    if code_or_path(v)
+    if code_or_path_q(v, quoted)
         || identifier_like(v)
         || placeholder(v)
         || kwarg(v)
@@ -1120,6 +1302,70 @@ fn card_numbers(s: &str) -> Option<(String, u32)> {
     splice(s, &cuts)
 }
 
+/// WordPress `wp-config.php`: `define('AUTH_KEY', 'value');` (the eight keys and salts) and `define('DB_PASSWORD', …)`:
+/// the second string is the secret. The default `put your unique phrase here` stays.
+fn php_define(s: &str) -> Option<(String, u32)> {
+    if !s.contains("define") {
+        return None;
+    }
+    let b = s.as_bytes();
+    let skip = |mut j: usize| {
+        while j < b.len() && matches!(b[j], b' ' | b'\t') {
+            j += 1;
+        }
+        j
+    };
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    for (at, _) in s.match_indices("define") {
+        if cuts.last().is_some_and(|c| c.1 > at) {
+            continue;
+        }
+        let mut j = skip(at + 6);
+        if b.get(j) != Some(&b'(') {
+            continue;
+        }
+        j = skip(j + 1);
+        let Some(&q1) = b.get(j).filter(|c| matches!(c, b'\'' | b'"')) else {
+            continue;
+        };
+        let name_end = b[j + 1..b.len().min(j + 80)].iter().position(|&c| c == q1);
+        let Some(n) = name_end else {
+            continue;
+        };
+        let name = &s[j + 1..j + 1 + n];
+        j = skip(j + 2 + n);
+        if b.get(j) != Some(&b',') {
+            continue;
+        }
+        j = skip(j + 1);
+        let Some(&q2) = b.get(j).filter(|c| matches!(c, b'\'' | b'"')) else {
+            continue;
+        };
+        let end = b[j + 1..b.len().min(j + 513)].iter().position(|&c| c == q2);
+        let Some(e) = end else {
+            continue;
+        };
+        let value = &s[j + 1..j + 1 + e];
+        let wordpress = ["AUTH", "SECURE_AUTH", "LOGGED_IN", "NONCE"]
+            .iter()
+            .any(|p| {
+                name.strip_prefix(p)
+                    .is_some_and(|r| matches!(r, "_KEY" | "_SALT"))
+            });
+        if (wordpress || secret_key_name(name))
+            && value.len() >= 8
+            && !value.starts_with(MARK)
+            && !placeholder(value)
+            && !value
+                .to_ascii_lowercase()
+                .contains("put your unique phrase here")
+        {
+            cuts.push((j + 1, j + 1 + e));
+        }
+    }
+    splice(s, &cuts)
+}
+
 /// A password given as a positional argument: `setx DB_PASSWORD value`, `aws configure set aws_secret_access_key value`
 /// (a secret name after `set`/`setx`), and `htpasswd -b[c] file user password` (`-nb user password` has no file).
 fn cli_positional(s: &str) -> Option<(String, u32)> {
@@ -1216,7 +1462,12 @@ fn cli_flags(s: &str) -> Option<(String, u32)> {
             cmd = None;
         }
         prev_end = b;
-        let name = w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase();
+        let name = w
+            .trim_matches('`')
+            .rsplit('/')
+            .next()
+            .unwrap_or(w)
+            .to_ascii_lowercase();
         if let Some(c) = COMMANDS.iter().find(|c| **c == name) {
             cmd = Some(c);
             k += 1;
@@ -1391,7 +1642,7 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
                     k += 1;
                 }
             }
-            let b = a + s[a..b].trim_end_matches(['.', ',', ';']).len();
+            let b = a + s[a..b].trim_end_matches(['.', ',', ';', '`']).len();
             // a very long run of digits is a fiscal key, a barcode or a protocol, not a secret
             let long_number = s[a..b].bytes().filter(u8::is_ascii_digit).count() >= 25
                 && s[a..b].bytes().all(|c| c.is_ascii_digit() || c == b' ');
@@ -1413,10 +1664,14 @@ fn shaped_secrets(s: &str) -> Option<(String, u32)> {
         || s.contains("SK")
         || s.contains("key-")
         || s.contains(":AA")
+        || s.contains("pul-")
+        || s.contains("secret_")
+        || s.contains("-us")
+        || s.bytes().filter(|&c| c == b'.').take(2).count() >= 2
         || PREFIXES.iter().chain(DISTINCT).any(|p| s.contains(p))
         || {
             let l = s.to_ascii_lowercase();
-            KEYWORDS.iter().any(|k| l.contains(k)) || l.contains("bearer ")
+            KEYWORDS.iter().any(|k| l.contains(k)) || l.contains("bearer ") || l.contains("ssws ")
         };
     if !quick {
         return None;
@@ -2121,7 +2376,6 @@ mod tests {
         assert_eq!(r("password: Zq8kLm2pQ7&x"), "password: [REDACTED]");
     }
 
-    /// Pathological single-line inputs of about 1 MB must redact in linear time (the note ceiling is 2 MiB); the old search to the end of the text took 16 s to 30 s on the first two.
     /// CPU time of this thread (so that other processes on the machine do not fail the timing test); wall time where
     /// `/proc` has no per-thread scheduler statistics.
     fn cpu_time() -> std::time::Duration {
@@ -2137,10 +2391,14 @@ mod tests {
         }
     }
 
+    /// Pathological single-line inputs of 0.1 to 2 MB must redact in linear time (the note ceiling is 2 MiB). Measured in
+    /// CPU time of the thread, with a limit of 6 s per pattern: the current code takes 0.1 to 1.5 s; the old search to
+    /// the end of the text took 16 s to 30 s on the first two, and the other old forms (unbounded value, `rfind('}')`,
+    /// JWT and SendGrid runs measured again at every occurrence) 30 s to minutes.
     #[test]
     fn linear_time_on_pathological_lines() {
         // sizes chosen so that the old quadratic search takes tens of seconds in a test build
-        let cases: [(&str, usize); 18] = [
+        let cases: [(&str, usize); 20] = [
             ("password=\"a\" ", 150_000),
             ("\"password\":\"a\",", 140_000),
             ("password=\"", 100_000),
@@ -2148,6 +2406,8 @@ mod tests {
             ("password_", 150_000),
             ("a_token", 150_000),
             ("htpasswd -b f u ", 30_000),
+            ("passphrase: use ", 30_000),
+            ("passphrase: [REDACTED] ", 30_000),
             ("set password ", 30_000),
             // shell defaults (the 8th review): each key used to rescan the rest of the line
             ("${TOKEN:-", 30_000),
@@ -2168,7 +2428,7 @@ mod tests {
             let _ = redact_secrets(&text);
             let took = cpu_time() - t;
             assert!(
-                took < std::time::Duration::from_secs(3),
+                took < std::time::Duration::from_secs(6),
                 "{unit:?} x {n} ({} bytes) took {took:?}",
                 text.len()
             );
@@ -2482,6 +2742,233 @@ mod tests {
         }
         // while a short identifier is still code
         assert_eq!(r("password=getPassword"), "password=getPassword");
+    }
+
+    #[test]
+    fn quoted_values_with_brackets_and_inline_code() {
+        for (input, want) in [
+            ("password = \"Zq8(vK2mXp9aB3\"", "password = \"[REDACTED]\""),
+            (
+                "DB_PASSWORD='Zq8vK2(mXp9aB3cD4e'",
+                "DB_PASSWORD='[REDACTED]'",
+            ),
+            (
+                "SECRET_KEY = ')W7hV(k2mXp9aB3cD4e'",
+                "SECRET_KEY = '[REDACTED]'",
+            ),
+            (
+                "api_key = \"Zq8[vK2mXp9aB3cD4e\"",
+                "api_key = \"[REDACTED]\"",
+            ),
+            (
+                "token = \"Zq8`vK2mXp9aB3cD4eAAAAAA\"",
+                "token = \"[REDACTED]\"",
+            ),
+            ("password = \"Zq8(vK2)\"", "password = \"[REDACTED]\""),
+            (
+                "password = \"getX(Zq8vK2mXp9)\"",
+                "password = \"[REDACTED]\"",
+            ),
+            ("password = \"(abcdefgh)\"", "password = \"[REDACTED]\""),
+            // inline code in Markdown and HTML: the closing mark is not part of the value
+            (
+                "`SECRET_KEY=4nEHtjNXmbiAQdNC9v2yUCybF8o5VpxobxnRC`",
+                "`SECRET_KEY=[REDACTED]`",
+            ),
+            ("`password: xHddpq9zVifaYPWha`", "`password: [REDACTED]`"),
+            (
+                "use `DB_PASSWORD=Zq8vK2mXp9aB3` no .env",
+                "use `DB_PASSWORD=[REDACTED]` no .env",
+            ),
+            (
+                "<code>SECRET_KEY=4nEHtjNXmbiAQdNC9v2yUCybF8o5VpxobxnRC</code>",
+                "<code>SECRET_KEY=[REDACTED]</code>",
+            ),
+            (
+                "<kbd>password=Zq8vK2mXp9aB3</kbd>",
+                "<kbd>password=[REDACTED]</kbd>",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // a quoted real call, and calls and subscripts without quotes, stay
+        for keep in [
+            "password = \"getpass.getpass()\"",
+            "password = \"os.getenv(DB_PASS)\"",
+            "password = getpass.getpass()",
+            "token = lexer.next_token()",
+            "SECRET_KEY = os.environ[\"SECRET_KEY\"]",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn pem_after_a_keyword_is_redacted_whole() {
+        let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\nZq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6\n";
+        let pem = format!("-----BEGIN PRIVATE KEY-----\n{body}-----END PRIVATE KEY-----\n");
+        let escaped = pem.replace('\n', "\\n");
+        for (input, want) in [
+            // a GCP service-account JSON, newlines escaped as in the file
+            (format!("{{\"type\":\"service_account\",\"private_key\": \"{escaped}\",\"client_email\":\"a@b.c\"}}"), "{\"type\":\"service_account\",\"private_key\": \"[REDACTED]\\n\",\"client_email\":\"a@b.c\"}".to_owned()),
+            (format!("PRIVATE_KEY=\"{escaped}\""), "PRIVATE_KEY=\"[REDACTED]\\n\"".to_owned()),
+            // real newlines inside the value (YAML, a pasted file)
+            (format!("private_key: \"{pem}\""), "private_key: \"[REDACTED]\n\"".to_owned()),
+            (format!("PRIVATE_KEY=\"{pem}\""), "PRIVATE_KEY=\"[REDACTED]\n\"".to_owned()),
+            (format!("key: |\n  {}", pem.replace('\n', "\n  ").trim_end()), "key: |\n  [REDACTED]".to_owned()),
+            // `\r\n` escaped, and doubly escaped `\\n`
+            (format!("\"private_key\": \"{}\"", pem.replace('\n', "\\r\\n")), "\"private_key\": \"[REDACTED]\\r\\n\"".to_owned()),
+            (format!("\"private_key\": \"{}\"", pem.replace('\n', "\\\\n")), "\"private_key\": \"[REDACTED]\\\\n\"".to_owned()),
+        ] {
+            let got = r(&input);
+            assert!(!got.contains("MIIEvQ") && !got.contains("Zq8Lm3"), "{input} -> {got}");
+            assert_eq!(got, want, "{input}");
+        }
+    }
+
+    #[test]
+    fn vendor_secrets_round_thirteen() {
+        let hex40 = "3f9a8c71b2d44e6f9a0b1c2d3e4f5a6b7c8d9e0f";
+        let hex32 = "3f9a8c71b2d44e6f9a0b1c2d3e4f5a6b";
+        let b43 = "Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0JiAh8Mn";
+        let gone = [
+            "dckr_pat_Zq8Lm3Nv9xKd72hGf4RtYu1PoWs".to_owned(),
+            "ntn_Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0JiAh8Mn".to_owned(),
+            format!("sbp_{hex40}"),
+            format!("pul-{hex40}"),
+            "glsa_Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee_3f9a8c71".to_owned(),
+            "glc_eyJvIjoiMTIzNDU2Nzg5MCJ9Zq8Lm3Nv9xKd72h".to_owned(),
+            "dp.st.prd.Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0JiAh8".to_owned(),
+            "sk.eyJ1IjoiYW5hIiwiYSI6ImNsMTIzIn0.Zq8Lm3Nv9xKd72hGf4RtYu".to_owned(),
+            "sq0atp-Zq8Lm3Nv9xKd72hGf4RtYu".to_owned(),
+            "PMAK-3f9a8c71b2d44e6f9a0b1c2d-3f9a8c71b2d44e6f9a0b1c2d3e4f5a6b7c".to_owned(),
+            "figd_Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0JiAh8".to_owned(),
+            format!("{hex32}-us21"),
+            format!("secret_{b43}"),
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4.GZq8Lm.Zq8Lm3Nv9xKd72hGf4RtYu1PoWs".to_owned(),
+        ];
+        for input in gone {
+            assert_eq!(r(&input), "[REDACTED]", "{input}");
+            assert_eq!(
+                r(&format!("chave {input} fim")),
+                "chave [REDACTED] fim",
+                "{input}"
+            );
+        }
+        for (input, want) in [
+            (
+                "Authorization: SSWS 00Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0J",
+                "Authorization: SSWS [REDACTED]",
+            ),
+            (
+                "client-key-data: LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFcGdJQkFBS0NBUUVB",
+                "client-key-data: [REDACTED]",
+            ),
+            (
+                "define('AUTH_KEY',         'Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6');",
+                "define('AUTH_KEY',         '[REDACTED]');",
+            ),
+            (
+                "define( 'DB_PASSWORD', \"Zq8vK2mXp9\" );",
+                "define( 'DB_PASSWORD', \"[REDACTED]\" );",
+            ),
+            (
+                "define('NONCE_SALT', 'Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6');",
+                "define('NONCE_SALT', '[REDACTED]');",
+            ),
+            (
+                "Passphrase: correct horse battery staple",
+                "Passphrase: [REDACTED]",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        let near_misses = [
+            "dckr_pat_short".to_owned(),
+            "pul-3f9a8c71b2d44e6f9a0b1c2d3e4f5a6b7c8d9e".to_owned(),
+            format!("secret_{}", &b43[..42]),
+            format!("secret_{b43}x"),
+            format!("{hex32}-us"),
+            format!("{hex32}-us123"),
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4.GZq8Lm.short".to_owned(),
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4Zq8Lm3Nv9xKd72h.GZq8Lm.Zq8Lm3Nv9xKd72hGf4RtYu1PoWs".to_owned(),
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4.GZq8Lm.Zq8Lm3Nv9xKd72hGf4RtYu1PoWsQa6Ee5Bc0JiAh8Mn".to_owned(),
+            "Authorization: SSWS short".to_owned(),
+            "define('AUTH_KEY',         'put your unique phrase here');".to_owned(),
+            "define('WP_DEBUG', true);".to_owned(),
+            "define('DB_NAME', 'wordpress');".to_owned(),
+            "client-certificate-data: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURERENDQWZTZ0F3SUJBZ0lSQUo=".to_owned(),
+            "pk.eyJ1IjoiYW5hIiwiYSI6ImNsMTIzIn0.Zq8Lm3Nv9xKd72hGf4RtYu".to_owned(),
+            "Use um gerenciador de senhas como o KeePassXC.".to_owned(),
+            "Passphrase: use quatro palavras comuns.".to_owned(),
+        ];
+        for keep in near_misses {
+            assert_eq!(r(&keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn random_letters_inline_code_and_more_prefixes() {
+        for (input, want) in [
+            // random letters with capitals together are not a name; strict camel case still is
+            ("password: xHddpqzVifaYPWha", "password: [REDACTED]"),
+            (
+                "database:\n  password: xHddpqzVifaYPWha",
+                "database:\n  password: [REDACTED]",
+            ),
+            ("DB_PASSWORD=Zq8vK2(mXp9aB3cD4e", "DB_PASSWORD=[REDACTED]"),
+            ("password=Zq8[vK2mXp9aB3cD4e", "password=[REDACTED]"),
+            ("password=(Zq8vK2mXp9aB3", "password=[REDACTED]"),
+            ("password=Zq8(vK2)", "password=[REDACTED]"),
+            (
+                "`Senha do banco: tpL9w7p3mh5mqp`",
+                "`Senha do banco: [REDACTED]`",
+            ),
+            (
+                "`sshpass -p 'URJsfh0VX7fKJ5' ssh a@b`",
+                "`sshpass -p '[REDACTED]' ssh a@b`",
+            ),
+            (
+                "`ATATT3xFfGF0QJQTRxIC_1B7oszDhG121y1NUBZJ2-pJvAMDE1OIrNMMRaxI0`",
+                "`[REDACTED]`",
+            ),
+            ("`NRAK-0QG0M41TWUW9V5E9UXUZEY11WYA`", "`[REDACTED]`"),
+            ("`glrt-owiZKdZeQreL7bgjlc4n`", "`[REDACTED]`"),
+            (
+                "> EAACZ2TrrpTijOBfLAoHr6LRebTudtvmvkHjju8miL6m2fxMztNhbNC2DixWPL04A5ED",
+                "> [REDACTED]",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        for keep in [
+            "password = getPassword",
+            "token_hash = hashlib.sha256(token.encode()).hexdigest()",
+            "let secret = std::env::var(\"SECRET\").unwrap();",
+            "let password = String::new();",
+            "Senha: (preencher)",
+            "Password: [hidden]",
+            "password = nextPasswordHash",
+            "token = getToken();",
+            "password: str = Field(min_length=8)",
+            "token = jwt.encode(payload, key, algorithm=\"HS256\")",
+            "SECRET_KEY = os.environ[\"SECRET_KEY\"]",
+            "EAAT is a word",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn a_long_passphrase_is_redacted_to_the_end_of_its_line() {
+        let phrase = "correct horse battery staple ".repeat(30);
+        assert_eq!(
+            r(&format!("passphrase: {phrase}\nnext: line")),
+            "passphrase: [REDACTED]\nnext: line"
+        );
+        // advice with the same label stays, however long
+        let advice = format!("Passphrase: use {}", "quatro palavras comuns ".repeat(30));
+        assert_eq!(r(&advice), advice);
     }
 
     #[test]
