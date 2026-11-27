@@ -103,12 +103,13 @@ fn units_past_the_ceiling_are_grouped_and_stay_searchable() {
 /// together (cutting a block into short units lost `alpha omega` in a 12 KB paragraph).
 #[test]
 fn a_long_block_stays_one_unit_and_its_distant_terms_are_found_together() {
-    let across = "x ".repeat(2_040); // puts "gato" just before byte 4096 and "preto" just after it
+    // "gato" ends at byte 4094 and "preto" starts at 4095: the old cut at 4 096 fell inside the pair
     let body = format!(
-        "alpha {}{across}gato preto {}omega",
-        "meio ".repeat(1_000),
-        "fim ".repeat(1_000)
+        "alpha {}gato preto {}omega",
+        "m ".repeat(2_042),
+        "fim ".repeat(2_000)
     );
+    assert_eq!(body.find("gato"), Some(4_090));
     assert!(body.len() > 12_000);
     let i = import_note(&body, false);
     assert_eq!(
