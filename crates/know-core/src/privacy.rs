@@ -623,12 +623,22 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         }
         let key = &s[ks..ke];
         let in_default = shell_default(b, ks);
-        if key.is_empty() || !secret_key_name(key) || cuts.last().is_some_and(|c| c.1 > ks) {
+        // `senha frase: …` is a passphrase label of two words (the key we see is `frase`)
+        let senha_frase = key.eq_ignore_ascii_case("frase") && {
+            let pre = s[..ks].trim_end().as_bytes();
+            pre.len() >= 5
+                && pre[pre.len() - 5..].eq_ignore_ascii_case(b"senha")
+                && (pre.len() == 5 || !pre[pre.len() - 6].is_ascii_alphanumeric())
+        };
+        if key.is_empty()
+            || !(secret_key_name(key) || senha_frase)
+            || cuts.last().is_some_and(|c| c.1 > ks)
+        {
             j += 1;
             continue;
         }
         let (st, vend, quoted) = value_span(s, j + 1);
-        let passphrase = key.to_ascii_lowercase().contains("passphrase");
+        let passphrase = senha_frase || key.to_ascii_lowercase().contains("passphrase");
         // a passphrase takes the rest of its line; like any value it is judged on its first `VALUE_CAP` bytes and
         // extended to the end of the line only when it is redacted (else a line of `passphrase: use ` is quadratic)
         let end = if passphrase {
@@ -1040,16 +1050,40 @@ fn kwarg(v: &str) -> bool {
     })
 }
 
-/// `Passphrase: use quatro palavras comuns`: a sentence of advice, not a passphrase.
+/// `Passphrase: use quatro palavras comuns`: a sentence of advice about passphrases, not a passphrase. It must open with
+/// an imperative of advice AND name what it is about (`palavras`, `words`, `frase`, `gerenciador`…) on the same line.
+/// Articles and copulas do not count: `a correct horse battery staple` is a passphrase that begins with a common word.
 fn advice_start(v: &str) -> bool {
-    const ADVICE: &[&str] = &[
-        "use", "usar", "usa", "escolha", "choose", "pick", "prefer", "prefira", "evite", "avoid",
-        "nunca", "never", "deve", "must", "should", "é", "is", "are", "são", "com", "with", "sem",
-        "without", "uma", "um", "a", "an", "the", "para", "to",
+    const IMPERATIVES: &[&str] = &[
+        "use", "usar", "usa", "escolha", "choose", "pick", "evite", "avoid", "nunca", "never",
+        "prefira", "prefer",
     ];
-    v.split_whitespace()
+    const NOUNS: &[&str] = &[
+        "palavras",
+        "palavra",
+        "words",
+        "word",
+        "frase",
+        "frases",
+        "phrase",
+        "phrases",
+        "gerenciador",
+        "manager",
+        "senha",
+        "senhas",
+        "password",
+        "passwords",
+        "passphrase",
+    ];
+    let word = |w: &str| {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let mut words = v.split_whitespace();
+    words
         .next()
-        .is_some_and(|w| ADVICE.contains(&w.to_lowercase().as_str()))
+        .is_some_and(|w| IMPERATIVES.contains(&word(w).as_str()))
+        && words.any(|w| NOUNS.contains(&word(w).as_str()))
 }
 
 /// An identifier written in code, not a secret: letters only, with `_` or `.` inside (`self.password`,
@@ -2954,6 +2988,41 @@ mod tests {
             "token = jwt.encode(payload, key, algorithm=\"HS256\")",
             "SECRET_KEY = os.environ[\"SECRET_KEY\"]",
             "EAAT is a word",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn only_advice_about_passphrases_is_exempt() {
+        for input in [
+            "passphrase: a correct horse battery staple",
+            "Passphrase: the quick brown fox 4829",
+            "senha frase: uma frase muito secreta",
+            "passphrase: is this the one",
+            "passphrase: com muitas palavras secretas",
+            "passphrase: use correct horse battery 4829 staple",
+            "passphrase: Zq8vK2mXp9 words",
+        ] {
+            let got = r(input);
+            assert!(got.ends_with("[REDACTED]"), "{input} -> {got}");
+            assert!(
+                !got.contains("correct")
+                    && !got.contains("quick")
+                    && !got.contains("muito")
+                    && !got.contains("Zq8vK"),
+                "{input} -> {got}"
+            );
+        }
+        for keep in [
+            "Passphrase: use quatro palavras comuns",
+            "Passphrase: escolha uma frase longa",
+            "o dia frase: uma frase qualquer de exemplo do dia",
+            "mensenha frase: uma frase qualquer de exemplo",
+            "passphrase: choose four common words",
+            "Passphrase: evite senhas curtas.",
+            "passphrase: never reuse a password",
+            "passphrase: prefira um gerenciador de senhas",
         ] {
             assert_eq!(r(keep), keep, "{keep}");
         }
