@@ -213,9 +213,16 @@ fn the_service_refuses_a_caller_inside_the_agents_slice() {
     // refuses such a peer (KALANGO_KNOWD_AGENT_SLICE marks a slice for tests); the window shows it as an error.
     let mut w = World::new();
     w.cli(&["init", "--vault", w.data.join("cofre").to_str().unwrap()]);
-    // the test process's own cgroup is the "agents slice" for this service
+    // the test process's own cgroup scope is the "agents slice" for this service
     let cg = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
-    let line = cg.lines().find_map(|l| l.split("::").nth(1)).unwrap_or("/").trim().to_owned();
+    // the service matches one path component (a slice or scope name), so take the last one of our own cgroup
+    let line = cg
+        .lines()
+        .find_map(|l| l.split("::").nth(1))
+        .and_then(|p| p.trim().rsplit('/').next())
+        .filter(|c| !c.is_empty())
+        .unwrap_or("kalango-agentes.slice")
+        .to_owned();
     w.knowd = Some(
         Command::new(bin("kalango-knowd"))
             .env("XDG_RUNTIME_DIR", &w.run)

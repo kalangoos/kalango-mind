@@ -21,14 +21,17 @@ fn translatable_strings() -> Vec<(String, String)> {
     let mut found = Vec::new();
     for f in files {
         let name = f.file_name().unwrap().to_string_lossy().into_owned();
-        if name.ends_with("tests.rs") || name == "icon_data.rs" {
+        if name.ends_with("tests.rs") || name == "icon_data.rs" || name == "i18n.rs" {
             continue;
         }
         let src = std::fs::read_to_string(&f).unwrap();
         let b = src.as_bytes();
         let mut i = 0;
         while i < b.len() {
-            let rest = &src[i..];
+            let Some(rest) = src.get(i..) else {
+                i += 1;
+                continue;
+            };
             let hit = ["tr(", "trf("].iter().find(|p| rest.starts_with(**p));
             let prev_ok = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
             if let (Some(p), true) = (hit, prev_ok) {

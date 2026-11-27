@@ -1,1 +1,23 @@
-{}
+{
+ "Close": "Fechar",
+ "Maximize": "Maximizar",
+ "Minimize": "Minimizar",
+ "Go to": "Ir para",
+ "Kalango Mind": "Kalango Mind",
+ "Search knowledge or ask…": "Buscar no conhecimento ou pedir…",
+ "Explorer": "Explorador",
+ "Review": "Revisão",
+ "Timeline": "Linha do tempo",
+ "Vault": "Cofre",
+ "Context": "Contexto",
+ "Permissions": "Permissões",
+ "Quarantine": "Quarentena",
+ "Forget and export": "Esquecer e exportar",
+ "Settings": "Ajustes",
+ "This screen is not in this version yet. What it needs from the engine is not there either.": "Esta tela ainda não está nesta versão. O que ela precisa do motor também ainda não existe.",
+ "The engine is running.": "O motor está ligado.",
+ "Your knowledge is here": "Seu conhecimento está aqui",
+ "The list and the graph come in the next screens.": "A lista e o grafo vêm nas próximas telas.",
+ "empty answer": "resposta vazia",
+ "{docs} notes · {assertions} claims · {entities} entities": "{docs} notas · {assertions} afirmações · {entities} entidades"
+}
