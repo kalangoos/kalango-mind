@@ -1074,11 +1074,18 @@ fn placeholder(v: &str) -> bool {
         // `<chave>`, `<nonce>`, `<namespace>/<secret>`: angle brackets around words, no digit, are a placeholder
         || t.starts_with('<') && t.contains('>') && !t.chars().any(|c| c.is_ascii_digit())
         || shell_var(t)
+        // a reference to an environment variable (`env:CLIENT_SECRET`), not the secret itself
+        || l.strip_prefix("env:").is_some_and(|n| {
+            !n.is_empty() && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        })
         || (l.starts_with("your-") || l.starts_with("your_")) && placeholder_words(&l[5..])
         || (l.ends_with("-here") || l.ends_with("_here")) && placeholder_words(&l[..l.len() - 5])
         || matches!(
             l.as_str(),
             "changeme"
+                | "replace_me"
+                | "replace-me"
+                | "replaceme"
                 | "change-me"
                 | "placeholder"
                 | "example"
@@ -1274,11 +1281,9 @@ fn looks_secret(v: &str) -> bool {
 
 /// `looks_secret` for a value that was written inside quotes (`quoted`) or not.
 fn looks_secret_q(v: &str, quoted: bool) -> bool {
-    // a value that opens with a backtick is a code span (`Operator::new`); one that only ends with it is the end of a
-    // span that began before the key (`password: xyz`), and the backtick is not part of the value
-    if v.starts_with('`') {
-        return false;
-    }
+    // a value with a backtick at its start or in its middle is a code span (`Operator::new`, and `code_or_path_q`
+    // says so); one that only ends with it is the end of a span that began before the key (`password: xyz`), and the
+    // backtick is not part of the value
     let v = v.trim_end_matches('`');
     // `secretName:` is a label and `--from-literal=password=$X` a `name=value` pair: neither is the value itself
     if code_or_path_q(v, quoted)
@@ -3615,6 +3620,66 @@ mod tests {
         ] {
             assert_eq!(r(keep), keep, "{keep}");
         }
+    }
+
+    #[test]
+    fn flag_and_sentence_words_are_each_needed() {
+        // the last word of a flag name decides: `--token` is a secret flag, `--token-file` is not
+        assert_eq!(
+            r("run --token Zq8vK2mXp9aB3 now"),
+            "run --token [REDACTED] now"
+        );
+        assert_eq!(r("--TOKEN Zq8vK2mXp9aB3"), "--TOKEN [REDACTED]");
+        // a compound name that no sentence rule reads: only the flag rule can catch it
+        assert_eq!(
+            r("run --github-token Zq8vK2mXp9aB3 now"),
+            "run --github-token [REDACTED] now"
+        );
+        assert_eq!(
+            r("run --token-file Zq8vK2mXp9aB3 now"),
+            "run --token-file Zq8vK2mXp9aB3 now"
+        );
+        // `was`, like `is` and `é`, joins a compound secret name to its value
+        assert_eq!(
+            r("the db_password was Zq8vK2mXp9aB3"),
+            "the db_password was [REDACTED]"
+        );
+        assert_eq!(
+            r("db_password is Zq8vK2mXp9aB3"),
+            "db_password is [REDACTED]"
+        );
+        assert_eq!(r("db_password é Zq8vK2mXp9aB3"), "db_password é [REDACTED]");
+        assert_eq!(
+            r("db_password has Zq8vK2mXp9aB3"),
+            "db_password has Zq8vK2mXp9aB3"
+        );
+    }
+
+    #[test]
+    fn references_and_markers_are_not_secrets() {
+        for keep in [
+            "--client-secret env:CLIENT_SECRET",
+            "--password env:DB_PASSWORD",
+            "<secret>REPLACE_ME</secret>",
+            "<password>CHANGEME</password>",
+            "<password>replace-me</password>",
+            "<apikey>TODO</apikey>",
+            "<secret>PLACEHOLDER</secret>",
+            "<secret>REPLACEME</secret>",
+            "<secret>example</secret>",
+            "<token>FIXME</token>",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+        // a variable name after `env:` is a reference; anything else there is a value
+        assert_eq!(
+            r("--client-secret env:Zq8vK2mXp9aB3!"),
+            "--client-secret [REDACTED]"
+        );
+        assert_eq!(
+            r("<secret>Zq8vK2mXp9aB3</secret>"),
+            "<secret>[REDACTED]</secret>"
+        );
     }
 
     #[test]
