@@ -590,6 +590,17 @@ colchete (`x_Zq8vK2(…`) passa a ser tomada por código: limite aceito.
   agora 11. Nenhuma linha que era apagada deixou de ser nos corpora anteriores (`sec` a `sec13`, `p2`, `p5`, `p6`), e
   nenhum apagamento novo em `ben7` a `ben12`, `bensec12`, `ben_sec13` e `benign_s`.
 
+**Rodada 16.** Palavras minúsculas ligadas por `-`, `/` ou `_` só são tomadas por nome quando a chave **não** nomeia uma
+senha: sob `password`, `passwd`, `passphrase`, `pwd`, `senha` ou `*_pass` o valor `correct-horse-battery-staple` é
+apagado (uma passphrase estilo diceware), e sob `secret`, `token`, `key` ou `credential` também, a não ser que seja um
+caminho com `/` (`pullsecret: argocd/dockerhub-secret`). Fora dessas chaves nada muda (`service: my-app-backend`,
+`namespace=team-payments`, `image: nginx-proxy`); a chave `pass` sozinha (`--- PASS: TestName`, "all pass: …") continua
+isenta. Medido de novo: 0 apagamentos novos contra a base em 47.798 parágrafos de docs; em 309.317 parágrafos, 9 a mais que
+na rodada 15 (todos valores de exemplo sob chaves de senha: `NewPassword: 'new-password'`, `SECRET_KEY="change-me-…"`,
+`existingSecret: …`); nenhum corpus de vazamento ou de texto normal mudou. **Limite**: uma passphrase de palavras ligadas
+por `_` sob uma chave que não é `passphrase` (`password=correct_horse_battery`) continua passando, por parecer um
+identificador de código.
+
 ### Taxas medidas (corpus do crítico, rodadas 6 a 15, `probe`, 2026-11-26)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
