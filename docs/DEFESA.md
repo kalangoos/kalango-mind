@@ -320,7 +320,7 @@ não esteja na lista. CPF é só **classificado** (`detect`), não apagado. Valo
 "senha"/"token"/"login"/"codes" (uma data) podem ser redigidos sem ser segredo; quem escreve "chave" perto de um
 número de nota fiscal ("chave de acesso da NF-e") fica de fora de propósito.
 
-### Taxas medidas (corpus do crítico, rodadas 6 e 7, `probe`, 2026-11-26)
+### Taxas medidas (corpus do crítico, rodadas 6 a 9, `probe`, 2026-11-26)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
 nos falsos positivos, texto normal que o apagador altera.
