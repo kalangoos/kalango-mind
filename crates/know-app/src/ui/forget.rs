@@ -1,0 +1,780 @@
+//! "Esquecer e exportar": forget an item with the cascade in view, and take knowledge out. Left column: the four
+//! scopes, the target, the cascade, the buttons; right column (below it when narrow): the export. Forgetting
+//! happens only on the person's click on "Esquecer de verdade", after the service's own preview was shown; the
+//! calls go through the worker with a generation, so an old answer never repaints a newer screen.
+//! Measures: the design's page "39 · Kalango Mind · Esquecer e exportar" (wide, light, narrow) and the three
+//! frames of "Fluxo 3 · Esquecer" (confirm, fades away, forgotten).
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gtk::glib;
+use gtk::prelude::*;
+
+use super::clamp::Clamp;
+use super::widgets::{self, button, hbox, icon, label, vbox, Kind};
+use super::{Ctx, Layout};
+use crate::api::ApiError;
+use crate::forget::{
+    self, can_confirm, Cascade, ExportFormat, ExportOptions, ForgetDone, Phase, PreviewAnswer, Previewed, Scope,
+    TargetKind,
+};
+use crate::i18n::{tr, trf};
+use crate::vm::{EngineState, Tone};
+use crate::worker::Req;
+
+pub struct Forget {
+    pub root: gtk::Box,
+    ctx: Rc<Ctx>,
+    columns: gtk::Box,
+    left_clamp: Clamp,
+    export_panel: gtk::Box,
+    tabs: Vec<gtk::ToggleButton>,
+    scope: Cell<Scope>,
+    target_box: gtk::Box,
+    entry: gtk::Entry,
+    see: gtk::Button,
+    hint: gtk::Label,
+    result: gtk::Box,
+    unavailable: gtk::Box,
+    phase: RefCell<Phase>,
+    /// The rows of the cascade on the screen (they fade away once it is forgotten).
+    cascade_rows: RefCell<Vec<gtk::Widget>>,
+    generation: Cell<u64>,
+    pulse: Cell<u64>,
+    ready: Cell<bool>,
+    // export
+    export_options: RefCell<ExportOptions>,
+    export_tainted: gtk::Switch,
+    export_sensitive: gtk::Switch,
+    export_note: gtk::Label,
+    export_warning: gtk::Label,
+    export_button: gtk::Button,
+    export_result: gtk::Label,
+    export_generation: Cell<u64>,
+    export_busy: Cell<bool>,
+}
+
+fn caps(text: &str) -> gtk::Label {
+    label(&text.to_uppercase(), &["muted", "t10", "semibold"])
+}
+
+fn card() -> gtk::Box {
+    let c = vbox(10);
+    c.add_css_class("card");
+    c
+}
+
+/// A banner card (the design's "Fora do nosso alcance"): icon, title, text.
+fn banner(tone: Tone, ic: &'static str, title: &str, text: &str) -> gtk::Box {
+    let b = hbox(12);
+    b.add_css_class("banner");
+    b.add_css_class(tone.class());
+    let i = hbox(0);
+    i.add_css_class("banner-icon");
+    i.set_valign(gtk::Align::Start);
+    i.append(&icon(ic, 16, &[match tone {
+        Tone::Error => "error-fg",
+        Tone::Ok => "ok-fg",
+        Tone::Warn => "warn-fg",
+        _ => "text2",
+    }]));
+    b.append(&i);
+    let col = vbox(2);
+    col.set_hexpand(true);
+    col.append(&widgets::wrapping(title, &["banner-title"]));
+    col.append(&widgets::wrapping(text, &["banner-text"]));
+    b.append(&col);
+    b
+}
+
+fn out_of_reach() -> gtk::Box {
+    let b = banner(
+        Tone::Warn,
+        "alert",
+        tr("Out of our reach"),
+        tr("Copies outside the database are not reached: the vault's git history, Syncthing, backups and SSD blocks. Erase them there if you need to."),
+    );
+    b.set_widget_name("out-of-reach");
+    b
+}
+
+fn switch_row(title: &str) -> (gtk::Box, gtk::Switch) {
+    let row = hbox(10);
+    let l = widgets::wrapping(title, &["t12"]);
+    row.append(&l);
+    let sw = gtk::Switch::new();
+    sw.set_valign(gtk::Align::Center);
+    sw.set_halign(gtk::Align::End);
+    row.append(&sw);
+    (row, sw)
+}
+
+impl Forget {
+    pub fn new(ctx: Rc<Ctx>) -> Rc<Forget> {
+        let root = vbox(0);
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+        root.set_widget_name("forget");
+
+        // ---- left column
+        let left = vbox(14);
+        let head = vbox(4);
+        head.append(&widgets::wrapping(tr("Forget"), &["title22"]));
+        head.append(&widgets::wrapping(
+            tr("Forgetting erases from the disk of truth: database, WAL, indexed text, vectors and the generated note."),
+            &["muted", "t13"],
+        ));
+        left.append(&head);
+
+        let (seg, tabs) = widgets::segmented(&Scope::ALL.map(Scope::title), |_| {});
+        seg.set_halign(gtk::Align::Start);
+        seg.set_widget_name("scopes");
+        for (t, s) in tabs.iter().zip(Scope::ALL) {
+            t.set_widget_name(match s {
+                Scope::Item => "tab-item",
+                Scope::Source => "tab-source",
+                Scope::Person => "tab-person",
+                Scope::Everything => "tab-everything",
+            });
+        }
+        left.append(&seg);
+
+        // the target: a field, and the button that asks the service what would go
+        let target_box = vbox(8);
+        let field_row = hbox(8);
+        let field = hbox(8);
+        field.add_css_class("searchbox");
+        field.set_hexpand(true);
+        field.append(&icon("search", 13, &["muted-fg"]));
+        let entry = gtk::Entry::new();
+        entry.set_widget_name("forget-entry");
+        entry.set_hexpand(true);
+        entry.set_placeholder_text(Some(tr("Path of a note, or ent-… / asr-… code")));
+        field.append(&entry);
+        field_row.append(&field);
+        let see = button(tr("See what goes"), Kind::Secondary);
+        see.set_widget_name("btn-preview");
+        field_row.append(&see);
+        target_box.append(&field_row);
+        let hint = widgets::wrapping("", &["muted", "t11"]);
+        hint.set_widget_name("target-hint");
+        target_box.append(&hint);
+        left.append(&target_box);
+
+        let result = vbox(12);
+        result.set_widget_name("forget-result");
+        left.append(&result);
+
+        let unavailable = vbox(0);
+        unavailable.set_visible(false);
+        left.append(&unavailable);
+
+        // ---- right column: export
+        let export_panel = card();
+        export_panel.set_widget_name("export-panel");
+        export_panel.set_valign(gtk::Align::Start);
+        export_panel.append(&caps(tr("Export")));
+        let (fmt, fmt_buttons) = widgets::segmented(&[tr("Markdown vault"), tr("JSON")], |_| {});
+        fmt.set_halign(gtk::Align::Fill);
+        fmt.set_widget_name("export-format");
+        fmt_buttons[0].set_widget_name("format-vault");
+        fmt_buttons[1].set_widget_name("format-json");
+        export_panel.append(&fmt);
+        let (tainted_row, export_tainted) = switch_row(tr("Include items with external content (taint)"));
+        export_tainted.set_widget_name("switch-tainted");
+        let (sensitive_row, export_sensitive) = switch_row(tr("Include sensitive items"));
+        export_sensitive.set_widget_name("switch-sensitive");
+        export_panel.append(&tainted_row);
+        export_panel.append(&sensitive_row);
+        let export_warning = widgets::wrapping("", &["warn-fg", "t11"]);
+        export_warning.set_visible(false);
+        export_panel.append(&export_warning);
+        let export_note = widgets::wrapping("", &["muted", "t11"]);
+        export_panel.append(&export_note);
+        let export_button = button(tr("Export…"), Kind::Primary);
+        export_button.set_widget_name("btn-export");
+        export_panel.append(&export_button);
+        let export_result = widgets::wrapping("", &["t11"]);
+        export_result.set_widget_name("export-result");
+        export_result.set_visible(false);
+        export_panel.append(&export_result);
+
+        // ---- the columns: side by side when wide, stacked when narrow
+        let columns = hbox(16);
+        columns.set_margin_top(20);
+        columns.set_margin_bottom(16);
+        columns.set_margin_start(16);
+        columns.set_margin_end(16);
+        let left_clamp = Clamp::new(4000, &left);
+        left_clamp.set_hexpand(true);
+        columns.append(&left_clamp);
+        columns.append(&export_panel);
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_vexpand(true);
+        scroller.set_hexpand(true);
+        scroller.set_child(Some(&columns));
+        root.append(&scroller);
+
+        let me = Rc::new(Forget {
+            root,
+            ctx,
+            columns,
+            left_clamp,
+            export_panel,
+            tabs,
+            scope: Cell::new(Scope::Item),
+            target_box,
+            entry,
+            see,
+            hint,
+            result,
+            unavailable,
+            phase: RefCell::new(Phase::Idle),
+            cascade_rows: RefCell::new(Vec::new()),
+            generation: Cell::new(0),
+            pulse: Cell::new(0),
+            ready: Cell::new(false),
+            export_options: RefCell::new(ExportOptions::default()),
+            export_tainted,
+            export_sensitive,
+            export_note,
+            export_warning,
+            export_button,
+            export_result,
+            export_generation: Cell::new(0),
+            export_busy: Cell::new(false),
+        });
+        me.wire(&fmt_buttons);
+        me.render();
+        me.sync_export();
+        me.set_layout(Layout::of(me.ctx.window.default_width()));
+        me
+    }
+
+    fn wire(self: &Rc<Self>, fmt_buttons: &[gtk::ToggleButton]) {
+        for (t, s) in self.tabs.iter().zip(Scope::ALL) {
+            let w = Rc::downgrade(self);
+            t.connect_toggled(move |t| {
+                if t.is_active() {
+                    if let Some(me) = w.upgrade() {
+                        me.pick_scope(s);
+                    }
+                }
+            });
+        }
+        let w = Rc::downgrade(self);
+        self.see.connect_clicked(move |_| {
+            if let Some(me) = w.upgrade() {
+                me.ask_preview();
+            }
+        });
+        let w = Rc::downgrade(self);
+        self.entry.connect_activate(move |_| {
+            if let Some(me) = w.upgrade() {
+                me.ask_preview();
+            }
+        });
+        let w = Rc::downgrade(self);
+        self.entry.connect_changed(move |_| {
+            if let Some(me) = w.upgrade() {
+                me.target_edited();
+            }
+        });
+        for (b, f) in fmt_buttons.iter().zip([ExportFormat::Vault, ExportFormat::Json]) {
+            let w = Rc::downgrade(self);
+            b.connect_toggled(move |b| {
+                if b.is_active() {
+                    if let Some(me) = w.upgrade() {
+                        me.export_options.borrow_mut().format = f;
+                        me.sync_export();
+                    }
+                }
+            });
+        }
+        for sw in [&self.export_tainted, &self.export_sensitive] {
+            let w = Rc::downgrade(self);
+            sw.connect_active_notify(move |_| {
+                if let Some(me) = w.upgrade() {
+                    {
+                        let mut o = me.export_options.borrow_mut();
+                        o.include_tainted = me.export_tainted.is_active();
+                        o.include_sensitive = me.export_sensitive.is_active();
+                    }
+                    me.sync_export();
+                }
+            });
+        }
+        let w = Rc::downgrade(self);
+        self.export_button.connect_clicked(move |_| {
+            if let Some(me) = w.upgrade() {
+                me.begin_export();
+            }
+        });
+    }
+
+    pub fn set_layout(&self, l: Layout) {
+        let wide = l == Layout::Wide;
+        self.columns.set_orientation(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
+        self.left_clamp.set_max(if wide { 760 } else { 4000 });
+        self.export_panel.set_size_request(if wide { 300 } else { -1 }, -1);
+        self.export_panel.set_hexpand(!wide);
+    }
+
+    /// The engine state changed: the buttons that need the engine follow it.
+    pub fn set_state(self: &Rc<Self>, state: &EngineState) {
+        self.ready.set(state.is_ready());
+        self.sync_buttons();
+        self.sync_export();
+    }
+
+    /// The page opens: fade in (and a target handed over by another screen keeps its place).
+    pub fn show(&self) {
+        self.ctx.anims.fade_in(&self.root);
+    }
+
+    /// Another screen hands a target over ("Esquecer…" in the explorer): the field takes it and asks for the preview.
+    #[allow(dead_code)]
+    pub fn open_target(self: &Rc<Self>, target: &str) {
+        self.tabs[0].set_active(true);
+        self.entry.set_text(target);
+        self.ask_preview();
+    }
+
+    fn pick_scope(self: &Rc<Self>, s: Scope) {
+        self.scope.set(s);
+        let item = s.available();
+        self.target_box.set_visible(item);
+        self.result.set_visible(item);
+        widgets::clear(&self.unavailable);
+        self.unavailable.set_visible(!item);
+        if let Some(text) = s.unavailable_text() {
+            let b = banner(Tone::Info, "info", tr("Not available yet"), text);
+            b.set_widget_name("scope-unavailable");
+            self.unavailable.append(&b);
+            self.ctx.anims.fade_in(&b);
+        }
+    }
+
+    // ---- the flow
+
+    fn target_edited(self: &Rc<Self>) {
+        // a new text makes the old preview stale: nothing may be confirmed for a target that is not the one shown
+        let stale = !matches!(*self.phase.borrow(), Phase::Idle);
+        if stale && !matches!(*self.phase.borrow(), Phase::Confirming(_)) {
+            self.set_phase(Phase::Idle);
+        }
+        self.sync_buttons();
+    }
+
+    fn ask_preview(self: &Rc<Self>) {
+        if !self.ready.get() || matches!(*self.phase.borrow(), Phase::Confirming(_)) {
+            return;
+        }
+        let target = match forget::normalize_target(self.entry.text().as_str()) {
+            Ok(t) => t,
+            Err(p) => {
+                self.hint.set_text(p.text());
+                return;
+            }
+        };
+        self.hint.set_text("");
+        let g = self.generation.get() + 1;
+        self.generation.set(g);
+        self.set_phase(Phase::Previewing { target: target.clone() });
+        self.ctx.worker.send(Req::ForgetPreview { generation: g, target });
+    }
+
+    /// The worker's preview answer.
+    pub fn on_preview(self: &Rc<Self>, generation: u64, target: &str, result: Result<PreviewAnswer, ApiError>) {
+        if generation != self.generation.get() {
+            return;
+        }
+        self.set_phase(forget::after_preview(target, result));
+    }
+
+    /// "Esquecer de verdade": only reachable from a preview that has something in it, only by the click.
+    fn confirm(self: &Rc<Self>) {
+        let current = self.phase.borrow().clone();
+        let Phase::Preview(previewed) = current.clone() else { return };
+        if !can_confirm(&current) {
+            return;
+        }
+        let g = self.generation.get() + 1;
+        self.generation.set(g);
+        self.set_phase(Phase::Confirming(previewed.clone()));
+        self.ctx.worker.send(Req::ForgetConfirm { generation: g, previewed });
+    }
+
+    /// The worker's answer to the confirmed call.
+    pub fn on_forgotten(self: &Rc<Self>, generation: u64, result: Result<ForgetDone, ApiError>) {
+        if generation != self.generation.get() {
+            return;
+        }
+        let previewed = match &*self.phase.borrow() {
+            Phase::Confirming(p) => p.clone(),
+            _ => return,
+        };
+        let phase = forget::after_confirm(previewed, result);
+        let gone = matches!(phase, Phase::Forgotten { .. });
+        self.set_phase(phase);
+        if gone {
+            self.ctx.toast(tr("Forgotten · erased from the disk, with what derived from it."), Tone::Ok);
+            self.ctx.refresh();
+        }
+    }
+
+    fn cancel(self: &Rc<Self>) {
+        self.generation.set(self.generation.get() + 1);
+        self.set_phase(Phase::Idle);
+    }
+
+    fn set_phase(self: &Rc<Self>, p: Phase) {
+        let was_confirming = matches!(*self.phase.borrow(), Phase::Confirming(_));
+        let now_forgotten = matches!(p, Phase::Forgotten { .. });
+        *self.phase.borrow_mut() = p;
+        if was_confirming && now_forgotten {
+            self.render_forgotten();
+        } else {
+            self.render();
+        }
+        self.sync_buttons();
+    }
+
+    fn sync_buttons(&self) {
+        let busy = matches!(*self.phase.borrow(), Phase::Previewing { .. } | Phase::Confirming(_));
+        let has_text = !self.entry.text().trim().is_empty();
+        self.see.set_sensitive(self.ready.get() && has_text && !busy);
+        self.entry.set_sensitive(!matches!(*self.phase.borrow(), Phase::Confirming(_)));
+    }
+
+    // ---- drawing
+
+    fn render(self: &Rc<Self>) {
+        self.stop_pulse();
+        widgets::clear(&self.result);
+        self.cascade_rows.borrow_mut().clear();
+        let phase = self.phase.borrow().clone();
+        match phase {
+            Phase::Idle => {
+                self.result.append(&widgets::wrapping(
+                    tr("Pick what to forget: the engine shows everything that goes before it deletes anything."),
+                    &["muted", "t12"],
+                ));
+            }
+            Phase::Previewing { target } => {
+                self.result.append(&self.target_card(&target, None));
+                let (sk, blocks) = widgets::skeleton(3);
+                sk.set_widget_name("preview-loading");
+                self.result.append(&sk);
+                let alive = Rc::new(Cell::new(true));
+                self.ctx.anims.shimmer(blocks, alive.clone());
+                let a2 = alive.clone();
+                sk.connect_unmap(move |_| a2.set(false));
+            }
+            Phase::Preview(p) => self.render_cascade(&p, false),
+            Phase::Confirming(p) => self.render_cascade(&p, true),
+            Phase::Forgotten { previewed, done } => self.render_done(&previewed, &done),
+            Phase::Failed { target, message } => {
+                let b = banner(Tone::Error, "alert", &trf("Could not forget {target}", &[("target", target)]), &message);
+                b.set_widget_name("forget-failed");
+                self.result.append(&b);
+            }
+        }
+    }
+
+    fn target_card(&self, target: &str, total: Option<usize>) -> gtk::Box {
+        let kind = TargetKind::of(target);
+        let c = card();
+        c.set_widget_name("target-card");
+        let row = hbox(10);
+        row.append(&icon(kind.icon(), 18, &["accent-fg"]));
+        let col = vbox(2);
+        col.set_hexpand(true);
+        col.append(&widgets::ellipsized(target, &["mono", "medium"]));
+        let sub = match total {
+            Some(n) => trf("{kind} · {n} items go with it", &[("kind", kind.label().to_owned()), ("n", n.to_string())]),
+            None => kind.label().to_owned(),
+        };
+        col.append(&widgets::wrapping(&sub, &["muted", "t11"]));
+        row.append(&col);
+        c.append(&row);
+        c
+    }
+
+    /// The cascade (preview and confirming): the target, the rows, the warning and the buttons.
+    fn render_cascade(self: &Rc<Self>, p: &Previewed, confirming: bool) {
+        let cascade: &Cascade = &p.cascade;
+        self.result.append(&self.target_card(p.target(), Some(cascade.total())));
+        if cascade.is_empty() {
+            self.result.append(&widgets::wrapping(
+                tr("There is nothing to forget for this target."),
+                &["muted", "t12"],
+            ));
+            let cancel = button(tr("Close"), Kind::Flat);
+            cancel.set_widget_name("btn-cancel");
+            cancel.set_halign(gtk::Align::Start);
+            let w = Rc::downgrade(self);
+            cancel.connect_clicked(move |_| {
+                if let Some(me) = w.upgrade() {
+                    me.cancel();
+                }
+            });
+            self.result.append(&cancel);
+            return;
+        }
+        let head = hbox(8);
+        head.append(&caps(tr("What will be erased")));
+        head.append(&widgets::spacer());
+        head.append(&label(tr("in one transaction"), &["muted", "t11"]));
+        self.result.append(&head);
+
+        let list = vbox(0);
+        list.add_css_class("card");
+        list.add_css_class("flush");
+        list.set_widget_name("cascade");
+        let mut rows = Vec::new();
+        for (i, r) in cascade.rows.iter().enumerate() {
+            let row = hbox(10);
+            row.add_css_class("cascade-row");
+            if i > 0 {
+                row.add_css_class("sep");
+            }
+            row.set_widget_name(&format!("cascade-{i}"));
+            row.append(&icon(r.kind.icon(), 14, &["text2"]));
+            let name = widgets::wrapping(r.kind.label(), &["t12", "medium"]);
+            name.set_hexpand(false);
+            row.append(&name);
+            let hint = widgets::wrapping(r.kind.hint(), &["muted", "t11"]);
+            hint.set_xalign(1.0);
+            hint.set_justify(gtk::Justification::Right);
+            row.append(&hint);
+            let n = label(&r.count.to_string(), &["count-pill", "tnum"]);
+            n.set_valign(gtk::Align::Center);
+            row.append(&n);
+            list.append(&row);
+            rows.push(row.upcast::<gtk::Widget>());
+        }
+        if cascade.unknown > 0 {
+            let row = hbox(10);
+            row.add_css_class("cascade-row");
+            row.add_css_class("sep");
+            row.append(&widgets::wrapping(tr("Other items"), &["t12", "medium"]));
+            row.append(&widgets::spacer());
+            row.append(&label(&cascade.unknown.to_string(), &["count-pill", "tnum"]));
+            list.append(&row);
+            rows.push(row.upcast::<gtk::Widget>());
+        }
+        self.result.append(&list);
+        *self.cascade_rows.borrow_mut() = rows;
+        self.ctx.anims.enter_rows(&self.cascade_rows.borrow());
+
+        if confirming {
+            let bar = gtk::ProgressBar::new();
+            bar.set_widget_name("forget-progress");
+            self.result.append(&label(tr("erasing in one transaction…"), &["error-fg", "t12"]));
+            self.result.append(&bar);
+            self.start_pulse(&bar);
+        }
+        self.result.append(&out_of_reach());
+
+        let actions = hbox(8);
+        let go = button(if confirming { tr("Forgetting…") } else { tr("Forget for real") }, Kind::Danger);
+        go.set_widget_name("btn-forget");
+        go.set_sensitive(!confirming);
+        let w = Rc::downgrade(self);
+        go.connect_clicked(move |_| {
+            if let Some(me) = w.upgrade() {
+                me.confirm();
+            }
+        });
+        let cancel = button(tr("Cancel"), Kind::Flat);
+        cancel.set_widget_name("btn-cancel");
+        cancel.set_sensitive(!confirming);
+        let w = Rc::downgrade(self);
+        cancel.connect_clicked(move |_| {
+            if let Some(me) = w.upgrade() {
+                me.cancel();
+            }
+        });
+        actions.append(&go);
+        actions.append(&cancel);
+        self.result.append(&actions);
+        self.result.append(&widgets::wrapping(
+            tr("Asks for your approval: an agent never forgets by itself."),
+            &["muted", "t11"],
+        ));
+    }
+
+    fn start_pulse(self: &Rc<Self>, bar: &gtk::ProgressBar) {
+        let id = self.pulse.get() + 1;
+        self.pulse.set(id);
+        let bar = bar.clone();
+        let w = Rc::downgrade(self);
+        glib::timeout_add_local(std::time::Duration::from_millis(90), move || match w.upgrade() {
+            Some(me) if me.pulse.get() == id => {
+                bar.pulse();
+                glib::ControlFlow::Continue
+            }
+            _ => glib::ControlFlow::Break,
+        });
+    }
+
+    fn stop_pulse(&self) {
+        self.pulse.set(self.pulse.get() + 1);
+    }
+
+    /// The deletion is done: the rows of the cascade go away one after the other, then the summary fades in.
+    fn render_forgotten(self: &Rc<Self>) {
+        self.stop_pulse();
+        let rows: Vec<gtk::Widget> = self.cascade_rows.borrow().clone();
+        // the answer card replaces the buttons and the progress; the rows already on the screen stay until they fade
+        let Phase::Forgotten { previewed, done } = self.phase.borrow().clone() else {
+            return;
+        };
+        let mut list = None;
+        let mut c = self.result.first_child();
+        while let Some(w) = c {
+            if w.widget_name() == "cascade" {
+                list = Some(w);
+                break;
+            }
+            c = w.next_sibling();
+        }
+        // remove everything under the cascade, keep the target card and the cascade
+        let mut c = self.result.first_child();
+        while let Some(w) = c {
+            c = w.next_sibling();
+            let n = w.widget_name();
+            if n != "target-card" && n != "cascade" {
+                self.result.remove(&w);
+            }
+        }
+        for (i, r) in rows.iter().enumerate() {
+            let r = r.clone();
+            let anims = self.ctx.anims.clone();
+            let delay = crate::motion::cascade_delay_ms(i) as u64 + 40;
+            glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || anims.reveal(&r, false));
+        }
+        if let Some(list) = list {
+            let anims = self.ctx.anims.clone();
+            let delay = (crate::motion::cascade_delay_ms(rows.len()) as u64) + 420;
+            glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || anims.reveal(&list, false));
+        }
+        let _ = &previewed;
+        let summary = self.done_card(&done);
+        self.result.append(&summary);
+        self.ctx.anims.fade_in(&summary);
+    }
+
+    fn done_card(self: &Rc<Self>, done: &ForgetDone) -> gtk::Box {
+        let c = vbox(10);
+        c.set_widget_name("forgotten");
+        let head = hbox(8);
+        head.append(&icon("check", 16, &["ok-fg"]));
+        head.append(&label(tr("Forgotten"), &["t13", "semibold"]));
+        c.append(&head);
+        c.append(&widgets::wrapping(&done.removed_text(), &["t12", "text2"]));
+        for n in done.notes() {
+            c.append(&widgets::wrapping(&n, &["muted", "t11"]));
+        }
+        c.append(&out_of_reach());
+        let again = button(tr("Forget another"), Kind::Secondary);
+        again.set_widget_name("btn-another");
+        again.set_halign(gtk::Align::Start);
+        let w = Rc::downgrade(self);
+        again.connect_clicked(move |_| {
+            if let Some(me) = w.upgrade() {
+                me.entry.set_text("");
+                me.entry.grab_focus();
+            }
+        });
+        c.append(&again);
+        c
+    }
+
+    fn render_done(self: &Rc<Self>, previewed: &Previewed, done: &ForgetDone) {
+        self.result.append(&self.target_card(previewed.target(), None));
+        self.result.append(&self.done_card(done));
+    }
+
+    // ---- export
+
+    fn sync_export(&self) {
+        let o = self.export_options.borrow();
+        self.export_warning.set_visible(o.warning().is_some());
+        self.export_warning.set_text(o.warning().unwrap_or(""));
+        self.export_note.set_text(match o.format {
+            ExportFormat::Vault => tr("Writes the notes in Kalango/ of the default vault. Your own notes are not touched."),
+            ExportFormat::Json => tr("Pick the file next. The engine also refreshes Kalango/ in the default vault."),
+        });
+        let tail = if o.include_tainted || o.include_sensitive {
+            tr("Items you switched on go in; the others stay out.")
+        } else {
+            tr("By default, items with external content and sensitive items stay out.")
+        };
+        self.export_note.set_text(&format!("{} {tail}", self.export_note.text()));
+        let busy = self.export_busy.get();
+        self.export_button.set_sensitive(self.ready.get() && !busy);
+        self.export_button.set_label(if busy { tr("Exporting…") } else { tr("Export…") });
+    }
+
+    fn begin_export(self: &Rc<Self>) {
+        if self.export_busy.get() || !self.ready.get() {
+            return;
+        }
+        if self.export_options.borrow().format == ExportFormat::Json {
+            let dialog = gtk::FileDialog::new();
+            dialog.set_title(tr("Save the JSON export"));
+            dialog.set_initial_name(Some("kalango-mind.json"));
+            let w = Rc::downgrade(self);
+            dialog.save(Some(&self.ctx.window), gtk::gio::Cancellable::NONE, move |r| {
+                let (Some(me), Ok(file)) = (w.upgrade(), r) else { return };
+                let Some(path) = file.path() else { return };
+                me.export_options.borrow_mut().json_file = Some(path);
+                me.send_export();
+            });
+        } else {
+            self.send_export();
+        }
+    }
+
+    fn send_export(self: &Rc<Self>) {
+        let options = self.export_options.borrow().clone();
+        if !options.ready() {
+            return;
+        }
+        let g = self.export_generation.get() + 1;
+        self.export_generation.set(g);
+        self.export_busy.set(true);
+        self.export_result.set_visible(false);
+        self.sync_export();
+        self.ctx.worker.send(Req::Export { generation: g, options });
+    }
+
+    /// The worker's export answer.
+    pub fn on_exported(self: &Rc<Self>, generation: u64, result: Result<forget::ExportDone, ApiError>) {
+        if generation != self.export_generation.get() {
+            return;
+        }
+        self.export_busy.set(false);
+        for c in ["ok-fg", "error-fg"] {
+            self.export_result.remove_css_class(c);
+        }
+        match result {
+            Ok(done) => {
+                self.export_result.set_text(&done.text());
+                self.export_result.add_css_class("ok-fg");
+                self.ctx.toast(tr("Export finished."), Tone::Ok);
+            }
+            Err(e) => {
+                self.export_result.set_text(&forget::error_text(&e));
+                self.export_result.add_css_class("error-fg");
+            }
+        }
+        self.export_result.set_visible(true);
+        self.ctx.anims.fade_in(&self.export_result);
+        self.sync_export();
+    }
+}

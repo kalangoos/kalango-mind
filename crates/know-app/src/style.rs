@@ -217,6 +217,12 @@ button.menuitem { padding: 6px 10px; border-radius: 4px; min-height: 28px; }
 .choice:hover { background: @k_raised; }
 .choice.on { border-color: @k_accent; background: @k_select; }
 .choice.disabled { opacity: 0.5; }
+/* forget: cascade rows, counts, progress */
+.cascade-row { min-height: 34px; padding: 0 12px; }
+.cascade-row.sep { border-top: 1px solid @k_border; }
+.count-pill { background: @k_surface2; border: 1px solid @k_coral; border-radius: 4px; color: @k_coral; padding: 1px 6px; font-size: 11px; font-weight: 500; }
+progressbar trough { background: @k_control; border-radius: 99px; min-height: 4px; border: none; box-shadow: none; }
+progressbar progress { background: @k_coral; border-radius: 99px; min-height: 4px; border: none; box-shadow: none; }
 checkbutton.mindradio { padding: 0; min-width: 0; min-height: 0; }
 checkbutton.mindradio radio { min-width: 14px; min-height: 14px; border-radius: 99px; border: 1.5px solid @k_dim; background-color: transparent; background-image: none; box-shadow: none; -gtk-icon-source: none; }
 checkbutton.mindradio radio:checked { border-color: @k_accent; background-image: radial-gradient(@k_accent 40%, transparent 46%); }

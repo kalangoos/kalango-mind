@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use crate::daemon::{self, Answer, Failure};
+use crate::forget::{self, ExportDone, ExportOptions, ForgetDone, PreviewAnswer, Previewed};
 
 /// Why a call did not produce data.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +82,31 @@ fn call<T: serde::de::DeserializeOwned>(sock: &Path, args: &[&str]) -> Result<T,
     let a = daemon::request(sock, &daemon::json_args(args), daemon::timeout())?;
     let out = ok_out(a)?;
     serde_json::from_str(&out).map_err(|e| ApiError::Broken(e.to_string()))
+}
+
+fn call_args<T: serde::de::DeserializeOwned>(
+    sock: &Path,
+    args: &[String],
+    timeout: std::time::Duration,
+) -> Result<T, ApiError> {
+    let a = daemon::request(sock, args, timeout)?;
+    let out = ok_out(a)?;
+    serde_json::from_str(&out).map_err(|e| ApiError::Broken(e.to_string()))
+}
+
+/// `forget <target> --preview`: what would go, nothing is touched.
+pub fn forget_preview(sock: &Path, target: &str) -> Result<PreviewAnswer, ApiError> {
+    call_args(sock, &forget::preview_args(target), daemon::timeout())
+}
+
+/// `forget <target> --yes`: removes for real. Only a [`Previewed`] target can be sent here.
+pub fn forget_confirm(sock: &Path, previewed: &Previewed) -> Result<ForgetDone, ApiError> {
+    call_args(sock, &previewed.confirm_args(), daemon::LONG)
+}
+
+/// `vault export` with the person's switches (it waits until the export ends).
+pub fn export(sock: &Path, options: &ExportOptions) -> Result<ExportDone, ApiError> {
+    call_args(sock, &options.args(), daemon::LONG)
 }
 
 pub fn status(sock: &Path) -> Result<Status, ApiError> {

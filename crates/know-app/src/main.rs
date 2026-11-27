@@ -11,6 +11,7 @@ mod api;
 mod capture;
 mod daemon;
 mod first_use;
+mod forget;
 mod i18n;
 #[rustfmt::skip]
 mod icon_data;

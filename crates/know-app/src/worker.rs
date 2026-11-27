@@ -10,6 +10,7 @@ use crate::api::{self, ApiError};
 use crate::daemon;
 use crate::i18n::tr;
 use crate::first_use::{self, Scan};
+use crate::forget::{ExportDone, ExportOptions, ForgetDone, PreviewAnswer, Previewed};
 use crate::vm::Probe;
 
 #[derive(Debug)]
@@ -22,6 +23,12 @@ pub enum Req {
     Scan,
     /// Run the service commands of the first-use plan, one after the other, stopping at the first failure.
     Apply { steps: Vec<Vec<String>> },
+    /// `forget --preview` of a typed target. The newest generation wins on the screen.
+    ForgetPreview { generation: u64, target: String },
+    /// `forget --yes`: only built from a [`Previewed`] target, only by the person's click.
+    ForgetConfirm { generation: u64, previewed: Previewed },
+    /// `vault export` with the person's switches.
+    Export { generation: u64, options: ExportOptions },
 }
 
 #[derive(Debug)]
@@ -33,6 +40,19 @@ pub enum Resp {
     EngineStarted(Result<(), String>),
     Scan(Scan),
     Applied(Result<(), String>),
+    ForgetPreview {
+        generation: u64,
+        target: String,
+        result: Result<PreviewAnswer, ApiError>,
+    },
+    ForgetDone {
+        generation: u64,
+        result: Result<ForgetDone, ApiError>,
+    },
+    ExportDone {
+        generation: u64,
+        result: Result<ExportDone, ApiError>,
+    },
 }
 
 pub struct Worker {
@@ -82,6 +102,12 @@ fn probe() -> Result<Probe, ApiError> {
     Ok(Probe { status, stats })
 }
 
+/// Runs a call against the service socket (nobody listening is `Off`).
+fn on_socket<T>(f: impl FnOnce(&std::path::Path) -> Result<T, ApiError>) -> Result<T, ApiError> {
+    let sock = daemon::socket_path().ok_or(ApiError::Off)?;
+    f(&sock)
+}
+
 fn handle(r: Req) -> Resp {
     match r {
         Req::Probe { generation } => Resp::Probe {
@@ -94,6 +120,19 @@ fn handle(r: Req) -> Resp {
             Resp::Scan(first_use::scan(&home, &daemon::data_home()))
         }
         Req::Apply { steps } => Resp::Applied(apply(&steps)),
+        Req::ForgetPreview { generation, target } => Resp::ForgetPreview {
+            generation,
+            result: on_socket(|s| api::forget_preview(s, &target)),
+            target,
+        },
+        Req::ForgetConfirm { generation, previewed } => Resp::ForgetDone {
+            generation,
+            result: on_socket(|s| api::forget_confirm(s, &previewed)),
+        },
+        Req::Export { generation, options } => Resp::ExportDone {
+            generation,
+            result: on_socket(|s| api::export(s, &options)),
+        },
     }
 }
 

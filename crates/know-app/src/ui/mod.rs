@@ -10,6 +10,7 @@ pub mod anim;
 pub mod clamp;
 pub mod explorer;
 pub mod first_use;
+pub mod forget;
 pub mod widgets;
 
 use std::cell::{Cell, RefCell};
@@ -179,6 +180,7 @@ struct Shell {
     section: Cell<Section>,
     explorer: Rc<explorer::Explorer>,
     first_use: Rc<first_use::FirstUse>,
+    forget: Rc<forget::Forget>,
     toast_box: gtk::Box,
     toast_label: gtk::Label,
     toast_serial: Cell<u64>,
@@ -392,7 +394,14 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
     stack.add_named(&explorer.root, Some(Section::Explorer.key()));
     let first_use = first_use::FirstUse::new(ctx.clone());
     stack.add_named(&first_use.root, Some(FIRST_USE_PAGE));
-    for s in Section::RAIL.iter().skip(1).chain([&Section::Settings]) {
+    let forget = forget::Forget::new(ctx.clone());
+    stack.add_named(&forget.root, Some(Section::Forget.key()));
+    for s in Section::RAIL
+        .iter()
+        .skip(1)
+        .filter(|s| **s != Section::Forget)
+        .chain([&Section::Settings])
+    {
         stack.add_named(&not_yet(*s), Some(s.key()));
     }
     let content = vbox(0);
@@ -442,6 +451,7 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         section: Cell::new(Section::Explorer),
         explorer,
         first_use,
+        forget,
         toast_box,
         toast_label,
         toast_serial: Cell::new(0),
@@ -636,6 +646,9 @@ impl Shell {
     fn navigate(self: &Rc<Self>, s: Section) {
         self.section.set(s);
         self.stack.set_visible_child_name(s.key());
+        if s == Section::Forget {
+            self.forget.show();
+        }
         for (sec, b, marker) in &self.nav_buttons {
             let on = *sec == s;
             marker.set_visible(on);
@@ -670,6 +683,7 @@ impl Shell {
         }
         self.explorer.set_layout(l);
         self.first_use.set_layout(l);
+        self.forget.set_layout(l);
     }
 
     fn dispatch(self: &Rc<Self>, r: Resp) {
@@ -683,9 +697,13 @@ impl Shell {
                 *self.ctx.probe.borrow_mut() = result.ok();
                 *self.ctx.state.borrow_mut() = state.clone();
                 self.explorer.set_state(&state);
+                self.forget.set_state(&state);
             }
             Resp::Scan(scan) => self.first_use.on_scan(scan),
             Resp::Applied(r) => self.first_use.on_applied(r),
+            Resp::ForgetPreview { generation, target, result } => self.forget.on_preview(generation, &target, result),
+            Resp::ForgetDone { generation, result } => self.forget.on_forgotten(generation, result),
+            Resp::ExportDone { generation, result } => self.forget.on_exported(generation, result),
             Resp::EngineStarted(r) => {
                 match r {
                     Ok(()) => self.ctx.toast(tr("The engine is running."), Tone::Ok),
