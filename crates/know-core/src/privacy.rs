@@ -247,6 +247,7 @@ const SECRET_KEY_PARTS: &[&str] = &[
     "passphrase",
     "privatekey",
     "psk",
+    "session",
     "passwort",
     "kennwort",
     "contrasena",
@@ -283,12 +284,42 @@ const KEY_QUALIFIERS: &[&str] = &[
     "acesso",
 ];
 
+/// Last words of a name that say the value describes a secret instead of being one (`api_key_header`, `secret_name`,
+/// `password_file`, `token_type`, `session_timeout`).
+const NOT_SECRET_LAST: &[&str] = &[
+    "header",
+    "name",
+    "path",
+    "file",
+    "type",
+    "field",
+    "env",
+    "prefix",
+    "length",
+    "size",
+    "count",
+    "ttl",
+    "expiry",
+    "expires",
+    "timeout",
+    "policy",
+    "provider",
+    "algorithm",
+    "alg",
+];
+
 fn secret_key_name(key: &str) -> bool {
     let parts: Vec<String> = key
         .split(['_', '-', '.'])
         .filter(|p| !p.is_empty())
         .map(str::to_ascii_lowercase)
         .collect();
+    if parts
+        .last()
+        .is_some_and(|l| NOT_SECRET_LAST.contains(&l.as_str()))
+    {
+        return false;
+    }
     parts.iter().any(|p| SECRET_KEY_PARTS.contains(&p.as_str()))
         || parts
             .iter()
@@ -427,7 +458,8 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             continue;
         }
         // a `token` key needs a value that looks like a secret; for other names a long word is enough
-        let long = if key.to_ascii_lowercase().contains("token") {
+        let lk = key.to_ascii_lowercase();
+        let long = if lk.contains("token") || lk.contains("session") {
             20
         } else {
             8
@@ -464,6 +496,15 @@ fn uri_password(s: &str) -> Option<(String, u32)> {
                 let (a, z) = (start + colon + 1, start + at);
                 if z > a && !s[a..z].starts_with(MARK) {
                     cuts.push((a, z));
+                }
+            } else {
+                // a key alone before the `@` (Sentry DSN: `https://<32 hex>@o1.ingest.sentry.io/1`)
+                let user = &authority[..at];
+                if user.len() >= 16
+                    && user.bytes().all(|c| c.is_ascii_alphanumeric())
+                    && user.bytes().any(|c| c.is_ascii_digit())
+                {
+                    cuts.push((start, start + at));
                 }
             }
         }
@@ -587,7 +628,23 @@ fn placeholder(v: &str) -> bool {
         || (l.ends_with("-here") || l.ends_with("_here")) && placeholder_words(&l[..l.len() - 5])
         || matches!(
             l.as_str(),
-            "changeme" | "change-me" | "placeholder" | "example" | "password"
+            "changeme"
+                | "change-me"
+                | "placeholder"
+                | "example"
+                | "password"
+                | "required"
+                | "optional"
+                | "string"
+                | "boolean"
+                | "true"
+                | "false"
+                | "null"
+                | "none"
+                | "nil"
+                | "undefined"
+                | "todo"
+                | "tbd"
         )
         || t.len() >= 3 && t.chars().all(|c| matches!(c, 'x' | 'X' | '*' | '•'))
         // example PINs only: a longer run (`senha=123456`) is a real, if weak, password
@@ -635,6 +692,18 @@ const KWARG_VALUES: &[&str] = &[
     "sha1", "sha256", "sha384", "sha512", "md5", "utf-8", "utf8", "ascii", "latin-1", "none",
 ];
 
+/// `--from-literal=password=$X`, `user=ana`: a `name=value` word. (Base64 padding is `=` at the end, never inside.)
+fn name_value_word(v: &str) -> bool {
+    v.split_once('=').is_some_and(|(n, rest)| {
+        !rest.is_empty()
+            && !rest.starts_with(['"', '\''])
+            && n.len() >= 2
+            && n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
+            && n.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    })
+}
+
 /// `algorithm="HS256"`: a keyword argument in a call whose value is one of the usual algorithm/encoding names. Any
 /// other string is a value, whatever the name.
 fn kwarg(v: &str) -> bool {
@@ -674,7 +743,14 @@ fn echoes_key(key: &str, v: &str) -> bool {
 /// segredo" or "o token é renovado" stay as they are). This is a pattern: a secret written as a plain word
 /// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
 fn looks_secret(v: &str) -> bool {
-    if code_or_path(v) || identifier_like(v) || placeholder(v) || kwarg(v) {
+    // `secretName:` is a label and `--from-literal=password=$X` a `name=value` pair: neither is the value itself
+    if code_or_path(v)
+        || identifier_like(v)
+        || placeholder(v)
+        || kwarg(v)
+        || v.ends_with(':')
+        || name_value_word(v)
+    {
         return false;
     }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
@@ -1845,6 +1921,45 @@ mod tests {
             "API_KEY=put-1-here",
             "token = jwt.encode(payload, key, algorithm=\"HS256\")",
             "token = jwt.encode(payload, key, algorithm='RS256')",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn narrow_exemptions_second_look() {
+        for (input, want) in [
+            ("PASSWORD=$uperS3cret1", "PASSWORD=[REDACTED]"),
+            ("password=\"$uperS3cret1\"", "password=\"[REDACTED]\""),
+            ("DB_PASS=$Zq8Lm3Nv9x", "DB_PASS=[REDACTED]"),
+            ("password=your-real-password-9", "password=[REDACTED]"),
+            ("password=<Zq8Lm3Nv9x>", "password=[REDACTED]"),
+            ("password=Zq8Lm3Nv9x-here", "password=[REDACTED]"),
+            ("password=real-pw-here", "password=[REDACTED]"),
+            // a session cookie and a Sentry DSN
+            ("Cookie: session=abcdef1234567890abcdef1234567890; Path=/", "Cookie: session=[REDACTED]; Path=/"),
+            (
+                "SENTRY_DSN=https://abcdef0123456789abcdef0123456789@o123456.ingest.sentry.io/1234567",
+                "SENTRY_DSN=https://[REDACTED]@o123456.ingest.sentry.io/1234567",
+            ),
+            ("kubectl create secret generic db --from-literal=password=Zq8Lm3Nv9x", "kubectl create secret generic db --from-literal=password=[REDACTED]"),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // descriptions of secrets, labels and references stay
+        for keep in [
+            "secret_key: required",
+            "kubectl create secret generic db --from-literal=password=$DB_PASS",
+            "volumes:\n  - name: secret\n    secret:\n      secretName: tls",
+            "api_key_header = \"X-Api-Key\"",
+            "password_file: /run/secrets/db",
+            "session_timeout=3600",
+            "session: active",
+            "session_backend: filesystem",
+            "https://deploy42@git.example.org/x.git",
+            "session = requests.Session()",
+            "git clone ssh://git@github.com/x/y.git",
+            "password: \"changeme\"",
         ] {
             assert_eq!(r(keep), keep, "{keep}");
         }

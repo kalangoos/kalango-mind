@@ -281,7 +281,7 @@ caracteres ou mais (`token: "refresh"` e `token_type=refresh_token` ficam).
 
 **O que passa** (limites conhecidos, medidos abaixo): um segredo que é uma palavra comum ("a senha é girassol", "senha
 do root é toor"), uma frase-senha por extenso sem rótulo ("azul-cavalo-bateria-grampo"), a frase-semente (`seed phrase:
-abandon ability …`), um cookie de sessão (`session=<hex>`), número de cartão **sem dígito de Luhn válido**, de bandeira
+abandon ability …`), um cookie de sessão com outro nome que não `session`/`session_id` (`sid=`, `PHPSESSID=`, `connect.sid`; `session=<hex>` é apagado), número de cartão **sem dígito de Luhn válido**, de bandeira
 fora da lista, ou **só de algarismos sem palavra de cartão** ("Pedido 4111111111111111" fica; "Número 4111… cartão" vai),
 número de cartão que é parte de um número maior ("cartão 1111 4111 1111 1111 1111", mais de uma sequência de grupos),
 cartão de teste numa frase com a palavra "cartão" (é apagado: erra para o lado de não guardar), `secret: "abc"`
