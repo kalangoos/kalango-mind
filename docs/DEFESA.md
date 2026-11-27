@@ -608,6 +608,12 @@ na rodada 15 (todos valores de exemplo sob chaves de senha: `NewPassword: 'new-p
 por `_` sob uma chave que não é `passphrase` (`password=correct_horse_battery`) continua passando, por parecer um
 identificador de código.
 
+**Rodada 17.** `--client-secret env:CLIENT_SECRET` (uma referência `env:NOME` a uma variável de ambiente) e
+`<secret>REPLACE_ME</secret>` (`REPLACE_ME`, `REPLACE-ME`, `REPLACEME`, `CHANGEME`, `TODO`, `PLACEHOLDER`, `example` entre
+tags) não são segredo e ficam. Um valor depois de `env:` que não é só um nome de variável (`env:Zq8vK2mXp9aB3!`) continua
+sendo apagado. Em 47.798 parágrafos de docs nada mudou (215 apagamentos, 0 novos contra a base d71c0f9); em 309.317, 1.316
+(um a menos).
+
 ### Taxas medidas (corpus do crítico, rodadas 6 a 16, `probe`, 2026-11-26 e 27)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
