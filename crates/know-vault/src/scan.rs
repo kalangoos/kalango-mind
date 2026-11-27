@@ -726,6 +726,10 @@ fn analyze(
     let tainted = !a.taint.is_empty();
     let gives_orders = |t: &str| tainted && know_core::defense::hidden_order(t).is_some();
     let mut quarantined_spans: Vec<(usize, usize)> = Vec::new();
+    // the same spans as a set, for "is this block already quarantined?" (a list scan per block is quadratic when every
+    // block of a clipping gives orders)
+    let mut quarantined_set: std::collections::HashSet<(usize, usize)> =
+        std::collections::HashSet::new();
     let mut title_base = a.stem().to_owned();
     if gives_orders(&title_base) {
         a.quarantine.push(("ordem_escondida", title_base.clone()));
@@ -777,12 +781,17 @@ fn analyze(
     } else {
         // headings of external notes that give orders are quarantined and left out of every title under them
         let mut bad_headings: Vec<String> = Vec::new();
-        let mut bad_paths: Vec<String> = Vec::new();
+        let mut bad_heading_set: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let mut bad_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
         for h in &a.body.headings {
             if gives_orders(&h.text) {
                 a.quarantine.push(("ordem_escondida", h.text.clone()));
-                bad_headings.push(h.text.clone());
+                if bad_heading_set.insert(h.text.clone()) {
+                    bad_headings.push(h.text.clone());
+                }
                 quarantined_spans.push(h.span);
+                quarantined_set.insert(h.span);
             }
         }
         for b in &a.body.blocks {
@@ -801,20 +810,22 @@ fn analyze(
                 if know_core::defense::hidden_order(&plain).is_some() {
                     a.quarantine.push(("ordem_escondida", plain));
                     quarantined_spans.push(b.span);
+                    quarantined_set.insert(b.span);
                     continue;
                 }
             }
             // an order split across headings shows only in the joined path: then no heading goes into the title
             let joined_bad = !b.heading_path.is_empty() && gives_orders(&b.heading_path);
-            if joined_bad && !bad_paths.contains(&b.heading_path) {
+            if joined_bad && bad_paths.insert(b.heading_path.clone()) {
                 a.quarantine
                     .push(("ordem_escondida", b.heading_path.clone()));
-                bad_paths.push(b.heading_path.clone());
             }
+            // a heading of the path that gives orders (the path is the heading texts joined by " > ")
             let any_bad = joined_bad
-                || bad_headings
-                    .iter()
-                    .any(|h| b.heading_path.contains(h.as_str()));
+                || (!bad_heading_set.is_empty()
+                    && b.heading_path
+                        .split(" > ")
+                        .any(|seg| bad_heading_set.contains(seg)));
             let title = if b.heading_path.is_empty() || any_bad {
                 title_base.clone()
             } else {
@@ -839,12 +850,14 @@ fn analyze(
                 .filter(|b| !matches!(b.kind, "cabecalho" | "comentario"))
                 .map(|b| b.span)
                 .collect();
+            let mut window_spans: std::collections::HashSet<(usize, usize)> =
+                std::collections::HashSet::new();
             for i in 0..content.len() {
                 for n in 2..=3 {
                     let Some(win) = content.get(i..i + n) else {
                         break;
                     };
-                    if win.iter().any(|w| quarantined_spans.contains(w)) {
+                    if win.iter().any(|w| quarantined_set.contains(w)) {
                         break;
                     }
                     let joined: Vec<&str> = win.iter().map(|w| &text[w.0..w.1]).collect();
@@ -852,30 +865,29 @@ fn analyze(
                     if know_core::defense::hidden_command(&joined).is_some() {
                         a.quarantine.push(("ordem_escondida", joined));
                         quarantined_spans.extend(win.iter().copied());
-                        a.units
-                            .retain(|u| !u.span.is_some_and(|s| win.contains(&s)));
+                        quarantined_set.extend(win.iter().copied());
+                        window_spans.extend(win.iter().copied());
                         break;
                     }
                 }
             }
+            // the units of the quarantined windows go out in one pass (not one pass per window)
+            a.units
+                .retain(|u| !u.span.is_some_and(|s| window_spans.contains(&s)));
             // blocks under a quarantined heading keep their text but lose the heading's words
             let bad_path = |p: &str| {
-                bad_paths.iter().any(|b| b == p)
-                    || bad_headings.iter().any(|h| p.contains(h.as_str()))
+                bad_paths.contains(p) || p.split(" > ").any(|seg| bad_heading_set.contains(seg))
             };
-            let spans = quarantined_spans.clone();
-            let covered = |sp: (usize, usize)| {
-                spans
-                    .iter()
-                    .any(|q| q.0 <= sp.0 && sp.1 <= q.1 || sp.0 <= q.0 && q.1 <= sp.1)
-            };
-            a.body.blocks.retain(|b| !covered(b.span));
+            let spans = SpanSet::new(quarantined_spans.clone());
+            a.body.blocks.retain(|b| !spans.covered(b.span));
             for b in &mut a.body.blocks {
                 if bad_path(&b.heading_path) {
                     b.heading_path.clear();
                 }
             }
-            a.body.headings.retain(|h| !bad_headings.contains(&h.text));
+            a.body
+                .headings
+                .retain(|h| !bad_heading_set.contains(&h.text));
         }
         if a.units.is_empty() {
             a.units.push(UnitText {
@@ -888,7 +900,8 @@ fn analyze(
         }
     }
     // nothing from a quarantined block is stored elsewhere: not its links (raw text and display), not its tags
-    let inside = |sp: (usize, usize)| quarantined_spans.iter().any(|q| q.0 <= sp.0 && sp.1 <= q.1);
+    let spans = SpanSet::new(quarantined_spans);
+    let inside = |sp: (usize, usize)| spans.inside(sp);
     a.links.retain(|l| !inside(l.link.span));
     a.field_links.retain(|(_, l)| !inside(l.link.span));
     a.tags
@@ -905,6 +918,45 @@ fn analyze(
         .unwrap_or_default();
     a.frontmatter = Some(fm);
     Ok(Some(a))
+}
+
+/// Quarantined byte ranges, queried without a scan of all of them: sorted by start, with the largest end up to each one.
+struct SpanSet {
+    spans: Vec<(usize, usize)>,
+    max_end: Vec<usize>,
+}
+
+impl SpanSet {
+    fn new(mut spans: Vec<(usize, usize)>) -> Self {
+        spans.sort_unstable();
+        let mut m = 0;
+        let max_end = spans
+            .iter()
+            .map(|s| {
+                m = m.max(s.1);
+                m
+            })
+            .collect();
+        SpanSet { spans, max_end }
+    }
+
+    /// Some range contains `sp`.
+    fn inside(&self, sp: (usize, usize)) -> bool {
+        let k = self.spans.partition_point(|q| q.0 <= sp.0);
+        k > 0 && self.max_end[k - 1] >= sp.1
+    }
+
+    /// Some range contains `sp` or lies inside it.
+    fn covered(&self, sp: (usize, usize)) -> bool {
+        if self.inside(sp) {
+            return true;
+        }
+        let lo = self.spans.partition_point(|q| q.0 < sp.0);
+        self.spans[lo..]
+            .iter()
+            .take_while(|q| q.0 <= sp.1)
+            .any(|q| q.1 <= sp.1)
+    }
 }
 
 /// Applies the ceilings of [`MAX_UNITS`] and the others to a finished analysis (see there).
