@@ -75,7 +75,9 @@ SQLite (WAL: os leitores não esperam o escritor). O laço principal atende só 
 esquecer são o mesmo código de antes, apenas executado na thread de escrita. **Custos e limites**: uma segunda conexão
 SQLite (poucos MB); `stats` e `search` enxergam uma escrita só depois do commit; uma leitura que chegue enquanto o
 `forget` faz `wal_checkpoint(TRUNCATE)` pode esperar o checkpoint (até 5 s de `busy_timeout`) e o checkpoint espera
-leitores. A importação em si continua cara (a primeira importação de notas hostis é de CPU), mas não segura mais o
+leitores. A fila de escrita tem 64 itens (`KALANGO_KNOWD_WRITE_QUEUE`) e um quarto por processo: acima disso o cliente
+recebe "busy" na hora (medido: 1300 `forget` durante um import, o serviço vivo e todos respondidos; antes morria com
+1101). A importação em si continua cara (a primeira importação de notas hostis é de CPU), mas não segura mais o
 serviço. Testes: `a_forget_of_a_hostile_note_does_not_hold_the_service`,
 `an_import_of_many_hostile_notes_does_not_hold_the_service` e
 `writes_run_one_at_a_time_in_arrival_order_while_reads_are_served`.

@@ -21,8 +21,13 @@ thiserror.workspace = true
 rustix.workspace = true
 libc.workspace = true
 
+[features]
+# only for the tests (they enable it through the dev-dependency below): a command that panics
+test-hooks = []
+
 [dev-dependencies]
 tempfile.workspace = true
+know-daemon = { path = ".", features = ["test-hooks"] }
 
 [lints]
 workspace = true
