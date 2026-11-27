@@ -245,3 +245,34 @@ fn the_service_refuses_a_caller_inside_the_agents_slice() {
         other => panic!("a peer in the agents slice must not get data: {other:?}"),
     }
 }
+
+#[test]
+fn the_first_use_plan_runs_against_the_real_service_and_leaves_the_empty_state() {
+    use crate::first_use;
+    use crate::vm::EngineState;
+    let mut w = World::new();
+    w.start();
+    // before: the service answers and holds nothing
+    assert_eq!(EngineState::from_probe(&probe(&w.sock)), EngineState::Ready { empty: true });
+    // an invented Obsidian vault in the temporary world, and a Memory with two invented items
+    let vault = w.data.join("Notas");
+    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    std::fs::write(vault.join("Orla.md"), "# Orla\nMarina Duarte mora em Orla, perto de Maré Alta.\n").unwrap();
+    let mem_dir = w.data.join("kalango");
+    std::fs::create_dir_all(&mem_dir).unwrap();
+    std::fs::write(
+        mem_dir.join("memoria.json"),
+        r#"{"lembrancas":[{"id":1,"texto":"Marina prefere café sem açúcar","criada":1},{"id":2,"texto":"A reunião de Maré Alta é na terça","criada":2}]}"#,
+    )
+    .unwrap();
+    let mem = first_use::memory_info(&mem_dir).unwrap();
+    assert_eq!(mem.count, Some(2));
+    // the very plan "Começar" sends, step by step, through the socket
+    for step in first_use::plan(&vault, Some(&mem)) {
+        let a = daemon::request(&w.sock, &step, daemon::LONG).unwrap();
+        assert!(a.ok, "{step:?}: {}", a.err);
+    }
+    let p = probe(&w.sock).unwrap();
+    assert!(p.stats.vaults >= 1 && p.stats.documents >= 1, "{:?}", p.stats);
+    assert_eq!(EngineState::from_probe(&Ok(p)), EngineState::Ready { empty: false });
+}
