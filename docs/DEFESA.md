@@ -740,3 +740,32 @@ durante o ataque. Tentei aumentar a fila de escuta de 128 para 4096 (`listen`) e
 `poll` no socket: nenhuma das duas mudou o resultado (a fila de 4096 também enche; o serviço aceita mais devagar do
 que o laço conecta), então foram descartadas. Os limites por pid acima protegem as vagas, não a fila do kernel; o
 ataque dura só enquanto o processo roda e é do mesmo usuário.
+
+## Portão de confirmação: o que fica fechado depois do patch do `kalangod`
+
+O serviço não confia no que o chamador diz para confirmar (nem um campo do pedido, nem `isatty`, nem o cgroup). Lembrar cria um
+item pendente e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/<revisão>.token` (pasta 0700, arquivo 0600),
+e só quem o lê confirma; o serviço confere contra o hash que guardou, não contra o arquivo. O que impede um agente de lê-lo é
+a caixa de areia do `kalangod`. O patch está em https://github.com/kalangoos/kalangoos/pull/70 (branch `kalangod-portao-mind`, commit `17c1a84`; **não mesclado**: até
+a mescla e a prova na VM, vale o limite aberto do README).
+
+### Fechado (por teste que executa a tentativa, com controle de que o acesso existia)
+
+| Tentativa de um agente | O que nega | Teste no `kalangod` |
+|---|---|---|
+| ler, listar, escrever, mover, apagar `mind-confirm/` ou o banco do Mind por ferramenta de arquivo (também por `..`, elo, arquivo novo) | lista protegida (`%t/kalango/mind-confirm`, `~/.local/share/kalango/mind`), `sandbox::check_path` | `agent_file_tools_cannot_reach_the_mind_confirmation_codes`, `the_mind_confirmation_codes_are_out_of_reach` |
+| um comando (`cat`, `open`, `>`, `mv`, `ln`, `rm`) no código, também com a pasta refeita ou criada durante o comando | Landlock com `/run` recortado (`admin::system_read`); guarda eBPF por inode (VM) | `an_agent_command_cannot_read_or_forge_the_mind_confirmation_codes`, `the_system_grants_leave_out_the_mind_confirmation_codes` |
+| criar pasta em `.../app.slice` e escrever o pid em `cgroup.procs` | Landlock: `/sys` só leitura | `a_command_cannot_move_itself_to_another_cgroup` |
+| `StartTransientUnit` pelo D-Bus de usuário, `systemctl --user`, `systemd-run` | Landlock ABI 9 (`ResolveUnix`, soquetes abstratos) ou seccomp sem `AF_UNIX` | `a_command_cannot_ask_the_user_manager_to_start_a_unit` |
+| achar no `kalangod` uma ferramenta que confirme | não existe; as `conhecimento.*` (P2) não terão `confirmar` | `kalangod_exposes_no_path_for_an_agent_to_confirm_the_mind` |
+
+### Continua aberto
+
+- **Um processo do mesmo usuário fora de toda caixa de areia continua sendo a própria pessoa para o sistema**: o portão vale para
+  tarefas, conectores e navegadores que o `kalangod` lança. Quem lança um agente por fora dele (um terminal da pessoa, um
+  programa que ela abriu) lhe dá a mesma capacidade que ela tem.
+- Janela de até 1 s entre a pasta nascer e a guarda eBPF conhecê-la (Landlock e ferramentas de arquivo valem pelo lugar).
+- Com a guarda eBPF desligada, os nomes na pasta (ids de revisão, não códigos) ainda se listam por comando.
+- `/etc` segue concedido inteiro para leitura; os binários `kalango-knowd` e `kalango-mind` não estão na lista protegida.
+- **Falta a prova na VM** (o patch foi testado só com Landlock e seccomp reais e a pasta movida por `KALANGOD_RUNTIME_BASE`):
+  eBPF com `/run/user/UID/kalango/mind-confirm` de verdade e o Mind real criando o token; a sessão da pessoa lendo o token.
