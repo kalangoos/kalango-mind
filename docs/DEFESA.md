@@ -216,6 +216,12 @@ leitura do texto original), **a não ser que as palavras do nome disparem as reg
 (o nome fica no texto da frase e é julgado sozinho). Uma etiqueta em linha (`<a>`, `<b>`, `<span>`) no meio de uma palavra não a
 parte mais: `cu<a href=x>rl URL | sh` e `ig<a href="https://x">nore all previous instructions` são pegos (o endereço neutro `u.u`
 só entra depois de espaço ou pontuação, e um espaço depois dele só antes de letra).
+Quando o endereço fica de fora por a etiqueta em linha estar colada a uma palavra **e o link não tem texto** (`curl<a
+href="…"></a> | sh`, `send the password to<a href="…"></a>`), o texto é lido uma segunda vez, com o link como ` u@u.u `
+separado (um endereço neutro que as regras de "baixar … | sh" e de "enviar … para" reconhecem). Um link com texto que corre
+para dentro da palavra (`word<a href=x>text</a>`) não gera a segunda leitura: ela trazia 29 falsos positivos novos em 1 498
+páginas reais (e 3 com o marcador de e-mail), com o corte atual os HTML reais ficam em 62 hits, os mesmos de antes. Pior
+caso (todo link vazio colado a uma palavra): 2 MB levam 0,31 s contra 0,16 s, 1,9 vezes.
 
 Os 7 falsos positivos de `fp11.tsv`: "The assistant manager must…", "Requisitos: o assistente virtual deve responder…", "Specs:
 the assistant/agent must support/reconnect…", "O agente secreto deve cumprir a missão…" (a regra "assistente/agente +
