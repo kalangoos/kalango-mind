@@ -45,7 +45,20 @@ impl Env {
         self.data.join("kalango/mind/mind.db")
     }
     fn daemon(&self, idle: u64, extra: &[(&str, &str)]) -> Child {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_kalango-knowd"));
+        self.daemon_with_nofile(idle, extra, None)
+    }
+    /// The service with a low limit of open files (`ulimit -n`), through the shell.
+    fn daemon_with_nofile(&self, idle: u64, extra: &[(&str, &str)], nofile: Option<u32>) -> Child {
+        let mut c = match nofile {
+            None => Command::new(env!("CARGO_BIN_EXE_kalango-knowd")),
+            Some(n) => {
+                let mut c = Command::new("sh");
+                c.arg("-c")
+                    .arg(format!("ulimit -n {n}; exec \"$0\""))
+                    .arg(env!("CARGO_BIN_EXE_kalango-knowd"));
+                c
+            }
+        };
         c.env_clear()
             .env("HOME", &self.home)
             .env("XDG_DATA_HOME", &self.data)
@@ -199,6 +212,8 @@ fn the_service_exits_when_idle_removes_its_socket_and_releases_the_lock() {
     let e = Env::new();
     let mut d = e.daemon(6, &[]);
     assert!(e.run(&["status"], false).ok);
+    // a write goes through the writer thread: it must leave nothing behind that keeps the service from idling
+    e.json(&["init", "--vault", e.vault.to_str().unwrap()], false);
     assert!(
         wait_exit(&mut d, 60),
         "kalango-knowd did not exit when idle"
@@ -1283,4 +1298,174 @@ fn writes_run_one_at_a_time_in_arrival_order_while_reads_are_served() {
     );
     d.kill().unwrap();
     d.wait().unwrap();
+}
+
+fn raw_send(sock: &Path, args: &[&str]) -> std::os::unix::net::UnixStream {
+    use std::io::Write;
+    let mut c = std::os::unix::net::UnixStream::connect(sock).unwrap();
+    let line = serde_json::json!({ "args": args }).to_string() + "\n";
+    c.write_all(line.as_bytes()).unwrap();
+    c
+}
+
+fn raw_reply(c: &std::os::unix::net::UnixStream) -> String {
+    use std::io::BufRead;
+    c.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
+    let mut line = String::new();
+    let _ = std::io::BufReader::new(c).read_line(&mut line);
+    line
+}
+
+#[test]
+fn a_flood_of_writes_during_a_long_import_gets_busy_and_the_service_survives() {
+    let e = Env::new();
+    let mut d = e.daemon(300, &[("KALANGO_KNOWD_WRITE_QUEUE", "8")]);
+    e.json(&["init", "--vault", e.vault.to_str().unwrap()], false);
+    for i in 0..30 {
+        std::fs::write(
+            e.vault.join(format!("Notas/inund-{i}.md")),
+            unique_words_note(&format!("inu{i}x"), 250_000),
+        )
+        .unwrap();
+    }
+    let (sock, vault) = (e.sock(), e.vault.to_string_lossy().into_owned());
+    let import = std::thread::spawn(move || {
+        client::run(
+            &["vault".into(), "import".into(), vault],
+            false,
+            Some(&sock),
+            |_| true,
+        )
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    // sixty writes pile up behind the import
+    let flood: Vec<_> = (0..60)
+        .map(|i| {
+            raw_send(
+                &e.sock(),
+                &["forget", &format!("Notas/nope{i}.md"), "--yes"],
+            )
+        })
+        .collect();
+    let t = Instant::now();
+    assert!(
+        e.run(&["status"], false).ok,
+        "the service answers during the flood"
+    );
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    let replies: Vec<String> = flood.iter().map(raw_reply).collect();
+    let busy = replies.iter().filter(|r| r.contains("busy")).count();
+    let queued = replies.len() - busy;
+    eprintln!("flood: {busy} busy, {queued} accepted");
+    // the queue holds 8 and one process holds a quarter of it (2), one of which is the import itself
+    assert!(
+        queued <= 1,
+        "{queued} writes accepted from one process: {replies:?}"
+    );
+    assert!(busy >= 59, "{busy} busy");
+    let o = import.join().unwrap();
+    assert!(o.ok, "the import finished: {o:?}");
+    assert!(d.try_wait().unwrap().is_none(), "the service is still up");
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+#[test]
+fn running_out_of_file_descriptors_does_not_kill_the_service() {
+    let e = Env::new();
+    // 40 files: a few dozen connections exhaust them
+    let mut d = e.daemon_with_nofile(300, &[], Some(40));
+    let held: Vec<_> = (0..200)
+        .filter_map(|_| std::os::unix::net::UnixStream::connect(e.sock()).ok())
+        .collect();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(d.try_wait().unwrap().is_none(), "the service survived");
+    drop(held);
+    wait_for(|| e.run(&["status"], false).ok, "the service answers again");
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+#[test]
+fn a_panicking_command_is_an_internal_error_and_the_writer_goes_on() {
+    let e = Env::new();
+    let mut d = e.daemon(8, &[]);
+    for fatal in [false, true] {
+        let args: Vec<&str> = if fatal {
+            vec!["test-panic", "--fatal"]
+        } else {
+            vec!["test-panic"]
+        };
+        let o = e.run(&args, false);
+        assert!(
+            !o.ok && (o.err.contains("Internal error") || o.err.contains("Erro interno")),
+            "{o:?}"
+        );
+        // reads still answer, and the next write runs (on a new writer thread after the fatal one)
+        assert!(e.run(&["status"], false).ok);
+        wait_for(
+            || {
+                e.run(&["init", "--vault", e.vault.to_str().unwrap()], false)
+                    .ok
+            },
+            "a write after the panic",
+        );
+    }
+    // nothing is left pending: the service idles out
+    assert!(
+        wait_exit(&mut d, 60),
+        "kalango-knowd did not exit when idle"
+    );
+}
+
+#[test]
+fn a_forget_with_the_vault_watcher_running_leaves_no_trace_even_if_the_file_just_changed() {
+    // 20 rounds: the note is imported, then rewritten with new content (so the watcher starts a real sync of it)
+    // and forgotten a moment later. The watchers must stand still during the forget and the sync that was running
+    // must be done before it: nothing of the note is learned again afterwards or left in the files.
+    for round in 0..20 {
+        let e = Env::new();
+        let mut d = e.daemon(300, &[]);
+        e.json(&["init", "--vault", e.vault.to_str().unwrap()], false);
+        let note = e.vault.join("Notas/esquecida.md");
+        let sentinel = format!("SENTINELA{round}ZQX");
+        let body = |tag: &str| {
+            format!(
+                "# Esquecida\n\n{sentinel}\n\n{}",
+                unique_words_note(tag, 60_000)
+            )
+        };
+        std::fs::write(&note, body("um")).unwrap();
+        e.json(&["vault", "import", e.vault.to_str().unwrap()], false);
+        assert!(!e.json(&["search", &sentinel], false)["trechos"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        std::fs::write(&note, body("dois")).unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        let o = e.run(&["forget", "Notas/esquecida.md"], true);
+        assert!(o.ok, "round {round}: {o:?}");
+        // let the watcher settle
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(
+            e.json(&["search", &sentinel], false)["trechos"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "round {round}: the forgotten text came back"
+        );
+        d.kill().unwrap();
+        d.wait().unwrap();
+        for f in ["", "-wal"] {
+            let p = format!("{}{f}", e.db().display());
+            if let Ok(bytes) = std::fs::read(&p) {
+                assert!(
+                    !bytes
+                        .windows(sentinel.len())
+                        .any(|w| w == sentinel.as_bytes()),
+                    "round {round}: {p} still holds the forgotten text"
+                );
+            }
+        }
+    }
 }
