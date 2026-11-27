@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::api::{self, ApiError};
 use crate::daemon::{self, Failure};
+use crate::forget::{self, ExportOptions, Phase, Previewed};
 use crate::vm::{EngineState, Probe};
 
 fn target_dir() -> PathBuf {
@@ -275,4 +276,89 @@ fn the_first_use_plan_runs_against_the_real_service_and_leaves_the_empty_state()
     let p = probe(&w.sock).unwrap();
     assert!(p.stats.vaults >= 1 && p.stats.documents >= 1, "{:?}", p.stats);
     assert_eq!(EngineState::from_probe(&Ok(p)), EngineState::Ready { empty: false });
+}
+
+/// Every byte the database keeps on disk (the file, the WAL and the shared memory), to look for a forgotten phrase.
+fn database_bytes(w: &World) -> Vec<u8> {
+    let st = api::status(&w.sock).unwrap();
+    let mut all = Vec::new();
+    for suffix in ["", "-wal", "-shm"] {
+        if let Ok(b) = std::fs::read(format!("{}{suffix}", st.db)) {
+            all.extend(b);
+        }
+    }
+    all
+}
+
+fn contains(hay: &[u8], needle: &str) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+const PHRASE: &str = "Trabalhou no projeto Farol";
+const NOTE: &str = "cofre/Pessoas/Bruno Siqueira.md";
+
+#[test]
+fn forgetting_a_note_for_real_erases_the_phrase() {
+    let mut w = World::new();
+    w.cli(&["init", "--vault", w.data.join("cofre").to_str().unwrap()]);
+    w.cli(&["vault", "import", corpus().to_str().unwrap()]);
+    w.start();
+    assert!(contains(&database_bytes(&w), PHRASE), "the phrase should be indexed before");
+
+    // the preview shows the cascade and removes nothing
+    let preview = api::forget_preview(&w.sock, NOTE).unwrap();
+    let previewed = Previewed::new(NOTE.into(), &preview);
+    assert!(!previewed.cascade.is_empty(), "{preview:?}");
+    assert!(previewed.cascade.rows.iter().any(|r| r.kind == forget::NodeKind::Document));
+    assert!(contains(&database_bytes(&w), PHRASE), "a preview must not touch the data");
+
+    // the person's click: only a previewed target can be confirmed
+    let done = api::forget_confirm(&w.sock, &previewed).unwrap();
+    assert!(done.database.documents >= 1, "{done:?}");
+    assert!(!done.removed_text().is_empty());
+    let phase = forget::after_confirm(previewed, Ok(done));
+    assert!(matches!(phase, Phase::Forgotten { .. }));
+
+    // gone from the search and from the bytes of the database
+    let found = w.cli(&["--json", "search", "Farol"]);
+    assert!(!found.contains(PHRASE), "{found}");
+    assert!(!contains(&database_bytes(&w), PHRASE), "the phrase is still in the database bytes");
+    // a second preview of the same note finds nothing to resolve: the service says so, the screen shows it
+    match api::forget_preview(&w.sock, NOTE) {
+        Err(ApiError::Service(m)) => assert!(!m.is_empty()),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn forgetting_an_unknown_target_is_the_services_error_not_a_success() {
+    let mut w = World::new();
+    w.cli(&["init", "--vault", w.data.join("cofre").to_str().unwrap()]);
+    w.start();
+    let r = api::forget_preview(&w.sock, "nada/disso.md");
+    assert!(matches!(r, Err(ApiError::Service(_))), "{r:?}");
+    let phase = forget::after_preview("nada/disso.md", r);
+    assert!(matches!(phase, Phase::Failed { .. }));
+    assert!(!forget::can_confirm(&phase));
+}
+
+#[test]
+fn the_export_runs_with_the_default_switches_and_with_a_json_file() {
+    let mut w = World::new();
+    w.cli(&["init", "--vault", w.data.join("cofre").to_str().unwrap()]);
+    w.cli(&["vault", "import", corpus().to_str().unwrap(), "--mode", "pasta_kalango"]);
+    w.start();
+    // markdown into Kalango/ of the vault, the defaults leave out tainted and sensitive items
+    let done = api::export(&w.sock, &ExportOptions::default()).unwrap();
+    assert_eq!(done.refused.len(), 0, "{done:?}");
+    // json to a file of the person's choice
+    let file = w.data.join("saida.json");
+    let opts = ExportOptions {
+        format: forget::ExportFormat::Json,
+        json_file: Some(file.clone()),
+        ..ExportOptions::default()
+    };
+    api::export(&w.sock, &opts).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok());
 }

@@ -2,7 +2,9 @@
 """Captura a janela do Kalango Mind contra um serviço de teste, em pastas temporárias (nunca o home real).
 
 Uso: scripts/capturar.py <cenario> <largo|estreito> <escuro|claro> <saida.png> [--geometria saida.json] [--display :N]
-Cenários: vazio, desligado (ninguém ouve), travado (ouve e não responde), erro (responde erro), dados.
+Cenários: vazio, desligado (ninguém ouve), travado (ouve e não responde), erro (responde erro), dados, primeiro,
+esquecer-previa, esquecer-confirmando, esquecer-esquecido, esquecer-indisponivel, esquecer-exportar (a tela Esquecer e
+exportar, guiada por cliques de verdade do xdotool; "confirmando" segura a chamada `forget --yes` num intermediário).
 O serviço é o `kalango-knowd` de verdade (vazio, dados) ou um soquete de mentira que só finge o ERRO e o silêncio
 (sem modelo falso: não há modelo na P1). Mesmos tamanhos do ouro: largo 1640x930, estreito 480x860.
 """
@@ -11,6 +13,68 @@ import json, os, shutil, socket, subprocess, sys, tempfile, threading, time
 ALVO = os.environ.get("CARGO_TARGET_DIR", os.path.expanduser("~/.cache/kalango-targets/kalango-mind-app")) + "/debug"
 APP, KNOWD, CLI = (os.path.join(ALVO, n) for n in ("kalango-mind-app", "kalango-knowd", "kalango-mind"))
 ERRO = "SQLITE_BUSY · ~/.local/share/kalango/conhecimento/conhecimento.db · pid 48211"
+
+ALVO_ESQUECER = "cofre/Pessoas/Bruno Siqueira.md"
+PASSOS = {
+    "esquecer-previa": [("clique", "forget-entry"), ("tipo", ALVO_ESQUECER), ("tecla", "Return"), ("espera", 2.0)],
+    "esquecer-confirmando": [("clique", "forget-entry"), ("tipo", ALVO_ESQUECER), ("tecla", "Return"), ("espera", 1.5),
+                             ("clique", "btn-forget"), ("espera", 1.0)],
+    "esquecer-esquecido": [("clique", "forget-entry"), ("tipo", ALVO_ESQUECER), ("tecla", "Return"), ("espera", 1.5),
+                           ("clique", "btn-forget"), ("espera", 2.5)],
+    "esquecer-indisponivel": [("clique", "tab-person"), ("espera", 1.0)],
+    "esquecer-exportar": [("clique", "btn-export"), ("espera", 3.0)],
+}
+
+
+def xdo(*a):
+    subprocess.run(["xdotool", *a], check=False, env=ENV_X)
+
+
+def janela():
+    ids = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "Kalango Mind"], capture_output=True, text=True,
+                         env=ENV_X).stdout.split()
+    if not ids:
+        return None
+    g = subprocess.run(["xdotool", "getwindowgeometry", "--shell", ids[0]], capture_output=True, text=True, env=ENV_X).stdout
+    d = dict(l.split("=") for l in g.split())
+    return int(d["X"]), int(d["Y"])
+
+
+def guiar(passos, geo_viva, parar):
+    """Faz os passos com o mouse e o teclado de verdade (xdotool), lendo onde cada widget está."""
+    def retangulo(nome):
+        for _ in range(80):
+            if parar.is_set():
+                return None
+            try:
+                r = json.load(open(geo_viva)).get(nome)
+                if r:
+                    return r
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.25)
+    time.sleep(4.5)
+    for passo, arg in passos:
+        if parar.is_set():
+            return
+        if passo == "espera":
+            time.sleep(arg)
+        elif passo == "tipo":
+            xdo("type", "--delay", "30", arg)
+        elif passo == "tecla":
+            xdo("key", arg)
+        elif passo == "clique":
+            r, o = retangulo(arg), janela()
+            if r and o:
+                xdo("mousemove", str(int(o[0] + r["x"] + r["w"] / 2)), str(int(o[1] + r["y"] + r["h"] / 2)))
+                time.sleep(0.15)
+                xdo("click", "1")
+            else:
+                print(f"capturar: nao achei {arg}", file=sys.stderr)
+
+
+ENV_X = dict(os.environ)
+
 
 def main():
     a = sys.argv[1:]
@@ -47,9 +111,10 @@ def main():
                 open(os.path.join(base, "Documentos", "Cofre", f"n{i}.md"), "w").write("# Orla\n")
             os.makedirs(os.path.join(data, "kalango"))
             json.dump({"lembrancas": [{"id": i} for i in range(37)]}, open(os.path.join(data, "kalango", "memoria.json"), "w"))
-        if cenario in ("vazio", "dados", "primeiro"):
+        esquecer = cenario.startswith("esquecer-")
+        if cenario in ("vazio", "dados", "primeiro") or esquecer:
             subprocess.run([CLI, "init", "--vault", os.path.join(base, "cofre")], env=env, check=True, stdout=subprocess.DEVNULL)
-            if cenario == "dados":
+            if cenario == "dados" or esquecer:
                 corpus = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testes", "corpus-cofre")
                 subprocess.run([CLI, "vault", "import", corpus], env=env, check=True, stdout=subprocess.DEVNULL)
             procs.append(subprocess.Popen([KNOWD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -57,6 +122,33 @@ def main():
                 if os.path.exists(sock_path):
                     break
                 time.sleep(0.1)
+            if cenario == "esquecer-confirmando":
+                # o serviço de verdade responde a tudo, menos ao `--yes`: esse fica sem resposta, e a tela mostra
+                # "esquecendo…" de verdade (um soquete na frente, sem modelo falso)
+                real = sock_path + ".real"
+                os.rename(sock_path, real)
+                srv = socket.socket(socket.AF_UNIX)
+                srv.bind(sock_path)
+                srv.listen(8)
+                srv.settimeout(0.2)
+                def atender(c):
+                    dados = c.makefile("rb").readline()
+                    if b'"--yes"' in dados:
+                        stop.wait()
+                        return
+                    u = socket.socket(socket.AF_UNIX)
+                    u.connect(real)
+                    u.sendall(dados)
+                    c.sendall(u.makefile("rb").readline())
+                    c.close()
+                def servir():
+                    while not stop.is_set():
+                        try:
+                            c, _ = srv.accept()
+                        except OSError:
+                            continue
+                        threading.Thread(target=atender, args=(c,), daemon=True).start()
+                threading.Thread(target=servir, daemon=True).start()
         elif cenario in ("travado", "erro"):
             srv = socket.socket(socket.AF_UNIX)
             srv.bind(sock_path)
@@ -74,7 +166,13 @@ def main():
                         c.close()
                     # "travado": segura a conexão aberta sem responder
             threading.Thread(target=serve, daemon=True).start()
-        r = subprocess.run([APP], env=env, timeout=60)
+        if esquecer:
+            geo_viva = os.path.join(base, "viva.json")
+            env["KALANGO_MIND_GEOMETRIA_VIVA"] = geo_viva
+            env["KALANGO_MIND_CAPTURA_MS"] = str(int((11 + sum(a for p, a in PASSOS[cenario] if p == "espera")) * 1000))
+            ENV_X.update(DISPLAY=display)
+            threading.Thread(target=guiar, args=(PASSOS[cenario], geo_viva, stop), daemon=True).start()
+        r = subprocess.run([APP] + (["--section", "forget"] if esquecer else []), env=env, timeout=90)
         sys.exit(r.returncode)
     finally:
         stop.set()

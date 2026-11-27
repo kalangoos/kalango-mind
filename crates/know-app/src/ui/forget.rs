@@ -159,6 +159,7 @@ impl Forget {
         target_box.append(&field_row);
         let hint = widgets::wrapping("", &["muted", "t11"]);
         hint.set_widget_name("target-hint");
+        hint.set_visible(false);
         target_box.append(&hint);
         left.append(&target_box);
 
@@ -206,15 +207,16 @@ impl Forget {
         columns.set_margin_bottom(16);
         columns.set_margin_start(16);
         columns.set_margin_end(16);
-        let left_clamp = Clamp::new(4000, &left);
-        left_clamp.set_hexpand(true);
-        columns.append(&left_clamp);
+        left.set_hexpand(true);
+        columns.append(&left);
         columns.append(&export_panel);
+        let left_clamp = Clamp::new(1240, &columns);
+        left_clamp.set_hexpand(true);
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_vexpand(true);
         scroller.set_hexpand(true);
-        scroller.set_child(Some(&columns));
+        scroller.set_child(Some(&left_clamp));
         root.append(&scroller);
 
         let me = Rc::new(Forget {
@@ -317,7 +319,7 @@ impl Forget {
     pub fn set_layout(&self, l: Layout) {
         let wide = l == Layout::Wide;
         self.columns.set_orientation(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
-        self.left_clamp.set_max(if wide { 760 } else { 4000 });
+        self.left_clamp.set_max(if wide { 1240 } else { 4000 });
         self.export_panel.set_size_request(if wide { 300 } else { -1 }, -1);
         self.export_panel.set_hexpand(!wide);
     }
@@ -332,6 +334,9 @@ impl Forget {
     /// The page opens: fade in (and a target handed over by another screen keeps its place).
     pub fn show(&self) {
         self.ctx.anims.fade_in(&self.root);
+        if self.scope.get().available() {
+            self.entry.grab_focus();
+        }
     }
 
     /// Another screen hands a target over ("Esquecer…" in the explorer): the field takes it and asks for the preview.
@@ -376,10 +381,12 @@ impl Forget {
             Ok(t) => t,
             Err(p) => {
                 self.hint.set_text(p.text());
+                self.hint.set_visible(true);
                 return;
             }
         };
         self.hint.set_text("");
+        self.hint.set_visible(false);
         let g = self.generation.get() + 1;
         self.generation.set(g);
         self.set_phase(Phase::Previewing { target: target.clone() });
@@ -543,12 +550,10 @@ impl Forget {
             }
             row.set_widget_name(&format!("cascade-{i}"));
             row.append(&icon(r.kind.icon(), 14, &["text2"]));
-            let name = widgets::wrapping(r.kind.label(), &["t12", "medium"]);
-            name.set_hexpand(false);
-            row.append(&name);
-            let hint = widgets::wrapping(r.kind.hint(), &["muted", "t11"]);
+            row.append(&label(r.kind.label(), &["t12", "medium"]));
+            let hint = widgets::ellipsized(r.kind.hint(), &["muted", "t11"]);
             hint.set_xalign(1.0);
-            hint.set_justify(gtk::Justification::Right);
+            hint.set_hexpand(true);
             row.append(&hint);
             let n = label(&r.count.to_string(), &["count-pill", "tnum"]);
             n.set_valign(gtk::Align::Center);
@@ -560,7 +565,7 @@ impl Forget {
             let row = hbox(10);
             row.add_css_class("cascade-row");
             row.add_css_class("sep");
-            row.append(&widgets::wrapping(tr("Other items"), &["t12", "medium"]));
+            row.append(&label(tr("Other items"), &["t12", "medium"]));
             row.append(&widgets::spacer());
             row.append(&label(&cascade.unknown.to_string(), &["count-pill", "tnum"]));
             list.append(&row);

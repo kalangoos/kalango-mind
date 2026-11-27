@@ -7,6 +7,7 @@ use gtk::glib;
 use gtk::prelude::*;
 
 pub fn schedule(window: &gtk::ApplicationWindow) {
+    live_geometry(window);
     let Some(png) = std::env::var_os("KALANGO_MIND_CAPTURA") else {
         return;
     };
@@ -27,6 +28,22 @@ pub fn schedule(window: &gtk::ApplicationWindow) {
         if let Some(app) = win.application() {
             app.quit();
         }
+    });
+}
+
+/// `KALANGO_MIND_GEOMETRIA_VIVA=<file.json>`: the rectangles of the named widgets, rewritten every 250 ms, so a
+/// script that drives the window with `xdotool` knows where to click (test aid, never on in the real app).
+fn live_geometry(window: &gtk::ApplicationWindow) {
+    let Some(json) = std::env::var_os("KALANGO_MIND_GEOMETRIA_VIVA") else {
+        return;
+    };
+    let win = window.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+        let tmp = std::path::Path::new(&json).with_extension("tmp");
+        if std::fs::write(&tmp, geometry(&win)).is_ok() {
+            let _ = std::fs::rename(&tmp, &json);
+        }
+        glib::ControlFlow::Continue
     });
 }
 
