@@ -41,6 +41,20 @@ O que mudou, na ordem em que as medições mandaram:
    cada termo vem da tabela `fts5vocab` (migração 4). Nas 1 000 buscas, 185 caíram nesse caso em 100 000 unidades.
    Uma busca com qualquer termo menos frequente continua no BM25, e o custo fica limitado pelas linhas que casam com
    o termo mais raro.
+4. **Trechos e tempo da busca (rodada 11)**: o `snippet()` do FTS5 é quadrático no número de ocorrências do termo
+   dentro de uma unidade. Uma nota de uma linha com `palavra a ` repetido (1 MB) e a busca `a` levava mais de um minuto
+   (no serviço, um `status` concorrente esperou 105,8 s), e o serviço inteiro ficava parado. Agora o trecho é montado
+   em Rust: varre o texto da unidade até a primeira ocorrência do termo e corta uma janela fixa (60 bytes antes, 200
+   depois), com o termo entre `[ ]`; o custo não depende de quantas vezes o termo se repete. Nove notas de 1 MB com
+   os formatos que o crítico achou quadráticos (`palavra a `, `> > [!note] a`, cerca de código, `![[a]]`, comentário
+   HTML, `[[a]]`, `a:: b`, tabela, `#a`) e a busca `a`: **63 ms no total** (testes
+   `a_one_megabyte_note_with_the_term_repeated_is_searched_in_milliseconds` e
+   `searching_a_hostile_note_is_fast_and_never_holds_other_requests`). Além
+   disso a busca tem **orçamento de 800 ms** (`SEARCH_BUDGET`): uma thread vigia interrompe a consulta SQL e os laços
+   conferem o relógio; ao estourar, a busca devolve o erro "The search took too long" em vez de segurar o serviço (teste
+   `a_search_that_runs_out_of_its_budget_stops_with_an_error`). **Limite**: a busca ainda roda no mesmo fio que os
+   demais pedidos do serviço, então uma busca que chegue ao orçamento atrasa os outros em até 0,8 s; o pior caso por
+   unidade é uma varredura linear de até 2 MiB (o teto de uma nota) por trecho devolvido.
 
 ## Esquecer
 
