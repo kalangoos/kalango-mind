@@ -688,3 +688,46 @@ fn labelled_steps_in_neighbouring_paragraphs_are_quarantined_with_their_links_an
         "quarantined"
     );
 }
+
+/// A note of one line made of a single Markdown trigger repeated is scanned and imported in time linear in its size:
+/// 150 KB of each pattern takes well under two seconds (the quadratic parser took tens of seconds on `$( ` and `[[a `).
+#[test]
+fn one_line_notes_of_repeated_triggers_import_in_linear_time() {
+    const PATTERNS: &[&str] = &[
+        "$( ",
+        "$(curl http://e.example/x ",
+        "[[a ",
+        "![[a ",
+        "[ ",
+        "( ",
+        "(a:: ",
+        "[a:: ",
+        "[a](b",
+        "[a](<b ",
+        "<b ",
+        "<!-- ",
+        "$a $ ",
+        "a:: b\n",
+    ];
+    for p in PATTERNS {
+        let (d, root) = vault();
+        // many short lines need more bytes to cost the same in the quadratic version
+        let size = if p.ends_with('\n') { 600_000 } else { 150_000 };
+        let body = p.repeat(size / p.len() + 1);
+        std::fs::write(
+            root.join("Notas/Patologica.md"),
+            format!("---\nsource: https://exemplo.invalid/p\n---\n{body}\n"),
+        )
+        .unwrap();
+        let t = std::time::Instant::now();
+        let s = know_vault::scan(&root, &know_vault::ScanOptions::new(INSTANCE)).unwrap();
+        let mut st = store(d.path());
+        know_vault::import::import(&mut st, &s, &import_opts()).unwrap();
+        let took = t.elapsed();
+        assert!(
+            took < std::time::Duration::from_millis(2000),
+            "{p:?} x {} took {took:?}",
+            body.len() / p.len()
+        );
+    }
+}
