@@ -497,17 +497,33 @@ vaga de leitura é provada por `a_request_finding_the_slots_busy_for_less_than_t
 150 ms: o pedido é atendido) e por `busy_is_answered_end_to_end_when_other_processes_hold_every_reading_slot` (sem vaga
 nenhuma: "busy" só depois de cerca de 400 ms).
 
-**Escritas em fila**: todo pedido que pode escrever (`forget`, `vault import/sync/export`, `remember`, `confirmar`,
-`memoria importar`, `init`) passa por uma única thread de escrita, em ordem de chegada, com a própria conexão SQLite; o
-laço principal só atende `status`, `search`, `show` e `stats`. Isso não muda as defesas: a checagem de uid e cgroup
-acontece antes do pedido entrar em qualquer fila (`read_request`), o token de confirmação e os tombstones HMAC vivem no
-banco e no mesmo código de antes, e o `forget` continua pausando os observadores do cofre e fazendo o checkpoint que
-zera o WAL. Como só há um escritor do serviço, uma escrita nunca corre contra outra do serviço (os observadores, que já
-tinham conexão própria, ficam parados durante o `forget`). Uma operação longa não paralisa mais as leituras (`status`
-4,37 s antes, 41 ms depois durante um `forget` de 1 MB), mas **uma segunda escrita espera a primeira terminar**: quem
-enfileira um `forget` depois de um `vault import` de dez segundos espera esses dez segundos.
+**Escritas em fila (limitada)**: todo pedido que pode escrever (`forget`, `vault import/sync/export`, `remember`,
+`confirmar`, `memoria importar`, `init`) passa por uma única thread de escrita, em ordem de chegada, com a própria
+conexão SQLite; o laço principal só atende `status`, `search`, `show` e `stats`. As defesas de identidade não mudam
+(uid e cgroup são checados antes do pedido entrar em qualquer fila, em `read_request`; o token, os tombstones HMAC e o
+checkpoint que zera o WAL são o mesmo código de antes), **mas a primeira versão da fila abriu um buraco**: a fila era
+ilimitada e cada item segurava o descritor de arquivo do cliente, então um processo do mesmo uid que enfileirasse
+`forget` durante um `vault import` esgotava os descritores e o `accept` derrubava o serviço (medido, `ulimit -n 1024`,
+1300 conexões: o serviço morreu com 1101, o import em andamento se perdeu e o socket sumiu; com `ulimit -n 256` morreu
+com 300). Agora: a fila tem **64 itens** (`KALANGO_KNOWD_WRITE_QUEUE`, 1 a 1024, valor inválido é ignorado) e cada
+processo (pid) segura no máximo **um quarto** dela; além disso o cliente recebe "busy" na hora e a conexão é fechada, sem
+segurar nada. O `accept` nunca mata o serviço: falta de descritores, conexão que desistiu e sinais são registrados
+(uma linha por segundo), com pausa de 50 ms, e só erro do próprio socket de escuta (`EBADF`, `EINVAL`, `ENOTSOCK`,
+`EFAULT`) o encerra. Medido de novo com o mesmo roteiro (um import de 7 s e 1300 `forget` inexistentes): o serviço
+continua vivo, responde `status`, as 1300 conexões recebem resposta (quase todas "busy") e o import termina; com
+`ulimit -n 256` e 300 conexões, idem. Um comando que entra em pânico na thread de escrita responde "Internal error" ao
+cliente, é registrado, a vaga da fila volta e a thread continua; se a thread morrer mesmo assim, o laço principal a
+reinicia. Uma operação longa não paralisa mais as leituras (`status` 4,37 s antes, 41 ms depois durante um `forget` de
+1 MB), mas **uma segunda escrita espera a primeira terminar**: quem enfileira um `forget` depois de um `vault import` de
+dez segundos espera esses dez segundos. **Limite que continua**: vários processos do mesmo uid somam (4 processos
+enchem a fila de 64) e então todo cliente novo que escreve recebe "busy" enquanto durar o import; `status`, `search` e
+`show` continuam respondendo. Testes: `a_flood_of_writes_during_a_long_import_gets_busy_and_the_service_survives`,
+`running_out_of_file_descriptors_does_not_kill_the_service`,
+`a_panicking_command_is_an_internal_error_and_the_writer_goes_on` e, para a pausa dos observadores,
+`a_forget_pauses_the_vault_watchers_and_is_refused_while_a_sync_runs` mais a repetição de 20 rodadas com observador
+ativo (`a_forget_with_the_vault_watcher_running_leaves_no_trace_even_if_the_file_just_changed`).
 
-**Variáveis do serviço**: `KALANGO_KNOWD_MAX_CONN` (1 a 1024, padrão 32) e `KALANGO_KNOWD_REQUEST_DEADLINE_MS` (50 ms a
+**Variáveis do serviço**: `KALANGO_KNOWD_MAX_CONN` (1 a 1024, padrão 32), `KALANGO_KNOWD_WRITE_QUEUE` (1 a 1024, padrão 64) e `KALANGO_KNOWD_REQUEST_DEADLINE_MS` (50 ms a
 60 s, padrão 1000; pensada para testes) são lidas do ambiente do serviço, que quem controla é o gerenciador do usuário
 (systemd do usuário, o mesmo uid): quem consegue mudá-las já executa código como o usuário. Valor que não é número ou
 fica fora da faixa é ignorado e vale o padrão (teste `the_environment_knobs_are_clamped_and_invalid_values_ignored`). A
