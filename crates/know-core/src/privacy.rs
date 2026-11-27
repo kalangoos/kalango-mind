@@ -76,8 +76,50 @@ fn run(b: &[u8], mut j: usize, f: impl Fn(u8) -> bool) -> usize {
     j
 }
 
+/// What `secret_at` remembers between positions of one text, so that a long run of token characters is measured once
+/// (`eyJ.eyJ.eyJ.…` or `SG.SG.SG.…` made every occurrence scan the same run to its end: quadratic).
+#[derive(Default)]
+struct Scan {
+    /// number of `.` before each byte, built on first use
+    dots: Option<Vec<u32>>,
+    /// last run of JWT characters: (from, end)
+    jwt_run: (usize, usize),
+    /// last run of `is_tok` characters: (from, end)
+    tok_run: (usize, usize),
+}
+
+impl Scan {
+    fn dots_between(&mut self, b: &[u8], from: usize, to: usize) -> u32 {
+        let d = self.dots.get_or_insert_with(|| {
+            let mut v = Vec::with_capacity(b.len() + 1);
+            let mut n = 0;
+            v.push(0);
+            for &c in b {
+                n += u32::from(c == b'.');
+                v.push(n);
+            }
+            v
+        });
+        d[to] - d[from]
+    }
+}
+
+/// End of the run of `f` characters starting at `from`, reusing the last run when `from` falls inside it.
+fn cached_run(b: &[u8], from: usize, cache: &mut (usize, usize), f: impl Fn(u8) -> bool) -> usize {
+    if cache.0 <= from && from < cache.1 {
+        return cache.1;
+    }
+    let e = run(b, from, f);
+    *cache = (from, e);
+    e
+}
+
+fn jwt_char(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
+}
+
 /// Finds the secret starting at `i`, returning the byte range to replace.
-fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
+fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize, usize)> {
     let b = s.as_bytes();
     let rest = &s[i..];
     if rest.starts_with("-----BEGIN") {
@@ -92,10 +134,8 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         return Some((i, end));
     }
     if rest.starts_with("eyJ") && word_start(b, i) {
-        let j = run(b, i, |c| {
-            c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
-        });
-        if s[i..j].matches('.').count() == 2 && j - i >= 30 {
+        let j = cached_run(b, i, &mut scan.jwt_run, jwt_char);
+        if scan.dots_between(b, i, j) == 2 && j - i >= 30 {
             return Some((i, j));
         }
     }
@@ -120,18 +160,17 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         return None;
     }
     if let Some(p) = PREFIXES.iter().find(|p| rest.starts_with(**p)) {
-        let j = run(b, i + p.len(), is_tok);
-        let aws = matches!(*p, "AKIA" | "ASIA");
+        let j = cached_run(b, i + p.len(), &mut scan.tok_run, is_tok);
         // SendGrid keys are `SG.<id>.<secret>`, two long parts: `SG.Something.Name` stays out
-        let sendgrid_shape = *p != "SG."
-            || s[i + 3..j]
-                .split('.')
-                .map(str::len)
-                .collect::<Vec<_>>()
-                .as_slice()
-                .iter()
-                .all(|&n| n >= 16)
-                && s[i + 3..j].matches('.').count() == 1;
+        let aws = matches!(*p, "AKIA" | "ASIA");
+        let sendgrid_shape = *p != "SG." || {
+            let tail = i + 3;
+            scan.dots_between(b, tail, j) == 1
+                && b[tail..j]
+                    .iter()
+                    .position(|&c| c == b'.')
+                    .is_some_and(|d| d >= 16 && j - (tail + d + 1) >= 16)
+        };
         if sendgrid_shape && (j - (i + p.len()) >= 16 || aws && j - i >= 20) {
             return Some((i, j));
         }
@@ -200,7 +239,8 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         let code =
             code_or_path(v) || !quoted && identifier_like(v) || echoes_key(k, v) || placeholder(v);
         if end - st >= 6 && !v.starts_with(MARK) && !code && !weak_token {
-            return Some((st, end));
+            let capped = !quoted && end - st >= VALUE_CAP;
+            return Some((st, if capped { extend_unquoted(s, end) } else { end }));
         }
         return None;
     }
@@ -346,7 +386,16 @@ fn shell_default_in(v: &str) -> Option<(usize, usize)> {
         .iter()
         .find(|o| after.starts_with(**o))?;
     let a = 2 + name + op.len();
-    let e = v[a..].rfind('}').map_or(v.len(), |k| a + k);
+    // the default is looked for in a window of 256 bytes: a longer one is not a default, and an unbounded `rfind` made
+    // a line of many `${X:-` quadratic
+    let mut hi = (a + 256).min(v.len());
+    while !v.is_char_boundary(hi) {
+        hi -= 1;
+    }
+    let e = v.as_bytes()[a..hi]
+        .iter()
+        .rposition(|&c| c == b'}')
+        .map_or(hi, |k| a + k);
     (name > 0 && e >= a).then_some((a, e))
 }
 
@@ -360,6 +409,7 @@ fn default_is_secret(d: &str) -> bool {
 fn starts_key_eq(s: &str) -> bool {
     let n = s
         .bytes()
+        .take(128)
         .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
         .count();
     n > 0 && s.as_bytes().get(n) == Some(&b'=')
@@ -386,8 +436,23 @@ fn value_span(s: &str, from: usize) -> (usize, usize, bool) {
         }
         st += 1; // unterminated: the rest of the word
     }
+    (
+        st,
+        scan_unquoted(s, st, (st + VALUE_CAP).min(b.len())),
+        false,
+    )
+}
+
+/// An unquoted value is judged on its first `VALUE_CAP` bytes; a longer one is cut at the cap here and extended to its
+/// real end only when it is going to be redacted (`extend_unquoted`). Without the cap, a line of many keys whose values
+/// run to the end of the line would be scanned and judged once per key: quadratic.
+const VALUE_CAP: usize = 256;
+
+/// Scans an unquoted value from `st` to its end, or to `limit`.
+fn scan_unquoted(s: &str, st: usize, limit: usize) -> usize {
+    let b = s.as_bytes();
     let mut e = st;
-    while e < b.len() && !b[e].is_ascii_whitespace() && !matches!(b[e], b'"' | b'\'') {
+    while e < limit && !b[e].is_ascii_whitespace() && !matches!(b[e], b'"' | b'\'') {
         if matches!(b[e], b'&' | b';' | b',' | b'}' | b')') {
             let closes = match b.get(e + 1) {
                 None => true,
@@ -401,7 +466,12 @@ fn value_span(s: &str, from: usize) -> (usize, usize, bool) {
         }
         e += 1;
     }
-    (st, e, false)
+    e
+}
+
+/// The real end of an unquoted value that `value_span` cut at the cap.
+fn extend_unquoted(s: &str, end: usize) -> usize {
+    scan_unquoted(s, end, s.len())
 }
 
 /// `NAME=value` and `name: value` where the name says secret (any case, `_`/`-`/`.` separated). A passphrase
@@ -472,6 +542,11 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
                 || looks_secret(v)
                 || v.len() >= long && !code_or_path(v) && (quoted || !identifier_like(v)))
         {
+            let end = if !quoted && !passphrase && end - st >= VALUE_CAP {
+                extend_unquoted(s, end)
+            } else {
+                end
+            };
             cuts.push((st, end));
             j = end;
         } else {
@@ -1180,13 +1255,14 @@ fn shaped_secrets(s: &str) -> Option<(String, u32)> {
     let lower = s.to_ascii_lowercase();
     let lb = lower.as_bytes();
     let mut out = String::with_capacity(s.len());
+    let mut scan = Scan::default();
     let (mut i, mut last, mut n) = (0usize, 0usize, 0u32);
     while i < s.len() {
         if !s.is_char_boundary(i) {
             i += 1;
             continue;
         }
-        match secret_at(s, lb, i) {
+        match secret_at(s, lb, i, &mut scan) {
             Some((st, end)) if end > st => {
                 out.push_str(&s[last..st]);
                 out.push_str(MARK);
@@ -1802,13 +1878,25 @@ mod tests {
     #[test]
     fn linear_time_on_pathological_lines() {
         // sizes chosen so that the old quadratic search takes tens of seconds in a test build
-        let cases: [(&str, usize); 6] = [
+        let cases: [(&str, usize); 16] = [
             ("password=\"a\" ", 150_000),
             ("\"password\":\"a\",", 140_000),
             ("password=\"", 100_000),
             ("token='x password=\"y ", 60_000),
             ("password_", 150_000),
             ("a_token", 150_000),
+            // shell defaults (the 8th review): each key used to rescan the rest of the line
+            ("${TOKEN:-", 30_000),
+            ("password=${PW:-x}", 15_000),
+            ("password=${PW:-", 15_000),
+            ("password=${PW:-${PW:-", 12_000),
+            // JWT and SendGrid shapes: every occurrence used to measure the same run to its end
+            (".eyJ", 60_000),
+            ("-eyJ", 60_000),
+            ("eyJ.", 60_000),
+            (".SG.", 40_000),
+            (".SG.a.", 40_000),
+            ("a:b@", 150_000),
         ];
         for (unit, n) in cases {
             let text = unit.repeat(n);
@@ -1816,7 +1904,7 @@ mod tests {
             let _ = redact_secrets(&text);
             let took = t.elapsed();
             assert!(
-                took < std::time::Duration::from_secs(4),
+                took < std::time::Duration::from_secs(3),
                 "{unit:?} x {n} ({} bytes) took {took:?}",
                 text.len()
             );
