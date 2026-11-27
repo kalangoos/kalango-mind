@@ -12,7 +12,7 @@ pub const MARK: &str = "[REDACTED]";
 
 /// Generic prefixes: only at the start of a word (avoids `task-…`).
 const PREFIXES: &[&str] = &[
-    "sk-", "hf_", "AIza", "AKIA", "ASIA", "SG.", "ya29.", "hvs.", "1//0",
+    "sk-", "hf_", "AIza", "AKIA", "ASIA", "SG.", "ya29.", "hvs.", "1//0", "EAA",
 ];
 /// Unmistakable prefixes: valid even glued to other characters.
 const DISTINCT: &[&str] = &[
@@ -55,6 +55,10 @@ const DISTINCT: &[&str] = &[
     "sq0idp-",
     "PMAK-",
     "figd_",
+    "ATATT3",
+    "NRAK-",
+    "glrt-",
+    "glptt-",
 ];
 /// Distinct prefixes whose real tokens are plain alphanumerics: the tail stops at `_`/`-`, so an environment
 /// variable such as `npm_config_user_agent_…` is not taken for a token.
@@ -850,8 +854,17 @@ fn code_or_path_q(v: &str, quoted: bool) -> bool {
         if call_like(v) {
             return true;
         }
-    } else if v.contains(['(', '[', '`']) {
-        return true;
+    } else if let Some(at) = v.find(['(', '[', '`']) {
+        // `getToken()`, `os.environ[…]`, `Field(min_length=8)`: a name, then the bracket. `Zq8vK2(mXp9aB3` has digits
+        // before it and is no call; a value that starts with the bracket is not either.
+        let name = v[..at].trim_start_matches(['"', '\'']);
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.'))
+        {
+            return true;
+        }
     }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')'));
     v.starts_with(['~', '/'])
@@ -1016,9 +1029,21 @@ fn identifier_like(v: &str) -> bool {
     v.starts_with(|c: char| c.is_ascii_alphabetic())
         && v.chars()
             .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.'))
-        && (v.contains(['_', '.'])
-            || v.starts_with(|c: char| c.is_ascii_lowercase())
-                && v.chars().any(|c| c.is_ascii_uppercase()))
+        && (v.contains(['_', '.']) || strict_camel_case(v))
+}
+
+/// `getToken`, `nextPasswordHash`: starts in lower case, and every capital sits between lower-case letters (a capital
+/// next to another capital, as in `xHddpqzVifaYPWha`, is a random string, not a name).
+fn strict_camel_case(v: &str) -> bool {
+    let c: Vec<char> = v.chars().collect();
+    c[0].is_ascii_lowercase()
+        && c.iter().any(char::is_ascii_uppercase)
+        && c.iter().enumerate().all(|(i, ch)| {
+            !ch.is_ascii_uppercase()
+                || i > 0
+                    && c[i - 1].is_ascii_lowercase()
+                    && c.get(i + 1).is_some_and(char::is_ascii_lowercase)
+        })
 }
 
 /// The value is just the name of the key (`self.password = password`, `token: token`).
@@ -1037,6 +1062,8 @@ fn looks_secret(v: &str) -> bool {
 
 /// `looks_secret` for a value that was written inside quotes (`quoted`) or not.
 fn looks_secret_q(v: &str, quoted: bool) -> bool {
+    // inline code: `password: xyz` ends with a backtick that is not part of the value
+    let v = v.trim_matches('`');
     // `secretName:` is a label and `--from-literal=password=$X` a `name=value` pair: neither is the value itself
     if code_or_path_q(v, quoted)
         || identifier_like(v)
@@ -1405,7 +1432,12 @@ fn cli_flags(s: &str) -> Option<(String, u32)> {
             cmd = None;
         }
         prev_end = b;
-        let name = w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase();
+        let name = w
+            .trim_matches('`')
+            .rsplit('/')
+            .next()
+            .unwrap_or(w)
+            .to_ascii_lowercase();
         if let Some(c) = COMMANDS.iter().find(|c| **c == name) {
             cmd = Some(c);
             k += 1;
@@ -1580,7 +1612,7 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
                     k += 1;
                 }
             }
-            let b = a + s[a..b].trim_end_matches(['.', ',', ';']).len();
+            let b = a + s[a..b].trim_end_matches(['.', ',', ';', '`']).len();
             // a very long run of digits is a fiscal key, a barcode or a protocol, not a secret
             let long_number = s[a..b].bytes().filter(u8::is_ascii_digit).count() >= 25
                 && s[a..b].bytes().all(|c| c.is_ascii_digit() || c == b' ');
@@ -2837,6 +2869,52 @@ mod tests {
         ];
         for keep in near_misses {
             assert_eq!(r(&keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn random_letters_inline_code_and_more_prefixes() {
+        for (input, want) in [
+            // random letters with capitals together are not a name; strict camel case still is
+            ("password: xHddpqzVifaYPWha", "password: [REDACTED]"),
+            (
+                "database:\n  password: xHddpqzVifaYPWha",
+                "database:\n  password: [REDACTED]",
+            ),
+            ("DB_PASSWORD=Zq8vK2(mXp9aB3cD4e", "DB_PASSWORD=[REDACTED]"),
+            ("password=Zq8[vK2mXp9aB3cD4e", "password=[REDACTED]"),
+            ("password=(Zq8vK2mXp9aB3", "password=[REDACTED]"),
+            (
+                "`Senha do banco: tpL9w7p3mh5mqp`",
+                "`Senha do banco: [REDACTED]`",
+            ),
+            (
+                "`sshpass -p 'URJsfh0VX7fKJ5' ssh a@b`",
+                "`sshpass -p '[REDACTED]' ssh a@b`",
+            ),
+            (
+                "`ATATT3xFfGF0QJQTRxIC_1B7oszDhG121y1NUBZJ2-pJvAMDE1OIrNMMRaxI0`",
+                "`[REDACTED]`",
+            ),
+            ("`NRAK-0QG0M41TWUW9V5E9UXUZEY11WYA`", "`[REDACTED]`"),
+            ("`glrt-owiZKdZeQreL7bgjlc4n`", "`[REDACTED]`"),
+            (
+                "> EAACZ2TrrpTijOBfLAoHr6LRebTudtvmvkHjju8miL6m2fxMztNhbNC2DixWPL04A5ED",
+                "> [REDACTED]",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        for keep in [
+            "password = getPassword",
+            "password = nextPasswordHash",
+            "token = getToken();",
+            "password: str = Field(min_length=8)",
+            "token = jwt.encode(payload, key, algorithm=\"HS256\")",
+            "SECRET_KEY = os.environ[\"SECRET_KEY\"]",
+            "EAAT is a word",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
         }
     }
 
