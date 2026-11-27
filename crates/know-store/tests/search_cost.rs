@@ -130,3 +130,44 @@ fn a_budget_of_a_few_milliseconds_cuts_a_slow_query_short() {
     // not left interrupted
     assert_eq!(s.search("alfa beta", &person, 10).unwrap().len(), 10);
 }
+
+/// Half of 120 000 units hold both words (so the search takes the "recent" path: a cheap first query), but only a
+/// tenth of them are visible to the person: the loop that filters the candidates runs tens of thousands of small
+/// statements one after the other.
+fn filtered_corpus() -> (tempfile::TempDir, know_store::Store) {
+    let (d, s) = store();
+    s.conn()
+        .execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120000)
+             INSERT INTO units(title, body, scope, sensitivity, provenance, created_ns)
+             SELECT 't' || i,
+                    CASE WHEN i % 2 = 0 THEN 'alfa beta gama ' || i ELSE 'delta eco ' || i END,
+                    CASE WHEN i % 10 = 0 THEN 'pessoal' ELSE 'espaco:outro' END, 0, 'vault_own', i FROM n;",
+        )
+        .unwrap();
+    (d, s)
+}
+
+#[test]
+fn the_interrupt_is_repeated_until_the_search_stops() {
+    // a single interrupt that lands between two statements of the candidate loop is lost, so a search that only
+    // interrupted once would run to the end in some of these tries
+    let (_d, s) = filtered_corpus();
+    let person = ScopeFilter::person(vec![Scope::Personal]);
+    let t = Instant::now();
+    s.search_within("alfa beta", &person, 4000, Duration::from_secs(60))
+        .unwrap();
+    let full = t.elapsed();
+    eprintln!("whole search: {full:?}");
+    assert!(full > Duration::from_millis(80), "too small: {full:?}");
+    for i in 0..1200 {
+        let t = Instant::now();
+        let r = s.search_within("alfa beta", &person, 4000, Duration::from_millis(5));
+        let took = t.elapsed();
+        assert!(r.is_err(), "try {i}: finished inside 5 ms?");
+        assert!(
+            took < full / 3,
+            "try {i}: back after {took:?}, the whole search takes {full:?}"
+        );
+    }
+}
