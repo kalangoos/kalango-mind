@@ -10,6 +10,7 @@
 mod api;
 mod capture;
 mod daemon;
+mod explore;
 mod first_use;
 mod forget;
 mod i18n;

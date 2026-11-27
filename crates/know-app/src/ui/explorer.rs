@@ -1,18 +1,22 @@
-//! The Explorador page. This slice (F0) owns the part every screen shares with it: the engine-state banner and
-//! the state bodies of the design ("Estado · vazio / motor desligado / erro"). The list, the graph and the
-//! inspector come with the Explorador slice; until then, with data, the page says what the engine holds.
+//! The Explorador page: the engine-state banner and the state bodies of the design ("Estado · vazio / motor
+//! desligado / erro") from the foundation slice, and, with data, the results list, the inspector (`browse`) and the
+//! full-page detail (`detail`). The graph is a later slice.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
 
+use super::browse::Browse;
 use super::clamp::Clamp;
+use super::detail::Detail;
 use super::widgets::{self, button, hbox, icon, label, vbox, Kind};
 use super::{Ctx, Layout};
 use crate::i18n::tr;
 use crate::vm::{self, EngineState, StateText, Tone};
-use crate::worker::Req;
+use crate::api::ApiError;
+use crate::explore::{NodeView, SearchAnswer};
+use crate::worker::{Req, Slot};
 
 pub struct Explorer {
     pub root: gtk::Box,
@@ -25,6 +29,10 @@ pub struct Explorer {
     banner_text: gtk::Label,
     clamp: Clamp,
     body: gtk::Box,
+    stack: gtk::Stack,
+    browse: Rc<Browse>,
+    detail: Rc<Detail>,
+    detail_open: Cell<bool>,
     layout: Cell<Layout>,
     shown: RefCell<Option<(EngineState, String)>>,
 }
@@ -75,9 +83,35 @@ impl Explorer {
         clamp.set_valign(gtk::Align::Center);
         clamp.set_vexpand(true);
         area.append(&clamp);
-        root.append(&area);
+        let stack = gtk::Stack::new();
+        stack.set_hexpand(true);
+        stack.set_vexpand(true);
+        stack.add_named(&area, Some("state"));
+        // the pages with data call back into the explorer through a weak slot (no reference cycle)
+        let me_slot: Rc<RefCell<std::rc::Weak<Explorer>>> = Rc::new(RefCell::new(std::rc::Weak::new()));
+        let slot = me_slot.clone();
+        let browse = Browse::new(
+            ctx.clone(),
+            Rc::new(move |target, trail| {
+                if let Some(me) = slot.borrow().upgrade() {
+                    me.open_detail(&target, trail);
+                }
+            }),
+        );
+        stack.add_named(&browse.root, Some("browse"));
+        let slot = me_slot.clone();
+        let detail = Detail::new(
+            ctx.clone(),
+            Rc::new(move || {
+                if let Some(me) = slot.borrow().upgrade() {
+                    me.close_detail();
+                }
+            }),
+        );
+        stack.add_named(&detail.root, Some("detail"));
+        root.append(&stack);
 
-        Rc::new(Explorer {
+        let me = Rc::new(Explorer {
             root,
             ctx,
             banner,
@@ -88,13 +122,57 @@ impl Explorer {
             banner_text,
             clamp,
             body,
+            stack,
+            browse,
+            detail,
+            detail_open: Cell::new(false),
             layout: Cell::new(Layout::Wide),
             shown: RefCell::new(None),
-        })
+        });
+        *me_slot.borrow_mut() = Rc::downgrade(&me);
+        me
+    }
+
+    /// The header field (debounced): searches, and leaves the detail page for the results.
+    pub fn search(self: &Rc<Self>, text: &str) {
+        if self.detail_open.get() {
+            self.close_detail();
+        }
+        self.browse.search(text);
+    }
+
+    pub fn on_searched(self: &Rc<Self>, generation: u64, query: &str, result: Result<SearchAnswer, ApiError>) {
+        self.browse.on_searched(generation, query, result);
+    }
+
+    pub fn on_shown(self: &Rc<Self>, generation: u64, slot: Slot, result: Result<NodeView, ApiError>) {
+        match slot {
+            Slot::Inspector => self.browse.on_shown(generation, result),
+            Slot::Detail => self.detail.on_shown(generation, result),
+        }
+    }
+
+    fn open_detail(self: &Rc<Self>, target: &str, trail: Vec<(String, String)>) {
+        self.detail_open.set(true);
+        self.detail.open(target, trail);
+        self.stack.set_visible_child_name("detail");
+    }
+
+    fn close_detail(self: &Rc<Self>) {
+        self.detail_open.set(false);
+        if self.shown_ready() {
+            self.stack.set_visible_child_name("browse");
+        }
+    }
+
+    fn shown_ready(&self) -> bool {
+        matches!(&*self.ctx.state.borrow(), EngineState::Ready { empty: false })
     }
 
     pub fn set_layout(self: &Rc<Self>, l: Layout) {
         self.layout.set(l);
+        self.browse.set_layout(l);
+        self.detail.set_layout(l);
         // 520 px in the wide design, 380 in the narrow one
         self.clamp.set_max(if l == Layout::Wide { 520 } else { 380 });
         let narrow = l == Layout::Narrow;
@@ -134,11 +212,18 @@ impl Explorer {
         }
         *self.shown.borrow_mut() = Some(key);
         self.set_banner(state);
-        widgets::clear(&self.body);
         match state {
             EngineState::Starting => {}
-            EngineState::Ready { empty: false } => self.build_with_data(&summary),
+            EngineState::Ready { empty: false } => {
+                let page = if self.detail_open.get() { "detail" } else { "browse" };
+                if self.stack.visible_child_name().as_deref() != Some(page) {
+                    self.stack.set_visible_child_name(page);
+                }
+            }
             other => {
+                self.detail_open.set(false);
+                self.stack.set_visible_child_name("state");
+                widgets::clear(&self.body);
                 if let Some(t) = vm::state_text(other, &db) {
                     self.build_state(other, &t);
                 }
@@ -293,21 +378,6 @@ impl Explorer {
             }
             _ => {}
         }
-    }
-
-    fn build_with_data(&self, summary: &str) {
-        let t = StateText {
-            icon: "graph-big",
-            tone: Tone::Accent,
-            title: tr("Your knowledge is here").into(),
-            text: summary.to_owned(),
-            detail: None,
-        };
-        self.body.append(&Self::state_icon(t.icon, t.tone));
-        self.texts(&t);
-        let note = label(tr("The list and the graph come in the next screens."), &["t11", "muted"]);
-        note.set_halign(gtk::Align::Center);
-        self.body.append(&note);
     }
 
     fn open_data_folder(&self) {

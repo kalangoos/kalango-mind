@@ -18,6 +18,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("engine", include_str!("../locales/pt_BR/engine.json")),
     ("first_use", include_str!("../locales/pt_BR/first_use.json")),
     ("forget", include_str!("../locales/pt_BR/forget.json")),
+    ("explorer", include_str!("../locales/pt_BR/explorer.json")),
 ];
 
 const LOCALES: &[&str] = &["pt_BR"];

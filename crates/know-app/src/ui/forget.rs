@@ -66,7 +66,7 @@ fn card() -> gtk::Box {
 }
 
 /// A banner card (the design's "Fora do nosso alcance"): icon, title, text.
-fn banner(tone: Tone, ic: &'static str, title: &str, text: &str) -> gtk::Box {
+pub(super) fn banner(tone: Tone, ic: &'static str, title: &str, text: &str) -> gtk::Box {
     let b = hbox(12);
     b.add_css_class("banner");
     b.add_css_class(tone.class());
@@ -340,7 +340,6 @@ impl Forget {
     }
 
     /// Another screen hands a target over ("Esquecer…" in the explorer): the field takes it and asks for the preview.
-    #[allow(dead_code)]
     pub fn open_target(self: &Rc<Self>, target: &str) {
         self.tabs[0].set_active(true);
         self.entry.set_text(target);

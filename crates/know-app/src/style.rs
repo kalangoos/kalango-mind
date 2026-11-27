@@ -221,6 +221,23 @@ button.menuitem { padding: 6px 10px; border-radius: 4px; min-height: 28px; }
 .cascade-row { min-height: 34px; padding: 0 12px; }
 .cascade-row.sep { border-top: 1px solid @k_border; }
 .count-pill { background: @k_surface2; border: 1px solid @k_coral; border-radius: 4px; color: @k_coral; padding: 1px 6px; font-size: 11px; font-weight: 500; }
+.num-pill { background: @k_surface2; border: 1px solid @k_border; border-radius: 4px; color: @k_text2; padding: 1px 6px; font-size: 11px; font-weight: 500; }
+.kind-tile { background: @k_surface2; border-radius: 6px; min-width: 24px; min-height: 24px; padding: 2px; }
+.kind-tile > * { margin: auto; }
+button.card.result-card { padding: 10px 12px; box-shadow: none; text-shadow: none; }
+button.card.result-card:hover { background: @k_raised; }
+button.card.result-card.selected, .card.selected { border-color: @k_accent; background: @k_raised; }
+button.card.result-card.tainted { border-color: @k_coral; }
+.chain-off { opacity: 0.55; }
+.state-box { background: @k_bg; border: 1px solid @k_border; border-radius: 6px; padding: 10px 12px; }
+.state-box.ok { border-color: @k_teal; }
+.state-box.warn { border-color: @k_gold; }
+.state-box.info { border-color: @k_blue; }
+progressbar.meter trough { min-height: 6px; border-radius: 4px; background: @k_control; border: none; }
+progressbar.meter progress { min-height: 6px; border-radius: 4px; background: @k_accent; border: none; }
+progressbar.meter.ok progress { background: @k_teal; }
+progressbar.meter.warn progress { background: @k_gold; }
+progressbar.meter.info progress { background: @k_blue; }
 progressbar trough { background: @k_control; border-radius: 99px; min-height: 4px; border: none; box-shadow: none; }
 progressbar progress { background: @k_coral; border-radius: 99px; min-height: 4px; border: none; box-shadow: none; }
 checkbutton.mindradio { padding: 0; min-width: 0; min-height: 0; }

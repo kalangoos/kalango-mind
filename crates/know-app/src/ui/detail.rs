@@ -1,0 +1,357 @@
+//! "Detalhe do fato" (docs/TELAS.md §3.1 item 2): one node on a full page. For an assertion: its epistemic state
+//! (Registro › Hipótese › Fato › Confirmado) with the confidence meter, the evidences as cards and the actions.
+//! For an entity or a note: what it is and the assertions about it (each opens its own detail).
+//! What the service does not carry yet (validity, the confidence calculation, relations, who reads the fact,
+//! excerpt/SHA per evidence) is said as such and requested in docs/TELAS-PEDIDOS-SERVICO.md; nothing is invented.
+//! There is no "Confirmar" here: confirming is the review flow's (with its token), and an item with outside
+//! content is never offered it.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gtk::prelude::*;
+
+use super::forget::banner;
+use super::parts;
+use super::widgets::{self, button, hbox, icon, label, vbox, Kind};
+use super::{Ctx, Layout};
+use crate::api::ApiError;
+use crate::explore::{self, NodeKind, NodeView};
+use crate::i18n::{tr, trf};
+use crate::vm::Tone;
+use crate::worker::{Req, Slot};
+
+enum Loaded {
+    Nothing,
+    Loading,
+    Node(Box<NodeView>),
+    Failed(String),
+}
+
+pub struct Detail {
+    pub root: gtk::Box,
+    ctx: Rc<Ctx>,
+    back: Rc<dyn Fn()>,
+    layout: Cell<Layout>,
+    crumbs: gtk::Box,
+    content: gtk::Box,
+    loaded: RefCell<Loaded>,
+    /// The nodes the person came through (an entity before its assertion), oldest first.
+    trail: RefCell<Vec<(String, String)>>,
+    generation: Cell<u64>,
+}
+
+impl Detail {
+    pub fn new(ctx: Rc<Ctx>, back: Rc<dyn Fn()>) -> Rc<Detail> {
+        let root = vbox(10);
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+        root.set_widget_name("detail");
+        let crumbs = hbox(6);
+        crumbs.set_widget_name("detail-crumbs");
+        root.append(&crumbs);
+        let content = vbox(12);
+        content.set_widget_name("detail-content");
+        content.set_margin_end(2);
+        let scroll = gtk::ScrolledWindow::new();
+        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroll.set_vexpand(true);
+        scroll.set_hexpand(true);
+        scroll.set_child(Some(&content));
+        root.append(&scroll);
+        Rc::new(Detail {
+            root,
+            ctx,
+            back,
+            layout: Cell::new(Layout::Wide),
+            crumbs,
+            content,
+            loaded: RefCell::new(Loaded::Nothing),
+            trail: RefCell::new(Vec::new()),
+            generation: Cell::new(0),
+        })
+    }
+
+    pub fn set_layout(self: &Rc<Self>, l: Layout) {
+        if self.layout.get() != l {
+            self.layout.set(l);
+            self.render();
+        }
+    }
+
+    /// Opens `target`; `trail` are the nodes the person came through.
+    pub fn open(self: &Rc<Self>, target: &str, trail: Vec<(String, String)>) {
+        *self.trail.borrow_mut() = trail;
+        let g = self.generation.get() + 1;
+        self.generation.set(g);
+        *self.loaded.borrow_mut() = Loaded::Loading;
+        self.render();
+        self.ctx.worker.send(Req::Show {
+            generation: g,
+            slot: Slot::Detail,
+            target: target.to_owned(),
+        });
+    }
+
+    pub fn on_shown(self: &Rc<Self>, generation: u64, result: Result<NodeView, ApiError>) {
+        if generation != self.generation.get() {
+            return;
+        }
+        *self.loaded.borrow_mut() = match result {
+            Ok(n) => Loaded::Node(Box::new(n)),
+            Err(e) => Loaded::Failed(explore::error_text(&e)),
+        };
+        self.render();
+    }
+
+    /// "Back": one step up the trail, or out of the page.
+    fn go_back(self: &Rc<Self>) {
+        let last = self.trail.borrow_mut().pop();
+        match last {
+            Some((target, _)) => {
+                let rest = self.trail.borrow().clone();
+                self.open(&target, rest);
+            }
+            None => (self.back)(),
+        }
+    }
+
+    fn render(self: &Rc<Self>) {
+        self.render_crumbs();
+        widgets::clear(&self.content);
+        match &*self.loaded.borrow() {
+            Loaded::Nothing => {}
+            Loaded::Loading => {
+                let (sk, _) = widgets::skeleton(4);
+                sk.set_widget_name("detail-loading");
+                self.content.append(&sk);
+            }
+            Loaded::Failed(m) => {
+                let b = banner(Tone::Error, "alert", tr("Could not open this item"), m);
+                b.set_widget_name("detail-error");
+                self.content.append(&b);
+            }
+            Loaded::Node(n) => self.build(n),
+        }
+    }
+
+    fn render_crumbs(self: &Rc<Self>) {
+        widgets::clear(&self.crumbs);
+        let home = gtk::Button::with_label(tr("Explorer"));
+        home.add_css_class("link");
+        home.set_widget_name("btn-crumb-home");
+        let me = Rc::downgrade(self);
+        home.connect_clicked(move |_| {
+            if let Some(me) = me.upgrade() {
+                (me.back)();
+            }
+        });
+        self.crumbs.append(&home);
+        for (i, (target, title)) in self.trail.borrow().iter().enumerate() {
+            self.crumbs.append(&label("›", &["muted", "t11"]));
+            let b = gtk::Button::with_label(&clip(title));
+            b.add_css_class("link");
+            b.set_widget_name(&format!("btn-crumb-{i}"));
+            let me = Rc::downgrade(self);
+            let target = target.clone();
+            b.connect_clicked(move |_| {
+                if let Some(me) = me.upgrade() {
+                    let rest: Vec<_> = me.trail.borrow().iter().take(i).cloned().collect();
+                    me.open(&target, rest);
+                }
+            });
+            self.crumbs.append(&b);
+        }
+        if let Loaded::Node(n) = &*self.loaded.borrow() {
+            self.crumbs.append(&label("›", &["muted", "t11"]));
+            self.crumbs.append(&widgets::ellipsized(&clip(&n.title), &["t11", "muted"]));
+        }
+    }
+
+    fn build(self: &Rc<Self>, n: &NodeView) {
+        let narrow = self.layout.get() == Layout::Narrow;
+        let title = widgets::wrapping(&n.title, &["title22"]);
+        title.set_widget_name("detail-title");
+        title.set_selectable(true);
+        self.content.append(&title);
+        let sub = hbox(8);
+        sub.append(&icon(n.kind.icon(), 13, &["accent-fg"]));
+        sub.append(&label(&n.subtitle(), &["t12", "muted"]));
+        self.content.append(&sub);
+        let chips = explore::chips(n);
+        if !chips.is_empty() {
+            self.content.append(&parts::chips_row(&chips));
+        }
+        if n.tainted() {
+            let (t, x) = explore::taint_notice(&n.taint_kinds());
+            let b = banner(Tone::Error, "alert", &t, &x);
+            b.set_widget_name("taint-notice");
+            self.content.append(&b);
+        }
+
+        let columns = if narrow { vbox(12) } else { hbox(12) };
+        let main = vbox(12);
+        main.set_hexpand(true);
+        if let Some(a) = &n.assertion {
+            main.append(&self.state_card(a));
+            main.append(&self.validity_card());
+            main.append(&self.evidence_section(a));
+        } else {
+            main.append(&self.about_card(n));
+            main.append(&self.assertions_section(n));
+        }
+        let side = vbox(12);
+        side.set_size_request(if narrow { -1 } else { 260 }, -1);
+        side.append(&self.actions_card(n));
+        columns.append(&main);
+        columns.append(&side);
+        self.content.append(&columns);
+        self.ctx.anims.fade_in(&columns);
+    }
+
+    fn card(title: &str) -> (gtk::Box, gtk::Box) {
+        let card = vbox(10);
+        card.add_css_class("card");
+        card.append(&label(title, &["block-label"]));
+        let body = vbox(8);
+        card.append(&body);
+        (card, body)
+    }
+
+    /// "Estado epistêmico": the big label, what it means, the chain and the meter.
+    fn state_card(&self, a: &explore::AssertionView) -> gtk::Box {
+        let (card, body) = Self::card(tr("Epistemic state"));
+        card.set_widget_name("state-card");
+        let head = vbox(4);
+        head.add_css_class("state-box");
+        head.add_css_class(a.status.tone().class());
+        let name = hbox(8);
+        name.append(&icon(a.status.icon(), 16, &[&format!("{}-fg", a.status.tone().class())]));
+        let l = label(&a.status.label(), &["t13", "semibold"]);
+        l.set_widget_name("state-label");
+        name.append(&l);
+        head.append(&name);
+        head.append(&widgets::wrapping(&a.status.explanation(), &["t12", "muted"]));
+        body.append(&head);
+        body.append(&parts::chain(&a.status));
+        body.append(&label(tr("Confidence"), &["block-label"]));
+        body.append(&parts::meter(a.confidence, a.status.tone()));
+        body.append(&widgets::wrapping(
+            tr("This is the number the service stores. How it was calculated is not shown yet."),
+            &["t11", "muted"],
+        ));
+        card
+    }
+
+    /// "Validade no tempo": the service does not report it yet, and the page says so.
+    fn validity_card(&self) -> gtk::Box {
+        let (card, body) = Self::card(tr("Validity in time"));
+        card.set_widget_name("validity-card");
+        body.append(&widgets::wrapping(
+            tr("The service does not report yet when this was true in the world or when it was recorded."),
+            &["t12", "muted"],
+        ));
+        card
+    }
+
+    fn evidence_section(&self, a: &explore::AssertionView) -> gtk::Box {
+        let (card, body) = Self::card(&trf("Evidence · {n}", &[("n", a.evidence.len().to_string())]));
+        card.set_widget_name("evidence-section");
+        if a.evidence.is_empty() {
+            body.append(&widgets::wrapping(tr("This assertion lists no evidence."), &["t12", "muted"]));
+        } else {
+            let flow = widgets::flow(240, 8);
+            for (i, e) in a.evidence.iter().enumerate() {
+                widgets::flow_add(&flow, &parts::evidence_card(i, e), 240);
+            }
+            body.append(&flow);
+        }
+        body.append(&parts::evidence_gap());
+        card
+    }
+
+    fn about_card(&self, n: &NodeView) -> gtk::Box {
+        let (card, body) = Self::card(match n.kind {
+            NodeKind::Note => tr("The note"),
+            _ => tr("The entity"),
+        });
+        card.set_widget_name("about-card");
+        if let Some(p) = &n.provenance {
+            body.append(&parts::kv(tr("Provenance"), &explore::provenance_label(p)));
+        }
+        if !n.type_word.is_empty() {
+            body.append(&parts::kv(tr("Type"), &n.type_word));
+        }
+        if !n.aliases.is_empty() {
+            body.append(&parts::kv(tr("Also called"), &n.aliases.join(" · ")));
+        }
+        if n.kind == NodeKind::Note {
+            body.append(&parts::kv(tr("Path"), &n.target));
+        }
+        card
+    }
+
+    fn assertions_section(self: &Rc<Self>, n: &NodeView) -> gtk::Box {
+        let (card, body) = Self::card(&n.assertions_heading());
+        card.set_widget_name("assertions-section");
+        if n.assertions.is_empty() {
+            body.append(&widgets::wrapping(tr("Nothing is asserted about this yet."), &["t12", "muted"]));
+        }
+        let trail: Vec<(String, String)> = self
+            .trail
+            .borrow()
+            .iter()
+            .cloned()
+            .chain(std::iter::once((n.target.clone(), n.title.clone())))
+            .collect();
+        for (i, a) in n.assertions.iter().enumerate() {
+            let me = Rc::downgrade(self);
+            let trail = trail.clone();
+            body.append(&parts::assertion_row(
+                i,
+                a,
+                Rc::new(move |id| {
+                    if let Some(me) = me.upgrade() {
+                        me.open(&id, trail.clone());
+                    }
+                }),
+            ));
+        }
+        card
+    }
+
+    fn actions_card(self: &Rc<Self>, n: &NodeView) -> gtk::Box {
+        let (card, body) = Self::card(tr("Actions"));
+        card.set_widget_name("actions-card");
+        let forget = button(tr("Forget…"), Kind::Danger);
+        forget.set_widget_name("btn-forget-node");
+        let target = n.target.clone();
+        let ctx = self.ctx.clone();
+        forget.connect_clicked(move |_| ctx.forget_target(&target));
+        body.append(&forget);
+        body.append(&widgets::wrapping(
+            tr("Erases from the disk this item, its evidence and what derived only from it. You see the list before anything goes."),
+            &["t11", "muted"],
+        ));
+        let back = button(tr("Back"), Kind::Secondary);
+        back.set_widget_name("btn-back");
+        let me = Rc::downgrade(self);
+        back.connect_clicked(move |_| {
+            if let Some(me) = me.upgrade() {
+                me.go_back();
+            }
+        });
+        body.append(&back);
+        card
+    }
+}
+
+/// A long title in a breadcrumb.
+fn clip(s: &str) -> String {
+    if s.chars().count() > 40 {
+        let cut: String = s.chars().take(40).collect();
+        format!("{cut}…")
+    } else {
+        s.to_owned()
+    }
+}

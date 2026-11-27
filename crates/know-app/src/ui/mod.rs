@@ -7,10 +7,13 @@
 //! is the pattern of `kalango-train-app/src/ui/mod.rs`.
 
 pub mod anim;
+pub mod browse;
 pub mod clamp;
+pub mod detail;
 pub mod explorer;
 pub mod first_use;
 pub mod forget;
+pub mod parts;
 pub mod widgets;
 
 use std::cell::{Cell, RefCell};
@@ -135,6 +138,7 @@ pub struct Ctx {
     toast: RefCell<Option<ToastFn>>,
     first_use: RefCell<Option<Rc<dyn Fn()>>>,
     go: RefCell<Option<Callback<Section>>>,
+    forget_to: RefCell<Option<Callback<String>>>,
 }
 
 impl Ctx {
@@ -149,6 +153,13 @@ impl Ctx {
         let f = self.go.borrow().clone();
         if let Some(f) = f {
             f(s);
+        }
+    }
+    /// Hands a target to "Esquecer e exportar" (the preview is asked there; nothing is removed from here).
+    pub fn forget_target(&self, target: &str) {
+        let f = self.forget_to.borrow().clone();
+        if let Some(f) = f {
+            f(target.to_owned());
         }
     }
     /// Opens the first-use page ("Primeiro uso").
@@ -174,6 +185,9 @@ struct Shell {
     small_icon: gtk::Image,
     crumb: gtk::Label,
     search: gtk::Box,
+    toolbar: gtk::Box,
+    toolbar_gap: gtk::Box,
+    search_row: gtk::Box,
     page_button: gtk::MenuButton,
     page_label: gtk::Label,
     menu_button: gtk::MenuButton,
@@ -257,6 +271,7 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         toast: RefCell::new(None),
         first_use: RefCell::new(None),
         go: RefCell::new(None),
+        forget_to: RefCell::new(None),
     });
 
     // rail (64 px: icon, divider, the 8 destinations, a gap, Ajustes)
@@ -317,10 +332,17 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
     toolbar.append(&brand);
     let crumb = label("", &["muted", "t13"]);
     toolbar.append(&crumb);
-    toolbar.append(&widgets::spacer());
+    let toolbar_gap = widgets::spacer();
+    toolbar.append(&toolbar_gap);
     let search = hbox(8);
     search.add_css_class("searchbox");
     search.set_widget_name("search");
+    let search_row = hbox(0);
+    search_row.set_widget_name("search-row");
+    search_row.set_margin_start(10);
+    search_row.set_margin_end(10);
+    search_row.set_margin_bottom(8);
+    search_row.set_visible(false);
     search.set_size_request(380, 32);
     search.set_hexpand(false);
     search.set_valign(gtk::Align::Center);
@@ -328,6 +350,7 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
     let entry = gtk::Entry::new();
     entry.set_placeholder_text(Some(tr("Search knowledge or ask…")));
     entry.set_hexpand(true);
+    entry.set_widget_name("search-entry");
     search.append(&entry);
     search.append(&label("Ctrl K", &["kbd"]));
     toolbar.append(&search);
@@ -411,6 +434,7 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
     let main = vbox(0);
     main.set_hexpand(true);
     main.append(&toolbar_handle);
+    main.append(&search_row);
     main.append(&content);
     let root = hbox(0);
     root.append(&rail_handle);
@@ -445,6 +469,9 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         small_icon,
         crumb,
         search,
+        toolbar,
+        toolbar_gap,
+        search_row,
         page_button,
         page_label,
         menu_button,
@@ -480,6 +507,40 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
                 s.navigate(sec);
             }
         }));
+    }
+    {
+        let s = Rc::downgrade(&shell);
+        *ctx.forget_to.borrow_mut() = Some(Rc::new(move |target| {
+            if let Some(s) = s.upgrade() {
+                s.navigate(Section::Forget);
+                s.forget.open_target(&target);
+            }
+        }));
+    }
+    {
+        // the header field: 120 ms after the last key a search runs (an older answer is dropped by its generation)
+        let s = Rc::downgrade(&shell);
+        let pending: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let p2 = pending.clone();
+        entry.connect_changed(move |e| {
+            if let Some(id) = p2.borrow_mut().take() {
+                id.remove();
+            }
+            let Some(s) = s.upgrade() else { return };
+            let text = e.text().to_string();
+            let p3 = p2.clone();
+            let id = glib::timeout_add_local_once(
+                std::time::Duration::from_millis(u64::from(crate::explore::SEARCH_DELAY_MS)),
+                move || {
+                    p3.borrow_mut().take();
+                    if !text.trim().is_empty() && s.section.get() != Section::Explorer {
+                        s.navigate(Section::Explorer);
+                    }
+                    s.explorer.search(&text);
+                },
+            );
+            *p2.borrow_mut() = Some(id);
+        });
     }
     for (sec, b, _) in &shell.nav_buttons {
         let s = Rc::downgrade(&shell);
@@ -673,7 +734,7 @@ impl Shell {
         self.rail.set_visible(wide);
         self.small_icon.set_visible(!wide);
         self.crumb.set_visible(wide);
-        self.search.set_visible(wide);
+        self.place_search(wide);
         self.menu_button.set_visible(wide);
         self.page_button.set_visible(!wide);
         if wide {
@@ -684,6 +745,24 @@ impl Shell {
         self.explorer.set_layout(l);
         self.first_use.set_layout(l);
         self.forget.set_layout(l);
+    }
+
+    /// The search field sits in the toolbar when wide and in its own row under it when narrow (as in the design).
+    fn place_search(&self, wide: bool) {
+        let want: gtk::Box = if wide { self.toolbar.clone() } else { self.search_row.clone() };
+        if self.search.parent().as_ref() != Some(want.upcast_ref()) {
+            if let Some(p) = self.search.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+                p.remove(&self.search);
+            }
+            if wide {
+                self.toolbar.insert_child_after(&self.search, Some(&self.toolbar_gap));
+            } else {
+                self.search_row.append(&self.search);
+            }
+        }
+        self.search.set_hexpand(!wide);
+        self.search.set_size_request(if wide { 380 } else { -1 }, 32);
+        self.search_row.set_visible(!wide);
     }
 
     fn dispatch(self: &Rc<Self>, r: Resp) {
@@ -699,6 +778,8 @@ impl Shell {
                 self.explorer.set_state(&state);
                 self.forget.set_state(&state);
             }
+            Resp::Searched { generation, query, result } => self.explorer.on_searched(generation, &query, result),
+            Resp::Shown { generation, slot, result } => self.explorer.on_shown(generation, slot, result),
             Resp::Scan(scan) => self.first_use.on_scan(scan),
             Resp::Applied(r) => self.first_use.on_applied(r),
             Resp::ForgetPreview { generation, target, result } => self.forget.on_preview(generation, &target, result),

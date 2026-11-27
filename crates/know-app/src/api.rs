@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use crate::daemon::{self, Answer, Failure};
+use crate::explore::{self, NodeView, SearchAnswer};
 use crate::forget::{self, ExportDone, ExportOptions, ForgetDone, PreviewAnswer, Previewed};
 
 /// Why a call did not produce data.
@@ -107,6 +108,19 @@ pub fn forget_confirm(sock: &Path, previewed: &Previewed) -> Result<ForgetDone, 
 /// `vault export` with the person's switches (it waits until the export ends).
 pub fn export(sock: &Path, options: &ExportOptions) -> Result<ExportDone, ApiError> {
     call_args(sock, &options.args(), daemon::LONG)
+}
+
+/// `search <text> --limit N`: entities by name and text excerpts. `--` keeps a text that starts with `-` from being
+/// read as a switch.
+pub fn search(sock: &Path, text: &str, limit: usize) -> Result<SearchAnswer, ApiError> {
+    let limit = limit.to_string();
+    call(sock, &["search", "--limit", &limit, "--", text])
+}
+
+/// `show <target>`: a note, an entity or an assertion with its assertions.
+pub fn show(sock: &Path, target: &str) -> Result<NodeView, ApiError> {
+    let v: serde_json::Value = call(sock, &["show", "--", target])?;
+    explore::parse_show(target, &v).map_err(ApiError::Broken)
 }
 
 pub fn status(sock: &Path) -> Result<Status, ApiError> {

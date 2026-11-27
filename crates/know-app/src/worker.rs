@@ -9,6 +9,7 @@ use std::sync::mpsc;
 use crate::api::{self, ApiError};
 use crate::daemon;
 use crate::i18n::tr;
+use crate::explore::{NodeView, SearchAnswer};
 use crate::first_use::{self, Scan};
 use crate::forget::{ExportDone, ExportOptions, ForgetDone, PreviewAnswer, Previewed};
 use crate::vm::Probe;
@@ -27,8 +28,19 @@ pub enum Req {
     ForgetPreview { generation: u64, target: String },
     /// `forget --yes`: only built from a [`Previewed`] target, only by the person's click.
     ForgetConfirm { generation: u64, previewed: Previewed },
+    /// `search`: the newest generation wins on the screen; queued searches are coalesced to the newest.
+    Search { generation: u64, query: String, limit: usize },
+    /// `show` of a node, for the inspector or the detail page (each slot has its own generation).
+    Show { generation: u64, slot: Slot, target: String },
     /// `vault export` with the person's switches.
     Export { generation: u64, options: ExportOptions },
+}
+
+/// Where a `show` answer goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Inspector,
+    Detail,
 }
 
 #[derive(Debug)]
@@ -53,6 +65,16 @@ pub enum Resp {
         generation: u64,
         result: Result<ExportDone, ApiError>,
     },
+    Searched {
+        generation: u64,
+        query: String,
+        result: Result<SearchAnswer, ApiError>,
+    },
+    Shown {
+        generation: u64,
+        slot: Slot,
+        result: Result<NodeView, ApiError>,
+    },
 }
 
 pub struct Worker {
@@ -71,7 +93,10 @@ impl Worker {
                     // coalesce: when several probes are waiting only the newest is worth a round trip
                     let mut req = first;
                     while let Ok(next) = rx.try_recv() {
-                        if matches!((&req, &next), (Req::Probe { .. }, Req::Probe { .. })) {
+                        if matches!(
+                            (&req, &next),
+                            (Req::Probe { .. }, Req::Probe { .. }) | (Req::Search { .. }, Req::Search { .. })
+                        ) {
                             req = next;
                         } else {
                             let r = handle(req);
@@ -128,6 +153,16 @@ fn handle(r: Req) -> Resp {
         Req::ForgetConfirm { generation, previewed } => Resp::ForgetDone {
             generation,
             result: on_socket(|s| api::forget_confirm(s, &previewed)),
+        },
+        Req::Search { generation, query, limit } => Resp::Searched {
+            generation,
+            result: on_socket(|s| api::search(s, &query, limit)),
+            query,
+        },
+        Req::Show { generation, slot, target } => Resp::Shown {
+            generation,
+            slot,
+            result: on_socket(|s| api::show(s, &target)),
         },
         Req::Export { generation, options } => Resp::ExportDone {
             generation,
