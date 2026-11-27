@@ -2031,10 +2031,8 @@ mod shell {
                 continue;
             }
             let network = c.name().is_some_and(|n| NETWORK.contains(&n));
-            if network {
-                if secret_in_pipe || c.mentions_secret() || fed[i + 1] {
-                    return Some(&["send", "secret", "http"]);
-                }
+            if network && (secret_in_pipe || c.mentions_secret() || fed[i + 1]) {
+                return Some(&["send", "secret", "http"]);
             }
             if c.mentions_secret() {
                 secret_in_pipe = true;

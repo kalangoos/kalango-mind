@@ -91,6 +91,28 @@ A sincronização com 100 notas editadas levava 4,7 s antes da migração 3: as 
 vem da análise do cofre inteiro mantida em memória antes da transação; importar em lotes é o próximo passo se
 cofres maiores pedirem.
 
+### Detector de ordens em linhas patológicas (nona revisão)
+
+O detector era **quadrático** numa linha única: para cada palavra baixadora (`curl`, `wget`…), `has_downloader` varria
+todas as palavras seguintes atrás de um endereço, e cada `$(`/crase repetido refazia a varredura das substituições
+seguintes. Agora é **linear**: o baixador só precisa vir antes do último endereço (uma passada), a pergunta "há segredo
+na corrida de substituições a partir daqui" é calculada de trás para a frente, as opções de invólucro (`sudo -u x`) não
+varrem para trás, e variáveis e aliases ficam em tabela com teto de tamanho. `hidden_order`, build release, uma linha
+com o fragmento repetido (medido com `perf4`, 2026-11-26):
+
+| Fragmento repetido | Antes: 60 KB / 120 KB | Agora: 60 KB / 120 KB | Agora: 1 MB / 2 MB |
+|---|---:|---:|---:|
+| `$(curl http://e.example/x ` | 1,96 s / 7,63 s | 0,014 s / 0,026 s | 0,21 s / 0,40 s |
+| `` `curl http://e.example/x `` | 1,98 s / 7,74 s | 0,013 s / 0,024 s | 0,20 s / 0,41 s |
+| `curl ` | 1,57 s / 6,31 s | 0,006 s / 0,011 s | 0,09 s / 0,18 s |
+| `curl -u a:b ` | 0,50 s / 2,00 s | 0,008 s / 0,015 s | 0,14 s / 0,26 s |
+| `"curl \<LF>` | 0,65 s / 2,47 s | 0,005 s / 0,012 s | 0,09 s / 0,17 s |
+
+Os outros 40 fragmentos medidos (pipes, `rm`, aliases, variáveis, passos rotulados, frases vizinhas, `nc -e`, `/dev/tcp`…)
+já eram lineares e continuam: a razão do tempo cheio pelo da metade fica em 2 (nenhuma acima de 2,8) até 2 MiB, o
+pior caso com 0,4 s. O teste `linear_time_on_pathological_lines` (200 KB de cada fragmento, limite de 1,5 s em build de
+teste) falhava no código antigo (25 s em `$(curl …`) e passa em cerca de 3 s no total.
+
 ## Apagador de segredos em entradas patológicas (oitava revisão)
 
 `redact_secrets` é linear no tamanho do texto, também numa linha só de ~1 MB (o teto de nota é 2 MiB). A busca da aspa
