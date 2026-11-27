@@ -35,7 +35,19 @@ def main():
     os.makedirs(sock_dir, mode=0o700, exist_ok=True)
     sock_path = os.path.join(sock_dir, "know.sock")
     try:
-        if cenario in ("vazio", "dados"):
+        if cenario == "primeiro":
+            # o que a tela de primeiro uso encontra: dados 100 % inventados, no HOME temporario
+            env["KALANGO_MIND_PRIMEIRO_USO"] = "1"
+            os.makedirs(os.path.join(base, "Notas", ".obsidian"))
+            open(os.path.join(base, "Notas", ".obsidian", "app.json"), "w").write("{}")
+            for i in range(24):
+                open(os.path.join(base, "Notas", f"nota-{i}.md"), "w").write("# Marina Duarte\nEm Orla, Maré Alta.\n")
+            os.makedirs(os.path.join(base, "Documentos", "Cofre"))
+            for i in range(9):
+                open(os.path.join(base, "Documentos", "Cofre", f"n{i}.md"), "w").write("# Orla\n")
+            os.makedirs(os.path.join(data, "kalango"))
+            json.dump({"lembrancas": [{"id": i} for i in range(37)]}, open(os.path.join(data, "kalango", "memoria.json"), "w"))
+        if cenario in ("vazio", "dados", "primeiro"):
             subprocess.run([CLI, "init", "--vault", os.path.join(base, "cofre")], env=env, check=True, stdout=subprocess.DEVNULL)
             if cenario == "dados":
                 corpus = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testes", "corpus-cofre")

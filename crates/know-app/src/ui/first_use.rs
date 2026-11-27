@@ -211,10 +211,10 @@ impl FirstUse {
         let radio = gtk::CheckButton::new();
         radio.add_css_class("mindradio");
         radio.set_valign(gtk::Align::Center);
-        if let Some(first) = group.borrow().as_ref() {
-            radio.set_group(Some(first));
-        } else {
-            *group.borrow_mut() = Some(radio.clone());
+        let first = group.borrow().clone();
+        match first {
+            Some(first) => radio.set_group(Some(&first)),
+            None => *group.borrow_mut() = Some(radio.clone()),
         }
         row.append(&radio);
         row.append(&icon(if c.kind == VaultKind::New { "plus" } else { "folder" }, 16, &["text2"]));
