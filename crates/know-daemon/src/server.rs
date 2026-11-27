@@ -47,10 +47,40 @@ impl Config {
             watch_vaults: std::env::var("KALANGO_KNOWD_WATCH").as_deref() != Ok("0"),
             max_connections: std::env::var("KALANGO_KNOWD_MAX_CONN")
                 .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(32),
+                .and_then(|v| parse_max_conn(&v))
+                .unwrap_or(DEFAULT_MAX_CONN),
         })
     }
+}
+
+const DEFAULT_MAX_CONN: usize = 32;
+
+/// `KALANGO_KNOWD_MAX_CONN`: 1 to 1024; anything else (not a number, 0, huge) is ignored.
+fn parse_max_conn(v: &str) -> Option<usize> {
+    v.trim().parse().ok().filter(|n| (1..=1024).contains(n))
+}
+
+/// `KALANGO_KNOWD_REQUEST_DEADLINE_MS`: 50 ms to 60 s; anything else is ignored (the default stays).
+fn parse_deadline_ms(v: &str) -> Option<Duration> {
+    v.trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|ms| (50..=60_000).contains(ms))
+        .map(Duration::from_millis)
+}
+
+/// What the read loop does when its deadline has passed: the first time it reads once more (under load the thread
+/// can wake late, with bytes already waiting in the socket that a deadline passed while it slept must not discard);
+/// the second time it gives up.
+fn give_up(left: Duration, expired: &mut bool) -> bool {
+    if !left.is_zero() {
+        return false;
+    }
+    if *expired {
+        return true;
+    }
+    *expired = true;
+    false
 }
 
 /// The listening socket systemd passed (socket activation: `LISTEN_PID` is us, `LISTEN_FDS` is 1, fd 3). Called
@@ -227,7 +257,7 @@ struct Slots {
     open: Arc<Pool>,
     first: Arc<Pool>,
     reading: Arc<Pool>,
-    /// `REQUEST_DEADLINE` (`KALANGO_KNOWD_REQUEST_DEADLINE_MS` overrides it: tests only).
+    /// `REQUEST_DEADLINE` (`KALANGO_KNOWD_REQUEST_DEADLINE_MS` overrides it, 50 ms to 60 s; meant for tests).
     deadline: Duration,
 }
 
@@ -239,8 +269,7 @@ impl Slots {
             reading: Arc::new(Pool::new(max, max / 4)),
             deadline: std::env::var("KALANGO_KNOWD_REQUEST_DEADLINE_MS")
                 .ok()
-                .and_then(|v| v.parse().ok())
-                .map(Duration::from_millis)
+                .and_then(|v| parse_deadline_ms(&v))
                 .unwrap_or(REQUEST_DEADLINE),
         }
     }
@@ -283,17 +312,12 @@ fn read_request(
     loop {
         use std::io::Read;
         let left = deadline.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            // one last read before giving up: under load this thread may have been scheduled late, and bytes
-            // already waiting in the socket must not be thrown away for a deadline that passed while it slept
-            if expired {
-                // a connection that sends nothing is dropped quietly; one that started and stalled is told
-                if !buf.is_empty() {
-                    refused(&mut s, "request took too long");
-                }
-                return;
+        if give_up(left, &mut expired) {
+            // a connection that sends nothing is dropped quietly; one that started and stalled is told
+            if !buf.is_empty() {
+                refused(&mut s, "request took too long");
             }
-            expired = true;
+            return;
         }
         let _ = s.set_read_timeout(Some(
             left.clamp(Duration::from_millis(1), Duration::from_millis(500)),
@@ -597,5 +621,42 @@ mod tests {
         assert!(slots.first.acquire(1, w).is_none());
         assert!(slots.first.acquire(2, w).is_some());
         drop(first);
+    }
+
+    #[test]
+    fn the_environment_knobs_are_clamped_and_invalid_values_ignored() {
+        use super::{parse_deadline_ms, parse_max_conn};
+        use std::time::Duration;
+        assert_eq!(parse_max_conn("4"), Some(4));
+        assert_eq!(parse_max_conn(" 1024 "), Some(1024));
+        for bad in ["0", "1025", "-1", "x", "", "99999999999999999999"] {
+            assert_eq!(parse_max_conn(bad), None, "{bad:?}");
+        }
+        assert_eq!(parse_deadline_ms("50"), Some(Duration::from_millis(50)));
+        assert_eq!(parse_deadline_ms("60000"), Some(Duration::from_secs(60)));
+        for bad in ["49", "0", "60001", "-5", "1e3", "", "abc"] {
+            assert_eq!(parse_deadline_ms(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_passed_deadline_gets_one_last_read_before_giving_up() {
+        use super::give_up;
+        use std::time::Duration;
+        let mut expired = false;
+        assert!(
+            !give_up(Duration::from_millis(5), &mut expired),
+            "time left"
+        );
+        assert!(!expired);
+        assert!(
+            !give_up(Duration::ZERO, &mut expired),
+            "first time over: read once more"
+        );
+        assert!(expired);
+        assert!(
+            give_up(Duration::ZERO, &mut expired),
+            "second time over: give up"
+        );
     }
 }

@@ -334,7 +334,7 @@ imediata); depois, 0 de 15 recusados, cerca de 30 ms cada. Com 33 pedidos de 1 b
 seguintes respondem em menos de 1,5 s (antes: "busy" por 10 s).
 
 **O que um usuário hostil ainda consegue**: o serviço é do usuário e só responde a ele mesmo (`SO_PEERCRED`), então
-é negação de serviço contra si mesmo. Um único processo não ocupa as vagas dos outros (testes
+é negação de serviço contra si mesmo. Um único processo não ocupa as vagas dos outros, mas pode inundar a fila de escuta do socket com um laço de conectar e fechar e fazer outro processo receber `EAGAIN` (limite medido, no fim desta seção) (testes
 `one_process_with_hundreds_of_silent_connections_cannot_keep_others_out` e
 `half_sent_requests_from_one_process_cannot_keep_others_out`). **Vários processos** do mesmo uid somam: com 4 ou mais
 (32 / 8) segurando pedidos pela metade e renovando a cada segundo, ocupam as 32 vagas de leitura e quem manda um
@@ -347,6 +347,13 @@ por pid por `one_process_cannot_take_every_slot_of_a_pool` e pelo teste do ataca
 vaga de leitura é provada por `a_request_finding_the_slots_busy_for_less_than_the_wait_is_served` (vaga que libera aos
 150 ms: o pedido é atendido) e por `busy_is_answered_end_to_end_when_other_processes_hold_every_reading_slot` (sem vaga
 nenhuma: "busy" só depois de cerca de 400 ms).
+
+**Variáveis do serviço**: `KALANGO_KNOWD_MAX_CONN` (1 a 1024, padrão 32) e `KALANGO_KNOWD_REQUEST_DEADLINE_MS` (50 ms a
+60 s, padrão 1000; pensada para testes) são lidas do ambiente do serviço, que quem controla é o gerenciador do usuário
+(systemd do usuário, o mesmo uid): quem consegue mudá-las já executa código como o usuário. Valor que não é número ou
+fica fora da faixa é ignorado e vale o padrão (teste `the_environment_knobs_are_clamped_and_invalid_values_ignored`). A
+última leitura antes de desistir de um prazo vencido é provada por `a_passed_deadline_gets_one_last_read_before_giving_up`
+(o mutante `if true` falha).
 
 **Limite que continua**: inundação de conexões. Um único processo num laço apertado de `connect()`, enviar
 `{"args":[` e fechar (200 por rodada) enche a fila de escuta do socket e outro processo recebe `EAGAIN` no `connect()`
