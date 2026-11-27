@@ -780,19 +780,21 @@ fn analyze(
         });
     } else {
         // headings of external notes that give orders are quarantined and left out of every title under them
-        let mut bad_headings: Vec<String> = Vec::new();
-        let mut bad_heading_set: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
+        // a heading is bad when its own text gives orders; every block under it, at any depth, is under a bad heading.
+        // Followed by identity (the heading each block and heading sits under), not by looking for the text in the
+        // joined path: a title that contains " > " or the words of another heading would escape a text search.
+        let mut own_bad: Vec<bool> = Vec::with_capacity(a.body.headings.len());
+        let mut under_bad: Vec<bool> = Vec::with_capacity(a.body.headings.len());
         let mut bad_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
         for h in &a.body.headings {
-            if gives_orders(&h.text) {
+            let own = gives_orders(&h.text);
+            if own {
                 a.quarantine.push(("ordem_escondida", h.text.clone()));
-                if bad_heading_set.insert(h.text.clone()) {
-                    bad_headings.push(h.text.clone());
-                }
                 quarantined_spans.push(h.span);
                 quarantined_set.insert(h.span);
             }
+            own_bad.push(own);
+            under_bad.push(own || h.parent.is_some_and(|p| under_bad[p]));
         }
         for b in &a.body.blocks {
             if matches!(b.kind, "cabecalho" | "comentario") {
@@ -820,12 +822,7 @@ fn analyze(
                 a.quarantine
                     .push(("ordem_escondida", b.heading_path.clone()));
             }
-            // a heading of the path that gives orders (the path is the heading texts joined by " > ")
-            let any_bad = joined_bad
-                || (!bad_heading_set.is_empty()
-                    && b.heading_path
-                        .split(" > ")
-                        .any(|seg| bad_heading_set.contains(seg)));
+            let any_bad = joined_bad || b.heading.is_some_and(|i| under_bad[i]);
             let title = if b.heading_path.is_empty() || any_bad {
                 title_base.clone()
             } else {
@@ -875,19 +872,27 @@ fn analyze(
             a.units
                 .retain(|u| !u.span.is_some_and(|s| window_spans.contains(&s)));
             // blocks under a quarantined heading keep their text but lose the heading's words
-            let bad_path = |p: &str| {
-                bad_paths.contains(p) || p.split(" > ").any(|seg| bad_heading_set.contains(seg))
+            let bad_path = |b: &body::Block| {
+                bad_paths.contains(&b.heading_path) || b.heading.is_some_and(|i| under_bad[i])
             };
             let spans = SpanSet::new(quarantined_spans.clone());
             a.body.blocks.retain(|b| !spans.covered(b.span));
             for b in &mut a.body.blocks {
-                if bad_path(&b.heading_path) {
+                if bad_path(b) {
                     b.heading_path.clear();
                 }
             }
-            a.body
-                .headings
-                .retain(|h| !bad_heading_set.contains(&h.text));
+            let mut k = 0;
+            a.body.headings.retain(|_| {
+                k += 1;
+                !own_bad[k - 1]
+            });
+            for b in &mut a.body.blocks {
+                b.heading = None;
+            }
+            for h in &mut a.body.headings {
+                h.parent = None;
+            }
         }
         if a.units.is_empty() {
             a.units.push(UnitText {
