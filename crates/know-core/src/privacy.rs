@@ -236,10 +236,12 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
         let v = &s[st..end];
         // `token: "refresh"` is not a secret: a token needs a value with the look of one (or a long one)
         let weak_token = *k == "token" && !looks_secret(v) && v.len() < 20;
-        let code =
-            code_or_path(v) || !quoted && identifier_like(v) || echoes_key(k, v) || placeholder(v);
+        let capped = !quoted && end - st >= VALUE_CAP;
+        let code = code_or_path(v)
+            || !quoted && !capped && identifier_like(v)
+            || echoes_key(k, v)
+            || placeholder(v);
         if end - st >= 6 && !v.starts_with(MARK) && !code && !weak_token {
-            let capped = !quoted && end - st >= VALUE_CAP;
             return Some((st, if capped { extend_unquoted(s, end) } else { end }));
         }
         return None;
@@ -259,6 +261,7 @@ pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
         uri_password,
         card_numbers,
         cli_flags,
+        cli_positional,
         keyword_led,
     ] {
         if let Some((t, k)) = pass(&text) {
@@ -514,6 +517,8 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             vend
         };
         let v = &s[st..end];
+        // a value that fills the window is no identifier
+        let capped = !quoted && end - st >= VALUE_CAP;
         // `${DB_PASSWORD:-default}` and `PASSWORD=${PW:-default}`: the default is checked like any value
         let default = if in_default {
             let d = v.trim_start_matches(['-', '=', '+']);
@@ -544,7 +549,7 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             && !(example_pin(v) && lk.split(['_', '-', '.']).any(|p| p == "pin"))
             && (passphrase
                 || looks_secret(v)
-                || v.len() >= long && !code_or_path(v) && (quoted || !identifier_like(v)))
+                || v.len() >= long && !code_or_path(v) && (quoted || capped || !identifier_like(v)))
         {
             let end = if !quoted && !passphrase && end - st >= VALUE_CAP {
                 extend_unquoted(s, end)
@@ -668,6 +673,23 @@ const NUMERIC_CODE_WORDS: &[&str] = &["verificação", "verificacao", "verificat
 const CVV_WORDS: &[&str] = &["cvv", "cvc"];
 /// Words that break the search for the value: "a chave **com** ssh-keygen -t ed25519" is no secret.
 const STOP_WORDS: &[&str] = &["com", "with", "using", "usando", "via"];
+/// Words after which a number is a document or version reference ("RFC 6750"), never a credential.
+const REFERENCE_WORDS: &[&str] = &[
+    "rfc", "iso", "issue", "section", "seção", "secao", "versão", "versao", "version", "port",
+    "porta", "bug", "cve", "ticket",
+];
+/// Labels that also name things that are not secrets: a short number after them is not taken for one.
+const WEAK_LABELS: &[&str] = &[
+    "token",
+    "key",
+    "chave",
+    "secret",
+    "segredo",
+    "credential",
+    "credentials",
+    "credencial",
+    "credenciais",
+];
 /// Words that make a "chave" a fiscal document key (44 digits), not a secret.
 const FISCAL_WORDS: &[&str] = &[
     "nf-e", "nfe", "nf", "nfs-e", "nota", "fiscal", "danfe", "cte", "ct-e",
@@ -753,6 +775,7 @@ const PLACEHOLDER_WORDS: &[&str] = &[
     "your", "my", "the", "a", "an", "new", "insert", "paste", "put", "enter", "here", "yours",
     "key", "token", "password", "passwd", "pass", "pwd", "secret", "value", "api", "id", "name",
     "user", "string", "code", "private", "access", "client", "auth", "bearer", "pin", "xxx",
+    "redacted", "hidden", "masked", "removed", "omitted",
 ];
 
 /// Every word of `inner` (split on `-`, `_`, space) is a placeholder word or a one- or two-digit number.
@@ -1059,6 +1082,73 @@ fn card_numbers(s: &str) -> Option<(String, u32)> {
     splice(s, &cuts)
 }
 
+/// A password given as a positional argument: `setx DB_PASSWORD value`, `aws configure set aws_secret_access_key value`
+/// (a secret name after `set`/`setx`), and `htpasswd -b[c] file user password` (`-nb user password` has no file).
+fn cli_positional(s: &str) -> Option<(String, u32)> {
+    let lower = s.to_ascii_lowercase();
+    if !lower.contains("set") && !lower.contains("htpasswd") {
+        return None;
+    }
+    let spans = word_spans(s);
+    let word = |k: usize| &s[spans[k].0..spans[k].1];
+    // the value of a word, without quotes, when it can be a password
+    let value = |k: usize, min: usize| {
+        let (a, b) = spans[k];
+        let w = &s[a..b];
+        let l = w.len() - w.trim_start_matches(['\'', '"']).len();
+        let t = w
+            .trim_start_matches(['\'', '"'])
+            .trim_end_matches(['\'', '"', ';']);
+        (t.len() >= min && !t.starts_with(MARK) && !placeholder(t) && !code_or_path(t))
+            .then_some((a + l, a + l + t.len()))
+    };
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut k = 0;
+    while k < spans.len() {
+        let lw = word(k).to_ascii_lowercase();
+        if matches!(lw.as_str(), "set" | "setx") && k + 2 < spans.len() {
+            let name = word(k + 1).trim_matches(['"', '\'']);
+            if secret_key_name(name) {
+                if let Some(c) = value(k + 2, 8) {
+                    cuts.push(c);
+                    k += 3;
+                    continue;
+                }
+            }
+        }
+        if lw.rsplit('/').next() == Some("htpasswd") {
+            let (mut batch, mut no_file) = (false, false);
+            let mut args = Vec::new();
+            let mut m = k + 1;
+            while m < spans.len() && args.len() < 3 {
+                if s[spans[m - 1].1..spans[m].0].contains('\n')
+                    || matches!(word(m), "|" | "&&" | ";")
+                {
+                    break;
+                }
+                let x = word(m);
+                if x.starts_with('-') && !x.starts_with("--") {
+                    batch |= x.contains('b');
+                    no_file |= x.contains('n');
+                } else {
+                    args.push(m);
+                }
+                m += 1;
+            }
+            let need = if no_file { 2 } else { 3 };
+            if batch && args.len() >= need {
+                if let Some(c) = value(args[need - 1], 4) {
+                    cuts.push(c);
+                }
+                k = args[need - 1] + 1;
+                continue;
+            }
+        }
+        k += 1;
+    }
+    splice(s, &cuts)
+}
+
 /// Command-line flags that carry a password: `curl -u user:pw`, `sshpass -p pw`, `mysql -ppw`, `openssl -k pw`.
 /// The command word (curl, wget, sshpass, mysql, mariadb, openssl) sets the context until the end of the line or
 /// the next `|`, `;`, `&&`.
@@ -1219,6 +1309,16 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
         if let Some(v) = found {
             let (a, mut b) = spans[v];
             if cuts.last().is_some_and(|c| c.1 > a) {
+                continue;
+            }
+            // "Bearer token authentication is described in RFC 6750": a reference, or a short number after a
+            // label that is not a PIN, is prose and not a credential
+            let value_word = s[spans[v].0..spans[v].1].trim_end_matches(['.', ',', ';']);
+            let short_number =
+                value_word.len() < 6 && value_word.bytes().all(|c| c.is_ascii_digit());
+            if v > 0 && REFERENCE_WORDS.contains(&word(v - 1).as_str())
+                || short_number && WEAK_LABELS.contains(&key)
+            {
                 continue;
             }
             // "chave de acesso da NF-e: 3521 …" is a fiscal document key, not a secret
@@ -1903,13 +2003,15 @@ mod tests {
     #[test]
     fn linear_time_on_pathological_lines() {
         // sizes chosen so that the old quadratic search takes tens of seconds in a test build
-        let cases: [(&str, usize); 16] = [
+        let cases: [(&str, usize); 18] = [
             ("password=\"a\" ", 150_000),
             ("\"password\":\"a\",", 140_000),
             ("password=\"", 100_000),
             ("token='x password=\"y ", 60_000),
             ("password_", 150_000),
             ("a_token", 150_000),
+            ("htpasswd -b f u ", 30_000),
+            ("set password ", 30_000),
             // shell defaults (the 8th review): each key used to rescan the rest of the line
             ("${TOKEN:-", 30_000),
             ("password=${PW:-x}", 15_000),
@@ -2167,6 +2269,81 @@ mod tests {
             let text = format!("{key}{sep}{secret} next=ok");
             assert_eq!(r(&text), format!("{key}{sep}[REDACTED] next=ok"), "{key}");
         }
+    }
+
+    #[test]
+    fn sendgrid_parts_need_sixteen_characters() {
+        let (a15, a16, b15, b16) = (
+            "a".repeat(15),
+            "a".repeat(16),
+            "b".repeat(15),
+            "b".repeat(16),
+        );
+        // 15 is no key, in either part; 16 and 16 is
+        assert_eq!(r(&format!("SG.{a15}.{b16}")), format!("SG.{a15}.{b16}"));
+        assert_eq!(r(&format!("SG.{a16}.{b15}")), format!("SG.{a16}.{b15}"));
+        assert_eq!(r(&format!("x SG.{a16}.{b16} y")), "x [REDACTED] y");
+        // no dot at all, and an empty first part
+        assert_eq!(r(&format!("SG.{a16}{b16}")), format!("SG.{a16}{b16}"));
+        assert_eq!(r(&format!("SG..{b16}{b16}")), format!("SG..{b16}{b16}"));
+    }
+
+    #[test]
+    fn positional_passwords_and_round_eleven_prose() {
+        assert_eq!(
+            r("htpasswd -bc .htpasswd ana Zq8vK2mXp9"),
+            "htpasswd -bc .htpasswd ana [REDACTED]"
+        );
+        assert_eq!(
+            r("htpasswd -b .htpasswd ana Zq8vK2mXp9 && echo ok"),
+            "htpasswd -b .htpasswd ana [REDACTED] && echo ok"
+        );
+        assert_eq!(
+            r("htpasswd -nb ana Zq8vK2mXp9"),
+            "htpasswd -nb ana [REDACTED]"
+        );
+        assert_eq!(
+            r("aws configure set aws_secret_access_key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
+            "aws configure set aws_secret_access_key [REDACTED]"
+        );
+        assert_eq!(
+            r("setx DB_PASSWORD Zq8vK2mXp9"),
+            "setx DB_PASSWORD [REDACTED]"
+        );
+        for keep in [
+            "htpasswd -c .htpasswd ana",
+            "htpasswd -D .htpasswd ana",
+            "htpasswd -c .htpasswd ana Zq8vK2mXp9",
+            "setx PATH C:\\tools",
+            "setx DB_PASSWORD changeme",
+            "aws configure set region us-east-1",
+            "set password <your-password>",
+            "password: <redacted>",
+            "password: <hidden>",
+            "Bearer token authentication is described in RFC 6750.",
+            "the token key is described in issue 12345",
+            "token 6750",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+        // a real token or code after the same label is still caught
+        assert_eq!(r("o token é 482913"), "o token é [REDACTED]");
+        assert_eq!(r("password: <hunter2xyz>"), "password: [REDACTED]");
+    }
+
+    #[test]
+    fn a_value_that_fills_the_window_is_no_identifier() {
+        // 255 letters and a capital: camel-case-looking inside the 256-byte window, but nobody writes that identifier
+        let a = "a".repeat(255);
+        for key in ["password=", "db_pass=", "password: "] {
+            assert_eq!(
+                r(&format!("{key}{a}Zq8! next")),
+                format!("{key}[REDACTED] next"),
+                "{key}"
+            );
+        }
+        // while a short identifier is still code
+        assert_eq!(r("password=getPassword"), "password=getPassword");
     }
 
     #[test]
