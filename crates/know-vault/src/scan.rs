@@ -31,6 +31,8 @@ pub const MAX_TAGS: usize = 5_000;
 /// Block ids (`^id`) per note, and inline fields.
 pub const MAX_BLOCK_IDS: usize = 5_000;
 pub const MAX_FIELDS: usize = 5_000;
+/// Aliases (names the note answers to) per note.
+pub const MAX_ALIASES: usize = 5_000;
 /// Quarantine items per note: the rest is joined into one.
 pub const MAX_QUARANTINE: usize = 1_000;
 pub const MAX_NOTES: usize = 20_000;
@@ -1039,6 +1041,10 @@ fn cap_records(a: &mut Analysis) {
     if a.body.fields.len() > MAX_FIELDS {
         a.body.fields.truncate(MAX_FIELDS);
         passed.push("limite_campos");
+    }
+    if a.aliases.len() > MAX_ALIASES {
+        a.aliases.truncate(MAX_ALIASES);
+        passed.push("limite_aliases");
     }
     if a.quarantine.len() > MAX_QUARANTINE {
         let tail = a.quarantine.split_off(MAX_QUARANTINE - 1);

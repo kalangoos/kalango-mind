@@ -456,3 +456,32 @@ fn a_bad_heading_with_the_path_separator_in_its_title_does_not_reach_the_blocks_
         }
     }
 }
+
+#[test]
+fn aliases_past_the_ceiling_are_not_kept() {
+    let (d, root) = vault();
+    let list = (0..know_vault::scan::MAX_ALIASES + 1_000)
+        .map(|k| format!("  - alias{k}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(
+        root.join(REL),
+        format!("---\naliases:\n{list}\n---\ntexto\n"),
+    )
+    .unwrap();
+    let s = know_vault::scan(&root, &know_vault::ScanOptions::new(INSTANCE)).unwrap();
+    let a = s.file(REL).unwrap();
+    drop(d);
+    assert!(
+        a.aliases.len() <= know_vault::scan::MAX_ALIASES,
+        "{}",
+        a.aliases.len()
+    );
+    assert!(a.aliases.len() > know_vault::scan::MAX_ALIASES / 2);
+    assert!(
+        a.flags.iter().any(|f| f == "limite_aliases"),
+        "{:?}",
+        a.flags
+    );
+    assert!(a.flags.iter().any(|f| f == "limite_de_registros"));
+}
