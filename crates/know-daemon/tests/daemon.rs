@@ -1132,3 +1132,155 @@ fn searching_a_hostile_note_is_fast_and_never_holds_other_requests() {
     d.kill().unwrap();
     d.wait().unwrap();
 }
+
+/// A note of about `bytes` bytes of words that are all different (every word is a new FTS term).
+fn unique_words_note(tag: &str, bytes: usize) -> String {
+    let mut s = String::with_capacity(bytes + 16);
+    let mut i = 0u64;
+    while s.len() < bytes {
+        s.push_str(&format!("{tag}w{i} "));
+        i += 1;
+    }
+    s
+}
+
+/// Asks `status` every 100 ms while `work` runs on another thread; returns the slowest answer.
+fn slowest_status_during<T: Send + 'static>(
+    e: &Env,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> (Duration, T, Duration) {
+    let t0 = Instant::now();
+    let h = std::thread::spawn(move || (work(), t0.elapsed()));
+    let mut slowest = Duration::ZERO;
+    while !h.is_finished() {
+        std::thread::sleep(Duration::from_millis(100));
+        let t = Instant::now();
+        let o = e.run(&["status"], false);
+        assert!(o.ok, "{o:?}");
+        slowest = slowest.max(t.elapsed());
+    }
+    let (r, took) = h.join().unwrap();
+    (slowest, r, took)
+}
+
+#[test]
+fn a_forget_of_a_hostile_note_does_not_hold_the_service() {
+    let e = Env::new();
+    let mut d = e.daemon(300, &[]);
+    e.json(&["init", "--vault", e.vault.to_str().unwrap()], false);
+    let v = e.vault.join("Notas/hostil-esquecer.md");
+    std::fs::write(&v, unique_words_note("esq", 1_000_000)).unwrap();
+    e.json(&["vault", "import", e.vault.to_str().unwrap()], false);
+    assert!(!e.json(&["search", "esqw7"], false)["trechos"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let sock = e.sock();
+    let (slowest, o, took) = slowest_status_during(&e, move || {
+        client::run(
+            &["forget".into(), "Notas/hostil-esquecer.md".into()],
+            true,
+            Some(&sock),
+            |_| true,
+        )
+    });
+    eprintln!("forget took {took:?}; slowest status {slowest:?}");
+    assert!(o.ok, "{o:?}");
+    assert!(
+        slowest < Duration::from_secs(1),
+        "a status waited {slowest:?} for a forget that took {took:?}"
+    );
+    assert!(e.json(&["search", "esqw7"], false)["trechos"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+#[test]
+fn an_import_of_many_hostile_notes_does_not_hold_the_service() {
+    let e = Env::new();
+    let mut d = e.daemon(300, &[]);
+    e.json(&["init", "--vault", e.vault.to_str().unwrap()], false);
+    for i in 0..40 {
+        std::fs::write(
+            e.vault.join(format!("Notas/hostil-{i}.md")),
+            unique_words_note(&format!("imp{i}x"), 250_000),
+        )
+        .unwrap();
+    }
+    let sock = e.sock();
+    let vault = e.vault.to_string_lossy().into_owned();
+    let (slowest, o, took) = slowest_status_during(&e, move || {
+        client::run(
+            &["vault".into(), "import".into(), vault],
+            false,
+            Some(&sock),
+            |_| true,
+        )
+    });
+    eprintln!("import took {took:?}; slowest status {slowest:?}");
+    assert!(o.ok, "{o:?}");
+    assert!(
+        slowest < Duration::from_secs(1),
+        "a status waited {slowest:?} for an import that took {took:?}"
+    );
+    d.kill().unwrap();
+    d.wait().unwrap();
+}
+
+#[test]
+fn writes_run_one_at_a_time_in_arrival_order_while_reads_are_served() {
+    let e = Env::new();
+    let mut d = e.daemon(300, &[("KALANGO_KNOWD_WATCH", "0")]);
+    e.json(&["init", "--vault", e.vault.to_str().unwrap()], false);
+    for i in 0..20 {
+        std::fs::write(
+            e.vault.join(format!("Notas/ordem-{i}.md")),
+            unique_words_note(&format!("ord{i}x"), 250_000),
+        )
+        .unwrap();
+    }
+    let (sock, vault) = (e.sock(), e.vault.to_string_lossy().into_owned());
+    let import = std::thread::spawn(move || {
+        let r = client::run(
+            &["vault".into(), "import".into(), vault],
+            false,
+            Some(&sock),
+            |_| true,
+        );
+        (r, Instant::now())
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let sock = e.sock();
+    let remember = std::thread::spawn(move || {
+        let r = client::run(
+            &[
+                "remember".into(),
+                "Prefere ordem".into(),
+                "--about".into(),
+                "Ordem".into(),
+            ],
+            true,
+            Some(&sock),
+            |_| true,
+        );
+        (r, Instant::now())
+    });
+    // while both run, a read still answers at once
+    std::thread::sleep(Duration::from_millis(200));
+    let t = Instant::now();
+    assert!(e.run(&["stats"], false).ok);
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    let (imp, imp_done) = import.join().unwrap();
+    let (rem, rem_done) = remember.join().unwrap();
+    assert!(imp.ok, "{imp:?}");
+    assert!(rem.ok, "{rem:?}");
+    assert!(
+        imp_done <= rem_done,
+        "the write that arrived second ran second"
+    );
+    d.kill().unwrap();
+    d.wait().unwrap();
+}

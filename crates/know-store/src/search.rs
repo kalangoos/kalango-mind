@@ -161,7 +161,15 @@ impl Store {
         let (done, waiting) = std::sync::mpsc::channel::<()>();
         let dog = std::thread::spawn(move || {
             if waiting.recv_timeout(budget) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-                handle.interrupt();
+                // SQLite forgets an interrupt that lands between two statements, so it is repeated until the
+                // search is over
+                loop {
+                    handle.interrupt();
+                    let wait = waiting.recv_timeout(std::time::Duration::from_millis(1));
+                    if !matches!(wait, Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                        break;
+                    }
+                }
             }
         });
         let r = self.search_inner(q, &m, filter, limit, deadline);
@@ -186,7 +194,7 @@ impl Store {
         deadline: std::time::Instant,
     ) -> Result<Vec<Hit>> {
         let ranking = self.ranking_for(q)?;
-        let ranked = self.ranked_ids(m, filter, limit, ranking, deadline)?;
+        let ranked = self.ranked_ids(m, filter, limit, ranking)?;
         let mut detail = self.conn().prepare_cached(
             "SELECT d.path, u.block_ref, u.title, u.provenance, u.taint, u.sensitivity, u.in_facts
              FROM units u LEFT JOIN documents d ON d.id = u.document_id WHERE u.id = ?1",
@@ -341,7 +349,6 @@ impl Store {
         filter: &ScopeFilter,
         limit: usize,
         ranking: Ranking,
-        deadline: std::time::Instant,
     ) -> Result<Vec<(i64, f64)>> {
         let fetch = (limit * 8).max(64);
         let (top_sql, order) = match ranking {
@@ -370,9 +377,6 @@ impl Store {
         let mut ranked = Vec::with_capacity(limit);
         let mut tainted = Vec::new();
         for (id, score) in &cands {
-            if std::time::Instant::now() >= deadline {
-                return Err(too_slow());
-            }
             let (scope, sensitivity, taint): (String, i64, i64) =
                 visible.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             if allowed.contains(&scope) && sensitivity <= filter.max_sensitivity().level() {
@@ -416,6 +420,9 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::Store;
+    use know_core::{Scope, ScopeFilter};
     #[test]
     fn query_is_never_fts_syntax() {
         assert_eq!(
@@ -441,5 +448,36 @@ mod tests {
         // no match (found through the title): the start of the body
         let s = super::make_snippet("começo do texto", &terms);
         assert_eq!(s, "começo do texto");
+    }
+
+    #[test]
+    fn the_loop_over_hits_checks_the_clock() {
+        // search_inner is called directly with a deadline that has passed, so neither the watchdog nor the final
+        // check of `search_within` can be what refuses it
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(&dir.path().join("m/mind.db")).unwrap();
+        s.conn()
+            .execute_batch(
+                "INSERT INTO units(title, body, scope, sensitivity, provenance, created_ns)
+                 VALUES ('t', 'palavra alvo', 'pessoal', 0, 'vault_own', 1);",
+            )
+            .unwrap();
+        let person = ScopeFilter::person(vec![Scope::Personal]);
+        let past = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        let m = fts_query("alvo").unwrap();
+        let e = s.search_inner("alvo", &m, &person, 10, past).unwrap_err();
+        assert!(
+            e.to_string().contains("too long") || e.to_string().contains("demorou"),
+            "{e}"
+        );
+        let ok = s.search_inner(
+            "alvo",
+            &m,
+            &person,
+            10,
+            std::time::Instant::now() + std::time::Duration::from_secs(60),
+        );
+        assert_eq!(ok.unwrap().len(), 1);
+        let _ = &mut s;
     }
 }

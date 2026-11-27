@@ -497,6 +497,16 @@ vaga de leitura é provada por `a_request_finding_the_slots_busy_for_less_than_t
 150 ms: o pedido é atendido) e por `busy_is_answered_end_to_end_when_other_processes_hold_every_reading_slot` (sem vaga
 nenhuma: "busy" só depois de cerca de 400 ms).
 
+**Escritas em fila**: todo pedido que pode escrever (`forget`, `vault import/sync/export`, `remember`, `confirmar`,
+`memoria importar`, `init`) passa por uma única thread de escrita, em ordem de chegada, com a própria conexão SQLite; o
+laço principal só atende `status`, `search`, `show` e `stats`. Isso não muda as defesas: a checagem de uid e cgroup
+acontece antes do pedido entrar em qualquer fila (`read_request`), o token de confirmação e os tombstones HMAC vivem no
+banco e no mesmo código de antes, e o `forget` continua pausando os observadores do cofre e fazendo o checkpoint que
+zera o WAL. Como só há um escritor do serviço, uma escrita nunca corre contra outra do serviço (os observadores, que já
+tinham conexão própria, ficam parados durante o `forget`). Uma operação longa não paralisa mais as leituras (`status`
+4,37 s antes, 41 ms depois durante um `forget` de 1 MB), mas **uma segunda escrita espera a primeira terminar**: quem
+enfileira um `forget` depois de um `vault import` de dez segundos espera esses dez segundos.
+
 **Variáveis do serviço**: `KALANGO_KNOWD_MAX_CONN` (1 a 1024, padrão 32) e `KALANGO_KNOWD_REQUEST_DEADLINE_MS` (50 ms a
 60 s, padrão 1000; pensada para testes) são lidas do ambiente do serviço, que quem controla é o gerenciador do usuário
 (systemd do usuário, o mesmo uid): quem consegue mudá-las já executa código como o usuário. Valor que não é número ou
