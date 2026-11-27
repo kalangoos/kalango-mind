@@ -9,6 +9,7 @@
 pub mod anim;
 pub mod clamp;
 pub mod explorer;
+pub mod first_use;
 pub mod widgets;
 
 use std::cell::{Cell, RefCell};
@@ -22,6 +23,9 @@ use crate::vm::{EngineState, Probe, Tone};
 use crate::worker::{Req, Resp, Worker};
 use anim::Anims;
 use widgets::{hbox, icon, label, vbox};
+
+/// The name of the first-use page in the stack (it is not a destination of the rail).
+const FIRST_USE_PAGE: &str = "first-use";
 
 /// Width classes: wide (rail, breadcrumb, search) and narrow (page selector, one column).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +129,7 @@ pub struct Ctx {
     generation: Cell<u64>,
     toast: RefCell<Option<Rc<dyn Fn(&str, Tone)>>>,
     first_use: RefCell<Option<Rc<dyn Fn()>>>,
+    go: RefCell<Option<Rc<dyn Fn(Section)>>>,
 }
 
 impl Ctx {
@@ -132,6 +137,13 @@ impl Ctx {
         let f = self.toast.borrow().clone();
         if let Some(f) = f {
             f(text, tone);
+        }
+    }
+    /// Shows a section's page.
+    pub fn go(&self, s: Section) {
+        let f = self.go.borrow().clone();
+        if let Some(f) = f {
+            f(s);
         }
     }
     /// Opens the first-use page ("Primeiro uso").
@@ -162,6 +174,7 @@ struct Shell {
     menu_button: gtk::MenuButton,
     section: Cell<Section>,
     explorer: Rc<explorer::Explorer>,
+    first_use: Rc<first_use::FirstUse>,
     toast_box: gtk::Box,
     toast_label: gtk::Label,
     toast_serial: Cell<u64>,
@@ -237,6 +250,7 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         generation: Cell::new(0),
         toast: RefCell::new(None),
         first_use: RefCell::new(None),
+        go: RefCell::new(None),
     });
 
     // rail (64 px: icon, divider, the 8 destinations, a gap, Ajustes)
@@ -372,6 +386,8 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
     stack.set_hexpand(true);
     stack.set_vexpand(true);
     stack.add_named(&explorer.root, Some(Section::Explorer.key()));
+    let first_use = first_use::FirstUse::new(ctx.clone());
+    stack.add_named(&first_use.root, Some(FIRST_USE_PAGE));
     for s in Section::RAIL.iter().skip(1).chain([&Section::Settings]) {
         stack.add_named(&not_yet(*s), Some(s.key()));
     }
@@ -421,6 +437,7 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         menu_button,
         section: Cell::new(Section::Explorer),
         explorer,
+        first_use,
         toast_box,
         toast_label,
         toast_serial: Cell::new(0),
@@ -433,6 +450,20 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         *ctx.toast.borrow_mut() = Some(Rc::new(move |t, tone| {
             if let Some(s) = s.upgrade() {
                 s.show_toast(t, tone);
+            }
+        }));
+    }
+    {
+        let s = Rc::downgrade(&shell);
+        *ctx.first_use.borrow_mut() = Some(Rc::new(move || {
+            if let Some(s) = s.upgrade() {
+                s.show_first_use();
+            }
+        }));
+        let s = Rc::downgrade(&shell);
+        *ctx.go.borrow_mut() = Some(Rc::new(move |sec| {
+            if let Some(s) = s.upgrade() {
+                s.navigate(sec);
             }
         }));
     }
@@ -524,6 +555,10 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
     }
     shell.apply_layout(ctx.layout.get());
     shell.navigate(start.unwrap_or(Section::Explorer));
+    // only for the captures and tests: open on the first-use page
+    if std::env::var_os("KALANGO_MIND_PRIMEIRO_USO").is_some() {
+        shell.show_first_use();
+    }
     ctx.refresh();
     window.present();
     // the shell lives as long as the window (its callbacks hold weak references)
@@ -610,6 +645,11 @@ impl Shell {
         self.page_label.set_text(s.title());
     }
 
+    fn show_first_use(self: &Rc<Self>) {
+        self.stack.set_visible_child_name(FIRST_USE_PAGE);
+        self.first_use.show();
+    }
+
     fn apply_layout(self: &Rc<Self>, l: Layout) {
         self.ctx.layout.set(l);
         let wide = l == Layout::Wide;
@@ -625,6 +665,7 @@ impl Shell {
             self.ctx.window.add_css_class("narrow");
         }
         self.explorer.set_layout(l);
+        self.first_use.set_layout(l);
     }
 
     fn dispatch(self: &Rc<Self>, r: Resp) {
@@ -639,6 +680,8 @@ impl Shell {
                 *self.ctx.state.borrow_mut() = state.clone();
                 self.explorer.set_state(&state);
             }
+            Resp::Scan(scan) => self.first_use.on_scan(scan),
+            Resp::Applied(r) => self.first_use.on_applied(r),
             Resp::EngineStarted(r) => {
                 match r {
                     Ok(()) => self.ctx.toast(tr("The engine is running."), Tone::Ok),

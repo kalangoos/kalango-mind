@@ -8,6 +8,8 @@ use std::sync::mpsc;
 
 use crate::api::{self, ApiError};
 use crate::daemon;
+use crate::i18n::tr;
+use crate::first_use::{self, Scan};
 use crate::vm::Probe;
 
 #[derive(Debug)]
@@ -16,6 +18,10 @@ pub enum Req {
     Probe { generation: u64 },
     /// Start `kalango-knowd` as the person's own process.
     StartEngine,
+    /// Look at the person's folders for vaults and for the current Memory (first use).
+    Scan,
+    /// Run the service commands of the first-use plan, one after the other, stopping at the first failure.
+    Apply { steps: Vec<Vec<String>> },
 }
 
 #[derive(Debug)]
@@ -25,6 +31,8 @@ pub enum Resp {
         result: Result<Probe, ApiError>,
     },
     EngineStarted(Result<(), String>),
+    Scan(Scan),
+    Applied(Result<(), String>),
 }
 
 pub struct Worker {
@@ -81,5 +89,30 @@ fn handle(r: Req) -> Resp {
             result: probe(),
         },
         Req::StartEngine => Resp::EngineStarted(daemon::start()),
+        Req::Scan => {
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+            Resp::Scan(first_use::scan(&home, &daemon::data_home()))
+        }
+        Req::Apply { steps } => Resp::Applied(apply(&steps)),
     }
+}
+
+/// Runs the plan against the engine (started first when nobody listens). Long calls: an import waits until it ends.
+fn apply(steps: &[Vec<String>]) -> Result<(), String> {
+    let sock = daemon::socket_path().ok_or_else(|| tr("There is no runtime folder (XDG_RUNTIME_DIR).").to_owned())?;
+    for step in steps {
+        let mut a = daemon::request(&sock, step, daemon::LONG);
+        if matches!(a, Err(daemon::Failure::Off)) {
+            daemon::start()?;
+            a = daemon::request(&sock, step, daemon::LONG);
+        }
+        match a {
+            Ok(ans) if ans.ok => {}
+            Ok(ans) => return Err(if ans.err.is_empty() { ans.out } else { ans.err }),
+            Err(daemon::Failure::Off) => return Err(tr("The engine is stopped.").to_owned()),
+            Err(daemon::Failure::TimedOut) => return Err(tr("The engine took too long to answer.").to_owned()),
+            Err(daemon::Failure::Broken(m)) => return Err(m),
+        }
+    }
+    Ok(())
 }

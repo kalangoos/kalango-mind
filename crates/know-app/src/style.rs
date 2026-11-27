@@ -211,6 +211,15 @@ scale slider { background: @k_knob; border-radius: 99px; min-width: 14px; min-he
 .state-text { font-size: 11px; color: @k_muted; }
 .error-detail { background: @k_field; border: 1px solid @k_border; border-radius: 4px; padding: 6px 8px; font-size: 10px; color: @k_text2; }
 button.menuitem { padding: 6px 10px; border-radius: 4px; min-height: 28px; }
+/* first use: step cards, vault choices, radio */
+.step-badge { background: @k_accent; color: @k_accent_fg; border-radius: 99px; min-width: 20px; min-height: 20px; font-size: 11px; font-weight: 600; }
+.choice { background: @k_surface2; border: 1px solid @k_border; border-radius: 6px; padding: 10px 12px; }
+.choice:hover { background: @k_raised; }
+.choice.on { border-color: @k_accent; background: @k_select; }
+.choice.disabled { opacity: 0.5; }
+checkbutton.mindradio { padding: 0; min-width: 0; min-height: 0; }
+checkbutton.mindradio radio { min-width: 14px; min-height: 14px; border-radius: 99px; border: 1.5px solid @k_dim; background-color: transparent; background-image: none; box-shadow: none; -gtk-icon-source: none; }
+checkbutton.mindradio radio:checked { border-color: @k_accent; background-image: radial-gradient(@k_accent 40%, transparent 46%); }
 scrolledwindow, viewport { background: transparent; }
 scrolledwindow undershoot, scrolledwindow overshoot { background: none; }
 scrollbar { background: transparent; border: none; }

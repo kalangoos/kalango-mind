@@ -1,1 +1,27 @@
-{}
+{
+ "Welcome to Kalango Mind": "Bem-vindo ao Kalango Mind",
+ "What your agents know, where it came from and why.": "O que seus agentes sabem, de onde veio e por quê.",
+ "Choose the vault": "Escolha o cofre",
+ "Choose another folder…": "Escolher outra pasta…",
+ "Your notes stay read-only. The engine writes only in Kalango/.": "Suas notas ficam só leitura. O motor escreve só em Kalango/.",
+ "Bring in the current Memory": "Importe a Memória atual",
+ "Start": "Começar",
+ "Later": "Depois",
+ "Setting up…": "Preparando…",
+ "Looking for vaults…": "Procurando cofres…",
+ "Create a new vault": "Criar um cofre novo",
+ "Obsidian detected · {n} notes · .obsidian/app.json": "Obsidian detectado · {n} notas · .obsidian/app.json",
+ "Folder you chose": "Pasta que você escolheu",
+ "{n} Markdown notes": "{n} notas Markdown",
+ "empty folder with the Kalango/ subfolder": "pasta vazia com a subpasta Kalango/",
+ "{n} memories in memoria.json": "{n} lembranças em memoria.json",
+ "Current Memory in {file}": "Memória atual em {file}",
+ "encrypted · key in the keyring": "cifrada · chave no chaveiro",
+ "plain text on disk": "texto simples no disco",
+ "They become “confirmed by you” (they were already yours). The Agents › Memory page will open this app.": "Viram “confirmado por você” (já eram suas). A página Agentes › Memória passa a abrir este app.",
+ "No Memory found on this machine.": "Nenhuma Memória encontrada nesta máquina.",
+ "The vault is ready.": "O cofre está pronto.",
+ "Could not set up: {error}": "Não consegui preparar: {error}",
+ "The engine is stopped.": "O motor está parado.",
+ "The engine took too long to answer.": "O motor demorou demais para responder."
+}

@@ -16,6 +16,8 @@ use crate::i18n::tr;
 
 /// Timeout of a quick read (`status`, `stats`, `search`, `show`). The design's "motor desligado" says 5 s.
 pub const QUICK: Duration = Duration::from_secs(5);
+/// Timeout of a long call (`vault import`, `init`, `memoria importar`): the engine answers when it ends.
+pub const LONG: Duration = Duration::from_secs(600);
 /// The quick-read timeout: [`QUICK`], or `$KALANGO_MIND_TIMEOUT_MS` (tests and development).
 pub fn timeout() -> Duration {
     std::env::var("KALANGO_MIND_TIMEOUT_MS")
@@ -180,14 +182,18 @@ fn log_file() -> Option<std::fs::File> {
     std::fs::OpenOptions::new().create(true).append(true).open(p).ok()
 }
 
-/// The folder of the engine's data (`$XDG_DATA_HOME/kalango`), for "Abrir a pasta".
-pub fn data_dir() -> PathBuf {
+/// `$XDG_DATA_HOME` (or `~/.local/share`): where the Memory of the agent lives, in `kalango/`.
+pub fn data_home() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_default()
-        .join("kalango")
+}
+
+/// The folder of the engine's data (`$XDG_DATA_HOME/kalango`), for "Abrir a pasta".
+pub fn data_dir() -> PathBuf {
+    data_home().join("kalango")
 }
 
 #[cfg(test)]
