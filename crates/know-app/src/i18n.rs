@@ -98,8 +98,6 @@ pub fn trf(msgid: &str, args: &[(&str, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
-    use std::path::Path;
 
     #[test]
     fn locale_detection() {

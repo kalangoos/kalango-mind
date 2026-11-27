@@ -11,6 +11,9 @@
 //! | metric counts up | ease-out, 600 ms (no spring) | shows the final value |
 //! | banner enters | `mola/suave` | fade of 90 ms, no slide |
 //! | skeleton shimmer | 1.4 s linear, repeats | static blocks |
+// The motion of the design: some springs wait for the slices that use them.
+#![allow(dead_code)]
+
 
 /// How a spring feels (mass 1 for every one of them).
 #[derive(Clone, Copy, Debug, PartialEq)]

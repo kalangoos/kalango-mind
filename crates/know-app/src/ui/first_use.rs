@@ -176,6 +176,7 @@ impl FirstUse {
             return;
         }
         self.set_scanning();
+        self.ctx.anims.fade_in(&self.root);
         self.ctx.worker.send(Req::Scan);
     }
 

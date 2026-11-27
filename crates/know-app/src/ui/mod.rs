@@ -24,6 +24,10 @@ use crate::worker::{Req, Resp, Worker};
 use anim::Anims;
 use widgets::{hbox, icon, label, vbox};
 
+/// A callback the shell hands to the pages (toast, go to a section, open first use).
+type Callback<A> = Rc<dyn Fn(A)>;
+type ToastFn = Rc<dyn Fn(&str, Tone)>;
+
 /// The name of the first-use page in the stack (it is not a destination of the rail).
 const FIRST_USE_PAGE: &str = "first-use";
 
@@ -127,9 +131,9 @@ pub struct Ctx {
     pub state: RefCell<EngineState>,
     pub probe: RefCell<Option<Probe>>,
     generation: Cell<u64>,
-    toast: RefCell<Option<Rc<dyn Fn(&str, Tone)>>>,
+    toast: RefCell<Option<ToastFn>>,
     first_use: RefCell<Option<Rc<dyn Fn()>>>,
-    go: RefCell<Option<Rc<dyn Fn(Section)>>>,
+    go: RefCell<Option<Callback<Section>>>,
 }
 
 impl Ctx {

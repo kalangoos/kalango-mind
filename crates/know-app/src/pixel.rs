@@ -5,6 +5,9 @@
 //! [`MAX_DIFFERENT`] of the pixels differ by more than [`CHANNEL_TOLERANCE`] in some channel, or when any
 //! [`BLOCK`] × [`BLOCK`] block has more than [`MAX_BLOCK`] of them. The numbers are frozen in `tests/pixel.toml`
 //! (any raise per screen needs a note in the commit saying why: text, font).
+// load/save serve the golden comparisons of the screens' tests, which come with each slice.
+#![allow(dead_code)]
+
 
 /// Per-channel difference (out of 255) from which a pixel counts as different.
 pub const CHANNEL_TOLERANCE: u8 = 12;

@@ -4,6 +4,8 @@ use crate::api::{ApiError, Stats, Status};
 use crate::i18n::{tr, trf};
 
 /// The colour family of a chip, banner or value (CSS class `ok`, `warn`, ...).
+// Neutral and Muted are the design's other tones: the later screens use them.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Neutral,
@@ -38,6 +40,7 @@ pub struct Chip {
     pub tooltip: Option<String>,
 }
 
+#[allow(dead_code)]
 impl Chip {
     pub fn new(text: impl Into<String>, tone: Tone) -> Self {
         Chip {
@@ -89,6 +92,7 @@ impl EngineState {
     }
 
     /// Whether the engine can answer reads.
+    #[allow(dead_code)]
     pub fn is_ready(&self) -> bool {
         matches!(self, EngineState::Ready { .. })
     }
