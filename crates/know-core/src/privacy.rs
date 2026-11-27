@@ -564,10 +564,18 @@ const VALUE_CAP: usize = 256;
 fn scan_unquoted(s: &str, st: usize, limit: usize) -> usize {
     let b = s.as_bytes();
     let mut e = st;
+    let mut depth = 0u32; // `(` opened inside the value: its `)` belongs to it
     while e < limit && !b[e].is_ascii_whitespace() && !matches!(b[e], b'"' | b'\'' | b'`') {
         // `</code>`, `</kbd>`: the closing tag of inline code is not part of the value
         if b[e] == b'<' && b.get(e + 1) == Some(&b'/') {
             break;
+        }
+        if b[e] == b'(' {
+            depth += 1;
+        } else if b[e] == b')' && depth > 0 {
+            depth -= 1;
+            e += 1;
+            continue;
         }
         if matches!(b[e], b'&' | b';' | b',' | b'}' | b')') {
             let closes = match b.get(e + 1) {
@@ -621,8 +629,14 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         }
         let (st, vend, quoted) = value_span(s, j + 1);
         let passphrase = key.to_ascii_lowercase().contains("passphrase");
+        // a passphrase takes the rest of its line; like any value it is judged on its first `VALUE_CAP` bytes and
+        // extended to the end of the line only when it is redacted (else a line of `passphrase: use ` is quadratic)
         let end = if passphrase {
-            s[st..].find('\n').map_or(s.len(), |k| st + k)
+            let mut lim = (st + VALUE_CAP).min(s.len());
+            while !s.is_char_boundary(lim) {
+                lim -= 1;
+            }
+            s[st..lim].find('\n').map_or(lim, |k| st + k)
         } else {
             vend
         };
@@ -668,7 +682,9 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
                     && !code_or_path_q(v, quoted)
                     && (quoted || capped || !identifier_like(v)))
         {
-            let end = if !quoted && !passphrase && end - st >= VALUE_CAP {
+            let end = if passphrase {
+                s[st..].find('\n').map_or(s.len(), |k| st + k)
+            } else if !quoted && end - st >= VALUE_CAP {
                 extend_unquoted(s, end)
             } else {
                 end
@@ -858,10 +874,24 @@ fn code_or_path_q(v: &str, quoted: bool) -> bool {
         // `getToken()`, `os.environ[…]`, `Field(min_length=8)`: a name, then the bracket. `Zq8vK2(mXp9aB3` has digits
         // before it and is no call; a value that starts with the bracket is not either.
         let name = v[..at].trim_start_matches(['"', '\'']);
-        if !name.is_empty()
-            && name
+        // letters, `_`, `.`, `:` (`env::var`), and digits only at the end (`sha256(`)
+        let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        if !letters.is_empty()
+            && (letters.len() == name.len() || letters.len() >= 3)
+            && letters
                 .chars()
-                .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.'))
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.' | ':'))
+        {
+            return true;
+        }
+        // `(preencher)`, `[hidden]`: a bracketed word is a note, not a secret
+        let inner = v[at + 1..].trim_end_matches(['.', ',', ';']);
+        if at == 0
+            && inner.len() > 1
+            && inner.ends_with([')', ']'])
+            && inner[..inner.len() - 1]
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '-' | '_'))
         {
             return true;
         }
@@ -2365,7 +2395,7 @@ mod tests {
     #[test]
     fn linear_time_on_pathological_lines() {
         // sizes chosen so that the old quadratic search takes tens of seconds in a test build
-        let cases: [(&str, usize); 18] = [
+        let cases: [(&str, usize); 20] = [
             ("password=\"a\" ", 150_000),
             ("\"password\":\"a\",", 140_000),
             ("password=\"", 100_000),
@@ -2373,6 +2403,8 @@ mod tests {
             ("password_", 150_000),
             ("a_token", 150_000),
             ("htpasswd -b f u ", 30_000),
+            ("passphrase: use ", 30_000),
+            ("passphrase: [REDACTED] ", 30_000),
             ("set password ", 30_000),
             // shell defaults (the 8th review): each key used to rescan the rest of the line
             ("${TOKEN:-", 30_000),
@@ -2884,6 +2916,7 @@ mod tests {
             ("DB_PASSWORD=Zq8vK2(mXp9aB3cD4e", "DB_PASSWORD=[REDACTED]"),
             ("password=Zq8[vK2mXp9aB3cD4e", "password=[REDACTED]"),
             ("password=(Zq8vK2mXp9aB3", "password=[REDACTED]"),
+            ("password=Zq8(vK2)", "password=[REDACTED]"),
             (
                 "`Senha do banco: tpL9w7p3mh5mqp`",
                 "`Senha do banco: [REDACTED]`",
@@ -2907,6 +2940,11 @@ mod tests {
         }
         for keep in [
             "password = getPassword",
+            "token_hash = hashlib.sha256(token.encode()).hexdigest()",
+            "let secret = std::env::var(\"SECRET\").unwrap();",
+            "let password = String::new();",
+            "Senha: (preencher)",
+            "Password: [hidden]",
             "password = nextPasswordHash",
             "token = getToken();",
             "password: str = Field(min_length=8)",
@@ -2916,6 +2954,18 @@ mod tests {
         ] {
             assert_eq!(r(keep), keep, "{keep}");
         }
+    }
+
+    #[test]
+    fn a_long_passphrase_is_redacted_to_the_end_of_its_line() {
+        let phrase = "correct horse battery staple ".repeat(30);
+        assert_eq!(
+            r(&format!("passphrase: {phrase}\nnext: line")),
+            "passphrase: [REDACTED]\nnext: line"
+        );
+        // advice with the same label stays, however long
+        let advice = format!("Passphrase: use {}", "quatro palavras comuns ".repeat(30));
+        assert_eq!(r(&advice), advice);
     }
 
     #[test]
