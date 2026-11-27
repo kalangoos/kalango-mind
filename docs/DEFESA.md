@@ -529,7 +529,42 @@ segredo (minúsculas, maiúsculas e algarismos, 12 a 256 caracteres, só caracte
 membro, todos os trechos com maiúscula) não é nome de segredo. Uma chave de fornecedor com um prefixo de código antes do
 colchete (`x_Zq8vK2(…`) passa a ser tomada por código: limite aceito.
 
-### Taxas medidas (corpus do crítico, rodadas 6 a 14, `probe`, 2026-11-26)
+**Rodada 15.** O que mudou e o que ainda passa.
+
+- **Valor sem aspas com forma de segredo é segredo mesmo com colchete**: 12 a 256 caracteres, minúsculas, maiúsculas e
+  algarismos, só caracteres de senha, **colchetes e parênteses de qualquer posição inclusive o de fechamento** (`PASSWORD=[Zq8vK2mXp9aB3]`,
+  `api_key=(Zq8vK2mXp9aB3cD4)`, `secret=Zq8vK2mXp9aB3cD4[0]`, `api_key=Zq8vK2mXp9aB3cD4()`, `token=abc[123]xyz9AB`), sem `://`,
+  `](`, crase, aspa, `<`, `>` nem começar com `--`. O colchete de fechamento entra no corte. Continuam sendo código ou texto:
+  `[0u8; 32]`, `(0..10)`, `(F1-F12)`, `(PBKDF2)`, `Operator::new(…)`, `Field(min_length=8)`, `items[0]`, `key (F1-F12)`,
+  `var(--spacing-16)`, `"$(openssl rand -hex 24)"`, e um valor que acaba num `(` aberto (`K8sTokenGenerator(`).
+- **Mais formas**: `--client_secret VALOR` / `--password VALOR` / `--api-key VALOR` (o nome da opção precisa acabar em
+  password, passwd, pass, pwd, secret, token, passphrase, senha ou ser `api-key`/`secret-key`/`private-key`; `--session-id`,
+  `--secret-namespace`, `--credentials` e `--initial-cluster-token etcd-cluster-1` ficam), `db_password is VALOR` /
+  `db_password é VALOR` (nome composto de segredo, depois `is`/`é`/`was`) e XML `<password>VALOR</password>` (um valor que
+  não vira placeholder, e o elemento fecha com `</`). O valor de opção ou frase precisa ter cara de segredo (algarismo ou
+  mistura), nunca uma palavra comum.
+- **Menos apagamentos em texto normal**: valores de CSS e de comando (`var(--x)`, `$(…)`), `<chave>`/`<nonce>` (palavras entre
+  `<>`, sem algarismo, são placeholder), `Authorization: ApiKey`/`Bearer)`/`Token`/`Digest`/`NTLM` sem credencial depois,
+  `session:has-terminal-scrollback-sync` (um valor de sessão precisa de cara de segredo, não de tamanho), palavras minúsculas
+  ligadas por `-`, `/` ou `_` (`argocd/dockerhub-secret`), datas, versões, endereços e números com milhar
+  (`2026-11-26`, `1.1.8`, `10.0.0.1`, `1,163,685,888`; códigos de backup `8372-9102` continuam sendo apagados), caminhos do
+  Windows e `Capitalizada/palavra`.
+- **Ainda passa**: valor que é só `(`/`[` de abertura com forma de segredo (`token=Zq8vK2mXp9aB3cD4(`), valor dentro de
+  crases (`password=\`Zq8…\``: é um trecho de código), valor curto (menos de 12) com colchete (`password=hunter2(x)`,
+  `password=ab(cd)ef`), `chave` como nome de campo (`"chave": "…"`, `chave='…'`, `export chave=…`), `The apikey is …`
+  com ponto no fim, `$env:NOME="…"` do PowerShell e `private_key`/`api_key`/`bearer_token`/`DB_PASSWORD` sozinhos sem valor
+  na mesma linha.
+- **Texto real**: em 47.798 parágrafos de documentação o apagador faz 215 apagamentos (base d71c0f9: 287; rodada 14: 271):
+  **0 novos** contra a base e 75 a menos. Em 309.317 parágrafos de um corpus maior (docs, READMEs e comentários de 2.100
+  repositórios): base 1.481, agora 1.311, dos quais **40 novos** contra a base (0,013% dos parágrafos) e 216 a menos. Os 40
+  novos são em maioria segredos de exemplo dentro de crases ou de blocos de exemplo (`LLM_API_KEY=sk-teste-123456`,
+  `password=hunter2`, `?token=abc123`, `--docker-password s0m3p4ssw0rd`, `--password 'Password1!'`), que a base deixava passar
+  só porque a crase fechava o valor; o resto é ruído antigo (`codes …`, `key ArrowRight`).
+- **Corpora de vazamento da rodada 15**: `sec15` (36 linhas) 27 vazavam na base d71c0f9, agora 8; `sec15b` (240) 65 vazavam,
+  agora 11. Nenhuma linha que era apagada deixou de ser nos corpora anteriores (`sec` a `sec13`, `p2`, `p5`, `p6`), e
+  nenhum apagamento novo em `ben7` a `ben12`, `bensec12`, `ben_sec13` e `benign_s`.
+
+### Taxas medidas (corpus do crítico, rodadas 6 a 15, `probe`, 2026-11-26)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
 nos falsos positivos, texto normal que o apagador altera. "Antes" é a linha de base de cada rodada (o HEAD de main

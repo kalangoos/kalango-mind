@@ -320,8 +320,19 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
             return default_is_secret(&s[st + a..st + e]).then_some((st + a, st + e));
         }
         // authorization scheme: keep "Bearer"/"Basic" and redact only the credential
-        let scheme = &lower[st..end];
-        if scheme == b"bearer" || scheme == b"basic" {
+        let scheme = lower[st..end].trim_ascii_end();
+        let scheme = scheme.strip_suffix(b")").unwrap_or(scheme);
+        if matches!(
+            scheme,
+            b"bearer"
+                | b"basic"
+                | b"apikey"
+                | b"token"
+                | b"digest"
+                | b"negotiate"
+                | b"ntlm"
+                | b"bot"
+        ) {
             let q = run(b, end, |c| c == b' ');
             if q > end && q < b.len() {
                 st = q;
@@ -360,6 +371,7 @@ pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
         card_numbers,
         cli_flags,
         cli_positional,
+        spaced_secrets,
         php_define,
         keyword_led,
     ] {
@@ -690,7 +702,10 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         let session = lk.contains("session")
             || lk.contains("sessid")
             || lk.split(['_', '-', '.']).any(|p| p == "sid");
-        let long = if lk.contains("token") || session {
+        // a session value must have the look of one: a long plain word (`session:has-terminal-scrollback-sync`) is not
+        let long = if session {
+            usize::MAX
+        } else if lk.contains("token") {
             20
         } else {
             8
@@ -706,6 +721,7 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
                 || looks_secret_q(v, quoted)
                 || v.len() >= long
                     && !closed_by_tag
+                    && !kebab_words(v)
                     && !code_or_path_q(v, quoted)
                     && (quoted || capped || !identifier_like(v)))
         {
@@ -889,19 +905,64 @@ fn call_like(v: &str) -> bool {
         t.chars()
             .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.'))
     };
-    !name.is_empty() && word(name) && inner.split(',').all(word) && !inner.contains(['(', ')'])
+    // an argument is a plain word or a lower-case name with digits and hyphens (`var(--spacing-16)`)
+    let arg = |t: &str| {
+        word(t)
+            || t.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')
+            })
+    };
+    !name.is_empty() && word(name) && inner.split(',').all(arg) && !inner.contains(['(', ')'])
 }
 
 /// A value that reads as a secret by its characters alone: 12 to 256 of them, no space, lower case, capitals and
-/// digits all present, and only characters that passwords use (a `(` or `[` may be among them; a closing bracket, a
-/// backtick, a quote or `<`/`>` may not).
+/// digits all present, and only characters that passwords use, brackets included (`[Zq8vK2mXp9aB3]`,
+/// `Zq8vK2mXp9aB3cD4[0]`, `abc[123]xyz9AB`). A link or a URL (`](`, `://`), a backtick, a quote and `<`/`>` are not.
 fn secret_shaped(v: &str) -> bool {
     (12..=256).contains(&v.len())
         && v.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_-+/=.!@#$%^&*~?:;,([".contains(c))
+            .all(|c| c.is_ascii_alphanumeric() || "_-+/=.!@#$%^&*~?:;,()[]".contains(c))
+        && !v.contains("://")
+        && !v.contains("](")
+        && !v.starts_with("--")
         && v.chars().any(|c| c.is_ascii_lowercase())
         && v.chars().any(|c| c.is_ascii_uppercase())
         && v.chars().any(|c| c.is_ascii_digit())
+}
+
+/// Digits grouped by `.`, `-`, `/` (versions, addresses, dates: 1 to 4 digits a group, 2 to 4 groups) or by `,` in
+/// threes (`1,163,685,888`).
+fn numeric_notation(v: &str) -> bool {
+    let grouped =
+        |sep: &[char], n: std::ops::RangeInclusive<usize>, g: std::ops::RangeInclusive<usize>| {
+            let parts: Vec<&str> = v.split(sep).collect();
+            n.contains(&parts.len())
+                && parts
+                    .iter()
+                    .all(|p| g.contains(&p.len()) && p.bytes().all(|c| c.is_ascii_digit()))
+        };
+    // backup codes (`8372-9102`) are groups of four: a date or a version has a short group somewhere
+    let short_group = v.split(['.', '-', '/']).any(|p| p.len() <= 2);
+    (grouped(&['.', '-', '/'], 2..=4, 1..=4) && short_group)
+        || v.split(',').count() >= 2
+            && v.split(',').enumerate().all(|(i, p)| {
+                p.bytes().all(|c| c.is_ascii_digit())
+                    && (if i == 0 {
+                        (1..=3).contains(&p.len())
+                    } else {
+                        p.len() == 3
+                    })
+            })
+}
+
+/// `argocd/dockerhub-secret`, `has-terminal-scrollback-sync`: lower-case words joined by `-`, `/` or `_`, no digit: a
+/// name, not a password.
+fn kebab_words(v: &str) -> bool {
+    let words: Vec<&str> = v.split(['-', '/', '_']).collect();
+    words.len() >= 2
+        && words
+            .iter()
+            .all(|w| w.len() >= 2 && w.chars().all(|c| c.is_ascii_lowercase()))
 }
 
 /// A name as code writes it: letters, digits, `_`, `.`, `::`, with a separator in it (`b4_symbol`, `env::var`,
@@ -936,12 +997,13 @@ fn code_or_path_q(v: &str, quoted: bool) -> bool {
     if v.contains("${") || v.contains("{{") {
         return true;
     }
-    // a Rust or C++ path: `Token::Eof`, `std::env::var`
-    if v.contains("::") {
+    // a Rust or C++ path (`Token::Eof`, `std::env::var`) or a Windows path (`src\vs\platform`)
+    if v.contains("::") || v.matches('\\').count() >= 2 {
         return true;
     }
     if quoted {
-        if call_like(v) {
+        // `"$(openssl rand -hex 24)"`: command substitution is code, as `${…}` is
+        if call_like(v) || v.starts_with("$(") {
             return true;
         }
     } else {
@@ -958,6 +1020,18 @@ fn code_or_path_q(v: &str, quoted: bool) -> bool {
         // `b4_symbol(NUM`, `getToken2Value(x`: a name written as code, then the bracket, whatever it has after it
         if let Some(at) = v.find(['(', '[']) {
             if code_name(&v[..at]) {
+                return true;
+            }
+            // `K8sTokenGenerator(` with its arguments quoted after it: the value stops at the quote, still open
+            if v.ends_with('(') {
+                return true;
+            }
+            // `Field(min_length=8)`, `String(x)`, `items[0]`: a plain word, then a bracket closed at the very end
+            let t = v.trim_end_matches(['.', ',', ';']);
+            if at >= 2
+                && v[..at].chars().all(|c| c.is_ascii_alphabetic())
+                && t.ends_with([')', ']'])
+            {
                 return true;
             }
         }
@@ -982,6 +1056,8 @@ fn placeholder(v: &str) -> bool {
     let l = t.to_ascii_lowercase();
     // `<your-key>`: the inside must read as a placeholder, not as `<hunter2xyz>`
     t.starts_with('<') && t.ends_with('>') && placeholder_words(&l[1..l.len() - 1])
+        // `<chave>`, `<nonce>`, `<namespace>/<secret>`: angle brackets around words, no digit, are a placeholder
+        || t.starts_with('<') && t.contains('>') && !t.chars().any(|c| c.is_ascii_digit())
         || shell_var(t)
         || (l.starts_with("your-") || l.starts_with("your_")) && placeholder_words(&l[5..])
         || (l.ends_with("-here") || l.ends_with("_here")) && placeholder_words(&l[..l.len() - 5])
@@ -1145,7 +1221,8 @@ fn advice_start(v: &str) -> bool {
 /// An identifier written in code, not a secret: letters only, with `_` or `.` inside (`self.password`,
 /// `refresh_token`) or camel case starting in lower case (`getToken`). Not applied to quoted strings.
 fn identifier_like(v: &str) -> bool {
-    let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | '('));
+    // (`outputDir?` is an optional parameter, `)` closes the call it ends)
+    let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | '(' | '?' | '`'));
     v.starts_with(|c: char| c.is_ascii_alphabetic())
         && v.chars()
             .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '.'))
@@ -1215,15 +1292,19 @@ fn looks_secret_q(v: &str, quoted: bool) -> bool {
     }
     let digit = v.chars().any(|c| c.is_ascii_digit());
     let mixed = v.chars().any(|c| c.is_uppercase()) && v.chars().any(|c| c.is_lowercase());
-    // a version or an address (`1.1.8`, `10.0.0.1`) is not a password
-    if v.contains('.') && v.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+    // a version, an address, a date or a number with thousands separators (`1.1.8`, `10.0.0.1`, `04-09-01`,
+    // `2026-11-26`, `1,163,685,888`) is not a password
+    if numeric_notation(v) {
         return false;
     }
     // a symbol counts when it is inside the value: `Ctrl+` and `Alt-` are key names, `Abc!defG` is a password
     let cs: Vec<char> = v.chars().collect();
-    let symbol = cs[1..cs.len() - 1]
-        .iter()
-        .any(|c| "-_!@#$%&*+=/?.".contains(*c));
+    let inner = &cs[1..cs.len() - 1];
+    // `Stability/platforms`, `Read-only`: one capital at the start and only separators is a capitalised word or a path
+    let capitalised_path = !digit
+        && !v.chars().skip(1).any(|c| c.is_uppercase())
+        && inner.iter().all(|c| !"!@#$%&*+=?".contains(*c));
+    let symbol = !capitalised_path && inner.iter().any(|c| "-_!@#$%&*+=/?.".contains(*c));
     digit
         || (mixed && symbol)
         || (mixed && v.chars().count() >= 8 && v.chars().skip(1).any(|c| c.is_uppercase()))
@@ -1465,6 +1546,127 @@ fn php_define(s: &str) -> Option<(String, u32)> {
             cuts.push((j + 1, j + 1 + e));
         }
     }
+    splice(s, &cuts)
+}
+
+/// The name of a command-line flag that carries a secret: it ends in `password`, `secret`, `token`, `passphrase`… (so
+/// `--session-id`, `--secret-namespace` and `--credentials` do not count), or is `api-key`/`secret-key`/`private-key`.
+fn secret_flag_name(n: &str) -> bool {
+    let l = n.to_ascii_lowercase();
+    let parts: Vec<&str> = l.split(['-', '_']).collect();
+    let last = parts.last().copied().unwrap_or("");
+    matches!(
+        last,
+        "password"
+            | "passwd"
+            | "pass"
+            | "pwd"
+            | "secret"
+            | "token"
+            | "passphrase"
+            | "apikey"
+            | "senha"
+    ) || last == "key"
+        && parts.len() >= 2
+        && matches!(
+            parts[parts.len() - 2],
+            "api" | "secret" | "private" | "access" | "auth"
+        )
+}
+
+/// Secrets named in three more ways: a flag with the value after a space (`--client_secret VALUE`, `--password VALUE`),
+/// a sentence (`db_password is VALUE`) and an XML element (`<password>VALUE</password>`). The value is judged like any
+/// other: it needs the look of a secret (or eight characters, for a flag and an element).
+fn spaced_secrets(s: &str) -> Option<(String, u32)> {
+    let has_flag = s.contains("--");
+    let has_is = s.contains(" is ") || s.contains(" é ") || s.contains(" was ");
+    let has_xml = s.contains('<');
+    if !has_flag && !has_is && !has_xml {
+        return None;
+    }
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    if has_flag || has_is {
+        let spans = word_spans(s);
+        let plain =
+            |k: usize| s[spans[k].0..spans[k].1].trim_matches(['"', '\'', '`', ',', ';', '.']);
+        let mut k = 0;
+        while k + 2 < spans.len() + 1 {
+            let w = plain(k);
+            let flag = w
+                .strip_prefix("--")
+                .filter(|n| !n.contains('=') && secret_flag_name(n));
+            let sentence = !w.starts_with('-')
+                && w.contains(['_', '-', '.'])
+                && secret_key_name(w)
+                && k + 2 < spans.len()
+                && matches!(plain(k + 1), "is" | "é" | "was");
+            let vi = if flag.is_some() && k + 1 < spans.len() {
+                Some(k + 1)
+            } else if sentence {
+                Some(k + 2)
+            } else {
+                None
+            };
+            if let Some(vi) = vi {
+                let (a, b) = spans[vi];
+                let raw = &s[a..b];
+                let lead = raw.len() - raw.trim_start_matches(['"', '\'', '`']).len();
+                let t = plain(vi);
+                let ok = !t.starts_with('-')
+                    && !t.starts_with(MARK)
+                    && !placeholder(t)
+                    && !code_or_path(t)
+                    // `etcd-cluster-1`, `example-001`: words with a number are a name, not a password
+                    && !kebab_words(t.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('-'))
+                    && looks_secret(t);
+                if ok && cuts.last().is_none_or(|c| c.1 <= a) {
+                    cuts.push((a + lead, a + lead + t.len()));
+                }
+                k = vi;
+            }
+            k += 1;
+        }
+    }
+    if has_xml {
+        let b = s.as_bytes();
+        let mut from = 0;
+        while let Some(i) = s[from..].find('<') {
+            let at = from + i;
+            from = at + 1;
+            let name_len = b[at + 1..b.len().min(at + 49)]
+                .iter()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b':'))
+                .count();
+            let close = at + 1 + name_len;
+            if name_len == 0 || b.get(close) != Some(&b'>') {
+                continue;
+            }
+            let name = &s[at + 1..close];
+            if !secret_key_name(name) {
+                continue;
+            }
+            let vend = b[close + 1..b.len().min(close + 514)]
+                .iter()
+                .position(|&c| c == b'<');
+            let Some(e) = vend else {
+                continue;
+            };
+            let v = s[close + 1..close + 1 + e].trim();
+            if v.len() >= 4
+                && s[close + 1 + e..].starts_with("</")
+                && !v.starts_with(MARK)
+                && !placeholder(v)
+                && !code_or_path(v)
+                && (looks_secret(v) || v.len() >= 8)
+            {
+                let lead = s[close + 1..].len() - s[close + 1..].trim_start().len();
+                if cuts.last().is_none_or(|c| c.1 <= close + 1 + lead) {
+                    cuts.push((close + 1 + lead, close + 1 + lead + v.len()));
+                }
+            }
+        }
+    }
+    cuts.sort_unstable();
     splice(s, &cuts)
 }
 
@@ -3189,6 +3391,164 @@ mod tests {
             ),
         ] {
             assert_eq!(r(input), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn secret_shape_boundaries() {
+        let shaped = |n: usize| format!("Zq8{}", "k".repeat(n - 3));
+        // 12 to 256 characters, three classes, password characters (brackets included)
+        assert!(!secret_shaped(&shaped(11)));
+        assert!(secret_shaped(&shaped(12)));
+        assert!(secret_shaped(&shaped(21)));
+        assert!(secret_shaped(&shaped(100)));
+        assert!(secret_shaped(&shaped(256)));
+        assert!(!secret_shaped(&shaped(257)));
+        // each class is required
+        assert!(!secret_shaped("zq8kmxp9abkcd4"), "no capital");
+        assert!(!secret_shaped("ZQ8KMXP9ABKCD4"), "no lower case");
+        assert!(!secret_shaped("ZqXkmXpPabkcdE"), "no digit");
+        // brackets are allowed anywhere, a link, a URL, a backtick, a quote and `<`/`>` are not
+        for ok in [
+            "[Zq8vK2mXp9aB3]",
+            "(Zq8vK2mXp9aB3cD4)",
+            "Zq8vK2mXp9aB3cD4[0]",
+            "Zq8vK2mXp9aB3cD4()",
+            "abc[123]xyz9AB",
+        ] {
+            assert!(secret_shaped(ok), "{ok}");
+        }
+        for no in [
+            "Zq8vK2mXp9aB3](https://x.io/y",
+            "Zq8vK2mXp9aB3](x.io/y",
+            "https://Zq8vK2mXp9aB3cD4.io",
+            "Zq8vK2mXp9`aB3cD4",
+            "Zq8vK2mXp9\"aB3cD4",
+            "Zq8vK2mXp9<aB3cD4>",
+            "--Zq8vK2mXp9aB3cD4",
+            "Zq8vK2 mXp9aB3cD4",
+        ] {
+            assert!(!secret_shaped(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn backticks_and_numbers_directly() {
+        // a backtick at the start or in the middle of an unquoted value is a code span; at the end it is dropped
+        assert!(code_or_path_q("`opendal::Operator::new`", false));
+        assert!(code_or_path_q("Zq8`vK2mXp9aB3", false));
+        assert!(code_or_path_q("**`#8736`", false));
+        assert!(!code_or_path_q("tpL9w7p3mh5mqp`", false));
+        assert!(!looks_secret("`Zq8vK2mXp9aB3`"));
+        assert!(looks_secret("tpL9w7p3mh5mqp`"));
+        assert!(looks_secret("tpL9w7p3mh5mqp"));
+        // versions, dates and numbers with separators are not passwords; backup codes are
+        for no in [
+            "1.1.8",
+            "10.0.0.1",
+            "04-09-01",
+            "2026-11-26",
+            "26/11/2026",
+            "1,163,685,888",
+            "01.05.01",
+        ] {
+            assert!(!looks_secret(no), "{no}");
+        }
+        for yes in ["8372-9102", "482913", "4821", "1928-3746-5521"] {
+            assert!(looks_secret(yes), "{yes}");
+        }
+    }
+
+    #[test]
+    fn wrapped_and_closed_secrets_are_cut_whole() {
+        for (input, want) in [
+            ("PASSWORD=[Zq8vK2mXp9aB3]", "PASSWORD=[REDACTED]"),
+            ("api_key=(Zq8vK2mXp9aB3cD4)", "api_key=[REDACTED]"),
+            ("secret=Zq8vK2mXp9aB3cD4[0]", "secret=[REDACTED]"),
+            ("api_key=Zq8vK2mXp9aB3cD4()", "api_key=[REDACTED]"),
+            ("token=abc[123]xyz9AB", "token=[REDACTED]"),
+            ("token=Zq8vK2[mXp9]aB3cD4", "token=[REDACTED]"),
+            ("secret: (Zq8vK2mXp9aB3cD4)", "secret: [REDACTED]"),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        for keep in [
+            "let key = [0u8; 32];",
+            "for key in (0..10) { }",
+            "assign a function key (F1-F12) to each action",
+            "Key Derivation Function v2 (PBKDF2)",
+            "pass it to `Operator::new(config)`",
+            "key (F1-F12) is bound",
+            "token = Field(min_length=8)",
+            "token: items[0]",
+            "token: 'var(--dssn-spacing-16)'",
+            "POSTGRES_PASSWORD=\"$(openssl rand -hex 24)\"",
+            "global_config.token = K8sTokenGenerator(\"my-service-account\")",
+            "send `Authorization: <chave>` and `x-api-key: <nonce>`",
+            "send Authorization: ApiKey and Authorization: Bearer)",
+            "session:has-terminal-scrollback-sync and pullsecret:argocd/dockerhub-secret",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn flags_sentences_and_xml() {
+        for (input, want) in [
+            (
+                "--client_secret Zq8vK2mXp9aB3",
+                "--client_secret [REDACTED]",
+            ),
+            (
+                "run --password hunter2xyz9 now",
+                "run --password [REDACTED] now",
+            ),
+            (
+                "--api-key 'Zq8vK2mXp9aB3' --verbose",
+                "--api-key '[REDACTED]' --verbose",
+            ),
+            ("db_password is Zq8vK2mXp9aB3", "db_password is [REDACTED]"),
+            (
+                "a senha db_password é Zq8vK2mXp9",
+                "a senha db_password é [REDACTED]",
+            ),
+            (
+                "<password>Zq8vK2mXp9aB3</password>",
+                "<password>[REDACTED]</password>",
+            ),
+            (
+                "<db_password> hunter2xyz9 </db_password>",
+                "<db_password> [REDACTED] </db_password>",
+            ),
+            (
+                "<ApiKey>sk-abc123xyz789</ApiKey>",
+                "<ApiKey>[REDACTED]</ApiKey>",
+            ),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        for keep in [
+            "--password-stdin",
+            "--session-id example-001 --temp-write-sid abc",
+            "--initial-cluster-token etcd-cluster-1 --secret-namespace promoter-cluster",
+            "pass the --credentials parameter",
+            "| 8 | Platform QA (Windows pass done 2026-10-11) | Stability/platforms | 10–20 |",
+            "the key Read-only and the Stability/platforms row",
+            "--password <your-password>",
+            "--client_secret=$SECRET",
+            "--secret-name my-secret-name",
+            "client_secret is required",
+            "db_password is set in the .env file",
+            "<password>changeme</password>",
+            "<password>${DB_PASSWORD}</password>",
+            "<password></password>",
+            "<password>Zq8vK2mXp9aB3<br/>",
+            "session=abcdefghijklmnopqrstu",
+            "<username>admin</username>",
+            "<passwordPolicy>strict</passwordPolicy>",
+            "<br>text</br>",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
         }
     }
 
