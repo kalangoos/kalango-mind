@@ -168,15 +168,23 @@ fn secret_at(s: &str, lower: &[u8], i: usize) -> Option<(usize, usize)> {
         {
             name_start -= 1;
         }
-        if shell_default(b, name_start) {
-            return None;
-        }
+        let in_default = shell_default(b, name_start);
         let quote_or_space = |c: u8| matches!(c, b'"' | b'\'' | b' ');
         let j = run(b, i + k.len(), quote_or_space);
         if j >= b.len() || !matches!(b[j], b':' | b'=') {
             return None;
         }
         let (mut st, mut end, quoted) = value_span(s, j + 1);
+        // `${DB_PASSWORD:-default}`: the default is the value
+        if in_default {
+            let d = s[st..end].trim_start_matches(['-', '=', '+']);
+            let ds = end - d.len();
+            return default_is_secret(d).then_some((ds, end));
+        }
+        // `PASSWORD=${PW:-default}`: the same, seen from the outer key
+        if let Some((a, e)) = shell_default_in(&s[st..end]) {
+            return default_is_secret(&s[st + a..st + e]).then_some((st + a, st + e));
+        }
         // authorization scheme: keep "Bearer"/"Basic" and redact only the credential
         let scheme = &lower[st..end];
         if scheme == b"bearer" || scheme == b"basic" {
@@ -239,6 +247,7 @@ const SECRET_KEY_PARTS: &[&str] = &[
     "passphrase",
     "privatekey",
     "psk",
+    "session",
     "passwort",
     "kennwort",
     "contrasena",
@@ -275,12 +284,42 @@ const KEY_QUALIFIERS: &[&str] = &[
     "acesso",
 ];
 
+/// Last words of a name that say the value describes a secret instead of being one (`api_key_header`, `secret_name`,
+/// `password_file`, `token_type`, `session_timeout`).
+const NOT_SECRET_LAST: &[&str] = &[
+    "header",
+    "name",
+    "path",
+    "file",
+    "type",
+    "field",
+    "env",
+    "prefix",
+    "length",
+    "size",
+    "count",
+    "ttl",
+    "expiry",
+    "expires",
+    "timeout",
+    "policy",
+    "provider",
+    "algorithm",
+    "alg",
+];
+
 fn secret_key_name(key: &str) -> bool {
     let parts: Vec<String> = key
         .split(['_', '-', '.'])
         .filter(|p| !p.is_empty())
         .map(str::to_ascii_lowercase)
         .collect();
+    if parts
+        .last()
+        .is_some_and(|l| NOT_SECRET_LAST.contains(&l.as_str()))
+    {
+        return false;
+    }
     parts.iter().any(|p| SECRET_KEY_PARTS.contains(&p.as_str()))
         || parts
             .iter()
@@ -292,6 +331,28 @@ fn secret_key_name(key: &str) -> bool {
 /// Whether the name starting at `ks` sits inside `${NAME:-default}`: the default is no `NAME: value`.
 fn shell_default(b: &[u8], ks: usize) -> bool {
     ks >= 2 && b[ks - 1] == b'{' && b[ks - 2] == b'$'
+}
+
+/// `${NAME:-default}`, `${NAME:=default}`, `${NAME-default}`, `${NAME=default}` at the start of `v`: the byte range of
+/// the default inside `v`.
+fn shell_default_in(v: &str) -> Option<(usize, usize)> {
+    let rest = v.strip_prefix("${")?;
+    let name = rest
+        .bytes()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        .count();
+    let after = &rest[name..];
+    let op = [":-", ":=", "-", "="]
+        .iter()
+        .find(|o| after.starts_with(**o))?;
+    let a = 2 + name + op.len();
+    let e = v[a..].rfind('}').map_or(v.len(), |k| a + k);
+    (name > 0 && e >= a).then_some((a, e))
+}
+
+/// A shell default is checked like any other value: it is a secret unless it is a literal placeholder.
+fn default_is_secret(d: &str) -> bool {
+    !d.is_empty() && !placeholder(d) && looks_secret(d)
 }
 
 /// Whether `s` starts with `name=` (a query-string or form key), used to tell a `&` that separates fields from a `&`
@@ -368,11 +429,7 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         }
         let key = &s[ks..ke];
         let in_default = shell_default(b, ks);
-        if key.is_empty()
-            || in_default
-            || !secret_key_name(key)
-            || cuts.last().is_some_and(|c| c.1 > ks)
-        {
+        if key.is_empty() || !secret_key_name(key) || cuts.last().is_some_and(|c| c.1 > ks) {
             j += 1;
             continue;
         }
@@ -384,8 +441,25 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             vend
         };
         let v = &s[st..end];
+        // `${DB_PASSWORD:-default}` and `PASSWORD=${PW:-default}`: the default is checked like any value
+        let default = if in_default {
+            let d = v.trim_start_matches(['-', '=', '+']);
+            Some((end - d.len(), end))
+        } else {
+            shell_default_in(v).map(|(a, e)| (st + a, st + e))
+        };
+        if let Some((da, de)) = default {
+            if default_is_secret(&s[da..de]) {
+                cuts.push((da, de));
+                j = de;
+            } else {
+                j += 1;
+            }
+            continue;
+        }
         // a `token` key needs a value that looks like a secret; for other names a long word is enough
-        let long = if key.to_ascii_lowercase().contains("token") {
+        let lk = key.to_ascii_lowercase();
+        let long = if lk.contains("token") || lk.contains("session") {
             20
         } else {
             8
@@ -422,6 +496,15 @@ fn uri_password(s: &str) -> Option<(String, u32)> {
                 let (a, z) = (start + colon + 1, start + at);
                 if z > a && !s[a..z].starts_with(MARK) {
                     cuts.push((a, z));
+                }
+            } else {
+                // a key alone before the `@` (Sentry DSN: `https://<32 hex>@o1.ingest.sentry.io/1`)
+                let user = &authority[..at];
+                if user.len() >= 16
+                    && user.bytes().all(|c| c.is_ascii_alphanumeric())
+                    && user.bytes().any(|c| c.is_ascii_digit())
+                {
+                    cuts.push((start, start + at));
                 }
             }
         }
@@ -520,7 +603,7 @@ fn code_or_path(v: &str) -> bool {
         ".sh", ".log", ".conf", ".cfg",
     ];
     // calls, subscripts, shell/template references: `getToken()`, `os.environ["X"]`, `${X}`, `$(cmd)`, `{{ x }}`
-    if v.contains(['(', '[', '`']) || v.contains("${") || v.contains("{{") || v.starts_with('$') {
+    if v.contains(['(', '[', '`']) || v.contains("${") || v.contains("{{") {
         return true;
     }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')'));
@@ -538,27 +621,102 @@ fn placeholder(v: &str) -> bool {
     let t = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
     let l = t.to_ascii_lowercase();
     let digits = !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
-    t.starts_with('<') && t.ends_with('>')
-        || t.starts_with('$')
-        || l.starts_with("your-")
-        || l.starts_with("your_")
-        || l.ends_with("-here")
-        || l.ends_with("_here")
+    // `<your-key>`: the inside must read as a placeholder, not as `<hunter2xyz>`
+    t.starts_with('<') && t.ends_with('>') && placeholder_words(&t[1..t.len() - 1])
+        || shell_var(t)
+        || (l.starts_with("your-") || l.starts_with("your_")) && placeholder_words(&l[5..])
+        || (l.ends_with("-here") || l.ends_with("_here")) && placeholder_words(&l[..l.len() - 5])
         || matches!(
             l.as_str(),
-            "changeme" | "change-me" | "placeholder" | "example" | "password"
+            "changeme"
+                | "change-me"
+                | "placeholder"
+                | "example"
+                | "password"
+                | "required"
+                | "optional"
+                | "string"
+                | "boolean"
+                | "true"
+                | "false"
+                | "null"
+                | "none"
+                | "nil"
+                | "undefined"
+                | "todo"
+                | "tbd"
         )
         || t.len() >= 3 && t.chars().all(|c| matches!(c, 'x' | 'X' | '*' | '•'))
         // example PINs only: a longer run (`senha=123456`) is a real, if weak, password
         || digits && t.len() == 4 && (t.bytes().all(|c| c == t.as_bytes()[0]) || t == "1234")
 }
 
-/// `algorithm="HS256"`: a keyword argument in a call, not a value.
+/// Words a placeholder is made of (`your-api-key-here`, `<password>`, `put-1-here`).
+const PLACEHOLDER_WORDS: &[&str] = &[
+    "your", "my", "the", "a", "an", "new", "insert", "paste", "put", "enter", "here", "yours",
+    "key", "token", "password", "passwd", "pass", "pwd", "secret", "value", "api", "id", "name",
+    "user", "string", "code", "private", "access", "client", "auth", "bearer", "pin", "xxx",
+];
+
+/// Every word of `inner` (split on `-`, `_`, space) is a placeholder word or a one- or two-digit number.
+fn placeholder_words(inner: &str) -> bool {
+    let mut any = false;
+    for w in inner.split(['-', '_', ' ']).filter(|w| !w.is_empty()) {
+        any = true;
+        let ok =
+            PLACEHOLDER_WORDS.contains(&w) || w.len() <= 2 && w.bytes().all(|c| c.is_ascii_digit());
+        if !ok {
+            return false;
+        }
+    }
+    any
+}
+
+/// A shell variable reference by its usual all-capitals name: `$PASS`, `$DB_PASSWORD`, `${DB_PASSWORD}`. A lower-case
+/// or mixed name (`$ecret123`), `$(cmd)` or a bare `$` is not exempt: it can be a secret that starts with `$`.
+fn shell_var(t: &str) -> bool {
+    let name = match t.strip_prefix("${") {
+        Some(rest) => rest.strip_suffix('}'),
+        None => t.strip_prefix('$'),
+    };
+    name.is_some_and(|n| {
+        n.starts_with(|c: char| c.is_ascii_uppercase() || c == '_')
+            && n.bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+    })
+}
+
+/// Values a keyword argument takes in ordinary code (`algorithm="HS256"`, `encoding="utf-8"`).
+const KWARG_VALUES: &[&str] = &[
+    "hs256", "hs384", "hs512", "rs256", "rs384", "rs512", "es256", "es384", "es512", "ps256",
+    "sha1", "sha256", "sha384", "sha512", "md5", "utf-8", "utf8", "ascii", "latin-1", "none",
+];
+
+/// `--from-literal=password=$X`, `user=ana`: a `name=value` word. (Base64 padding is `=` at the end, never inside.)
+fn name_value_word(v: &str) -> bool {
+    v.split_once('=').is_some_and(|(n, rest)| {
+        !rest.is_empty()
+            && !rest.starts_with(['"', '\''])
+            && n.len() >= 2
+            && n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
+            && n.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    })
+}
+
+/// `algorithm="HS256"`: a keyword argument in a call whose value is one of the usual algorithm/encoding names. Any
+/// other string is a value, whatever the name.
 fn kwarg(v: &str) -> bool {
     v.split_once('=').is_some_and(|(n, rest)| {
         n.starts_with(|c: char| c.is_ascii_alphabetic())
             && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             && rest.starts_with(['"', '\''])
+            && KWARG_VALUES.contains(
+                &rest
+                    .trim_matches(['"', '\'', ')', ',', ';'])
+                    .to_ascii_lowercase()
+                    .as_str(),
+            )
     })
 }
 
@@ -585,7 +743,14 @@ fn echoes_key(key: &str, v: &str) -> bool {
 /// segredo" or "o token é renovado" stay as they are). This is a pattern: a secret written as a plain word
 /// ("a senha é girassol") is not caught; the interface teaches to keep secrets in the kalangod vault.
 fn looks_secret(v: &str) -> bool {
-    if code_or_path(v) || identifier_like(v) || placeholder(v) || kwarg(v) {
+    // `secretName:` is a label and `--from-literal=password=$X` a `name=value` pair: neither is the value itself
+    if code_or_path(v)
+        || identifier_like(v)
+        || placeholder(v)
+        || kwarg(v)
+        || v.ends_with(':')
+        || name_value_word(v)
+    {
         return false;
     }
     let v = v.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | '"' | '\'' | ')' | '('));
@@ -1622,14 +1787,15 @@ mod tests {
         assert_eq!(r("password: Zq8kLm2pQ7&x"), "password: [REDACTED]");
     }
 
-    /// Pathological single-line inputs of about 1 MB must redact in linear time (the note ceiling is 2 MiB).
+    /// Pathological single-line inputs of about 1 MB must redact in linear time (the note ceiling is 2 MiB); the old search to the end of the text took 16 s to 30 s on the first two.
     #[test]
     fn linear_time_on_pathological_lines() {
+        // sizes chosen so that the old quadratic search takes tens of seconds in a test build
         let cases: [(&str, usize); 6] = [
-            ("password=\"a\" ", 70_000),
-            ("\"password\":\"a\",", 60_000),
+            ("password=\"a\" ", 150_000),
+            ("\"password\":\"a\",", 140_000),
             ("password=\"", 100_000),
-            ("token='x password=\"y ", 40_000),
+            ("token='x password=\"y ", 60_000),
             ("password_", 150_000),
             ("a_token", 150_000),
         ];
@@ -1639,7 +1805,7 @@ mod tests {
             let _ = redact_secrets(&text);
             let took = t.elapsed();
             assert!(
-                took < std::time::Duration::from_secs(8),
+                took < std::time::Duration::from_secs(4),
                 "{unit:?} x {n} ({} bytes) took {took:?}",
                 text.len()
             );
@@ -1699,6 +1865,104 @@ mod tests {
             "verificação concluída em 2025"
         );
         assert_eq!(r("verificação: feita"), "verificação: feita");
+    }
+
+    #[test]
+    fn exemptions_do_not_hide_real_secrets() {
+        for (input, want) in [
+            // the default of `${NAME:-default}` is checked like any value
+            ("PASSWORD=${PW:-hunter2xyz}", "PASSWORD=${PW:-[REDACTED]}"),
+            (
+                "echo ${DB_PASSWORD:-hunter2xyz}",
+                "echo ${DB_PASSWORD:-[REDACTED]}",
+            ),
+            ("PASSWORD=${PW:=Zq8kLm2pQ7}", "PASSWORD=${PW:=[REDACTED]}"),
+            // `$` followed by a secret is not a variable reference
+            ("PASSWORD=$ecret123", "PASSWORD=[REDACTED]"),
+            ("PASSWORD=$ecr3tPass9", "PASSWORD=[REDACTED]"),
+            ("PASSWORD=$%&x9zQ!", "PASSWORD=[REDACTED]"),
+            ("PASSWORD=$9ECRET1X", "PASSWORD=[REDACTED]"),
+            // `your-…`, `<…>` and `…-here` only with placeholder words inside
+            ("API_KEY=your-hunter2xyz", "API_KEY=[REDACTED]"),
+            ("API_KEY=<hunter2xyz>", "API_KEY=[REDACTED]"),
+            ("API_KEY=hunter2xyz-here", "API_KEY=[REDACTED]"),
+            // a keyword argument with a real string
+            (
+                "f(payload, key, password=\"Zq8kLm2pQ7\")",
+                "f(payload, key, password=\"[REDACTED]\")",
+            ),
+        ] {
+            let got = r(input);
+            assert!(
+                !got.contains("hunter2xyz")
+                    && !got.contains("Zq8kLm2pQ7")
+                    && !got.contains("ecret123")
+                    && !got.contains("ecr3tPass9")
+                    && !got.contains("x9zQ!"),
+                "{input} -> {got}"
+            );
+            assert_eq!(got, want, "{input}");
+        }
+        // a keyword argument that is not an algorithm or encoding name is a value
+        let got = r("token = f(payload, key, algorithm=\"Zq8kLm2pQ7\")");
+        assert!(!got.contains("Zq8kLm2pQ7"), "{got}");
+        // literal placeholders and references stay
+        for keep in [
+            "PASSWORD=${PW:-changeme}",
+            "echo ${DB_PASSWORD:-<password>}",
+            "PASSWORD=${PW:-xxxxxxxx}",
+            "PASSWORD=${PW:-girassol}",
+            "PASSWORD=${PW:-your-password}",
+            "PASSWORD=${PW}",
+            "PASSWORD=$DB_PASSWORD",
+            "PASSWORD=${DB_PASSWORD}",
+            "PASSWORD=$(cat /run/secrets/db)",
+            "API_KEY=<your-api-key>",
+            "API_KEY=put-1-here",
+            "token = jwt.encode(payload, key, algorithm=\"HS256\")",
+            "token = jwt.encode(payload, key, algorithm='RS256')",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn narrow_exemptions_second_look() {
+        for (input, want) in [
+            ("PASSWORD=$uperS3cret1", "PASSWORD=[REDACTED]"),
+            ("password=\"$uperS3cret1\"", "password=\"[REDACTED]\""),
+            ("DB_PASS=$Zq8Lm3Nv9x", "DB_PASS=[REDACTED]"),
+            ("password=your-real-password-9", "password=[REDACTED]"),
+            ("password=<Zq8Lm3Nv9x>", "password=[REDACTED]"),
+            ("password=Zq8Lm3Nv9x-here", "password=[REDACTED]"),
+            ("password=real-pw-here", "password=[REDACTED]"),
+            // a session cookie and a Sentry DSN
+            ("Cookie: session=abcdef1234567890abcdef1234567890; Path=/", "Cookie: session=[REDACTED]; Path=/"),
+            (
+                "SENTRY_DSN=https://abcdef0123456789abcdef0123456789@o123456.ingest.sentry.io/1234567",
+                "SENTRY_DSN=https://[REDACTED]@o123456.ingest.sentry.io/1234567",
+            ),
+            ("kubectl create secret generic db --from-literal=password=Zq8Lm3Nv9x", "kubectl create secret generic db --from-literal=password=[REDACTED]"),
+        ] {
+            assert_eq!(r(input), want, "{input}");
+        }
+        // descriptions of secrets, labels and references stay
+        for keep in [
+            "secret_key: required",
+            "kubectl create secret generic db --from-literal=password=$DB_PASS",
+            "volumes:\n  - name: secret\n    secret:\n      secretName: tls",
+            "api_key_header = \"X-Api-Key\"",
+            "password_file: /run/secrets/db",
+            "session_timeout=3600",
+            "session: active",
+            "session_backend: filesystem",
+            "https://deploy42@git.example.org/x.git",
+            "session = requests.Session()",
+            "git clone ssh://git@github.com/x/y.git",
+            "password: \"changeme\"",
+        ] {
+            assert_eq!(r(keep), keep, "{keep}");
+        }
     }
 
     #[test]

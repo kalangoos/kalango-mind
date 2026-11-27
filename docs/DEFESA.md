@@ -267,6 +267,12 @@ forma. Também ficam (rodada 8): placeholders (`<your-key>`, `your-api-key-here`
 `xxxxxxxx`, `$VAR`, `${PASSWORD:-changeme}`), PINs de exemplo de quatro algarismos iguais ou `1234`/`0000`, argumentos nomeados
 de chamada (`algorithm="HS256"`), `curl -u "$USER:$PASS"`, e sequências longas de algarismos que não são senha (chave de
 NF-e de 44 dígitos, mesmo precedida de "Chave de acesso:"). Uma senha fraca de verdade (`senha=123456`) continua apagada.
+As isenções são estreitas (revisão de segurança da rodada 8): o default de `${NAME:-default}` é testado como
+qualquer valor (`${PW:-hunter2xyz}` é apagado; `changeme`, `<password>`, `xxxx`, `your-password` ficam); `$` só
+isenta o nome de variável em maiúsculas (`$PASS`, `${DB_PASSWORD}`; `$ecret123` é apagado); `your-…`, `<…>` e `…-here`
+só com palavras de placeholder dentro (key, token, password, secret, here, value…; `your-hunter2xyz` é apagado);
+argumento nomeado só com nome de algoritmo/codificação conhecido (HS256, RS256, sha256, utf-8…). Medido de novo: as
+taxas de `sec`, `sec2`, `sec7`, `sec8`, `benign_s`, `ben7` e `ben8` não mudaram (nenhum falso positivo voltou).
 Mais: um valor que é chamada de função
 (`lexer.next_token()`, `Field(min_length=8)`) ou caminho de arquivo (`~/.ssh/id_ed25519.pub`, `./config.toml`,
 `/run/secrets/db`, `*.pub`, `*.pem`…) não é segredo; "com/with/using/usando/via" interrompem a busca do valor
@@ -275,7 +281,7 @@ caracteres ou mais (`token: "refresh"` e `token_type=refresh_token` ficam).
 
 **O que passa** (limites conhecidos, medidos abaixo): um segredo que é uma palavra comum ("a senha é girassol", "senha
 do root é toor"), uma frase-senha por extenso sem rótulo ("azul-cavalo-bateria-grampo"), a frase-semente (`seed phrase:
-abandon ability …`), um cookie de sessão (`session=<hex>`), número de cartão **sem dígito de Luhn válido**, de bandeira
+abandon ability …`), um cookie de sessão com outro nome que não `session`/`session_id` (`sid=`, `PHPSESSID=`, `connect.sid`; `session=<hex>` é apagado), número de cartão **sem dígito de Luhn válido**, de bandeira
 fora da lista, ou **só de algarismos sem palavra de cartão** ("Pedido 4111111111111111" fica; "Número 4111… cartão" vai),
 número de cartão que é parte de um número maior ("cartão 1111 4111 1111 1111 1111", mais de uma sequência de grupos),
 cartão de teste numa frase com a palavra "cartão" (é apagado: erra para o lado de não guardar), `secret: "abc"`
