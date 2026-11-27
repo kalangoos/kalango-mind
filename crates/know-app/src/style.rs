@@ -114,7 +114,7 @@ button.btn.flat:disabled { background: transparent; }
 window.mind button.flat, window.mind-dialog button.flat { color: @k_text; box-shadow: none; border: none; background-image: none; }
 window.mind button.flat:not(.btn) { background: transparent; }
 window.mind button.flat:not(.btn):hover { background: alpha(@k_raised, 0.5); }
-button.litem { padding: 8px 12px; border-radius: 0; min-height: 0; }
+button.litem { padding: 8px 12px; border-radius: 0; min-height: 0; background: transparent; background-image: none; border: none; box-shadow: none; color: @k_text; }
 button.todo { padding: 0; min-height: 15px; border-radius: 4px; }
 button.trow-button { padding: 0; min-height: 0; border-radius: 0; }
 button.link { padding: 0; min-height: 0; background: transparent; border: none; box-shadow: none; color: @k_accent_text; font-size: 11px; }
@@ -224,7 +224,9 @@ button.menuitem { padding: 6px 10px; border-radius: 4px; min-height: 28px; }
 .num-pill { background: @k_surface2; border: 1px solid @k_border; border-radius: 4px; color: @k_text2; padding: 1px 6px; font-size: 11px; font-weight: 500; }
 .kind-tile { background: @k_surface2; border-radius: 6px; min-width: 24px; min-height: 24px; padding: 2px; }
 .kind-tile > * { margin: auto; }
-button.card.result-card { padding: 10px 12px; box-shadow: none; text-shadow: none; }
+button.card.result-card { padding: 10px 12px; box-shadow: none; text-shadow: none; background-image: none; color: @k_text; }
+button.arow { padding: 8px 10px; min-height: 0; border-radius: 6px; background: @k_bg; background-image: none; border: 1px solid @k_border; box-shadow: none; color: @k_text; }
+button.arow:hover { background: @k_raised; }
 button.card.result-card:hover { background: @k_raised; }
 button.card.result-card.selected, .card.selected { border-color: @k_accent; background: @k_raised; }
 button.card.result-card.tainted { border-color: @k_coral; }

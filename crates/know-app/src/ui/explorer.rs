@@ -133,6 +133,11 @@ impl Explorer {
         me
     }
 
+    /// The window's width, for the list column that gives way when the page is short of room.
+    pub fn set_width(&self, width: i32) {
+        self.browse.set_width(width);
+    }
+
     /// The header field (debounced): searches, and leaves the detail page for the results.
     pub fn search(self: &Rc<Self>, text: &str) {
         if self.detail_open.get() {

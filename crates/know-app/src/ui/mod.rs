@@ -570,6 +570,7 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         watcher.connect_resize(move |_, width, _| {
             if let Some(s) = s.upgrade() {
                 let l = Layout::of(width);
+                s.explorer.set_width(width);
                 if l != s.ctx.layout.get() {
                     let s2 = s.clone();
                     glib::idle_add_local_once(move || s2.apply_layout(l));

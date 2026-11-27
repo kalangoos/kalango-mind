@@ -89,7 +89,7 @@ pub fn evidence_gap() -> gtk::Label {
 /// A row of the assertions list: the text, the state, the confidence and the outside-content mark.
 pub fn assertion_row(i: usize, a: &AssertionView, on_open: Rc<dyn Fn(String)>) -> gtk::Button {
     let b = gtk::Button::new();
-    b.add_css_class("litem");
+    b.add_css_class("arow");
     b.set_widget_name(&format!("assertion-{i}"));
     let row = hbox(8);
     let col = vbox(4);

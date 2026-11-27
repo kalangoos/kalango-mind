@@ -33,6 +33,7 @@ pub struct Browse {
     ctx: Rc<Ctx>,
     open_detail: Rc<dyn Fn(String, Vec<(String, String)>)>,
     layout: Cell<Layout>,
+    width: Cell<i32>,
     list_col: gtk::Box,
     list_count: gtk::Label,
     list_order: gtk::Label,
@@ -94,7 +95,8 @@ impl Browse {
         let list_col = vbox(0);
         list_col.add_css_class("panel");
         list_col.set_widget_name("results-panel");
-        list_col.set_size_request(220, -1);
+        list_col.set_size_request(240, -1);
+        list_col.set_hexpand(false);
         let head = hbox(8);
         head.add_css_class("panel-header");
         head.append(&label(tr("Results"), &["panel-title"]));
@@ -151,7 +153,8 @@ impl Browse {
         let inspector_col = vbox(0);
         inspector_col.add_css_class("panel");
         inspector_col.set_widget_name("inspector-panel");
-        inspector_col.set_size_request(300, -1);
+        inspector_col.set_size_request(320, -1);
+        inspector_col.set_hexpand(false);
         let inspector = vbox(12);
         inspector.add_css_class("panel-body");
         inspector.set_widget_name("inspector");
@@ -166,6 +169,7 @@ impl Browse {
             ctx,
             open_detail,
             layout: Cell::new(Layout::Wide),
+            width: Cell::new(i32::MAX),
             list_col,
             list_count,
             list_order,
@@ -196,13 +200,18 @@ impl Browse {
         } else {
             gtk::Orientation::Horizontal
         });
-        let compact = narrow || self.ctx.window.width() < COMPACT_BELOW;
-        self.list_col.set_visible(!compact);
+        self.list_col.set_visible(!narrow && self.width.get() >= COMPACT_BELOW);
         self.inspector_col.set_hexpand(narrow);
+        self.list_col.set_hexpand(false);
         self.inspector_col.set_vexpand(narrow);
-        self.inspector_col.set_size_request(if narrow { -1 } else { 300 }, -1);
+        self.inspector_col.set_size_request(if narrow { -1 } else { 320 }, -1);
         self.center.set_vexpand(true);
         self.center.set_size_request(-1, if narrow { 190 } else { -1 });
+    }
+
+    pub fn set_width(&self, width: i32) {
+        self.width.set(width);
+        self.set_layout(self.layout.get());
     }
 
     // ---- search

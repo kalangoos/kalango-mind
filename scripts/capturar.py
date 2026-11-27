@@ -24,6 +24,17 @@ PASSOS = {
     "esquecer-indisponivel": [("clique", "tab-person"), ("espera", 1.0)],
     "esquecer-exportar": [("clique", "btn-export"), ("espera", 3.0)],
 }
+BUSCA = lambda texto: [("clique", "search-entry"), ("tipo", texto), ("espera", 3.0)]
+PASSOS.update({
+    "explorar-vazio": [("espera", 1.0)],
+    "explorar": BUSCA("Farol"),
+    "explorar-taint": BUSCA("atalhos"),
+    "explorar-sem-resultado": BUSCA("zzqx"),
+    "explorar-grafo": BUSCA("Farol") + [("clique", "tab-graph"), ("espera", 1.0)],
+    "explorar-detalhe": BUSCA("Farol") + [("clique", "btn-detail"), ("espera", 2.0)],
+    "explorar-fato": BUSCA("Farol") + [("clique", "assertion-0"), ("espera", 2.0)],
+    "explorar-esquecer": BUSCA("Farol") + [("clique", "btn-forget-node"), ("espera", 2.5)],
+})
 
 
 def xdo(*a):
@@ -112,9 +123,10 @@ def main():
             os.makedirs(os.path.join(data, "kalango"))
             json.dump({"lembrancas": [{"id": i} for i in range(37)]}, open(os.path.join(data, "kalango", "memoria.json"), "w"))
         esquecer = cenario.startswith("esquecer-")
-        if cenario in ("vazio", "dados", "primeiro") or esquecer:
+        guiado = cenario in PASSOS
+        if cenario in ("vazio", "dados", "primeiro") or guiado:
             subprocess.run([CLI, "init", "--vault", os.path.join(base, "cofre")], env=env, check=True, stdout=subprocess.DEVNULL)
-            if cenario == "dados" or esquecer:
+            if cenario == "dados" or guiado:
                 corpus = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testes", "corpus-cofre")
                 subprocess.run([CLI, "vault", "import", corpus], env=env, check=True, stdout=subprocess.DEVNULL)
             procs.append(subprocess.Popen([KNOWD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -166,7 +178,7 @@ def main():
                         c.close()
                     # "travado": segura a conexão aberta sem responder
             threading.Thread(target=serve, daemon=True).start()
-        if esquecer:
+        if guiado:
             geo_viva = os.path.join(base, "viva.json")
             env["KALANGO_MIND_GEOMETRIA_VIVA"] = geo_viva
             env["KALANGO_MIND_CAPTURA_MS"] = str(int((11 + sum(a for p, a in PASSOS[cenario] if p == "espera")) * 1000))
