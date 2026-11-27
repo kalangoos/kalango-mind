@@ -51,8 +51,15 @@ fn main() -> gtk::glib::ExitCode {
         }
     }
     // one window per person: a second call only brings it forward (docs/TELAS.md §5.4)
+    // `KALANGO_MIND_NON_UNIQUE=1` only for the captures and tests, which open several windows side by side
+    let flags = if std::env::var_os("KALANGO_MIND_NON_UNIQUE").is_some() {
+        gtk::gio::ApplicationFlags::NON_UNIQUE
+    } else {
+        gtk::gio::ApplicationFlags::default()
+    };
     let app = gtk::Application::builder()
         .application_id("os.kalango.Mind")
+        .flags(flags)
         .build();
     app.connect_activate(move |app| {
         if let Some(w) = app.active_window() {
