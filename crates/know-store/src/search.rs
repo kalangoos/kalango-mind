@@ -1,6 +1,6 @@
 //! Text search (FTS5 BM25), always filtered by the caller's scope and sensitivity ceiling in SQL (§6.6).
 
-use crate::{sens, Result, Store};
+use crate::{sens, Result, Store, StoreError};
 use know_core::{Scope, ScopeFilter, Sensitivity, Taint};
 use rusqlite::types::Value;
 use rusqlite::OptionalExtension;
@@ -29,6 +29,84 @@ pub struct EntityHit {
     pub entity_id: String,
     pub name: String,
     pub kind: String,
+}
+
+/// Time one search may take.
+pub const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_millis(800);
+
+fn too_slow() -> StoreError {
+    StoreError::Refused(know_core::i18n::tr("The search took too long").to_owned())
+}
+
+fn is_token_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || ('\u{300}'..='\u{36f}').contains(&c)
+}
+
+/// Token byte ranges of `s` (same split as [`fts_terms`]).
+fn token_ranges(s: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let mut start: Option<usize> = None;
+    let mut it = s.char_indices();
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        loop {
+            match it.next() {
+                Some((i, c)) if is_token_char(c) => {
+                    start.get_or_insert(i);
+                }
+                Some((i, _)) => {
+                    if let Some(st) = start.take() {
+                        return Some((st, i));
+                    }
+                }
+                None => {
+                    done = true;
+                    return start.take().map(|st| (st, s.len()));
+                }
+            }
+        }
+    })
+}
+
+/// Longest stretch of text kept before and after the first match.
+const SNIPPET_BEFORE: usize = 60;
+const SNIPPET_AFTER: usize = 200;
+
+/// A short excerpt around the first query term in `body`, the terms in `[ ]`; linear in the text up to the first
+/// match and constant after it, whatever the number of matches.
+fn make_snippet(body: &str, terms: &std::collections::HashSet<String>) -> String {
+    let first = token_ranges(body).find(|&(a, b)| terms.contains(&know_core::fold(&body[a..b])));
+    let at = first.map_or(0, |(a, _)| a);
+    let mut from = at.saturating_sub(SNIPPET_BEFORE);
+    while !body.is_char_boundary(from) {
+        from -= 1;
+    }
+    let mut to = (at + SNIPPET_AFTER).min(body.len());
+    while !body.is_char_boundary(to) {
+        to += 1;
+    }
+    let win = &body[from..to];
+    let mut out = String::with_capacity(win.len() + 8);
+    if from > 0 {
+        out.push('…');
+    }
+    let mut last = 0;
+    for (a, b) in token_ranges(win) {
+        if terms.contains(&know_core::fold(&win[a..b])) {
+            out.push_str(&win[last..a]);
+            out.push('[');
+            out.push_str(&win[a..b]);
+            out.push(']');
+            last = b;
+        }
+    }
+    out.push_str(&win[last..]);
+    if to < body.len() {
+        out.push('…');
+    }
+    out.replace('\n', " ")
 }
 
 /// Turns free text into an FTS5 query of quoted terms (AND), so the person's text is never FTS syntax.
@@ -61,21 +139,71 @@ impl Store {
     /// starting at the units' scope index and re-running the match per row), and snippets are built only for the
     /// returned rows.
     pub fn search(&self, q: &str, filter: &ScopeFilter, limit: usize) -> Result<Vec<Hit>> {
+        self.search_within(q, filter, limit, SEARCH_BUDGET)
+    }
+
+    /// [`Store::search`] with its own time budget: when it runs out the search stops with an error ("the search took
+    /// too long") instead of holding the service (SQL statements are interrupted by a watchdog thread, the loops
+    /// over candidates and hits check the clock).
+    pub fn search_within(
+        &self,
+        q: &str,
+        filter: &ScopeFilter,
+        limit: usize,
+        budget: std::time::Duration,
+    ) -> Result<Vec<Hit>> {
         let Some(m) = fts_query(q) else {
             return Ok(Vec::new());
         };
+        let deadline = std::time::Instant::now() + budget;
+        // a watchdog interrupts the running SQL statement when the budget ends
+        let handle = self.conn().get_interrupt_handle();
+        let (done, waiting) = std::sync::mpsc::channel::<()>();
+        let dog = std::thread::spawn(move || {
+            if waiting.recv_timeout(budget) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                handle.interrupt();
+            }
+        });
+        let r = self.search_inner(q, &m, filter, limit, deadline);
+        let _ = done.send(());
+        let _ = dog.join();
+        match r {
+            Err(StoreError::Sql(rusqlite::Error::SqliteFailure(e, _)))
+                if e.code == rusqlite::ErrorCode::OperationInterrupted =>
+            {
+                Err(too_slow())
+            }
+            r => r,
+        }
+    }
+
+    fn search_inner(
+        &self,
+        q: &str,
+        m: &str,
+        filter: &ScopeFilter,
+        limit: usize,
+        deadline: std::time::Instant,
+    ) -> Result<Vec<Hit>> {
         let ranking = self.ranking_for(q)?;
-        let ranked = self.ranked_ids(&m, filter, limit, ranking)?;
+        let ranked = self.ranked_ids(m, filter, limit, ranking, deadline)?;
         let mut detail = self.conn().prepare_cached(
             "SELECT d.path, u.block_ref, u.title, u.provenance, u.taint, u.sensitivity, u.in_facts
              FROM units u LEFT JOIN documents d ON d.id = u.document_id WHERE u.id = ?1",
         )?;
-        let mut snip = self.conn().prepare_cached(
-            "SELECT snippet(text_fts, 1, '[', ']', '…', 12) FROM text_fts WHERE text_fts MATCH ?1 AND rowid = ?2",
-        )?;
+        let mut body = self
+            .conn()
+            .prepare_cached("SELECT body FROM units WHERE id = ?1")?;
+        let terms: std::collections::HashSet<String> = fts_terms(q).into_iter().collect();
         let mut out = Vec::with_capacity(ranked.len());
         for (id, score) in ranked {
-            let snippet: String = snip.query_row(rusqlite::params![m, id], |r| r.get(0))?;
+            if std::time::Instant::now() >= deadline {
+                return Err(too_slow());
+            }
+            // built here, not by FTS5's snippet(): that one is quadratic in the matches inside one unit (a 1 MB
+            // note of "a a a a" took over a minute); this scans up to the first match and cuts a small window
+            let text: String = body.query_row([id], |r| r.get(0))?;
+            let snippet = make_snippet(&text, &terms);
             let hit = detail.query_row([id], |r| {
                 let taint = Taint::from_bits(r.get::<_, i64>(4)? as u8);
                 Ok(Hit {
@@ -213,6 +341,7 @@ impl Store {
         filter: &ScopeFilter,
         limit: usize,
         ranking: Ranking,
+        deadline: std::time::Instant,
     ) -> Result<Vec<(i64, f64)>> {
         let fetch = (limit * 8).max(64);
         let (top_sql, order) = match ranking {
@@ -241,6 +370,9 @@ impl Store {
         let mut ranked = Vec::with_capacity(limit);
         let mut tainted = Vec::new();
         for (id, score) in &cands {
+            if std::time::Instant::now() >= deadline {
+                return Err(too_slow());
+            }
             let (scope, sensitivity, taint): (String, i64, i64) =
                 visible.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             if allowed.contains(&scope) && sensitivity <= filter.max_sensitivity().level() {
@@ -292,5 +424,22 @@ mod tests {
         );
         assert_eq!(super::fts_query("  -*() "), None);
         assert_eq!(super::fts_query("reunião").unwrap(), "\"reunião\"");
+    }
+
+    #[test]
+    fn snippet_is_cut_around_the_first_match_and_marks_terms() {
+        let terms: std::collections::HashSet<String> = ["reuniao".to_owned()].into();
+        let long = format!(
+            "{} a Reunião de hoje {}",
+            "x ".repeat(200),
+            "y ".repeat(300)
+        );
+        let s = super::make_snippet(&long, &terms);
+        assert!(s.contains("[Reunião]"), "{s}");
+        assert!(s.starts_with('…') && s.ends_with('…'), "{s}");
+        assert!(s.chars().count() < 300, "{}", s.chars().count());
+        // no match (found through the title): the start of the body
+        let s = super::make_snippet("começo do texto", &terms);
+        assert_eq!(s, "começo do texto");
     }
 }
