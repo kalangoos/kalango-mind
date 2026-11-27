@@ -66,14 +66,67 @@ fn a_search_that_runs_out_of_its_budget_stops_with_an_error() {
     assert!(s
         .search_within("palavra", &person, 10, Duration::from_secs(5))
         .is_ok());
-    let e = s
-        .search_within("palavra", &person, 10, Duration::ZERO)
-        .unwrap_err();
-    let msg = e.to_string();
-    assert!(
-        msg.contains("took too long") || msg.contains("demorou demais"),
-        "{e}"
-    );
+    // an exhausted budget refuses the search every time, however small it is
+    for _ in 0..50 {
+        let e = s
+            .search_within("palavra", &person, 10, Duration::ZERO)
+            .unwrap_err();
+        let msg = e.to_string();
+        assert!(
+            msg.contains("took too long") || msg.contains("demorou demais"),
+            "{e}"
+        );
+    }
     // and the store is not left interrupted
     assert_eq!(s.search("palavra", &person, 10).unwrap().len(), 1);
+}
+
+/// 120 000 small units, a quarter of them with both words: scoring them all takes on the order of 100 ms.
+fn big_corpus() -> (tempfile::TempDir, know_store::Store) {
+    let (d, s) = store();
+    s.conn()
+        .execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120000)
+             INSERT INTO units(title, body, scope, sensitivity, provenance, created_ns)
+             SELECT 't' || i,
+                    CASE WHEN i % 4 = 0 THEN 'alfa beta gama ' || i ELSE 'delta eco ' || i END,
+                    'pessoal', 0, 'vault_own', i FROM n;",
+        )
+        .unwrap();
+    (d, s)
+}
+
+#[test]
+fn a_budget_of_a_few_milliseconds_cuts_a_slow_query_short() {
+    let (_d, s) = big_corpus();
+    let person = ScopeFilter::person(vec![Scope::Personal]);
+    let t = Instant::now();
+    s.search_within("alfa beta", &person, 10, Duration::from_secs(60))
+        .unwrap();
+    let full = t.elapsed();
+    eprintln!("the whole query: {full:?}");
+    assert!(
+        full > Duration::from_millis(40),
+        "the corpus is too small to prove an interrupt: {full:?}"
+    );
+    for budget in [Duration::from_millis(1), Duration::from_millis(5)] {
+        let t = Instant::now();
+        let e = s
+            .search_within("alfa beta", &person, 10, budget)
+            .unwrap_err();
+        let took = t.elapsed();
+        eprintln!("budget {budget:?}: back in {took:?}");
+        let msg = e.to_string();
+        assert!(
+            msg.contains("took too long") || msg.contains("demorou demais"),
+            "{e}"
+        );
+        // interrupted inside the query, not after it ran to the end
+        assert!(
+            took < full / 2,
+            "budget {budget:?}: back after {took:?} of {full:?}"
+        );
+    }
+    // not left interrupted
+    assert_eq!(s.search("alfa beta", &person, 10).unwrap().len(), 10);
 }
