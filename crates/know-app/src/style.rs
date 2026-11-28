@@ -190,6 +190,7 @@ scale slider { background: @k_knob; border-radius: 99px; min-width: 14px; min-he
 .banner-icon { background: @k_surface2; border-radius: 6px; min-width: 32px; min-height: 32px; }
 .banner-title { font-size: 13px; font-weight: 600; }
 .banner-text { font-size: 12px; color: @k_text2; }
+.cream-fg { color: @k_cream; }
 .ok-fg { color: @k_teal; }
 .warn-fg { color: @k_gold; }
 .error-fg { color: @k_coral; }
@@ -212,10 +213,17 @@ scale slider { background: @k_knob; border-radius: 99px; min-width: 14px; min-he
 .error-detail { background: @k_field; border: 1px solid @k_border; border-radius: 4px; padding: 6px 8px; font-size: 10px; color: @k_text2; }
 button.menuitem { padding: 6px 10px; border-radius: 4px; min-height: 28px; }
 /* first use: step cards, vault choices, radio */
-.step-badge { background: @k_accent; color: @k_accent_fg; border-radius: 99px; min-width: 20px; min-height: 20px; font-size: 11px; font-weight: 600; }
-.choice { background: @k_surface2; border: 1px solid @k_border; border-radius: 6px; padding: 10px 12px; }
+.fu-card { padding: 14px; }
+.fu-step-title { font-size: 14px; }
+.fu-title { font-size: 28px; font-weight: 600; }
+window.narrow .fu-title { font-size: 20px; }
+.fu-sub { font-size: 14px; color: @k_text2; }
+window.narrow .fu-sub { font-size: 13px; }
+.fu-promise { font-size: 10px; font-weight: 600; }
+.step-badge { background: @k_accent; color: @k_accent_fg; border-radius: 99px; min-width: 22px; min-height: 22px; font-size: 11px; font-weight: 600; }
+.choice { background: @k_surface2; border: none; border-radius: 6px; padding: 10px 12px; }
 .choice:hover { background: @k_raised; }
-.choice.on { border-color: @k_accent; background: @k_select; }
+.choice.on { border: 1px solid @k_accent; background: @k_raised; }
 .choice.disabled { opacity: 0.5; }
 /* forget: cascade rows, counts, progress */
 .cascade-row { min-height: 34px; padding: 0 12px; }
@@ -243,7 +251,7 @@ progressbar.meter.info progress { background: @k_blue; }
 progressbar trough { background: @k_control; border-radius: 99px; min-height: 4px; border: none; box-shadow: none; }
 progressbar progress { background: @k_coral; border-radius: 99px; min-height: 4px; border: none; box-shadow: none; }
 checkbutton.mindradio { padding: 0; min-width: 0; min-height: 0; }
-checkbutton.mindradio radio { min-width: 14px; min-height: 14px; border-radius: 99px; border: 1.5px solid @k_dim; background-color: transparent; background-image: none; box-shadow: none; -gtk-icon-source: none; }
+checkbutton.mindradio radio { min-width: 14px; min-height: 14px; border-radius: 99px; border: 1px solid @k_border; background-color: @k_field; background-image: none; box-shadow: none; -gtk-icon-source: none; }
 checkbutton.mindradio radio:checked { border-color: @k_accent; background-image: radial-gradient(@k_accent 40%, transparent 46%); }
 scrolledwindow, viewport { background: transparent; }
 scrolledwindow undershoot, scrolledwindow overshoot { background: none; }

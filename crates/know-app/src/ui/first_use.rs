@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 
-use super::clamp::Clamp;
 use super::widgets::{self, button, hbox, icon, label, vbox, Kind};
 use super::{Ctx, Layout, Section};
 use crate::first_use::{self, MemoryInfo, Scan, VaultCandidate, VaultKind};
@@ -18,8 +17,20 @@ use crate::worker::Req;
 pub struct FirstUse {
     pub root: gtk::Box,
     ctx: Rc<Ctx>,
-    clamp: Clamp,
-    bar_clamp: Clamp,
+    page: gtk::Box,
+    steps: gtk::Box,
+    promises: gtk::Box,
+    bar: gtk::Box,
+    foot_note: gtk::Label,
+    other: gtk::Button,
+    logo: gtk::Image,
+    head: gtk::Box,
+    other_link: gtk::Button,
+    title: gtk::Label,
+    sub_long: gtk::Label,
+    sub_short: gtk::Label,
+    scroller: gtk::ScrolledWindow,
+    layout: Cell<Layout>,
     choices: gtk::Box,
     /// The candidates in the order of the rows, with their radio.
     rows: RefCell<Vec<(VaultCandidate, gtk::CheckButton, gtk::Box)>>,
@@ -33,19 +44,33 @@ pub struct FirstUse {
 }
 
 fn step(n: u32, title: &str) -> gtk::Box {
-    let h = hbox(10);
+    let h = hbox(8);
     let badge = label(&n.to_string(), &["step-badge"]);
     badge.set_xalign(0.5);
     badge.set_halign(gtk::Align::Center);
     badge.set_valign(gtk::Align::Center);
     h.append(&badge);
-    h.append(&label(title, &["t13", "semibold"]));
+    h.append(&label(title, &["fu-step-title", "semibold"]));
     h
+}
+
+/// "VAI" / "NUNCA": a coloured heading and its lines, each with a small mark.
+fn promise_block(head: &str, tone: &str, mark: &'static str, items: &[&str]) -> gtk::Box {
+    let col = vbox(6);
+    col.append(&label(head, &["fu-promise", tone]));
+    for it in items {
+        let row = hbox(6);
+        row.append(&icon(mark, 8, &[tone]));
+        row.append(&widgets::wrapping(it, &["t12", "text2"]));
+        col.append(&row);
+    }
+    col
 }
 
 fn card() -> gtk::Box {
     let c = vbox(10);
     c.add_css_class("card");
+    c.add_css_class("fu-card");
     c
 }
 
@@ -57,79 +82,136 @@ impl FirstUse {
         root.set_vexpand(true);
         root.set_widget_name("first-use");
 
-        let page = vbox(14);
-        page.set_margin_top(20);
-        page.set_margin_bottom(12);
-        page.set_margin_start(16);
-        page.set_margin_end(16);
-        let head = vbox(6);
-        let logo = super::app_icon(36);
+        let page = vbox(20);
+        page.set_widget_name("fu-page");
+        let head = vbox(10);
+        head.set_widget_name("fu-head");
+        let logo = super::app_icon(56);
         logo.set_halign(gtk::Align::Start);
         head.append(&logo);
-        head.append(&widgets::wrapping(tr("Welcome to Kalango Mind"), &["title22"]));
-        head.append(&widgets::wrapping(
-            tr("What your agents know, where it came from and why."),
-            &["muted", "t13"],
-        ));
+        let title = widgets::wrapping(tr("Welcome to Kalango Mind"), &["fu-title"]);
+        title.set_widget_name("fu-title");
+        head.append(&title);
+        let sub_long = widgets::wrapping(
+            tr("The system's mind: what your agents know, where it came from and why. Fact, hypothesis and confirmed never mix."),
+            &["fu-sub"],
+        );
+        let sub_short = widgets::wrapping(tr("What your agents know, where it came from and why."), &["fu-sub"]);
+        for l in [&sub_long, &sub_short] {
+            widgets::line_height(l, 17);
+        }
+        head.append(&sub_long);
+        head.append(&sub_short);
         page.append(&head);
+
+        // the steps: three columns when wide, a column when narrow
+        let steps = hbox(12);
+        steps.set_homogeneous(true);
+        steps.set_widget_name("fu-steps");
 
         // step 1: the vault
         let c1 = card();
         c1.set_widget_name("step-vault");
-        c1.append(&step(1, tr("Choose the vault")));
-        let choices = vbox(8);
+        let step1 = step(1, tr("Choose the vault"));
+        let other_link = gtk::Button::with_label(tr("Choose another folder…"));
+        other_link.add_css_class("link");
+        other_link.set_widget_name("btn-other-folder-link");
+        other_link.set_halign(gtk::Align::End);
+        other_link.set_hexpand(true);
+        step1.append(&other_link);
+        c1.append(&step1);
+        let choices = vbox(10);
         c1.append(&choices);
         let other = button(tr("Choose another folder…"), Kind::Flat);
         other.set_halign(gtk::Align::Start);
         other.set_widget_name("btn-other-folder");
-        c1.append(&other);
         c1.append(&widgets::wrapping(
             tr("Your notes stay read-only. The engine writes only in Kalango/."),
             &["muted", "t11"],
         ));
-        page.append(&c1);
+        c1.set_valign(gtk::Align::Start);
+        steps.append(&c1);
 
         // step 2: the Memory
         let c2 = card();
         c2.set_widget_name("step-memory");
         c2.append(&step(2, tr("Bring in the current Memory")));
-        let memory_box = vbox(8);
+        let memory_box = vbox(10);
         c2.append(&memory_box);
         let memory_switch = gtk::Switch::new();
         memory_switch.set_valign(gtk::Align::Center);
         memory_switch.set_active(true);
-        page.append(&c2);
+        c2.set_valign(gtk::Align::Start);
+        steps.append(&c2);
+
+        // step 3 (wide only): what the engine will and will not do
+        let c3 = card();
+        c3.set_widget_name("step-promises");
+        c3.set_spacing(12);
+        c3.append(&step(3, tr("What the engine will and will not do")));
+        c3.append(&promise_block(
+            tr("WILL"),
+            "ok-fg",
+            "check",
+            &[
+                tr("Read the vault and the conversations to propose facts"),
+                tr("Show the source of everything and the confidence calculation"),
+                tr("Give the machine and the GPU back when you use them"),
+                tr("Forget for real when you ask"),
+            ],
+        ));
+        c3.append(&promise_block(
+            tr("NEVER"),
+            "error-fg",
+            "close",
+            &[
+                tr("Keep passwords, tokens or keys"),
+                tr("Turn outside content into a rule or an instruction"),
+                tr("Confirm anything without you"),
+                tr("Send data out of this machine"),
+            ],
+        ));
+        c3.set_valign(gtk::Align::Start);
+        steps.append(&c3);
+        page.append(&steps);
 
         let scroller = gtk::ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_vexpand(true);
         scroller.set_hexpand(true);
-        let clamp = Clamp::new(560, &page);
-        clamp.set_hexpand(true);
-        scroller.set_child(Some(&clamp));
+        scroller.set_child(Some(&page));
         root.append(&scroller);
 
-        // the buttons stay at the foot of the page, outside the scroll
+        // the buttons: in the page when wide, at the foot of the window when narrow
         let bar = hbox(8);
-        bar.set_margin_start(16);
-        bar.set_margin_end(16);
-        bar.set_margin_bottom(12);
+        bar.set_widget_name("fu-bar");
         let start = button(tr("Start"), Kind::Primary);
         start.set_widget_name("btn-start");
-        start.set_hexpand(true);
         let later = button(tr("Later"), Kind::Flat);
         later.set_widget_name("btn-later");
         bar.append(&start);
         bar.append(&later);
-        let bar_clamp = Clamp::new(560, &bar);
-        bar_clamp.set_hexpand(true);
-        root.append(&bar_clamp);
+        let foot_note = label(tr("It takes a few minutes; you can use the machine meanwhile."), &["muted", "t11"]);
+        foot_note.set_xalign(1.0);
+        foot_note.set_halign(gtk::Align::End);
 
         let me = Rc::new(FirstUse {
             root,
             ctx,
-            clamp,
-            bar_clamp,
+            page,
+            steps,
+            promises: c3,
+            bar,
+            foot_note,
+            other: other.clone(),
+            logo,
+            head,
+            other_link: other_link.clone(),
+            title,
+            sub_long,
+            sub_short,
+            scroller,
+            layout: Cell::new(Layout::Wide),
             choices,
             rows: RefCell::new(Vec::new()),
             memory_box,
@@ -154,6 +236,12 @@ impl FirstUse {
                 }
             });
             let w = Rc::downgrade(&me);
+            let w2 = w.clone();
+            me.other_link.connect_clicked(move |_| {
+                if let Some(me) = w2.upgrade() {
+                    me.pick_folder();
+                }
+            });
             other.connect_clicked(move |_| {
                 if let Some(me) = w.upgrade() {
                     me.pick_folder();
@@ -165,9 +253,56 @@ impl FirstUse {
     }
 
     pub fn set_layout(&self, l: Layout) {
-        let max = if l == Layout::Wide { 560 } else { 4000 };
-        self.clamp.set_max(max);
-        self.bar_clamp.set_max(max);
+        self.layout.set(l);
+        let wide = l == Layout::Wide;
+        let (top, side, bottom, gap) = if wide { (30, 40, 20, 20) } else { (10, 4, 4, 12) };
+        self.page.set_margin_top(top);
+        self.page.set_margin_start(side);
+        self.page.set_margin_end(side);
+        self.page.set_margin_bottom(bottom);
+        self.page.set_spacing(gap);
+        self.logo.set_pixel_size(if wide { 56 } else { 40 });
+        widgets::line_height(&self.title, if wide { 34 } else { 24 });
+        widgets::line_height(&self.sub_short, if wide { 17 } else { 16 });
+        self.steps.set_orientation(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
+        self.steps.set_homogeneous(wide);
+        self.steps.set_spacing(if wide { 12 } else { 12 });
+        self.promises.set_visible(wide);
+        self.other_link.set_visible(!wide);
+        self.head.set_spacing(if wide { 10 } else { 8 });
+        self.sub_long.set_visible(wide);
+        self.sub_short.set_visible(!wide);
+        self.foot_note.set_visible(wide);
+        // the bar moves: into the page when wide, under the scroll when narrow
+        if let Some(p) = self.bar.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+            p.remove(&self.bar);
+        }
+        if let Some(p) = self.foot_note.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+            p.remove(&self.foot_note);
+        }
+        // "Choose another folder…" sits in the bar when wide (the design leaves that room empty) and in the card when narrow
+        if let Some(p) = self.other.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+            p.remove(&self.other);
+        }
+        if wide {
+            self.bar.append(&self.other);
+            self.bar.append(&widgets::spacer());
+            self.bar.append(&self.foot_note);
+            self.page.append(&self.bar);
+            self.bar.set_margin_start(0);
+            self.bar.set_margin_end(0);
+            self.bar.set_margin_bottom(0);
+        } else {
+            self.root.append(&self.bar);
+            self.bar.set_margin_start(0);
+            self.bar.set_margin_end(0);
+            self.bar.set_margin_bottom(0);
+            self.start.set_hexpand(true);
+        }
+        if wide {
+            self.start.set_hexpand(false);
+        }
+        let _ = &self.scroller;
     }
 
     /// The page opens: look at the folders again (the worker does it).
@@ -218,7 +353,7 @@ impl FirstUse {
             None => *group.borrow_mut() = Some(radio.clone()),
         }
         row.append(&radio);
-        row.append(&icon(if c.kind == VaultKind::New { "plus" } else { "folder" }, 16, &["text2"]));
+        row.append(&icon(if c.kind == VaultKind::New { "plus" } else { "folder" }, 16, &[if c.kind == VaultKind::New { "muted-fg" } else { "cream-fg" }]));
         let col = vbox(2);
         col.set_hexpand(true);
         let (title, class): (String, &[&str]) = if c.kind == VaultKind::New {
@@ -226,7 +361,9 @@ impl FirstUse {
         } else {
             (first_use::display_path(&c.path, &self.home), &["mono", "medium"])
         };
-        col.append(&widgets::ellipsized(&title, class));
+        let tl = widgets::ellipsized(&title, class);
+        widgets::line_height(&tl, if c.kind == VaultKind::New { 15 } else { 16 });
+        col.append(&tl);
         let sub = match c.kind {
             VaultKind::Obsidian if c.notes > 0 => trf(
                 "Obsidian detected · {n} notes · .obsidian/app.json",
@@ -236,7 +373,9 @@ impl FirstUse {
             VaultKind::Markdown => trf("{n} Markdown notes", &[("n", count_text(c.notes))]),
             VaultKind::New => tr("empty folder with the Kalango/ subfolder").to_owned(),
         };
-        col.append(&widgets::wrapping(&sub, &["muted", "t11"]));
+        let sl = widgets::wrapping(&sub, &["muted", "t11"]);
+        widgets::line_height(&sl, 13);
+        col.append(&sl);
         if c.kind == VaultKind::New {
             row.set_tooltip_text(Some(&first_use::display_path(&c.path, &self.home)));
         }
@@ -290,13 +429,17 @@ impl FirstUse {
                     Some(n) => trf("{n} memories in memoria.json", &[("n", n.to_string())]),
                     None => trf("Current Memory in {file}", &[("file", m.file.to_owned())]),
                 };
-                col.append(&widgets::wrapping(&title, &["t12", "medium"]));
+                let tl = widgets::wrapping(&title, &["t12", "medium"]);
+                widgets::line_height(&tl, 15);
+                col.append(&tl);
                 let how = if m.encrypted {
                     tr("encrypted · key in the keyring")
                 } else {
                     tr("plain text on disk")
                 };
-                col.append(&widgets::wrapping(how, &["muted", "t11"]));
+                let hl = widgets::wrapping(how, &["muted", "t11"]);
+                widgets::line_height(&hl, 13);
+                col.append(&hl);
                 row.append(&col);
                 row.append(&self.memory_switch);
                 self.memory_box.append(&row);
@@ -379,9 +522,18 @@ impl FirstUse {
 }
 
 fn count_text(n: u32) -> String {
+    // thousands grouped with a space, as the design writes them ("1 284")
+    let digits = n.min(first_use::COUNT_CAP).to_string();
+    let mut grouped = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            grouped.push(' ');
+        }
+        grouped.push(c);
+    }
     if n >= first_use::COUNT_CAP {
-        format!("{n}+")
+        format!("{grouped}+")
     } else {
-        n.to_string()
+        grouped
     }
 }

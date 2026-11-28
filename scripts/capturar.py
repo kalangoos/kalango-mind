@@ -124,10 +124,10 @@ def main():
             env["KALANGO_MIND_PRIMEIRO_USO"] = "1"
             os.makedirs(os.path.join(base, "Notas", ".obsidian"))
             open(os.path.join(base, "Notas", ".obsidian", "app.json"), "w").write("{}")
-            for i in range(24):
+            for i in range(1284):
                 open(os.path.join(base, "Notas", f"nota-{i}.md"), "w").write("# Marina Duarte\nEm Orla, Maré Alta.\n")
             os.makedirs(os.path.join(base, "Documentos", "Cofre"))
-            for i in range(9):
+            for i in range(212):
                 open(os.path.join(base, "Documentos", "Cofre", f"n{i}.md"), "w").write("# Orla\n")
             os.makedirs(os.path.join(data, "kalango"))
             json.dump({"lembrancas": [{"id": i} for i in range(37)]}, open(os.path.join(data, "kalango", "memoria.json"), "w"))

@@ -23,5 +23,18 @@
  "The vault is ready.": "O cofre está pronto.",
  "Could not set up: {error}": "Não consegui preparar: {error}",
  "The engine is stopped.": "O motor está parado.",
- "The engine took too long to answer.": "O motor demorou demais para responder."
+ "The engine took too long to answer.": "O motor demorou demais para responder.",
+ "The system's mind: what your agents know, where it came from and why. Fact, hypothesis and confirmed never mix.": "A mente do sistema: o que seus agentes sabem, de onde veio e por quê. Fato, hipótese e confirmado nunca se misturam.",
+ "What the engine will and will not do": "O que o motor vai e não vai fazer",
+ "WILL": "VAI",
+ "NEVER": "NUNCA",
+ "Read the vault and the conversations to propose facts": "Ler o cofre e as conversas para propor fatos",
+ "Show the source of everything and the confidence calculation": "Mostrar a fonte de tudo e a conta da confiança",
+ "Give the machine and the GPU back when you use them": "Ceder a máquina e a GPU quando você usa",
+ "Forget for real when you ask": "Esquecer de verdade quando você pedir",
+ "Keep passwords, tokens or keys": "Guardar senhas, tokens ou chaves",
+ "Turn outside content into a rule or an instruction": "Transformar conteúdo de fora em regra ou instrução",
+ "Confirm anything without you": "Confirmar qualquer coisa sem você",
+ "Send data out of this machine": "Mandar dados para fora desta máquina",
+ "It takes a few minutes; you can use the machine meanwhile.": "Leva uns minutos; você pode usar a máquina enquanto isso."
 }
