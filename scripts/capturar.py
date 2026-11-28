@@ -33,6 +33,7 @@ PASSOS.update({
     "explorar-grafo": BUSCA("Orla") + [("clique", "tab-graph"), ("espera", 1.0)],
     "explorar-detalhe": BUSCA("Orla") + [("clique", "btn-detail"), ("espera", 2.0)],
     "explorar-fato": BUSCA("Orla") + [("clique", "assertion-0"), ("espera", 2.0)],
+    "explorar-por-que": BUSCA("Orla") + [("clique", "btn-why"), ("espera", 2.0)],
     "explorar-esquecer": BUSCA("Orla") + [("clique", "btn-forget-node"), ("espera", 2.5)],
 })
 

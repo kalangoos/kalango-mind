@@ -48,6 +48,8 @@ pub struct Browse {
     footer: gtk::Label,
     inspector_col: gtk::Box,
     inspector: gtk::Box,
+    /// The actions stay under the scroll (the design's "rodapé"), so they are always in reach.
+    inspector_foot: gtk::Box,
     phase: RefCell<SearchPhase>,
     rows: RefCell<Vec<ResultRow>>,
     selected: RefCell<Option<String>>,
@@ -164,6 +166,10 @@ impl Browse {
         inspector.add_css_class("panel-body");
         inspector.set_widget_name("inspector");
         inspector_col.append(&scrolled(&inspector));
+        let inspector_foot = vbox(8);
+        inspector_foot.add_css_class("inspector-foot");
+        inspector_foot.set_widget_name("inspector-foot");
+        inspector_col.append(&inspector_foot);
 
         root.append(&list_col);
         root.append(&center);
@@ -184,6 +190,7 @@ impl Browse {
             footer,
             inspector_col,
             inspector,
+            inspector_foot,
             phase: RefCell::new(SearchPhase::Idle),
             rows: RefCell::new(Vec::new()),
             selected: RefCell::new(None),
@@ -310,6 +317,7 @@ impl Browse {
 
     fn render_inspector(self: &Rc<Self>) {
         widgets::clear(&self.inspector);
+        widgets::clear(&self.inspector_foot);
         match &*self.inspected.borrow() {
             Inspected::Nothing => self.inspector.append(&state_block(
                 "graph-big",
@@ -399,7 +407,6 @@ impl Browse {
             }
             self.inspector.append(&parts::evidence_gap());
         }
-        self.inspector.append(&widgets::spacer());
         let actions = hbox(8);
         actions.set_widget_name("inspector-actions");
         let detail = button(tr("Open detail"), Kind::Secondary);
@@ -420,7 +427,12 @@ impl Browse {
                 explore::Action::Forget => actions.append(&forget),
             }
         }
-        self.inspector.append(&actions);
+        let why = button(tr("Why do you believe this?"), Kind::Primary);
+        why.set_widget_name("btn-why");
+        let ctx = self.ctx.clone();
+        why.connect_clicked(move |_| ctx.go(super::Section::Why));
+        self.inspector_foot.append(&why);
+        self.inspector_foot.append(&actions);
     }
 
     // ---- results

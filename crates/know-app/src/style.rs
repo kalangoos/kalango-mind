@@ -238,6 +238,7 @@ button.arow:hover { background: @k_raised; }
 button.card.result-card:hover { background: @k_raised; }
 button.card.result-card.selected, .card.selected { border-color: @k_accent; background: @k_raised; }
 button.card.result-card.tainted { border-color: @k_coral; }
+.inspector-foot { padding: 12px; border-top: 1px solid @k_border; }
 .chain-off { opacity: 0.55; }
 .state-box { background: @k_bg; border: 1px solid @k_border; border-radius: 6px; padding: 10px 12px; }
 .state-box.ok { border-color: @k_teal; }

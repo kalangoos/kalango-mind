@@ -324,6 +324,11 @@ impl Detail {
     fn actions_card(self: &Rc<Self>, n: &NodeView) -> gtk::Box {
         let (card, body) = Self::card(tr("Actions"));
         card.set_widget_name("actions-card");
+        let why = button(tr("Why do you believe this?"), Kind::Primary);
+        why.set_widget_name("btn-why");
+        let ctx_why = self.ctx.clone();
+        why.connect_clicked(move |_| ctx_why.go(super::Section::Why));
+        body.append(&why);
         let forget = button(tr("Forget…"), Kind::Danger);
         forget.set_widget_name("btn-forget-node");
         let target = n.target.clone();
