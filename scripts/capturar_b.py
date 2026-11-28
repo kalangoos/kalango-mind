@@ -70,6 +70,14 @@ CENARIOS = {
     "cofre-lendo": ("vault", True, [("clique", "btn-sync"), ("espera", 1.5)], '"sync"'),
     "ajustes": ("settings", True, [("espera", 2.0)], None),
     "ajustes-vazio": ("settings", False, [("espera", 2.0)], None),
+    "revisao": ("review", True, [("espera", 2.0)], None),
+    "revisao-vazia": ("review", False, [("espera", 2.0)], None),
+    "quarentena": ("quarantine", True, [("espera", 2.0)], None),
+    "linha-do-tempo": ("timeline", True, [("espera", 2.0)], None),
+    "por-que": ("why", True, [("espera", 2.0)], None),
+    "permissoes": ("permissions", True, [("espera", 2.0)], None),
+    "contexto": ("context", True, [("espera", 2.0)], None),
+    "navegar": ("review", True, [("clique", "nav-quarantine"), ("espera", 1.5), ("clique", "nav-context"), ("espera", 1.5), ("clique", "nav-permissions"), ("espera", 1.5), ("clique", "nav-timeline"), ("espera", 1.5)], None),
 }
 
 

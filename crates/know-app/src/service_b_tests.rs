@@ -115,3 +115,23 @@ fn nobody_listening_is_off() {
     let w = World::new();
     assert_eq!(service::stats(&w.sock), Err(ApiError::Off));
 }
+
+#[test]
+fn the_shells_show_the_numbers_the_real_service_has() {
+    use crate::shells_view::{list_note, pending_text, quarantine_text, Kind};
+    let mut w = World::new();
+    w.cli(&["init", "--vault", w.data.join("cofre").to_str().unwrap()]);
+    w.cli(&["vault", "import", &corpus()]);
+    w.start();
+    let s = service::stats(&w.sock).unwrap();
+    // the invented corpus holds a hidden-order excerpt and links that wait for review
+    assert!(s.quarantine >= 1 && s.reviews_pending >= 1, "{s:?}");
+    assert_eq!(pending_text(Some(&s)), crate::vault_view::group(s.reviews_pending));
+    assert_eq!(quarantine_text(Some(&s)), crate::vault_view::group(s.quarantine));
+    assert!(list_note(Kind::Review, Some(&s)).contains(&crate::vault_view::group(s.reviews_pending)));
+    // and the service cannot list them: each of these commands is a request, not a feature
+    for cmd in [["reviews"], ["quarantine"], ["timeline"], ["grants"], ["context"], ["why"]] {
+        let a = daemon::request(&w.sock, &daemon::json_args(&cmd), Duration::from_secs(5)).unwrap();
+        assert!(!a.ok, "{cmd:?} exists now: the shell must light up");
+    }
+}

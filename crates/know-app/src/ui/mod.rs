@@ -17,6 +17,7 @@ pub mod forget;
 pub mod kit;
 pub mod parts;
 pub mod settings;
+pub mod shells;
 pub mod vault;
 pub mod widgets;
 
@@ -68,6 +69,8 @@ pub enum Section {
     Quarantine,
     Forget,
     Settings,
+    /// "Por que você acredita nisso?": not a destination of the rail (the Explorer's inspector and the shells lead to it).
+    Why,
 }
 
 impl Section {
@@ -92,6 +95,7 @@ impl Section {
             Section::Quarantine => tr("Quarantine"),
             Section::Forget => tr("Forget and export"),
             Section::Settings => tr("Settings"),
+            Section::Why => tr("Why do you believe this?"),
         }
     }
     fn icon(self) -> &'static str {
@@ -105,6 +109,7 @@ impl Section {
             Section::Quarantine => "alert",
             Section::Forget => "trash",
             Section::Settings => "gear",
+            Section::Why => "graph",
         }
     }
     pub fn key(self) -> &'static str {
@@ -118,6 +123,7 @@ impl Section {
             Section::Quarantine => "quarantine",
             Section::Forget => "forget",
             Section::Settings => "settings",
+            Section::Why => "why",
         }
     }
     /// From the `--section` argument.
@@ -125,7 +131,7 @@ impl Section {
         Self::RAIL
             .iter()
             .copied()
-            .chain([Section::Settings])
+            .chain([Section::Settings, Section::Why])
             .find(|s| s.key() == k)
     }
 }
@@ -762,7 +768,8 @@ impl Shell {
             }
         }
         for (sec, b, marker) in &self.nav_buttons {
-            let on = *sec == s;
+            // "Por quê" belongs to the Explorer in the rail
+            let on = *sec == if s == Section::Why { Section::Explorer } else { s };
             marker.set_visible(on);
             if on {
                 b.add_css_class("selected");
@@ -770,8 +777,9 @@ impl Shell {
                 b.remove_css_class("selected");
             }
         }
-        self.crumb.set_text(&format!("›  {}", s.title()));
-        self.page_label.set_text(s.title());
+        let crumb = if s == Section::Why { Section::Explorer } else { s };
+        self.crumb.set_text(&format!("›  {}", crumb.title()));
+        self.page_label.set_text(crumb.title());
         self.place_search(self.ctx.layout.get() == Layout::Wide);
     }
 

@@ -144,6 +144,11 @@ pub fn page_header(title: &str, subtitle: &str) -> (gtk::Box, gtk::Label, gtk::L
 /// A card with the capitals title (and an optional marker at the far end). Returns the card and the box the rows go in
 /// (the design's panels: 14 px of padding, 10 px between the title and the first row).
 pub fn section_card(name: &str, title: &str, marker: Option<gtk::Box>) -> (gtk::Box, gtk::Box) {
+    section_card_with(name, title, marker.map(|m| m.upcast()))
+}
+
+/// [`section_card`] with any widget at the far end (a count, a button).
+pub fn section_card_with(name: &str, title: &str, marker: Option<gtk::Widget>) -> (gtk::Box, gtk::Box) {
     let card = vbox(0);
     card.add_css_class("xcard");
     card.set_widget_name(name);

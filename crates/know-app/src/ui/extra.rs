@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use super::{Ctx, Layout, Section};
 use crate::api::ApiError;
+use crate::shells_view::Kind;
 use crate::vm::EngineState;
 use crate::worker::{Job, Req};
 
@@ -25,15 +26,27 @@ pub trait Page {
 
 /// The pages and the section each one fills.
 pub fn build(ctx: &Rc<Ctx>) -> Vec<(Section, &'static str, Rc<dyn Page>)> {
-    vec![
+    let mut pages: Vec<(Section, &'static str, Rc<dyn Page>)> = vec![
         (Section::Vault, super::vault::KEY, super::vault::VaultPage::build(ctx.clone())),
         (Section::Settings, super::settings::KEY, super::settings::SettingsPage::build(ctx.clone())),
-    ]
+    ];
+    for kind in crate::shells_view::Kind::ALL {
+        let section = match kind {
+            Kind::Review => Section::Review,
+            Kind::Timeline => Section::Timeline,
+            Kind::Context => Section::Context,
+            Kind::Permissions => Section::Permissions,
+            Kind::Quarantine => Section::Quarantine,
+            Kind::Why => Section::Why,
+        };
+        pages.push((section, kind.key(), super::shells::ShellPage::build(ctx.clone(), kind)));
+    }
+    pages
 }
 
 /// The CSS of the pages of this slice (appended to the shared rules).
 pub fn css() -> String {
-    [super::kit::CSS, super::vault::CSS, super::settings::CSS].concat()
+    [super::kit::CSS, super::vault::CSS, super::settings::CSS, super::shells::CSS].concat()
 }
 
 /// Runs `f` on the worker thread (never on the GTK thread) against the service socket and hands the typed result

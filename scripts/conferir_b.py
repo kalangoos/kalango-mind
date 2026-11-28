@@ -17,6 +17,23 @@ VARIANTES = [
     ("ajustes", "largo", "escuro", "ajustes-largo"),
     ("ajustes", "largo", "claro", "ajustes-claro-largo"),
     ("ajustes", "estreito", "escuro", "ajustes-estreito-480"),
+    ("revisao", "largo", "escuro", "fila-de-revisao-largo"),
+    ("revisao", "largo", "claro", "fila-de-revisao-claro-largo"),
+    ("revisao", "estreito", "escuro", "fila-de-revisao-estreito-480"),
+    ("quarentena", "largo", "escuro", "quarentena-largo"),
+    ("quarentena", "estreito", "escuro", "quarentena-estreito-480"),
+    ("linha-do-tempo", "largo", "escuro", "linha-do-tempo-de-um-fato-largo"),
+    ("linha-do-tempo", "largo", "claro", "linha-do-tempo-de-um-fato-claro-largo"),
+    ("linha-do-tempo", "estreito", "escuro", "linha-do-tempo-de-um-fato-estreito-480"),
+    ("por-que", "largo", "escuro", "por-que-voce-acredita-nisso-largo"),
+    ("por-que", "largo", "claro", "por-que-voce-acredita-nisso-claro-largo"),
+    ("por-que", "estreito", "escuro", "por-que-passo-2-de-3-estreito-480"),
+    ("permissoes", "largo", "escuro", "permissoes-por-agente-largo"),
+    ("permissoes", "largo", "claro", "permissoes-por-agente-claro-largo"),
+    ("permissoes", "estreito", "escuro", "permissoes-por-agente-estreito-480"),
+    ("contexto", "largo", "escuro", "inspetor-de-contexto-largo"),
+    ("contexto", "largo", "claro", "inspetor-de-contexto-claro-largo"),
+    ("contexto", "estreito", "escuro", "inspetor-de-contexto-estreito-480"),
 ]
 
 

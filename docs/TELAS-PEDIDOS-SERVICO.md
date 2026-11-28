@@ -107,3 +107,50 @@ A4. **Retenção e limite do banco.** Pedido: `settings` com `retencao: {"hipote
 A5. **Aprender (P4).** Pedido: `settings` com `aprender: {"conversas":true,"episodios_train":true,
     "reflexao_noturna":true,"email_web":false}` (e_mail e web sempre com taint, nunca regra).
 A6. **Gravar ajustes.** Só a pessoa grava; o serviço valida e devolve o valor aplicado (nunca a tela decide).
+
+## Cascas honestas das telas da trilha S
+
+As seis telas abaixo existem e são navegáveis (barra lateral, "Por quê" pelo botão do Explorador e das cascas), com o
+cabeçalho, os painéis e o ritmo do desenho. Dentro, só o que o serviço sabe: **contagens do `stats`** (itens na fila,
+trechos em quarentena), o estado do motor, e as regras que são do sistema (taint nunca vai a agente, o escopo vale no
+banco, confirmar só a pessoa). Cada lista é o estado vazio verdadeiro ("o serviço ainda não consegue listar") e cada
+botão que precisa do serviço fica desligado com o motivo. O cartão "O que falta no serviço" de cada tela lista estes
+pedidos pelos ids abaixo.
+
+**Fila de revisão** (R)
+R1. `reviews [--kind lesson|fact|merge|conflict|vault] [--state pending] --json` →
+    `[{"id","tipo","origem","confianca","taint":[],"criado_em","resumo"}]` ordenados "fonte primeiro". Hoje só se sabe
+    quantos (`stats.reviews_pending`), e a tela mostra esse número no cabeçalho da lista.
+R2. `review <id> --json` → o item com `fontes[]` (episódio, preferência, trecho, SHA-256, procedência), o texto editável
+    (`quando`, `fazer`, `porque`, `escopo`, `vale_para`) e `onde_entra` (quem lê se aprovar).
+R3. `approve <id> --token T [--edited <json>]`, `keep-hypothesis <id>`, `reject <id>` e `approve-batch --filter … --sample`
+    (só a pessoa; itens com taint nunca entram no lote nem viram regra, preferência, procedimento ou lição).
+R4. `reissue <revisão>` para o token (o token mora no tmpfs e some no reinício; TELAS §6).
+
+**Quarentena** (Q)
+Q1. `quarantine list --json` → `[{"id","motivo":"hidden_order|imita_sistema|envenenamento","trecho","fonte",
+    "procedencia","sha256","detectado_por","quando"}]`. Só o app lê (nenhuma ferramenta de agente). Hoje só
+    `stats.quarantine`.
+Q2. `quarantine drop <id>` e `quarantine block-source <fonte>`; **não** existe "liberar para o agente".
+
+**Linha do tempo de um fato** (T)
+T1. `timeline <afirmação> --json` → `versoes: [{"id","valor","mundo":{"de","ate"},"registro":{"de","ate"},"estado",
+    "substitui","motivo"}]` (as colunas `valid_from/valid_to/recorded_ns/retracted_ns/superseded_by` já existem no
+    armazém) e as duas perguntas "o que era verdade em <data>" / "o que o sistema achava em <data>".
+T2. `versoes[].quem` (pessoa, agente, importação) e `motivo`, se o registro de ações tiver o dado.
+
+**Por que você acredita nisso?** (W)
+W1. `why <afirmação> --json` → a árvore de derivação (`passos: [{"de","para","relacao","evidencia","estado"}]`).
+W2. `confianca_conta` (ver pedido 10 do Explorador) com `o_que_mudaria[]` (cenários: "um novo DOCX enviado…").
+
+**Permissões por agente** (G)
+G1. `grants list [--agent A] --json` → `{"escopos":[{"escopo","le","propoe"}],"sensibilidades":{"comum","pessoal",
+    "sensivel"}}` (segredo nunca).
+G2. `grants set <agente> <escopo> --reads on|off --proposes on|off` (só a pessoa; o serviço devolve o valor aplicado).
+G3. O roteiro de agentes e fluxos vem do `kalangod`; o app só mostra o que ele (ou o `know`) devolver.
+
+**Inspetor de contexto** (X, P5)
+X1. `context list [--agent A] --json` → `[{"id","agente","pergunta","quando","trace"}]` (sobre `context_log`).
+X2. `context show <id> --json` → `orcamento {fixo, tarefa, livre, limite}`, `bloco_fixo[]`, `bloco_tarefa[]` (citação,
+    pontuação, estado, taint), `cortados[]` (motivo), `resposta {texto, citacoes_usadas[]}`, `motor {estado, ms,
+    vetores, reordenacao}`. Hoje o bloco "Motor" da tela mostra só o que o app sabe: ligado/parado, sem vetores.
