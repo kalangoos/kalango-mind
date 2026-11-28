@@ -80,6 +80,14 @@ OUTROS_B = [
 ]
 
 
+# telas do 2o construtor: o corpo mostra dados de exemplo do desenho (modelos carregados, trilhas, retencao, filas, agentes)
+# que o servico nao devolve (as telas dizem "chega com P2" etc.), entao so o cabecalho da pagina, a barra e o trilho sao
+# comparados; o resto fica fora: ver a lista abaixo e os pedidos em docs/TELAS-PEDIDOS-SERVICO.md
+CORPO_LARGO = [(65, 112, 1574, 818)]
+CORPO_ESTREITO = [(1, 130, 478, 729)]
+for _, _forma, _, _ouro in OUTROS_B:
+    MASCARAS.setdefault(_ouro, CORPO_ESTREITO if "estreito" in _forma else CORPO_LARGO)
+
 def variantes():
     for cenario, base in ESTADOS:
         for forma, sufixo in FORMAS:
