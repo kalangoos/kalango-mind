@@ -130,7 +130,9 @@ pub fn page_header(title: &str, subtitle: &str) -> (gtk::Box, gtk::Label, gtk::L
     let head = hbox(12);
     let col = vbox(2);
     col.set_hexpand(true);
-    let t = label(title, &["xtitle"]);
+    // wraps instead of widening the window (the narrow layout is 480 px)
+    let t = widgets::wrapping(title, &["xtitle"]);
+    t.set_max_width_chars(40);
     line_height(&t, 27);
     let s = widgets::wrapping(subtitle, &["xsub", "t12"]);
     s.set_max_width_chars(80);
@@ -183,4 +185,19 @@ pub fn locked_field(name: &str, title: &str, value: &str, hint: &str) -> gtk::Bo
     h.set_max_width_chars(60);
     b.append(&h);
     b
+}
+
+/// Buttons that wrap onto more lines when the width is short (never a row wider than the window).
+pub fn button_row(buttons: &[&gtk::Button]) -> gtk::FlowBox {
+    let f = gtk::FlowBox::new();
+    f.set_selection_mode(gtk::SelectionMode::None);
+    f.set_homogeneous(false);
+    f.set_max_children_per_line(10);
+    f.set_column_spacing(8);
+    f.set_row_spacing(8);
+    f.set_valign(gtk::Align::Start);
+    for b in buttons {
+        widgets::flow_add(&f, *b, 0);
+    }
+    f
 }

@@ -66,7 +66,7 @@ quarantined, reviews, errors: [[caminho, mensagem]]}, "renamed": [[de, para]]}`.
 `vault sync` espera (o pedido bloqueia até acabar) e, ao fim, o resumo da leitura em linhas por tipo.
 
 C1. **Listar cofres e estado.** Hoje a tela diz "o serviço ainda não informa a pasta" e só tem a contagem de cofres.
-    Pedido: `vaults --json` → `[{"raiz","modo":"leitura|pasta_kalango|notas_da_pessoa","estado":"up_to_date|reading|paused|conflict",
+    Pedido: `vaults --json` → `[{"raiz","modo":"leitura|pasta_kalango|notas_da_pessoa","estado":"em_dia|lendo|pausado|conflito",
     "ultima_leitura":"2026-11-24T02:00:00-03:00","vigia":true,"notas":1284,"conflitos":0}]`. O app já tenta `vaults` a
     cada abertura da tela e, se vier uma lista, mostra a pasta, o estado (Em dia, Lendo, Pausado, N conflitos) e o
     número de conflitos; hoje a resposta é erro e as peças ficam "ainda não disponível". Há um teste que falha no dia

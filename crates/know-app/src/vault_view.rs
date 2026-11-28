@@ -52,10 +52,10 @@ pub fn status_chip(m: &Model) -> Option<Chip> {
             c.icon = Some("alert");
             return Some(c);
         }
-        if list.iter().any(|v| v.state == "paused") {
+        if list.iter().any(|v| v.state == "pausado") {
             return Some(Chip::new(tr("Paused"), Tone::Warn));
         }
-        if list.iter().any(|v| v.state == "reading") {
+        if list.iter().any(|v| v.state == "lendo") {
             return Some(Chip::new(tr("Reading…"), Tone::Accent));
         }
         if !list.is_empty() {
@@ -316,9 +316,9 @@ mod tests {
     #[test]
     fn a_service_that_lists_vaults_decides_paused_and_conflicts() {
         let vault = |state: &str, conflicts| VaultInfo { state: state.into(), conflicts, ..VaultInfo::default() };
-        let m = Model { stats: Some(stats(1, 3)), vaults: Some(vec![vault("paused", 0)]), ..Model::default() };
+        let m = Model { stats: Some(stats(1, 3)), vaults: Some(vec![vault("pausado", 0)]), ..Model::default() };
         assert_eq!(status_chip(&m).unwrap().text, "Paused");
-        let m = Model { stats: Some(stats(1, 3)), vaults: Some(vec![vault("up_to_date", 3)]), ..Model::default() };
+        let m = Model { stats: Some(stats(1, 3)), vaults: Some(vec![vault("em_dia", 3)]), ..Model::default() };
         assert_eq!(status_chip(&m).unwrap().text, "3 conflicts");
         assert_eq!(tiles(&m)[2].value, "3");
         assert_eq!(tiles(&m)[2].tone, Tone::Warn);

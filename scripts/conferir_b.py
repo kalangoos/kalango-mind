@@ -14,6 +14,8 @@ VARIANTES = [
     ("cofre-importado", "estreito", "escuro", "sincronizacao-do-cofre-estreito-480"),
     ("cofre-em-dia", "largo", "escuro", "sincronizacao-do-cofre-largo"),
     ("cofre-lendo", "largo", "escuro", "sincronizacao-do-cofre-largo"),
+    ("cofre-pausado-standin", "largo", "escuro", "sincronizacao-do-cofre-largo"),
+    ("cofre-conflito-standin", "largo", "escuro", "sincronizacao-do-cofre-largo"),
     ("ajustes", "largo", "escuro", "ajustes-largo"),
     ("ajustes", "largo", "claro", "ajustes-claro-largo"),
     ("ajustes", "estreito", "escuro", "ajustes-estreito-480"),
@@ -50,11 +52,22 @@ def main():
             continue
         png = os.path.join(saida, nome + ".png")
         ouro = os.path.join(AQUI, "..", "testes", "design", nome0 + ".png")
+        ouro_ok = os.path.exists(ouro)
+        if not ouro_ok:
+            print(f"SEM OURO {nome:33} {nome0}.png nao existe em testes/design")
+            ruim += 1
+            continue
         subprocess.run([sys.executable, "-I", os.path.join(AQUI, "capturar_b.py"), cenario, forma, tema, png,
                         "--geometria", os.path.join(saida, nome + ".json"), "--display", display],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         r = subprocess.run([APP, "--comparar", png, ouro, os.path.join(saida, nome + "-mapa.png")], capture_output=True, text=True)
-        d = json.loads(r.stdout)
+        try:
+            d = json.loads(r.stdout)
+            d["mean"]
+        except (ValueError, KeyError):
+            print(f"ERRO  {nome:36} {r.stdout.strip()[:100]} {r.stderr.strip()[:100]}")
+            ruim += 1
+            continue
         ok = "ok   " if d["ok"] else "FALHA"
         ruim += 0 if d["ok"] else 1
         print(f'{ok} {nome:36} diferentes {d["different"]*100:6.2f}%  media {d["mean"]*100:5.2f}%  pior bloco {d["worst_block"]*100:5.1f}% em {d["worst_at"]}'

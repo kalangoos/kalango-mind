@@ -183,13 +183,16 @@ impl ShellPage {
                     tr("No item selected"),
                     tr("When the service lists the queue, pick an item on the left: its source comes first, then the text that goes to memory (editable) and where it lands if you approve."),
                 ));
-                let bar = hbox(8);
+                let bar = vbox(0);
                 bar.add_css_class("sh-bar");
                 bar.set_widget_name("decision-bar");
-                bar.append(&locked(tr("Approve into memory"), Btn::Primary, "approve"));
-                bar.append(&locked(tr("Edit and approve"), Btn::Secondary, "approve --edited"));
-                bar.append(&locked(tr("Keep as hypothesis"), Btn::Secondary, "keep-hypothesis"));
-                bar.append(&locked(tr("Reject"), Btn::Danger, "reject"));
+                let (a, e, k, r) = (
+                    locked(tr("Approve into memory"), Btn::Primary, "approve"),
+                    locked(tr("Edit and approve"), Btn::Secondary, "approve --edited"),
+                    locked(tr("Keep as hypothesis"), Btn::Secondary, "keep-hypothesis"),
+                    locked(tr("Reject"), Btn::Danger, "reject"),
+                );
+                bar.append(&kit::button_row(&[&a, &e, &k, &r]));
                 main.append(&bar);
                 main.append(&needs_card(kind));
 
@@ -245,30 +248,34 @@ impl ShellPage {
                     tr("No excerpt selected"),
                     tr("When the service lists the held excerpts, each one shows here with its source, its provenance and the reason it was held."),
                 ));
-                let bar = hbox(8);
+                let bar = vbox(8);
                 bar.add_css_class("sh-bar");
                 bar.set_widget_name("decision-bar");
-                bar.append(&locked(tr("Delete the excerpt"), Btn::Danger, "quarantine drop"));
-                bar.append(&locked(tr("Block the source"), Btn::Secondary, "quarantine block-source"));
-                bar.append(&widgets::spacer());
-                bar.append(&label(tr("There is no “release to the agent”."), &["xnote"]));
+                let (d, b) = (
+                    locked(tr("Delete the excerpt"), Btn::Danger, "quarantine drop"),
+                    locked(tr("Block the source"), Btn::Secondary, "quarantine block-source"),
+                );
+                bar.append(&kit::button_row(&[&d, &b]));
+                bar.append(&widgets::wrapping(tr("There is no “release to the agent”."), &["xnote"]));
                 main.append(&bar);
                 main.append(&needs_card(kind));
             }
             Kind::Timeline => {
-                let seg = hbox(8);
                 let (sg, tabs_) = widgets::segmented(&[tr("All"), tr("Only valid today")], |_| {});
                 for t in &tabs_ {
                     t.set_sensitive(false);
                 }
-                seg.append(&sg);
-                seg.append(&locked(tr("Open detail"), Btn::Secondary, "timeline"));
+                let open = locked(tr("Open detail"), Btn::Secondary, "timeline");
                 let why = button(tr("Why do you believe this?"), Btn::Flat);
                 why.set_widget_name("btn-why");
                 let c = ctx.clone();
                 why.connect_clicked(move |_| c.go(Section::Why));
-                seg.append(&why);
-                main.append(&page_head(kind, Some(seg.upcast())));
+                main.append(&page_head(kind, None));
+                let seg = hbox(8);
+                seg.set_margin_start(8);
+                seg.append(&sg);
+                seg.append(&kit::button_row(&[&open, &why]));
+                main.append(&seg);
 
                 let (tl, tb) = kit::section_card("timeline-lanes", tr("World time and record time"), Some(kit::soon_chip(tr("Needs the versions: T1"))));
                 tb.append(&label(tr("WORLD TIME · when it was true"), &["sh-lane"]));
@@ -281,7 +288,8 @@ impl ShellPage {
                 ));
                 main.append(&tl);
 
-                let q = hbox(10);
+                let q = widgets::flow(240, 10);
+                q.set_max_children_per_line(2);
                 for (name, title) in [
                     ("timeline-q-world", tr("What was true at a date?")),
                     ("timeline-q-record", tr("What the system believed at a date?")),
@@ -289,24 +297,23 @@ impl ShellPage {
                     let (c, b) = kit::section_card(name, title, None);
                     c.set_hexpand(true);
                     b.append(&label("—", &["xvalue", "muted"]));
-                    q.append(&c);
+                    widgets::flow_add(&q, &c, 240);
                 }
                 main.append(&q);
 
                 let (vc, vb) = kit::section_card("timeline-versions", tr("Versions"), None);
                 let head = hbox(8);
-                for (t, w) in [
-                    (tr("Version"), 70),
-                    (tr("Value"), 200),
-                    (tr("World time"), 130),
-                    (tr("Record time"), 150),
-                    (tr("State"), 110),
+                head.set_homogeneous(true);
+                for t in [
+                    tr("Version"),
+                    tr("Value"),
+                    tr("World time"),
+                    tr("Record time"),
+                    tr("State"),
+                    tr("Who changed it and why"),
                 ] {
-                    let l = label(t, &["sh-th"]);
-                    l.set_size_request(w, -1);
-                    head.append(&l);
+                    head.append(&widgets::ellipsized(t, &["sh-th"]));
                 }
-                head.append(&label(tr("Who changed it and why"), &["sh-th"]));
                 vb.append(&head);
                 vb.append(&kit::empty_block("versions-empty", "info", tr("No versions to show"), tr("The service does not return the versions of a fact yet.")));
                 main.append(&vc);
@@ -396,7 +403,7 @@ impl ShellPage {
                     let col = vbox(0);
                     col.set_hexpand(true);
                     col.append(&label(name, &["t12"]));
-                    col.append(&label(what, &["xnote"]));
+                    col.append(&widgets::wrapping(what, &["xnote"]));
                     r.append(&col);
                     for _ in 0..2 {
                         let c = label("—", &["muted"]);
@@ -407,7 +414,8 @@ impl ShellPage {
                 }
                 main.append(&sc);
 
-                let two = hbox(10);
+                let two = widgets::flow(300, 10);
+                two.set_max_children_per_line(2);
                 let (sens, sn) = kit::section_card("perm-sens", tr("Sensitivities an agent may see"), Some(kit::soon_chip(tr("Needs grants: G1"))));
                 sens.set_hexpand(true);
                 for (k, d) in [
@@ -421,8 +429,8 @@ impl ShellPage {
                     r.append(&label("—", &["muted"]));
                     sn.append(&r);
                 }
-                sn.append(&label(tr("secret · passwords and tokens: never kept"), &["xnote"]));
-                two.append(&sens);
+                sn.append(&widgets::wrapping(tr("secret · passwords and tokens: never kept"), &["xnote"]));
+                widgets::flow_add(&two, &sens, 300);
                 let (tools, tb) = kit::section_card("perm-tools", tr("What is a tool and what is only yours"), None);
                 tools.set_hexpand(true);
                 for (k, v) in [
@@ -441,7 +449,7 @@ impl ShellPage {
                     tr("Confirming, changing grants, exporting and viewing the quarantine are not tools: only you, here."),
                     &["xnote"],
                 ));
-                two.append(&tools);
+                widgets::flow_add(&two, &tools, 300);
                 main.append(&two);
                 main.append(&super::forget::banner(
                     Tone::Ok,

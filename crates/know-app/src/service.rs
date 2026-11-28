@@ -81,11 +81,16 @@ pub fn vault_sync(sock: &Path) -> Result<SyncReport, ApiError> {
 #[derive(Clone, Debug, Default, serde::Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct VaultInfo {
+    #[serde(alias = "raiz")]
     pub root: String,
+    #[serde(alias = "modo")]
     pub mode: String,
-    /// `up_to_date`, `reading`, `paused` or `conflict` (the request in the pedidos file).
+    /// `em_dia`, `lendo`, `pausado` or `conflito` (the request C1 of the pedidos file).
+    #[serde(alias = "estado")]
     pub state: String,
+    #[serde(alias = "ultima_leitura")]
     pub last_read: String,
+    #[serde(alias = "conflitos")]
     pub conflicts: u64,
 }
 
@@ -96,6 +101,15 @@ pub fn vaults(sock: &Path) -> Result<Vec<VaultInfo>, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_requested_vault_listing_parses_with_the_portuguese_keys() {
+        let v: Vec<VaultInfo> = serde_json::from_str(
+            r#"[{"raiz":"~/Notas","modo":"pasta_kalango","estado":"pausado","ultima_leitura":"02:00","conflitos":3,"vigia":true}]"#,
+        )
+        .unwrap();
+        assert_eq!((v[0].root.as_str(), v[0].state.as_str(), v[0].conflicts), ("~/Notas", "pausado", 3));
+    }
 
     #[test]
     fn the_real_sync_report_parses() {

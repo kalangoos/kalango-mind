@@ -132,8 +132,6 @@ impl VaultPage {
         usage.append(&foot);
         left.append(&usage);
 
-        let actions = hbox(8);
-        actions.set_margin_top(12);
         let sync = button(tr("Sync now"), Kind::Primary);
         sync.set_widget_name("btn-sync");
         let pause = button(tr("Pause reading"), Kind::Secondary);
@@ -142,9 +140,8 @@ impl VaultPage {
         pause.set_tooltip_text(Some(tr("The service has no pause yet.")));
         let folder_btn = button(tr("Change folder…"), Kind::Flat);
         folder_btn.set_widget_name("btn-folder");
-        actions.append(&sync);
-        actions.append(&pause);
-        actions.append(&folder_btn);
+        let actions = kit::button_row(&[&sync, &pause, &folder_btn]);
+        actions.set_margin_top(12);
         left.append(&actions);
 
         // ---- right column
@@ -173,9 +170,8 @@ impl VaultPage {
         let ct = hbox(8);
         ct.append(&kit::caps(tr("Conflicts")));
         ct.append(&kit::soon_chip(tr("The service does not list conflicts yet")));
-        ct.append(&widgets::spacer());
-        ct.append(&label(tr("we never write <<<<<<< in your notes"), &["xnote"]));
         conflicts.append(&ct);
+        conflicts.append(&widgets::wrapping(tr("we never write <<<<<<< in your notes"), &["xnote"]));
         conflicts.append(&kit::empty_block(
             "conflicts-empty",
             "info",
@@ -311,7 +307,7 @@ impl VaultPage {
                 Some(l) => trf("last read at {time}", &[("time", l.at.clone())]),
                 None => tr("no read in this session").to_owned(),
             };
-            self.state_row.append(&label(&when, &["xnote"]));
+            self.state_row.append(&widgets::wrapping(&when, &["xnote"]));
         }
 
         // the four numbers

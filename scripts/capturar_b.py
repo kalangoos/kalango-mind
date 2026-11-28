@@ -62,8 +62,17 @@ def guiar(passos, geo_viva, parar):
 ENV_X = dict(os.environ)
 
 
+# Respostas de um serviço FUTURO (stand-in só na captura, nunca nos testes do app): o comando `vaults` do pedido C1 ainda
+# não existe; as capturas "-standin" mostram como a tela fica quando ele existir. As evidências levam esse nome.
+STANDIN = {
+    "cofre-pausado-standin": {'"vaults"': [{"raiz": "~/Notas", "modo": "pasta_kalango", "estado": "pausado", "ultima_leitura": "02:00", "conflitos": 0}]},
+    "cofre-conflito-standin": {'"vaults"': [{"raiz": "~/Notas", "modo": "pasta_kalango", "estado": "conflito", "ultima_leitura": "02:00", "conflitos": 3}]},
+}
+
 # cenario -> (secao, com_dados, passos, segurar)
 CENARIOS = {
+    "cofre-pausado-standin": ("vault", True, [("espera", 1.5)], None),
+    "cofre-conflito-standin": ("vault", True, [("espera", 1.5)], None),
     "cofre-vazio": ("vault", False, [("espera", 1.0)], None),
     "cofre-importado": ("vault", True, [("espera", 1.5)], None),
     "cofre-em-dia": ("vault", True, [("clique", "btn-sync"), ("espera", 3.0)], None),
@@ -123,7 +132,7 @@ def main():
             if os.path.exists(sock_path):
                 break
             time.sleep(0.1)
-        if segurar:
+        if segurar or cenario in STANDIN:
             # o servico de verdade responde a tudo, menos ao pedido que contem o texto de `segurar`: esse fica sem resposta
             real = sock_path + ".real"
             os.rename(sock_path, real)
@@ -134,9 +143,14 @@ def main():
 
             def atender(c):
                 pedido = c.makefile("rb").readline()
-                if segurar.encode() in pedido:
+                if segurar and segurar.encode() in pedido:
                     stop.wait()
                     return
+                for trecho, dado in STANDIN.get(cenario, {}).items():
+                    if trecho.encode() in pedido:
+                        c.sendall((json.dumps({"ok": True, "out": json.dumps(dado), "err": ""}) + "\n").encode())
+                        c.close()
+                        return
                 u = socket.socket(socket.AF_UNIX)
                 u.connect(real)
                 u.sendall(pedido)
