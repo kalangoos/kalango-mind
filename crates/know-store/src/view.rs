@@ -112,7 +112,9 @@ impl Store {
                 let (cond, cparams) = unit_conditions(q, filter, &scopes);
                 let from = "FROM text_fts CROSS JOIN units u ON u.id = text_fts.rowid
                             LEFT JOIN documents d ON d.id = u.document_id";
-                if q.is_plain() {
+                if limit == 0 {
+                    // only the totals were asked for
+                } else if q.is_plain() {
                     // no filter, no offset: the candidate-window search of the plain command (fast for frequent terms)
                     page.hits = self.search_inner(&q.text, &m, filter, limit, deadline)?;
                 } else {

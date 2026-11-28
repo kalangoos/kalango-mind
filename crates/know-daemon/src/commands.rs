@@ -394,7 +394,14 @@ fn build_query(text: &str, limit: usize, offset: usize, raw: &RawFilters<'_>) ->
     for s in values(raw.scope, "--scope")? {
         let sc = s
             .parse::<Scope>()
-            .or_else(|()| format!("espaco:{s}").parse::<Scope>())
+            .or_else(|()| {
+                // a bare name is a space; anything with a prefix of its own must already be a valid scope
+                if s.contains(':') {
+                    Err(())
+                } else {
+                    format!("espaco:{s}").parse::<Scope>()
+                }
+            })
             .map_err(|()| trf("Unknown scope: {value}", &[("value", s.to_owned())]))?;
         scopes.push(sc);
     }
@@ -404,7 +411,7 @@ fn build_query(text: &str, limit: usize, offset: usize, raw: &RawFilters<'_>) ->
         states,
         sources,
         since_ns: day(raw.since)?,
-        until_ns: day(raw.until)?.map(|n| n + know_core::time::DAY),
+        until_ns: day(raw.until)?.map(|n| n.saturating_add(know_core::time::DAY)),
         scopes,
         offset,
         limit,
@@ -1224,8 +1231,7 @@ impl Ctx {
     /// In the CLI process itself: the person unless this process runs inside the agents' slice (fails closed when
     /// the cgroup cannot be read).
     pub fn direct() -> Self {
-        let slice = std::env::var("KALANGO_KNOWD_AGENT_SLICE")
-            .unwrap_or_else(|_| crate::peer::AGENTS_SLICE.into());
+        let slice = crate::peer::agents_slice();
         let person = std::fs::read_to_string("/proc/self/cgroup")
             .map(|cg| !crate::peer::in_slice(&cg, &slice))
             .unwrap_or(false);
