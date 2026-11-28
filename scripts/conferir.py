@@ -49,17 +49,49 @@ MASCARAS = {
     "detalhe-do-fato-claro-estreito-480": [(13, 415, 454, 204), (13, 907, 454, 208)],
 }
 
+OUTROS_B = [
+    ("cofre-importado", "largo", "escuro", "sincronizacao-do-cofre-largo"),
+    ("cofre-importado", "largo", "claro", "sincronizacao-do-cofre-claro-largo"),
+    ("cofre-importado", "estreito", "escuro", "sincronizacao-do-cofre-estreito-480"),
+    ("cofre-em-dia", "largo", "escuro", "sincronizacao-do-cofre-largo"),
+    ("cofre-lendo", "largo", "escuro", "sincronizacao-do-cofre-largo"),
+    ("cofre-pausado-standin", "largo", "escuro", "sincronizacao-do-cofre-largo"),
+    ("cofre-conflito-standin", "largo", "escuro", "sincronizacao-do-cofre-largo"),
+    ("ajustes", "largo", "escuro", "ajustes-largo"),
+    ("ajustes", "largo", "claro", "ajustes-claro-largo"),
+    ("ajustes", "estreito", "escuro", "ajustes-estreito-480"),
+    ("revisao", "largo", "escuro", "fila-de-revisao-largo"),
+    ("revisao", "largo", "claro", "fila-de-revisao-claro-largo"),
+    ("revisao", "estreito", "escuro", "fila-de-revisao-estreito-480"),
+    ("quarentena", "largo", "escuro", "quarentena-largo"),
+    ("quarentena", "estreito", "escuro", "quarentena-estreito-480"),
+    ("linha-do-tempo", "largo", "escuro", "linha-do-tempo-de-um-fato-largo"),
+    ("linha-do-tempo", "largo", "claro", "linha-do-tempo-de-um-fato-claro-largo"),
+    ("linha-do-tempo", "estreito", "escuro", "linha-do-tempo-de-um-fato-estreito-480"),
+    ("por-que", "largo", "escuro", "por-que-voce-acredita-nisso-largo"),
+    ("por-que", "largo", "claro", "por-que-voce-acredita-nisso-claro-largo"),
+    ("por-que", "estreito", "escuro", "por-que-passo-2-de-3-estreito-480"),
+    ("permissoes", "largo", "escuro", "permissoes-por-agente-largo"),
+    ("permissoes", "largo", "claro", "permissoes-por-agente-claro-largo"),
+    ("permissoes", "estreito", "escuro", "permissoes-por-agente-estreito-480"),
+    ("contexto", "largo", "escuro", "inspetor-de-contexto-largo"),
+    ("contexto", "largo", "claro", "inspetor-de-contexto-claro-largo"),
+    ("contexto", "estreito", "escuro", "inspetor-de-contexto-estreito-480"),
+]
+
+
 def variantes():
     for cenario, base in ESTADOS:
         for forma, sufixo in FORMAS:
             for tema, meio in TEMAS:
                 yield cenario, forma, tema, base + "-" + meio + sufixo
     yield from OUTROS
+    yield from OUTROS_B
 
 def main():
     a = sys.argv[1:]
     flt = a[0] if a and not a[0].startswith("--") else ""
-    display = a[a.index("--display") + 1] if "--display" in a else ":99"
+    display = a[a.index("--display") + 1] if "--display" in a else os.environ.get("DISPLAY", ":99")
     saida = a[a.index("--saida") + 1] if "--saida" in a else "/tmp/mind-conferir"
     os.makedirs(saida, exist_ok=True)
     ruim = 0

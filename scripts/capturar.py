@@ -37,6 +37,43 @@ PASSOS.update({
 })
 
 
+# Respostas de um serviço FUTURO (stand-in só na captura, nunca nos testes do app): o comando `vaults` do pedido C1 ainda
+# não existe; as capturas "-standin" mostram como a tela fica quando ele existir. As evidências levam esse nome.
+STANDIN = {
+    "cofre-pausado-standin": {'"vaults"': [{"raiz": "~/Notas", "modo": "pasta_kalango", "estado": "pausado", "ultima_leitura": "02:00", "conflitos": 0}]},
+    "cofre-conflito-standin": {'"vaults"': [{"raiz": "~/Notas", "modo": "pasta_kalango", "estado": "conflito", "ultima_leitura": "02:00", "conflitos": 3}]},
+}
+
+# cenario -> (secao, com_dados, passos, segurar)
+CENARIOS = {
+    "cofre-pausado-standin": ("vault", True, [("espera", 1.5)], None),
+    "cofre-conflito-standin": ("vault", True, [("espera", 1.5)], None),
+    "cofre-vazio": ("vault", False, [("espera", 1.0)], None),
+    "cofre-importado": ("vault", True, [("espera", 1.5)], None),
+    "cofre-em-dia": ("vault", True, [("clique", "btn-sync"), ("espera", 3.0)], None),
+    "cofre-lendo": ("vault", True, [("clique", "btn-sync"), ("espera", 1.5)], '"sync"'),
+    "ajustes": ("settings", True, [("espera", 2.0)], None),
+    "ajustes-vazio": ("settings", False, [("espera", 2.0)], None),
+    "revisao": ("review", True, [("espera", 2.0)], None),
+    "revisao-vazia": ("review", False, [("espera", 2.0)], None),
+    "quarentena": ("quarantine", True, [("espera", 2.0)], None),
+    "linha-do-tempo": ("timeline", True, [("espera", 2.0)], None),
+    "por-que": ("why", True, [("espera", 2.0)], None),
+    "permissoes": ("permissions", True, [("espera", 2.0)], None),
+    "contexto": ("context", True, [("espera", 2.0)], None),
+    "navegar": ("review", True, [("clique", "nav-quarantine"), ("espera", 1.5), ("clique", "nav-context"), ("espera", 1.5), ("clique", "nav-permissions"), ("espera", 1.5), ("clique", "nav-timeline"), ("espera", 1.5)], None),
+}
+
+# as telas do 2o construtor entram no mesmo harness: passos, secao, dados e o pedaco de pedido que fica sem resposta
+SECAO, SEM_DADOS, SEGURAR = {}, set(), {"esquecer-confirmando": '"--yes"'}
+for _c, (_secao, _dados, _passos, _segurar) in CENARIOS.items():
+    PASSOS[_c], SECAO[_c] = _passos, _secao
+    if not _dados:
+        SEM_DADOS.add(_c)
+    if _segurar:
+        SEGURAR[_c] = _segurar
+
+
 def xdo(*a):
     subprocess.run(["xdotool", *a], check=False, env=ENV_X)
 
@@ -135,7 +172,7 @@ def main():
         guiado = cenario in PASSOS
         if cenario in ("vazio", "dados", "primeiro", "religa") or guiado:
             subprocess.run([CLI, "init", "--vault", os.path.join(base, "cofre")], env=env, check=True, stdout=subprocess.DEVNULL)
-            if cenario == "dados" or guiado:
+            if (cenario == "dados" or guiado) and cenario not in SEM_DADOS:
                 corpus = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testes", "corpus-cofre")
                 subprocess.run([CLI, "vault", "import", corpus], env=env, check=True, stdout=subprocess.DEVNULL)
             if cenario == "religa":
@@ -150,7 +187,7 @@ def main():
                 if os.path.exists(sock_path):
                     break
                 time.sleep(0.1)
-            if cenario == "esquecer-confirmando":
+            if SEGURAR.get(cenario) or cenario in STANDIN:
                 # o serviço de verdade responde a tudo, menos ao `--yes`: esse fica sem resposta, e a tela mostra
                 # "esquecendo…" de verdade (um soquete na frente, sem modelo falso)
                 real = sock_path + ".real"
@@ -161,9 +198,15 @@ def main():
                 srv.settimeout(0.2)
                 def atender(c):
                     dados = c.makefile("rb").readline()
-                    if b'"--yes"' in dados:
+                    if SEGURAR.get(cenario) and SEGURAR[cenario].encode() in dados:
                         stop.wait()
                         return
+                    for trecho, resposta in STANDIN.get(cenario, {}).items():
+                        # resposta de um servico FUTURO (so na captura, nunca nos testes do app)
+                        if trecho.encode() in dados:
+                            c.sendall((json.dumps({"ok": True, "out": json.dumps(resposta), "err": ""}) + "\n").encode())
+                            c.close()
+                            return
                     u = socket.socket(socket.AF_UNIX)
                     u.connect(real)
                     u.sendall(dados)
@@ -200,7 +243,8 @@ def main():
             env["KALANGO_MIND_CAPTURA_MS"] = str(int((11 + sum(a for p, a in PASSOS[cenario] if p == "espera")) * 1000))
             ENV_X.update(DISPLAY=display)
             threading.Thread(target=guiar, args=(PASSOS[cenario], geo_viva, stop), daemon=True).start()
-        r = subprocess.run([APP] + (["--section", "forget"] if esquecer else []), env=env, timeout=90)
+        secao = SECAO.get(cenario) or ("forget" if esquecer else None)
+        r = subprocess.run([APP] + (["--section", secao] if secao else []), env=env, timeout=90)
         sys.exit(r.returncode)
     finally:
         stop.set()
