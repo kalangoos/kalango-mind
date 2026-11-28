@@ -133,13 +133,20 @@ def main():
             json.dump({"lembrancas": [{"id": i} for i in range(37)]}, open(os.path.join(data, "kalango", "memoria.json"), "w"))
         esquecer = cenario.startswith("esquecer-")
         guiado = cenario in PASSOS
-        if cenario in ("vazio", "dados", "primeiro") or guiado:
+        if cenario in ("vazio", "dados", "primeiro", "religa") or guiado:
             subprocess.run([CLI, "init", "--vault", os.path.join(base, "cofre")], env=env, check=True, stdout=subprocess.DEVNULL)
             if cenario == "dados" or guiado:
                 corpus = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testes", "corpus-cofre")
                 subprocess.run([CLI, "vault", "import", corpus], env=env, check=True, stdout=subprocess.DEVNULL)
-            procs.append(subprocess.Popen([KNOWD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-            for _ in range(50):
+            if cenario == "religa":
+                # o motor liga 4 s DEPOIS da janela abrir: so a sondagem periodica (1 s) pode tirar a faixa "motor parado"
+                env["KALANGO_MIND_SONDA_S"] = "1"
+                env["KALANGO_MIND_CAPTURA_MS"] = "14000"
+                threading.Timer(4.0, lambda: procs.append(subprocess.Popen(
+                    [KNOWD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))).start()
+            else:
+                procs.append(subprocess.Popen([KNOWD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            for _ in range(0 if cenario == "religa" else 50):
                 if os.path.exists(sock_path):
                     break
                 time.sleep(0.1)
