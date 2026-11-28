@@ -271,6 +271,8 @@ pub fn results_footer(rows: usize, ranking: &str) -> String {
             "Showing the first {n}, {order}. The service does not page yet, so there may be more.",
             &[("n", rows.to_string()), ("order", order.to_owned())],
         )
+    } else if rows == 1 {
+        trf("One found, {order}.", &[("order", order.to_owned())])
     } else {
         trf("{n} found, {order}.", &[("n", rows.to_string()), ("order", order.to_owned())])
     }

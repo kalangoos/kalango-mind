@@ -202,6 +202,7 @@ impl Detail {
         }
         let side = vbox(12);
         side.set_size_request(if narrow { -1 } else { 260 }, -1);
+        side.set_hexpand(narrow);
         side.append(&self.actions_card(n));
         columns.append(&main);
         columns.append(&side);

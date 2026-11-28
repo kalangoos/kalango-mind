@@ -445,7 +445,7 @@ impl Browse {
             } else {
                 Tone::Accent
             };
-            let b = state_block(if tone == Tone::Error { "alert-big" } else { "search" }, tone, &title, &text);
+            let b = state_block(if tone == Tone::Error { "alert-big" } else { "graph-big" }, tone, &title, &text);
             b.set_widget_name("results-state");
             self.cards.append(&b);
         }

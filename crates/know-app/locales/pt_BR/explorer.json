@@ -58,5 +58,6 @@
  "Path": "Caminho",
  "Actions": "Ações",
  "Erases from the disk this item, its evidence and what derived only from it. You see the list before anything goes.": "Apaga do disco este item, as evidências e o que derivou só dele. Você vê a lista antes de sair qualquer coisa.",
- "Back": "Voltar"
+ "Back": "Voltar",
+ "One found, {order}.": "Um encontrado, {order}."
 }
