@@ -17,7 +17,7 @@ const SELECT_LIGHT: &str = "@define-color k_select alpha(#34CB79, 0.18);\n";
 
 /// The rules (the same for both themes; colours only through the tokens above).
 pub const RULES: &str = r#"
-window.mind { background: @k_bg; color: @k_text; font-family: "Inter", "Inter Variable", sans-serif; font-size: 12px; box-shadow: none; border-radius: 8px; border: 1px solid @k_border; }
+window.mind { padding: 0; margin: 0; background: @k_bg; color: @k_text; font-family: "Inter", "Inter Variable", sans-serif; font-size: 12px; box-shadow: none; border-radius: 8px; border: 1px solid @k_border; }
 window.mind.maximized, window.mind.fullscreen, window.mind.tiled { border-radius: 0; }
 window.mind * { outline-color: alpha(@k_accent, 0.6); }
 window.mind-dialog { background: @k_bg; color: @k_text; font-family: "Inter", "Inter Variable", sans-serif; font-size: 12px; box-shadow: none; border-radius: 8px; border: 1px solid @k_border; }
@@ -36,7 +36,7 @@ label { color: inherit; }
 .tnum { font-feature-settings: "tnum"; }
 
 /* rail (64 px) */
-.rail { background: @k_base; border-right: 1px solid @k_border; padding: 12px 10px; border-top-left-radius: 8px; border-bottom-left-radius: 8px; }
+.rail { background: @k_base; border-right: 1px solid @k_border; padding: 12px 9px; border-top-left-radius: 8px; border-bottom-left-radius: 8px; }
 window.mind.maximized .rail, window.mind.tiled .rail { border-radius: 0; }
 .rail .divider { background: @k_border; min-height: 1px; min-width: 28px; }
 button.nav { min-width: 44px; min-height: 40px; padding: 0; border-radius: 4px; background: transparent; border: none; box-shadow: none; color: @k_text; }
@@ -205,10 +205,10 @@ scale slider { background: @k_knob; border-radius: 99px; min-width: 14px; min-he
 .drawer { background: @k_surface; border-left: 1px solid @k_border; border-radius: 8px; }
 .scrim { background: alpha(#0B0C10, 0.35); }
 /* state pages (Estado: vazio / motor desligado / erro): sunken area, icon box, title, text, error detail */
-.state-area { background: @k_sunken; border: 1px solid @k_border; border-radius: 8px; padding: 16px; }
-.state-icon { background: @k_surface2; border-radius: 6px; min-width: 52px; min-height: 52px; }
-.state-title { font-size: 16px; font-weight: 600; }
-.state-text { font-size: 11px; color: @k_muted; }
+.state-area { background: @k_sunken; border: 1px solid @k_border; border-radius: 6px; padding: 24px; }
+.state-icon { background: @k_surface2; border-radius: 8px; min-width: 64px; min-height: 64px; }
+.state-title { font-size: 20px; font-weight: 600; }
+.state-text { font-size: 13px; color: @k_text2; }
 .error-detail { background: @k_field; border: 1px solid @k_border; border-radius: 4px; padding: 6px 8px; font-size: 10px; color: @k_text2; }
 button.menuitem { padding: 6px 10px; border-radius: 4px; min-height: 28px; }
 /* first use: step cards, vault choices, radio */

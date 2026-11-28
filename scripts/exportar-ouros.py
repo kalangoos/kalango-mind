@@ -59,7 +59,8 @@ for f in frames:
         continue
     win = f
     for c in f.get("children", []):
-        if str(N[str(c)].get("name", "")).startswith("Janela"):
+        # a janela larga e o no "Janela · ..."; no quadro estreito o proprio quadro (480 x 860, com a borda) e a janela
+        if str(N[str(c)].get("name", "")).startswith("Janela ·"):
             win = N[str(c)]
     key = slug(nm)
     png = os.path.join(out, key + ".png")

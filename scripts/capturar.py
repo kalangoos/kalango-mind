@@ -6,7 +6,7 @@ Cenários: vazio, desligado (ninguém ouve), travado (ouve e não responde), err
 esquecer-previa, esquecer-confirmando, esquecer-esquecido, esquecer-indisponivel, esquecer-exportar (a tela Esquecer e
 exportar, guiada por cliques de verdade do xdotool; "confirmando" segura a chamada `forget --yes` num intermediário).
 O serviço é o `kalango-knowd` de verdade (vazio, dados) ou um soquete de mentira que só finge o ERRO e o silêncio
-(sem modelo falso: não há modelo na P1). Mesmos tamanhos do ouro: largo 1640x930, estreito 478x858.
+(sem modelo falso: não há modelo na P1). Mesmos tamanhos do ouro: largo 1640x930, estreito 480x860.
 """
 import json, os, shutil, socket, subprocess, sys, tempfile, threading, time
 
@@ -97,10 +97,19 @@ def main():
     run, data, state = (os.path.join(base, d) for d in ("r", "d", "s"))
     for d in (run, data, state):
         os.makedirs(d, mode=0o700)
-    env = dict(os.environ, XDG_RUNTIME_DIR=run, XDG_DATA_HOME=data, XDG_STATE_HOME=state, HOME=base,
+    # o HOME e temporario: sem isto o fontconfig nao acharia a Inter e a JetBrains Mono do usuario e o texto sairia noutra fonte
+    fontes = os.path.join(os.path.expanduser("~"), ".local", "share", "fonts")
+    fc = os.path.join(base, "fonts.conf")
+    open(fc, "w").write('<?xml version="1.0"?><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include>'
+                        f'<dir>{fontes}</dir><cachedir>{os.path.join(base, "fccache")}</cachedir></fontconfig>')
+    # texto sem hinting (como o FigCraft desenha): larguras de letra sem arredondar ao pixel
+    os.makedirs(os.path.join(base, ".config", "gtk-4.0"))
+    open(os.path.join(base, ".config", "gtk-4.0", "settings.ini"), "w").write(
+        "[Settings]\ngtk-xft-hinting=1\ngtk-xft-hintstyle=hintnone\ngtk-xft-antialias=1\ngtk-xft-rgba=none\ngtk-xft-dpi=98304\ngtk-hint-font-metrics=0\n")
+    env = dict(os.environ, KALANGO_MIND_SEM_HINTING=os.environ.get("KALANGO_MIND_SEM_HINTING", "1"), FONTCONFIG_FILE=fc, XDG_RUNTIME_DIR=run, XDG_DATA_HOME=data, XDG_STATE_HOME=state, HOME=base,
                KALANGO_KNOWD_WATCH="0", KALANGO_KNOWD_IDLE_SECS="3600", KALANGO_MIND_NON_UNIQUE="1",
                KALANGO_MIND_KNOWD=KNOWD, DISPLAY=display, GSK_RENDERER="cairo", GDK_SCALE="1",
-               KALANGO_MIND_TAMANHO="1640x930" if forma == "largo" else "478x858",
+               KALANGO_MIND_TAMANHO="1640x930" if forma == "largo" else "480x860",
                KALANGO_MIND_TEMA=tema, KALANGO_MIND_CAPTURA=saida, KALANGO_MIND_CAPTURA_MS="1800",
                KALANGO_MIND_TIMEOUT_MS="600", KALANGO_MIND_SONDA_S="3600", LANG="pt_BR.UTF-8", LANGUAGE="pt_BR")
     if geo:

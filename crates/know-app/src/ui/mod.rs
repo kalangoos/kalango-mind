@@ -232,6 +232,16 @@ fn probe_interval() -> u32 {
 
 pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::ApplicationWindow {
     let display = gtk::gdk::Display::default().expect("display");
+    // pixel comparisons (docs/TELAS.md 8.3): text laid out without hinting, as the design tool draws it
+    if std::env::var_os("KALANGO_MIND_SEM_HINTING").is_some() {
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_hint_font_metrics(false);
+            settings.set_gtk_xft_hinting(1);
+            settings.set_gtk_xft_hintstyle(Some("hintnone"));
+            settings.set_gtk_xft_antialias(1);
+            settings.set_gtk_xft_rgba(Some("none"));
+        }
+    }
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&format!(
         "{}\nflowboxchild {{ padding: 0; }}",

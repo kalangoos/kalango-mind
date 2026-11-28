@@ -302,14 +302,15 @@ impl Explorer {
 
     fn texts(&self, t: &StateText) {
         let title = label(&t.title, &["state-title"]);
-        title.set_halign(gtk::Align::Center);
+        title.set_halign(gtk::Align::Fill);
+        title.set_xalign(0.5);
         title.set_justify(gtk::Justification::Center);
         title.set_wrap(true);
         self.body.append(&title);
         let text = widgets::wrapping(&t.text, &["state-text"]);
         text.set_justify(gtk::Justification::Center);
         text.set_xalign(0.5);
-        text.set_halign(gtk::Align::Center);
+        text.set_halign(gtk::Align::Fill);
         self.body.append(&text);
     }
 

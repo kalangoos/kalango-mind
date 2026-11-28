@@ -19,16 +19,16 @@
   "esquecer-estreito-480": {
    "frame": "Mind · Esquecer · estreito (480 px)",
    "frame_id": 569081,
-   "window_id": 569082,
-   "w": 478.0,
-   "h": 858.0
+   "window_id": 569081,
+   "w": 480.0,
+   "h": 860.0
   },
   "estado-erro-claro-estreito-480": {
    "frame": "Mind · Estado · erro · claro · estreito (480 px)",
    "frame_id": 597324,
-   "window_id": 597325,
-   "w": 478.0,
-   "h": 858.0
+   "window_id": 597324,
+   "w": 480.0,
+   "h": 860.0
   },
   "estado-erro-claro-largo": {
    "frame": "Mind · Estado · erro · claro · largo",
@@ -40,9 +40,9 @@
   "estado-erro-estreito-480": {
    "frame": "Mind · Estado · erro · estreito (480 px)",
    "frame_id": 572244,
-   "window_id": 572245,
-   "w": 478.0,
-   "h": 858.0
+   "window_id": 572244,
+   "w": 480.0,
+   "h": 860.0
   },
   "estado-erro-largo": {
    "frame": "Mind · Estado · erro · largo",
@@ -54,9 +54,9 @@
   "estado-motor-desligado-claro-estreito-480": {
    "frame": "Mind · Estado · motor desligado · claro · estreito (480 px)",
    "frame_id": 597288,
-   "window_id": 597289,
-   "w": 478.0,
-   "h": 858.0
+   "window_id": 597288,
+   "w": 480.0,
+   "h": 860.0
   },
   "estado-motor-desligado-claro-largo": {
    "frame": "Mind · Estado · motor desligado · claro · largo",
@@ -68,9 +68,9 @@
   "estado-motor-desligado-estreito-480": {
    "frame": "Mind · Estado · motor desligado · estreito (480 px)",
    "frame_id": 572208,
-   "window_id": 572209,
-   "w": 478.0,
-   "h": 858.0
+   "window_id": 572208,
+   "w": 480.0,
+   "h": 860.0
   },
   "estado-motor-desligado-largo": {
    "frame": "Mind · Estado · motor desligado · largo",
@@ -82,9 +82,9 @@
   "estado-vazio-claro-estreito-480": {
    "frame": "Mind · Estado · vazio · claro · estreito (480 px)",
    "frame_id": 597090,
-   "window_id": 597091,
-   "w": 478.0,
-   "h": 858.0
+   "window_id": 597090,
+   "w": 480.0,
+   "h": 860.0
   },
   "estado-vazio-claro-largo": {
    "frame": "Mind · Estado · vazio · claro · largo",
@@ -96,9 +96,9 @@
   "estado-vazio-estreito-480": {
    "frame": "Mind · Estado · vazio · estreito (480 px)",
    "frame_id": 572178,
-   "window_id": 572179,
-   "w": 478.0,
-   "h": 858.0
+   "window_id": 572178,
+   "w": 480.0,
+   "h": 860.0
   },
   "estado-vazio-largo": {
    "frame": "Mind · Estado · vazio · largo",
@@ -110,9 +110,9 @@
   "primeiro-uso-estreito-480": {
    "frame": "Mind · Primeiro uso · estreito (480 px)",
    "frame_id": 572526,
-   "window_id": 572527,
-   "w": 478.0,
-   "h": 858.0
+   "window_id": 572526,
+   "w": 480.0,
+   "h": 860.0
   },
   "primeiro-uso-largo": {
    "frame": "Mind · Primeiro uso · largo",
