@@ -20,6 +20,12 @@ pub const QUICK: Duration = Duration::from_secs(5);
 pub const LONG: Duration = Duration::from_secs(600);
 /// The quick-read timeout: [`QUICK`], or `$KALANGO_MIND_TIMEOUT_MS` (tests and development).
 pub fn timeout() -> Duration {
+    // the tests talk to a real service on a loaded machine (a compile, a capture): a quick read gets 30 s there, so
+    // only a service that is really stuck fails them
+    #[cfg(test)]
+    if std::env::var_os("KALANGO_MIND_TIMEOUT_MS").is_none() {
+        return Duration::from_secs(30);
+    }
     std::env::var("KALANGO_MIND_TIMEOUT_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())

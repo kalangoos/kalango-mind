@@ -18,6 +18,18 @@ OUTROS = [
     ("esquecer-previa", "largo", "escuro", "esquecer-e-exportar-largo"),
     ("esquecer-previa", "largo", "claro", "esquecer-e-exportar-claro-largo"),
     ("esquecer-previa", "estreito", "escuro", "esquecer-estreito-480"),
+    # o desenho do Explorador e do Detalhe mostra o grafo e dados de exemplo (Orla, Maré Alta) que este app nao tem:
+    # os numeros abaixo medem so o que as duas telas tem em comum, nao sao um alvo de 1,5 %
+    ("explorar", "largo", "escuro", "explorador-largo"),
+    ("explorar", "largo", "claro", "explorador-claro-largo"),
+    ("explorar", "estreito", "escuro", "explorador-estreito-480"),
+    ("explorar", "estreito", "claro", "explorador-claro-estreito-480"),
+    ("explorar-taint", "largo", "escuro", "explorador-no-com-taint-largo"),
+    ("explorar-taint", "estreito", "escuro", "explorador-no-com-taint-estreito-480"),
+    ("explorar-fato", "largo", "escuro", "detalhe-do-fato-largo"),
+    ("explorar-fato", "largo", "claro", "detalhe-do-fato-claro-largo"),
+    ("explorar-fato", "estreito", "escuro", "detalhe-do-fato-estreito-480"),
+    ("explorar-fato", "estreito", "claro", "detalhe-do-fato-claro-estreito-480"),
 ]
 
 def variantes():

@@ -266,7 +266,7 @@ impl FirstUse {
         widgets::line_height(&self.sub_short, if wide { 17 } else { 16 });
         self.steps.set_orientation(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
         self.steps.set_homogeneous(wide);
-        self.steps.set_spacing(if wide { 12 } else { 12 });
+        self.steps.set_spacing(12);
         self.promises.set_visible(wide);
         self.other_link.set_visible(!wide);
         self.head.set_spacing(if wide { 10 } else { 8 });
@@ -526,7 +526,7 @@ fn count_text(n: u32) -> String {
     let digits = n.min(first_use::COUNT_CAP).to_string();
     let mut grouped = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             grouped.push(' ');
         }
         grouped.push(c);

@@ -2,6 +2,34 @@
  "figcraft_sha256": "435300bb17058d4d4a4a910f2e8020840da6b1b1b50b8f2f06ca72491d44574d",
  "scale": 1,
  "variants": {
+  "detalhe-do-fato-claro-estreito-480": {
+   "frame": "Mind · Detalhe do fato · claro · estreito (480 px)",
+   "frame_id": 597525,
+   "window_id": 597525,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "detalhe-do-fato-claro-largo": {
+   "frame": "Mind · Detalhe do fato · claro · largo",
+   "frame_id": 592063,
+   "window_id": 592164,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "detalhe-do-fato-estreito-480": {
+   "frame": "Mind · Detalhe do fato · estreito (480 px)",
+   "frame_id": 584640,
+   "window_id": 584640,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "detalhe-do-fato-largo": {
+   "frame": "Mind · Detalhe do fato · largo",
+   "frame_id": 584190,
+   "window_id": 584291,
+   "w": 1640.0,
+   "h": 930.0
+  },
   "esquecer-e-exportar-claro-largo": {
    "frame": "Mind · Esquecer e exportar · claro · largo",
    "frame_id": 593955,
@@ -104,6 +132,48 @@
    "frame": "Mind · Estado · vazio · largo",
    "frame_id": 570536,
    "window_id": 570637,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "explorador-claro-estreito-480": {
+   "frame": "Mind · Explorador · claro · estreito (480 px)",
+   "frame_id": 596750,
+   "window_id": 596750,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "explorador-claro-largo": {
+   "frame": "Mind · Explorador · claro · largo",
+   "frame_id": 591469,
+   "window_id": 591570,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "explorador-estreito-480": {
+   "frame": "Mind · Explorador · estreito (480 px)",
+   "frame_id": 583275,
+   "window_id": 583275,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "explorador-largo": {
+   "frame": "Mind · Explorador · largo",
+   "frame_id": 582672,
+   "window_id": 582773,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "explorador-no-com-taint-estreito-480": {
+   "frame": "Mind · Explorador · nó com taint · estreito (480 px)",
+   "frame_id": 584022,
+   "window_id": 584022,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "explorador-no-com-taint-largo": {
+   "frame": "Mind · Explorador · nó com taint · largo",
+   "frame_id": 583453,
+   "window_id": 583554,
    "w": 1640.0,
    "h": 930.0
   },

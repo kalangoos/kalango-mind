@@ -28,6 +28,7 @@ pub struct Forget {
     ctx: Rc<Ctx>,
     columns: gtk::Box,
     left_clamp: Clamp,
+    header_row: gtk::Box,
     export_panel: gtk::Box,
     tabs: Vec<gtk::ToggleButton>,
     scope: Cell<Scope>,
@@ -118,14 +119,13 @@ impl Forget {
         root.set_widget_name("forget");
 
         // ---- left column
-        let left = vbox(14);
+        let left = vbox(12);
         let head = vbox(4);
         head.append(&widgets::wrapping(tr("Forget"), &["title22"]));
         head.append(&widgets::wrapping(
             tr("Forgetting erases from the disk of truth: database, WAL, indexed text, vectors and the generated note."),
             &["muted", "t13"],
         ));
-        left.append(&head);
 
         let (seg, tabs) = widgets::segmented(&Scope::ALL.map(Scope::title), |_| {});
         seg.set_halign(gtk::Align::Start);
@@ -138,7 +138,13 @@ impl Forget {
                 Scope::Everything => "tab-everything",
             });
         }
-        left.append(&seg);
+        let header_row = hbox(10);
+        header_row.set_widget_name("forget-header");
+        head.set_hexpand(true);
+        seg.set_valign(gtk::Align::Center);
+        header_row.append(&head);
+        header_row.append(&seg);
+        left.append(&header_row);
 
         // the target: a field, and the button that asks the service what would go
         let target_box = vbox(8);
@@ -203,10 +209,10 @@ impl Forget {
 
         // ---- the columns: side by side when wide, stacked when narrow
         let columns = hbox(16);
-        columns.set_margin_top(20);
-        columns.set_margin_bottom(16);
-        columns.set_margin_start(16);
-        columns.set_margin_end(16);
+        columns.set_margin_top(8);
+        columns.set_margin_bottom(4);
+        columns.set_margin_start(8);
+        columns.set_margin_end(4);
         left.set_hexpand(true);
         columns.append(&left);
         columns.append(&export_panel);
@@ -224,6 +230,7 @@ impl Forget {
             ctx,
             columns,
             left_clamp,
+            header_row,
             export_panel,
             tabs,
             scope: Cell::new(Scope::Item),
@@ -319,8 +326,10 @@ impl Forget {
     pub fn set_layout(&self, l: Layout) {
         let wide = l == Layout::Wide;
         self.columns.set_orientation(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
-        self.left_clamp.set_max(if wide { 1240 } else { 4000 });
-        self.export_panel.set_size_request(if wide { 300 } else { -1 }, -1);
+        self.left_clamp.set_max(4000);
+        self.export_panel.set_size_request(if wide { 370 } else { -1 }, -1);
+        self.header_row.set_orientation(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
+        self.header_row.set_spacing(if wide { 10 } else { 8 });
         self.export_panel.set_hexpand(!wide);
     }
 
