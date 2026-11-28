@@ -22,22 +22,12 @@ const SHOWN_MAX: usize = 600;
 // ---- search
 
 /// An entity the search found by name.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
 #[serde(default)]
 pub struct EntityHit {
     pub entity_id: String,
     pub name: String,
     pub kind: String,
-}
-
-impl Default for EntityHit {
-    fn default() -> Self {
-        EntityHit {
-            entity_id: String::new(),
-            name: String::new(),
-            kind: String::new(),
-        }
-    }
 }
 
 /// A text excerpt the search found (the fields of the service's `Hit` the screen reads).

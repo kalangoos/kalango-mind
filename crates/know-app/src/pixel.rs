@@ -115,9 +115,9 @@ pub fn mean_abs_diff(capture: &Image, golden: &Image) -> f64 {
     }
     let mut sum = 0u64;
     let mut n = 0u64;
-    for (pa, pb) in a.rgba.chunks_exact(4).zip(b.rgba.chunks_exact(4)) {
-        for c in 0..3 {
-            sum += u64::from(pa[c].abs_diff(pb[c]));
+    for (pa, pb) in a.rgba.as_chunks::<4>().0.iter().zip(b.rgba.as_chunks::<4>().0) {
+        for (x, y) in pa[..3].iter().zip(&pb[..3]) {
+            sum += u64::from(x.abs_diff(*y));
             n += 1;
         }
     }

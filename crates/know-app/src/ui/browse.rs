@@ -19,6 +19,11 @@ use crate::vm::{Chip, Tone};
 use crate::worker::{Req, Slot};
 
 /// Below this window width the list column gives way (the cards of the middle tab carry the same rows).
+/// The nodes a person came through to reach a detail page (id, title), oldest first.
+pub type Trail = Vec<(String, String)>;
+/// Opens the detail page of a target.
+pub type OpenDetail = Rc<dyn Fn(String, Trail)>;
+
 const COMPACT_BELOW: i32 = 1000;
 
 enum Inspected {
@@ -31,7 +36,7 @@ enum Inspected {
 pub struct Browse {
     pub root: gtk::Box,
     ctx: Rc<Ctx>,
-    open_detail: Rc<dyn Fn(String, Vec<(String, String)>)>,
+    open_detail: OpenDetail,
     layout: Cell<Layout>,
     width: Cell<i32>,
     list_col: gtk::Box,
@@ -85,7 +90,7 @@ fn state_block(ic: &'static str, tone: Tone, title: &str, text: &str) -> gtk::Bo
 }
 
 impl Browse {
-    pub fn new(ctx: Rc<Ctx>, open_detail: Rc<dyn Fn(String, Vec<(String, String)>)>) -> Rc<Browse> {
+    pub fn new(ctx: Rc<Ctx>, open_detail: OpenDetail) -> Rc<Browse> {
         let root = hbox(10);
         root.set_hexpand(true);
         root.set_vexpand(true);
