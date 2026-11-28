@@ -235,6 +235,8 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
     // pixel comparisons (docs/TELAS.md 8.3): text laid out without hinting, as the design tool draws it
     if std::env::var_os("KALANGO_MIND_SEM_HINTING").is_some() {
         if let Some(settings) = gtk::Settings::default() {
+            // and no animations: a capture must never catch a fade half way
+            settings.set_gtk_enable_animations(false);
             settings.set_gtk_hint_font_metrics(false);
             settings.set_gtk_xft_hinting(1);
             settings.set_gtk_xft_hintstyle(Some("hintnone"));
@@ -488,6 +490,9 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
     toast_label.set_max_width_chars(60);
     toast_box.append(&toast_label);
     over.add_overlay(&toast_box);
+    // the content starts inside the window's 1 px border but is as wide as the window: take the border back on the far sides
+    over.set_margin_end(0);
+    over.set_margin_bottom(0);
     window.set_child(Some(&over));
 
     let shell = Rc::new(Shell {

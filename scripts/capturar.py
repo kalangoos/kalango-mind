@@ -101,7 +101,7 @@ def main():
     fontes = os.path.join(os.path.expanduser("~"), ".local", "share", "fonts")
     fc = os.path.join(base, "fonts.conf")
     open(fc, "w").write('<?xml version="1.0"?><fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include>'
-                        f'<dir>{fontes}</dir><cachedir>{os.path.join(base, "fccache")}</cachedir></fontconfig>')
+                        f'<dir>{fontes}</dir><selectfont><rejectfont><glob>*/InterVariable*</glob></rejectfont></selectfont><cachedir>{os.path.expanduser("~/.cache/kalango-mind-capturas/fontconfig")}</cachedir></fontconfig>')
     # texto sem hinting (como o FigCraft desenha): larguras de letra sem arredondar ao pixel
     os.makedirs(os.path.join(base, ".config", "gtk-4.0"))
     open(os.path.join(base, ".config", "gtk-4.0", "settings.ini"), "w").write(
@@ -110,7 +110,7 @@ def main():
                KALANGO_KNOWD_WATCH="0", KALANGO_KNOWD_IDLE_SECS="3600", KALANGO_MIND_NON_UNIQUE="1",
                KALANGO_MIND_KNOWD=KNOWD, DISPLAY=display, GSK_RENDERER="cairo", GDK_SCALE="1",
                KALANGO_MIND_TAMANHO="1640x930" if forma == "largo" else "480x860",
-               KALANGO_MIND_TEMA=tema, KALANGO_MIND_CAPTURA=saida, KALANGO_MIND_CAPTURA_MS="1800",
+               KALANGO_MIND_TEMA=tema, KALANGO_MIND_CAPTURA=saida, KALANGO_MIND_CAPTURA_MS="2500",
                KALANGO_MIND_TIMEOUT_MS="600", KALANGO_MIND_SONDA_S="3600", LANG="pt_BR.UTF-8", LANGUAGE="pt_BR")
     if geo:
         env["KALANGO_MIND_GEOMETRIA"] = os.path.abspath(geo)

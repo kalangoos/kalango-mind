@@ -21,6 +21,14 @@ pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
     l
 }
 
+/// Fixes a label's line height in px (the design tool's "auto" height of Inter: 24 for 20 px, 16 for 13 px, 13 for 11 px;
+/// Pango would round the font's ascent and descent up and make every line a pixel or two taller).
+pub fn line_height(l: &gtk::Label, px: i32) {
+    let attrs = l.attributes().unwrap_or_default();
+    attrs.insert(gtk::pango::AttrInt::new_line_height_absolute(px * gtk::pango::SCALE));
+    l.set_attributes(Some(&attrs));
+}
+
 /// A label that wraps at its box's width (never widening it).
 pub fn wrapping(text: &str, classes: &[&str]) -> gtk::Label {
     let l = label(text, classes);

@@ -179,7 +179,7 @@ impl Explorer {
         self.browse.set_layout(l);
         self.detail.set_layout(l);
         // 520 px in the wide design, 380 in the narrow one
-        self.clamp.set_max(if l == Layout::Wide { 520 } else { 380 });
+        self.clamp.set_max(if l == Layout::Wide { 520 } else { 386 });
         let narrow = l == Layout::Narrow;
         self.banner_top
             .set_orientation(gtk::Orientation::Horizontal);
@@ -302,12 +302,16 @@ impl Explorer {
 
     fn texts(&self, t: &StateText) {
         let title = label(&t.title, &["state-title"]);
+        title.set_widget_name("state-title");
+        widgets::line_height(&title, 24);
         title.set_halign(gtk::Align::Fill);
         title.set_xalign(0.5);
         title.set_justify(gtk::Justification::Center);
         title.set_wrap(true);
         self.body.append(&title);
         let text = widgets::wrapping(&t.text, &["state-text"]);
+        text.set_widget_name("state-text");
+        widgets::line_height(&text, 16);
         text.set_justify(gtk::Justification::Center);
         text.set_xalign(0.5);
         text.set_halign(gtk::Align::Fill);
@@ -343,6 +347,8 @@ impl Explorer {
                 }
                 self.body.append(&self.buttons(vec![vault, memory]));
                 let note = label(tr("Nothing leaves this machine."), &["t11", "muted"]);
+                note.set_widget_name("state-note");
+                widgets::line_height(&note, 13);
                 note.set_halign(gtk::Align::Center);
                 self.body.append(&note);
             }
