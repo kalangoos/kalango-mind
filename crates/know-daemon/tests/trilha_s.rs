@@ -22,6 +22,8 @@ fn runtime() {
         // the token files of `remember`/`reissue` go here, never to the real runtime folder
         let d = tempfile::tempdir().unwrap();
         std::env::set_var("XDG_RUNTIME_DIR", d.path());
+        // created once, here: two tests creating the folders at the same time would race on `mkdir`
+        know_daemon::confirm::confirm_dir().unwrap();
         std::mem::forget(d);
     });
 }
