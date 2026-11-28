@@ -1,0 +1,1620 @@
+{
+"variant": "Mind · Esquecer e exportar · largo",
+"window_id": 568889,
+"w": 1640.0,
+"h": 930.0,
+"nodes": [
+{
+"name": "Janela · Kalango Mind",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 1640.0,
+"h": 930.0,
+"fill": "#16171B"
+},
+{
+"name": "Trilho",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 64.0,
+"h": 928.0,
+"fill": "#121317"
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 14.5,
+"y": 13.0,
+"w": 36.0,
+"h": 36.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 14.5,
+"y": 13.0,
+"w": 36.0,
+"h": 36.0
+},
+{
+"name": "div",
+"type": "frame",
+"x": 18.5,
+"y": 53.0,
+"w": 28.0,
+"h": 1.0,
+"fill": "#26272F"
+},
+{
+"name": "Explorador",
+"type": "instance",
+"x": 10.5,
+"y": 58.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 66.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/share",
+"type": "vector",
+"x": 26.5,
+"y": 71.0,
+"w": 12.0,
+"h": 14.0
+},
+{
+"name": "Revisão",
+"type": "instance",
+"x": 10.5,
+"y": 102.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 110.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/check",
+"type": "vector",
+"x": 27.5,
+"y": 118.25,
+"w": 10.0,
+"h": 7.5
+},
+{
+"name": "Linha do tempo",
+"type": "instance",
+"x": 10.5,
+"y": 146.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 154.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/clock",
+"type": "vector",
+"x": 26.0,
+"y": 159.5,
+"w": 13.0,
+"h": 13.0
+},
+{
+"name": "Cofre",
+"type": "instance",
+"x": 10.5,
+"y": 190.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 198.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/folder",
+"type": "vector",
+"x": 26.0,
+"y": 204.5,
+"w": 13.0,
+"h": 11.0
+},
+{
+"name": "Contexto",
+"type": "instance",
+"x": 10.5,
+"y": 234.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 242.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/eye",
+"type": "vector",
+"x": 25.5,
+"y": 250.75,
+"w": 14.0,
+"h": 6.5
+},
+{
+"name": "Permissões",
+"type": "instance",
+"x": 10.5,
+"y": 278.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 286.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/shield",
+"type": "vector",
+"x": 27.0,
+"y": 291.5,
+"w": 11.0,
+"h": 13.0
+},
+{
+"name": "Quarentena",
+"type": "instance",
+"x": 10.5,
+"y": 322.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 330.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/alert",
+"type": "vector",
+"x": 26.0,
+"y": 336.25,
+"w": 13.0,
+"h": 11.5
+},
+{
+"name": "Esquecer e exportar",
+"type": "instance",
+"x": 10.5,
+"y": 366.0,
+"w": 44.0,
+"h": 40.0,
+"fill": "#A5A1E22E"
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 374.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/trash",
+"type": "vector",
+"x": 27.0,
+"y": 379.75,
+"w": 11.0,
+"h": 12.5
+},
+{
+"name": "marcador",
+"type": "frame",
+"x": 10.5,
+"y": 378.0,
+"w": 3.0,
+"h": 16.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 32.0,
+"y": 410.0,
+"w": 1.0,
+"h": 463.0
+},
+{
+"name": "Ajustes",
+"type": "instance",
+"x": 10.5,
+"y": 877.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 885.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/gear",
+"type": "vector",
+"x": 26.0,
+"y": 890.5,
+"w": 13.0,
+"h": 13.0
+},
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 65.0,
+"y": 1.0,
+"w": 1574.0,
+"h": 928.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 65.0,
+"y": 1.0,
+"w": 1574.0,
+"h": 48.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 77.0,
+"y": 17.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "›  Esquecer e exportar",
+"type": "text",
+"x": 174.0,
+"y": 17.0,
+"w": 137.0,
+"h": 16.0,
+"fill": "#8E8F99",
+"text": "›  Esquecer e exportar"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 321.0,
+"y": 24.5,
+"w": 804.0,
+"h": 1.0
+},
+{
+"name": "Buscar ou pedir",
+"type": "instance",
+"x": 1135.0,
+"y": 9.0,
+"w": 380.0,
+"h": 32.0,
+"fill": "#1A1B21"
+},
+{
+"name": "icon/spark",
+"type": "vector",
+"x": 1146.0,
+"y": 18.5,
+"w": 13.0,
+"h": 13.0,
+"fill": "#A6A2E3"
+},
+{
+"name": "Texto",
+"type": "text",
+"x": 1167.0,
+"y": 17.5,
+"w": 286.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Buscar no conhecimento ou pedir…"
+},
+{
+"name": "Atalho",
+"type": "frame",
+"x": 1461.0,
+"y": 16.5,
+"w": 45.0,
+"h": 17.0,
+"fill": "#24252D"
+},
+{
+"name": "Ctrl K",
+"type": "text",
+"x": 1467.0,
+"y": 17.5,
+"w": 33.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Ctrl K"
+},
+{
+"name": "menu",
+"type": "frame",
+"x": 1525.0,
+"y": 10.0,
+"w": 30.0,
+"h": 30.0
+},
+{
+"name": "ícone/list",
+"type": "vector",
+"x": 1535.67,
+"y": 21.75,
+"w": 8.66,
+"h": 6.5
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 1565.0,
+"y": 17.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 1565.0,
+"y": 21.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 1569.0,
+"y": 25.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 1589.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 1593.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 1613.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 1617.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 65.0,
+"y": 49.0,
+"w": 1574.0,
+"h": 880.0,
+"fill": "#16171B"
+},
+{
+"name": "rolagem",
+"type": "frame",
+"x": 75.0,
+"y": 49.0,
+"w": 1184.0,
+"h": 870.0
+},
+{
+"name": "cabeçalho da página",
+"type": "frame",
+"x": 79.0,
+"y": 53.0,
+"w": 1176.0,
+"h": 56.0
+},
+{
+"name": "título da página",
+"type": "frame",
+"x": 83.0,
+"y": 57.0,
+"w": 856.0,
+"h": 44.0
+},
+{
+"name": "Esquecer",
+"type": "text",
+"x": 83.0,
+"y": 57.0,
+"w": 101.0,
+"h": 27.0,
+"fill": "#E2E2E6",
+"text": "Esquecer"
+},
+{
+"name": "Esquecer apaga do disco ",
+"type": "text",
+"x": 83.0,
+"y": 86.0,
+"w": 856.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Esquecer apaga do disco de verdade: banco, WAL, texto indexado, vetores e a nota gerada."
+},
+{
+"name": "segmentado",
+"type": "frame",
+"x": 949.0,
+"y": 61.5,
+"w": 302.0,
+"h": 35.0,
+"fill": "#16171B"
+},
+{
+"name": "seg · Um item",
+"type": "frame",
+"x": 953.0,
+"y": 65.5,
+"w": 68.0,
+"h": 27.0
+},
+{
+"name": "Um item",
+"type": "text",
+"x": 963.0,
+"y": 71.5,
+"w": 48.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Um item"
+},
+{
+"name": "seg · Uma fonte",
+"type": "frame",
+"x": 1023.0,
+"y": 65.5,
+"w": 79.0,
+"h": 27.0
+},
+{
+"name": "Uma fonte",
+"type": "text",
+"x": 1033.0,
+"y": 71.5,
+"w": 59.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Uma fonte"
+},
+{
+"name": "seg · Uma pessoa",
+"type": "frame",
+"x": 1104.0,
+"y": 65.5,
+"w": 92.0,
+"h": 27.0,
+"fill": "#22232B"
+},
+{
+"name": "Uma pessoa",
+"type": "text",
+"x": 1114.0,
+"y": 71.5,
+"w": 72.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Uma pessoa"
+},
+{
+"name": "seg · Tudo",
+"type": "frame",
+"x": 1198.0,
+"y": 65.5,
+"w": 49.0,
+"h": 27.0
+},
+{
+"name": "Tudo",
+"type": "text",
+"x": 1208.0,
+"y": 71.5,
+"w": 29.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Tudo"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 79.0,
+"y": 121.0,
+"w": 1176.0,
+"h": 39.0
+},
+{
+"name": "tipo · Pessoa",
+"type": "frame",
+"x": 79.0,
+"y": 124.5,
+"w": 32.0,
+"h": 32.0,
+"fill": "#7CC3DF"
+},
+{
+"name": "ícone/user",
+"type": "vector",
+"x": 89.38,
+"y": 134.5,
+"w": 11.24,
+"h": 12.0
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 121.0,
+"y": 121.0,
+"w": 1134.0,
+"h": 39.0
+},
+{
+"name": "Tiago Ramos",
+"type": "text",
+"x": 121.0,
+"y": 121.0,
+"w": 113.0,
+"h": 22.0,
+"fill": "#E2E2E6",
+"text": "Tiago Ramos"
+},
+{
+"name": "Pessoa · pessoal · 6 afi",
+"type": "text",
+"x": 121.0,
+"y": 145.0,
+"w": 237.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Pessoa · pessoal · 6 afirmações · 2 fontes"
+},
+{
+"name": "cascata",
+"type": "frame",
+"x": 79.0,
+"y": 172.0,
+"w": 1176.0,
+"h": 252.0,
+"fill": "#1C1D23"
+},
+{
+"name": "título · O que vai ser apagad",
+"type": "frame",
+"x": 86.0,
+"y": 185.0,
+"w": 1162.0,
+"h": 13.0
+},
+{
+"name": "O QUE VAI SER APAGADO",
+"type": "text",
+"x": 86.0,
+"y": 185.5,
+"w": 124.0,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "O QUE VAI SER APAGADO"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 216.0,
+"y": 191.0,
+"w": 929.0,
+"h": 1.0
+},
+{
+"name": "em uma transação",
+"type": "text",
+"x": 1151.0,
+"y": 185.0,
+"w": 97.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "em uma transação"
+},
+{
+"name": "cascata · Tiago Ramos (pessoa)",
+"type": "frame",
+"x": 86.0,
+"y": 198.0,
+"w": 1162.0,
+"h": 31.0
+},
+{
+"name": "ícone/user",
+"type": "vector",
+"x": 94.0,
+"y": 209.5,
+"w": 7.5,
+"h": 8.0
+},
+{
+"name": "x",
+"type": "frame",
+"x": 109.5,
+"y": 213.0,
+"w": 1.0,
+"h": 1.0
+},
+{
+"name": "Tiago Ramos (pessoa)",
+"type": "text",
+"x": 118.5,
+"y": 206.0,
+"w": 992.5,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Tiago Ramos (pessoa)"
+},
+{
+"name": "entidade e aliases",
+"type": "text",
+"x": 1119.0,
+"y": 207.0,
+"w": 94.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "entidade e aliases"
+},
+{
+"name": "selo · 1",
+"type": "instance",
+"x": 1221.0,
+"y": 204.0,
+"w": 19.0,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 1228.0,
+"y": 207.0,
+"w": 5.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "1"
+},
+{
+"name": "cascata · Afirmações sobre ele",
+"type": "frame",
+"x": 86.0,
+"y": 229.0,
+"w": 1162.0,
+"h": 31.0
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 116.0,
+"y": 241.5,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "ícone/doc",
+"type": "vector",
+"x": 127.0,
+"y": 239.62,
+"w": 7.04,
+"h": 9.76
+},
+{
+"name": "Afirmações sobre ele",
+"type": "text",
+"x": 142.04,
+"y": 237.0,
+"w": 970.96,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Afirmações sobre ele"
+},
+{
+"name": "fatos e hipóteses",
+"type": "text",
+"x": 1121.0,
+"y": 238.0,
+"w": 90.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "fatos e hipóteses"
+},
+{
+"name": "selo · 6",
+"type": "instance",
+"x": 1219.0,
+"y": 235.0,
+"w": 21.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 1226.0,
+"y": 238.0,
+"w": 7.0,
+"h": 13.0,
+"fill": "#EFA2A6",
+"text": "6"
+},
+{
+"name": "cascata · Evidências e trechos",
+"type": "frame",
+"x": 86.0,
+"y": 260.0,
+"w": 1162.0,
+"h": 31.0
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 116.0,
+"y": 272.5,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "ícone/info",
+"type": "vector",
+"x": 127.0,
+"y": 270.62,
+"w": 9.76,
+"h": 9.76
+},
+{
+"name": "Evidências e trechos",
+"type": "text",
+"x": 144.76,
+"y": 268.0,
+"w": 930.24,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Evidências e trechos"
+},
+{
+"name": "texto indexado e vetores",
+"type": "text",
+"x": 1083.0,
+"y": 269.0,
+"w": 128.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "texto indexado e vetores"
+},
+{
+"name": "selo · 9",
+"type": "instance",
+"x": 1219.0,
+"y": 266.0,
+"w": 21.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 1226.0,
+"y": 269.0,
+"w": 7.0,
+"h": 13.0,
+"fill": "#EFA2A6",
+"text": "9"
+},
+{
+"name": "cascata · Derivados só dele",
+"type": "frame",
+"x": 86.0,
+"y": 291.0,
+"w": 1162.0,
+"h": 31.0
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 138.0,
+"y": 303.5,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "ícone/spark",
+"type": "vector",
+"x": 149.0,
+"y": 301.62,
+"w": 9.76,
+"h": 9.76
+},
+{
+"name": "Derivados só dele",
+"type": "text",
+"x": 166.76,
+"y": 299.0,
+"w": 909.24,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Derivados só dele"
+},
+{
+"name": "hipóteses, resumo, lição",
+"type": "text",
+"x": 1084.0,
+"y": 300.0,
+"w": 127.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "hipóteses, resumo, lição"
+},
+{
+"name": "selo · 3",
+"type": "instance",
+"x": 1219.0,
+"y": 297.0,
+"w": 21.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 1226.0,
+"y": 300.0,
+"w": 7.0,
+"h": 13.0,
+"fill": "#EFA2A6",
+"text": "3"
+},
+{
+"name": "cascata · Kalango/Tiago Ramos.",
+"type": "frame",
+"x": 86.0,
+"y": 322.0,
+"w": 1162.0,
+"h": 31.0
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 116.0,
+"y": 334.5,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "ícone/folder",
+"type": "vector",
+"x": 127.0,
+"y": 333.98,
+"w": 9.76,
+"h": 7.04
+},
+{
+"name": "Kalango/Tiago Ramos.md",
+"type": "text",
+"x": 144.76,
+"y": 330.0,
+"w": 950.24,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Kalango/Tiago Ramos.md"
+},
+{
+"name": "nota gerada no cofre",
+"type": "text",
+"x": 1103.0,
+"y": 331.0,
+"w": 110.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "nota gerada no cofre"
+},
+{
+"name": "selo · 1",
+"type": "instance",
+"x": 1221.0,
+"y": 328.0,
+"w": 19.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 1228.0,
+"y": 331.0,
+"w": 5.0,
+"h": 13.0,
+"fill": "#EFA2A6",
+"text": "1"
+},
+{
+"name": "cascata · Rastros no Kalango T",
+"type": "frame",
+"x": 86.0,
+"y": 353.0,
+"w": 1162.0,
+"h": 31.0
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 116.0,
+"y": 365.5,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "ícone/clock",
+"type": "vector",
+"x": 127.0,
+"y": 363.62,
+"w": 9.76,
+"h": 9.76
+},
+{
+"name": "Rastros no Kalango Train",
+"type": "text",
+"x": 144.76,
+"y": 361.0,
+"w": 938.24,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Rastros no Kalango Train"
+},
+{
+"name": "oferta: apagar também",
+"type": "text",
+"x": 1091.0,
+"y": 362.0,
+"w": 119.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "oferta: apagar também"
+},
+{
+"name": "selo · 4",
+"type": "instance",
+"x": 1218.0,
+"y": 359.0,
+"w": 22.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 1225.0,
+"y": 362.0,
+"w": 8.0,
+"h": 13.0,
+"fill": "#EFA2A6",
+"text": "4"
+},
+{
+"name": "cascata · Lápide sem conteúdo",
+"type": "frame",
+"x": 86.0,
+"y": 384.0,
+"w": 1162.0,
+"h": 31.0
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 116.0,
+"y": 396.5,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "ícone/lock",
+"type": "vector",
+"x": 127.0,
+"y": 395.54,
+"w": 6.5,
+"h": 7.92
+},
+{
+"name": "Lápide sem conteúdo",
+"type": "text",
+"x": 141.5,
+"y": 392.0,
+"w": 956.5,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Lápide sem conteúdo"
+},
+{
+"name": "para não reaprender",
+"type": "text",
+"x": 1106.0,
+"y": 393.0,
+"w": 107.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "para não reaprender"
+},
+{
+"name": "selo · 1",
+"type": "instance",
+"x": 1221.0,
+"y": 390.0,
+"w": 19.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 1228.0,
+"y": 393.0,
+"w": 5.0,
+"h": 13.0,
+"fill": "#EFA2A6",
+"text": "1"
+},
+{
+"name": "opções",
+"type": "frame",
+"x": 79.0,
+"y": 436.0,
+"w": 1176.0,
+"h": 99.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 92.0,
+"y": 449.0,
+"w": 1150.0,
+"h": 22.0
+},
+{
+"name": "Apagar também o que deri",
+"type": "text",
+"x": 92.0,
+"y": 452.5,
+"w": 1102.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Apagar também o que derivou"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 1202.0,
+"y": 449.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 1222.0,
+"y": 451.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#DCD3D3"
+},
+{
+"name": "Hipóteses, resumos e liç",
+"type": "text",
+"x": 92.0,
+"y": 479.0,
+"w": 1150.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Hipóteses, resumos e lições que só existiam por causa dele saem junto. O que tem outras fontes fica e recalcula a confiança."
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 92.0,
+"y": 500.0,
+"w": 1150.0,
+"h": 22.0
+},
+{
+"name": "Apagar os 4 rastros no K",
+"type": "text",
+"x": 92.0,
+"y": 503.5,
+"w": 1102.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Apagar os 4 rastros no Kalango Train"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 1202.0,
+"y": 500.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 1222.0,
+"y": 502.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#DCD3D3"
+},
+{
+"name": "aviso · Fora do nosso alcance",
+"type": "frame",
+"x": 79.0,
+"y": 547.0,
+"w": 1176.0,
+"h": 55.0,
+"fill": "#1C1D23"
+},
+{
+"name": "ícone",
+"type": "frame",
+"x": 92.0,
+"y": 558.5,
+"w": 32.0,
+"h": 32.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/alert",
+"type": "vector",
+"x": 102.75,
+"y": 569.83,
+"w": 10.5,
+"h": 9.34
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 136.0,
+"y": 558.0,
+"w": 1106.0,
+"h": 33.0
+},
+{
+"name": "Fora do nosso alcance",
+"type": "text",
+"x": 136.0,
+"y": 558.0,
+"w": 141.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Fora do nosso alcance"
+},
+{
+"name": "O histórico do git do co",
+"type": "text",
+"x": 136.0,
+"y": 576.0,
+"w": 1106.0,
+"h": 15.0,
+"fill": "#B9BAC4",
+"text": "O histórico do git do cofre, cópias do Syncthing ou de backup e blocos remapeados do SSD. Apague-os por lá se for preciso."
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 79.0,
+"y": 614.0,
+"w": 1176.0,
+"h": 36.0
+},
+{
+"name": "botão · Esquecer de verdade",
+"type": "instance",
+"x": 79.0,
+"y": 614.0,
+"w": 165.0,
+"h": 36.0,
+"fill": "#EFA2A6"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 95.0,
+"y": 624.0,
+"w": 133.0,
+"h": 16.0,
+"fill": "#2A1416",
+"text": "Esquecer de verdade"
+},
+{
+"name": "botão · Cancelar",
+"type": "instance",
+"x": 252.0,
+"y": 614.0,
+"w": 89.0,
+"h": 36.0
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 268.0,
+"y": 624.0,
+"w": 57.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Cancelar"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 349.0,
+"y": 631.5,
+"w": 600.0,
+"h": 1.0
+},
+{
+"name": "Pede sua aprovação; um a",
+"type": "text",
+"x": 957.0,
+"y": 625.5,
+"w": 298.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Pede sua aprovação; um agente nunca esquece sozinho."
+},
+{
+"name": "direita",
+"type": "frame",
+"x": 1269.0,
+"y": 49.0,
+"w": 360.0,
+"h": 870.0
+},
+{
+"name": "exportar",
+"type": "frame",
+"x": 1269.0,
+"y": 49.0,
+"w": 360.0,
+"h": 328.0,
+"fill": "#1C1D23"
+},
+{
+"name": "título · Exportar",
+"type": "frame",
+"x": 1282.0,
+"y": 62.0,
+"w": 334.0,
+"h": 12.0
+},
+{
+"name": "EXPORTAR",
+"type": "text",
+"x": 1282.0,
+"y": 62.0,
+"w": 54.0,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "EXPORTAR"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 1342.0,
+"y": 67.5,
+"w": 274.0,
+"h": 1.0
+},
+{
+"name": "segmentado",
+"type": "frame",
+"x": 1282.0,
+"y": 84.0,
+"w": 334.0,
+"h": 35.0,
+"fill": "#16171B"
+},
+{
+"name": "seg · Cofre Markdown",
+"type": "frame",
+"x": 1286.0,
+"y": 88.0,
+"w": 162.0,
+"h": 27.0,
+"fill": "#22232B"
+},
+{
+"name": "Cofre Markdown",
+"type": "text",
+"x": 1318.5,
+"y": 94.0,
+"w": 97.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Cofre Markdown"
+},
+{
+"name": "seg · JSON",
+"type": "frame",
+"x": 1450.0,
+"y": 88.0,
+"w": 162.0,
+"h": 27.0
+},
+{
+"name": "JSON",
+"type": "text",
+"x": 1514.5,
+"y": 94.0,
+"w": 33.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "JSON"
+},
+{
+"name": "seletor · Escopo",
+"type": "frame",
+"x": 1282.0,
+"y": 129.0,
+"w": 334.0,
+"h": 57.0
+},
+{
+"name": "Escopo",
+"type": "text",
+"x": 1282.0,
+"y": 129.0,
+"w": 43.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Escopo"
+},
+{
+"name": "seletor · Escopo",
+"type": "instance",
+"x": 1282.0,
+"y": 150.0,
+"w": 334.0,
+"h": 36.0
+},
+{
+"name": "campo",
+"type": "frame",
+"x": 1282.0,
+"y": 150.0,
+"w": 334.0,
+"h": 36.0,
+"fill": "#1A1B21"
+},
+{
+"name": "Valor",
+"type": "text",
+"x": 1295.0,
+"y": 160.0,
+"w": 286.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "pessoal + Trabalho"
+},
+{
+"name": "ic/chevdown",
+"type": "frame",
+"x": 1589.0,
+"y": 160.0,
+"w": 16.0,
+"h": 16.0
+},
+{
+"name": "icon/chevdown",
+"type": "vector",
+"x": 1592.5,
+"y": 165.75,
+"w": 9.0,
+"h": 4.5
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 1282.0,
+"y": 196.0,
+"w": 334.0,
+"h": 22.0
+},
+{
+"name": "Incluir itens com taint",
+"type": "text",
+"x": 1282.0,
+"y": 199.5,
+"w": 286.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Incluir itens com taint"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 1576.0,
+"y": 196.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#24252D"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 1578.0,
+"y": 198.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#DCD3D3"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 1282.0,
+"y": 228.0,
+"w": 334.0,
+"h": 22.0
+},
+{
+"name": "Incluir sensíveis",
+"type": "text",
+"x": 1282.0,
+"y": 231.5,
+"w": 286.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Incluir sensíveis"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 1576.0,
+"y": 228.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#24252D"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 1578.0,
+"y": 230.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#DCD3D3"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 1282.0,
+"y": 260.0,
+"w": 334.0,
+"h": 22.0
+},
+{
+"name": "Incluir hipóteses",
+"type": "text",
+"x": 1282.0,
+"y": 263.5,
+"w": 286.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Incluir hipóteses"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 1576.0,
+"y": 260.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 1596.0,
+"y": 262.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#DCD3D3"
+},
+{
+"name": "Estimativa: 1 102 afirma",
+"type": "text",
+"x": 1282.0,
+"y": 292.0,
+"w": 334.0,
+"h": 26.0,
+"fill": "#8E8F99",
+"text": "Estimativa: 1 102 afirmações, 38 MB. Itens com taint ficam fora por padrão."
+},
+{
+"name": "botão · Exportar…",
+"type": "instance",
+"x": 1282.0,
+"y": 328.0,
+"w": 334.0,
+"h": 36.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 1298.0,
+"y": 338.0,
+"w": 66.0,
+"h": 16.0,
+"fill": "#1C1D24",
+"text": "Exportar…"
+}
+]
+}

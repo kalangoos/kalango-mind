@@ -24,7 +24,6 @@ mod worker;
 
 #[cfg(test)]
 mod i18n_tests;
-#[cfg(test)]
 mod pixel;
 #[cfg(test)]
 mod service_tests;
@@ -42,6 +41,19 @@ fn main() -> gtk::glib::ExitCode {
                     return gtk::glib::ExitCode::FAILURE;
                 };
                 section = Some(s);
+            }
+            "--comparar" => {
+                let (Some(c), Some(g), Some(m)) = (args.next(), args.next(), args.next()) else {
+                    eprintln!("kalango-mind-app: --comparar <captura.png> <ouro.png> <mapa.png>");
+                    return gtk::glib::ExitCode::FAILURE;
+                };
+                return match pixel::cli(c.as_ref(), g.as_ref(), m.as_ref()) {
+                    Ok(()) => gtk::glib::ExitCode::SUCCESS,
+                    Err(e) => {
+                        eprintln!("kalango-mind-app: {e}");
+                        gtk::glib::ExitCode::FAILURE
+                    }
+                };
             }
             "--help" | "-h" => {
                 println!("kalango-mind-app [--section <seção>]");

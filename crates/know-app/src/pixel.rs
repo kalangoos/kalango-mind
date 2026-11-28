@@ -107,6 +107,39 @@ fn differs(a: &[u8], b: &[u8]) -> bool {
     (0..3).any(|c| a[c].abs_diff(b[c]) > CHANNEL_TOLERANCE)
 }
 
+/// Mean absolute difference per channel (0..1) of the two images after the same flatten-and-halve step.
+pub fn mean_abs_diff(capture: &Image, golden: &Image) -> f64 {
+    let (a, b) = (capture.flatten_and_halve(), golden.flatten_and_halve());
+    if (a.width, a.height) != (b.width, b.height) {
+        return 1.0;
+    }
+    let mut sum = 0u64;
+    let mut n = 0u64;
+    for (pa, pb) in a.rgba.chunks_exact(4).zip(b.rgba.chunks_exact(4)) {
+        for c in 0..3 {
+            sum += u64::from(pa[c].abs_diff(pb[c]));
+            n += 1;
+        }
+    }
+    if n == 0 { 0.0 } else { sum as f64 / (n as f64 * 255.0) }
+}
+
+/// `kalango-mind-app --comparar <captura.png> <ouro.png> <mapa.png>`: prints the numbers as JSON (test aid).
+pub fn cli(capture: &std::path::Path, golden: &std::path::Path, map: &std::path::Path) -> Result<(), String> {
+    let (c, g) = (Image::load(capture)?, Image::load(golden)?);
+    let (d, m) = compare(&c, &g);
+    let _ = m.save(map);
+    println!(
+        "{}",
+        serde_json::json!({
+            "ok": d.ok(), "different": d.different, "worst_block": d.worst_block,
+            "worst_at": [d.worst_at.0, d.worst_at.1], "size_mismatch": d.size_mismatch,
+            "mean": mean_abs_diff(&c, &g),
+        })
+    );
+    Ok(())
+}
+
 /// Compares two images (already the same size) the way the plan says; also returns the map of differing pixels.
 pub fn compare(capture: &Image, golden: &Image) -> (Diff, Image) {
     let (a, b) = (capture.flatten_and_halve(), golden.flatten_and_halve());

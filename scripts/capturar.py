@@ -6,7 +6,7 @@ Cenários: vazio, desligado (ninguém ouve), travado (ouve e não responde), err
 esquecer-previa, esquecer-confirmando, esquecer-esquecido, esquecer-indisponivel, esquecer-exportar (a tela Esquecer e
 exportar, guiada por cliques de verdade do xdotool; "confirmando" segura a chamada `forget --yes` num intermediário).
 O serviço é o `kalango-knowd` de verdade (vazio, dados) ou um soquete de mentira que só finge o ERRO e o silêncio
-(sem modelo falso: não há modelo na P1). Mesmos tamanhos do ouro: largo 1640x930, estreito 480x860.
+(sem modelo falso: não há modelo na P1). Mesmos tamanhos do ouro: largo 1640x930, estreito 478x858.
 """
 import json, os, shutil, socket, subprocess, sys, tempfile, threading, time
 
@@ -100,7 +100,7 @@ def main():
     env = dict(os.environ, XDG_RUNTIME_DIR=run, XDG_DATA_HOME=data, XDG_STATE_HOME=state, HOME=base,
                KALANGO_KNOWD_WATCH="0", KALANGO_KNOWD_IDLE_SECS="3600", KALANGO_MIND_NON_UNIQUE="1",
                KALANGO_MIND_KNOWD=KNOWD, DISPLAY=display, GSK_RENDERER="cairo", GDK_SCALE="1",
-               KALANGO_MIND_TAMANHO="1640x930" if forma == "largo" else "480x860",
+               KALANGO_MIND_TAMANHO="1640x930" if forma == "largo" else "478x858",
                KALANGO_MIND_TEMA=tema, KALANGO_MIND_CAPTURA=saida, KALANGO_MIND_CAPTURA_MS="1800",
                KALANGO_MIND_TIMEOUT_MS="600", KALANGO_MIND_SONDA_S="3600", LANG="pt_BR.UTF-8", LANGUAGE="pt_BR")
     if geo:

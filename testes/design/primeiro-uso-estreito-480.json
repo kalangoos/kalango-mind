@@ -1,0 +1,595 @@
+{
+"variant": "Mind · Primeiro uso · estreito (480 px)",
+"window_id": 572527,
+"w": 478.0,
+"h": 858.0,
+"nodes": [
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 478.0,
+"h": 858.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 478.0,
+"h": 48.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 12.0,
+"y": 12.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 12.0,
+"y": 12.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 46.0,
+"y": 16.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 143.0,
+"y": 23.5,
+"w": 147.0,
+"h": 1.0
+},
+{
+"name": "página",
+"type": "frame",
+"x": 300.0,
+"y": 9.0,
+"w": 94.0,
+"h": 30.0,
+"fill": "#22232B"
+},
+{
+"name": "Explorador",
+"type": "text",
+"x": 310.0,
+"y": 16.5,
+"w": 64.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Explorador"
+},
+{
+"name": "ícone/down",
+"type": "vector",
+"x": 380.0,
+"y": 22.5,
+"w": 6.0,
+"h": 3.0
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 404.0,
+"y": 16.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 404.0,
+"y": 20.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 408.0,
+"y": 24.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 428.0,
+"y": 16.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 432.0,
+"y": 20.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 452.0,
+"y": 16.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 456.0,
+"y": 20.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 0.0,
+"y": 48.0,
+"w": 478.0,
+"h": 810.0,
+"fill": "#16171B"
+},
+{
+"name": "rolagem",
+"type": "frame",
+"x": 10.0,
+"y": 48.0,
+"w": 458.0,
+"h": 754.0
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 14.0,
+"y": 58.0,
+"w": 450.0,
+"h": 96.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 14.0,
+"y": 58.0,
+"w": 40.0,
+"h": 40.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 14.0,
+"y": 58.0,
+"w": 40.0,
+"h": 40.0
+},
+{
+"name": "Bem-vindo ao Kalango Min",
+"type": "text",
+"x": 14.0,
+"y": 106.0,
+"w": 273.0,
+"h": 24.0,
+"fill": "#E2E2E6",
+"text": "Bem-vindo ao Kalango Mind"
+},
+{
+"name": "O que seus agentes sabem",
+"type": "text",
+"x": 14.0,
+"y": 138.0,
+"w": 450.0,
+"h": 16.0,
+"fill": "#B9BAC4",
+"text": "O que seus agentes sabem, de onde veio e por quê."
+},
+{
+"name": "passo 1",
+"type": "frame",
+"x": 14.0,
+"y": 166.0,
+"w": 450.0,
+"h": 259.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 29.0,
+"y": 181.0,
+"w": 420.0,
+"h": 22.0
+},
+{
+"name": "passo 1",
+"type": "frame",
+"x": 29.0,
+"y": 181.0,
+"w": 22.0,
+"h": 22.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "1",
+"type": "text",
+"x": 37.5,
+"y": 185.5,
+"w": 5.0,
+"h": 13.0,
+"fill": "#1C1D24",
+"text": "1"
+},
+{
+"name": "Escolha o cofre",
+"type": "text",
+"x": 59.0,
+"y": 183.5,
+"w": 105.0,
+"h": 17.0,
+"fill": "#E2E2E6",
+"text": "Escolha o cofre"
+},
+{
+"name": "opção · ~/Notas",
+"type": "frame",
+"x": 29.0,
+"y": 213.0,
+"w": 420.0,
+"h": 53.0,
+"fill": "#2A2B35"
+},
+{
+"name": "rádio",
+"type": "frame",
+"x": 42.0,
+"y": 231.5,
+"w": 16.0,
+"h": 16.0,
+"fill": "#1A1B21"
+},
+{
+"name": "ponto",
+"type": "frame",
+"x": 46.0,
+"y": 235.5,
+"w": 8.0,
+"h": 8.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "ícone/folder",
+"type": "vector",
+"x": 68.0,
+"y": 235.16,
+"w": 12.0,
+"h": 8.67
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 90.0,
+"y": 224.0,
+"w": 346.0,
+"h": 31.0
+},
+{
+"name": "~/Notas",
+"type": "text",
+"x": 90.0,
+"y": 224.0,
+"w": 51.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "~/Notas"
+},
+{
+"name": "Obsidian detectado · 1 2",
+"type": "text",
+"x": 90.0,
+"y": 242.0,
+"w": 346.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Obsidian detectado · 1 284 notas · .obsidian/app.json"
+},
+{
+"name": "opção · ~/Documentos/Cofre",
+"type": "frame",
+"x": 29.0,
+"y": 276.0,
+"w": 420.0,
+"h": 51.0,
+"fill": "#22232B"
+},
+{
+"name": "rádio",
+"type": "frame",
+"x": 41.0,
+"y": 293.5,
+"w": 16.0,
+"h": 16.0,
+"fill": "#1A1B21"
+},
+{
+"name": "ícone/folder",
+"type": "vector",
+"x": 67.0,
+"y": 297.17,
+"w": 12.0,
+"h": 8.67
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 89.0,
+"y": 286.0,
+"w": 348.0,
+"h": 31.0
+},
+{
+"name": "~/Documentos/Cofre",
+"type": "text",
+"x": 89.0,
+"y": 286.0,
+"w": 130.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "~/Documentos/Cofre"
+},
+{
+"name": "212 notas Markdown",
+"type": "text",
+"x": 89.0,
+"y": 304.0,
+"w": 348.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "212 notas Markdown"
+},
+{
+"name": "opção · Criar um cofre novo",
+"type": "frame",
+"x": 29.0,
+"y": 337.0,
+"w": 420.0,
+"h": 50.0,
+"fill": "#22232B"
+},
+{
+"name": "rádio",
+"type": "frame",
+"x": 41.0,
+"y": 354.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#1A1B21"
+},
+{
+"name": "ícone/plus",
+"type": "vector",
+"x": 67.0,
+"y": 357.33,
+"w": 9.34,
+"h": 9.34
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 86.34,
+"y": 347.0,
+"w": 350.66,
+"h": 30.0
+},
+{
+"name": "Criar um cofre novo",
+"type": "text",
+"x": 86.34,
+"y": 347.0,
+"w": 115.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Criar um cofre novo"
+},
+{
+"name": "pasta vazia com a subpas",
+"type": "text",
+"x": 86.34,
+"y": 364.0,
+"w": 350.66,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "pasta vazia com a subpasta Kalango/"
+},
+{
+"name": "Suas notas ficam só leit",
+"type": "text",
+"x": 29.0,
+"y": 397.0,
+"w": 420.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Suas notas ficam só leitura. O motor escreve só em Kalango/."
+},
+{
+"name": "passo 2",
+"type": "frame",
+"x": 14.0,
+"y": 437.0,
+"w": 450.0,
+"h": 128.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 29.0,
+"y": 452.0,
+"w": 420.0,
+"h": 22.0
+},
+{
+"name": "passo 2",
+"type": "frame",
+"x": 29.0,
+"y": 452.0,
+"w": 22.0,
+"h": 22.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "2",
+"type": "text",
+"x": 36.5,
+"y": 456.5,
+"w": 7.0,
+"h": 13.0,
+"fill": "#1C1D24",
+"text": "2"
+},
+{
+"name": "Importe a Memória atual",
+"type": "text",
+"x": 59.0,
+"y": 454.5,
+"w": 165.0,
+"h": 17.0,
+"fill": "#E2E2E6",
+"text": "Importe a Memória atual"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 29.0,
+"y": 484.0,
+"w": 420.0,
+"h": 30.0
+},
+{
+"name": "ícone/db",
+"type": "vector",
+"x": 29.0,
+"y": 493.25,
+"w": 9.34,
+"h": 11.5
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 48.34,
+"y": 484.0,
+"w": 350.66,
+"h": 30.0
+},
+{
+"name": "37 lembranças em memoria",
+"type": "text",
+"x": 48.34,
+"y": 484.0,
+"w": 189.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "37 lembranças em memoria.json"
+},
+{
+"name": "cifrada · chave no chave",
+"type": "text",
+"x": 48.34,
+"y": 501.0,
+"w": 141.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "cifrada · chave no chaveiro"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 409.0,
+"y": 488.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 429.0,
+"y": 490.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#DCD3D3"
+},
+{
+"name": "Viram “confirmado por vo",
+"type": "text",
+"x": 29.0,
+"y": 524.0,
+"w": 420.0,
+"h": 26.0,
+"fill": "#8E8F99",
+"text": "Viram “confirmado por você” (já eram suas). A página Agentes › Memória passa a abrir este app."
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 10.0,
+"y": 812.0,
+"w": 458.0,
+"h": 36.0
+},
+{
+"name": "botão · Começar",
+"type": "instance",
+"x": 10.0,
+"y": 812.0,
+"w": 374.0,
+"h": 36.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 26.0,
+"y": 822.0,
+"w": 58.0,
+"h": 16.0,
+"fill": "#1C1D24",
+"text": "Começar"
+},
+{
+"name": "botão · Depois",
+"type": "instance",
+"x": 392.0,
+"y": 812.0,
+"w": 76.0,
+"h": 36.0
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 408.0,
+"y": 822.0,
+"w": 44.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Depois"
+}
+]
+}

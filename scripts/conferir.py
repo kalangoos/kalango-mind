@@ -6,10 +6,26 @@ import json, os, subprocess, sys
 AQUI = os.path.dirname(os.path.abspath(__file__))
 ALVO = os.environ.get("CARGO_TARGET_DIR", os.path.expanduser("~/.cache/kalango-targets/kalango-mind-app")) + "/debug"
 APP = os.path.join(ALVO, "kalango-mind-app")
-# (cenario, ouro) por forma e tema; "travado" e o motor que nao responde (design: "Estado · motor desligado")
-TELAS = [("vazio", "estado-vazio"), ("travado", "estado-motor-desligado"), ("erro", "estado-erro")]
+# (cenario, ouro-base, formas) com os arquivos de ouro que existem em testes/design; "travado" e o motor que nao
+# responde (design: "Estado · motor desligado"). Nome do ouro = base + "-" + ("claro-" se claro) + sufixo da forma.
+ESTADOS = [("vazio", "estado-vazio"), ("travado", "estado-motor-desligado"), ("erro", "estado-erro")]
 FORMAS = [("largo", "largo"), ("estreito", "estreito-480")]
 TEMAS = [("escuro", ""), ("claro", "claro-")]
+# (cenario, forma, tema, arquivo de ouro): onde o desenho existe so em parte das variantes
+OUTROS = [
+    ("primeiro", "largo", "escuro", "primeiro-uso-largo"),
+    ("primeiro", "estreito", "escuro", "primeiro-uso-estreito-480"),
+    ("esquecer-previa", "largo", "escuro", "esquecer-e-exportar-largo"),
+    ("esquecer-previa", "largo", "claro", "esquecer-e-exportar-claro-largo"),
+    ("esquecer-previa", "estreito", "escuro", "esquecer-estreito-480"),
+]
+
+def variantes():
+    for cenario, base in ESTADOS:
+        for forma, sufixo in FORMAS:
+            for tema, meio in TEMAS:
+                yield cenario, forma, tema, base + "-" + meio + sufixo
+    yield from OUTROS
 
 def main():
     a = sys.argv[1:]
@@ -18,23 +34,21 @@ def main():
     saida = a[a.index("--saida") + 1] if "--saida" in a else "/tmp/mind-conferir"
     os.makedirs(saida, exist_ok=True)
     ruim = 0
-    for cenario, base in TELAS:
-        for forma, sufixo in FORMAS:
-            for tema, meio in TEMAS:
-                nome = base + "-" + meio + sufixo
-                if flt not in nome:
-                    continue
-                png = os.path.join(saida, nome + ".png")
-                ouro = os.path.join(AQUI, "..", "testes", "design", nome + ".png")
-                subprocess.run([sys.executable, "-I", os.path.join(AQUI, "capturar.py"), cenario, forma, tema, png,
-                                "--geometria", os.path.join(saida, nome + ".json"), "--display", display],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-                r = subprocess.run([APP, "--comparar", png, ouro, os.path.join(saida, nome + "-mapa.png")], capture_output=True, text=True)
-                d = json.loads(r.stdout)
-                ok = "ok   " if d["ok"] else "FALHA"
-                ruim += 0 if d["ok"] else 1
-                print(f'{ok} {nome:48} diferentes {d["different"]*100:5.2f}%  pior bloco {d["worst_block"]*100:5.1f}% em {d["worst_at"]}'
-                      + (f' tamanho {d["size_mismatch"]}' if d["size_mismatch"] else ""))
+    for cenario, forma, tema, nome0 in variantes():
+        nome = f"{cenario}-{forma}-{tema}"
+        if flt not in nome:
+            continue
+        png = os.path.join(saida, nome + ".png")
+        ouro = os.path.join(AQUI, "..", "testes", "design", nome0 + ".png")
+        subprocess.run([sys.executable, "-I", os.path.join(AQUI, "capturar.py"), cenario, forma, tema, png,
+                        "--geometria", os.path.join(saida, nome + ".json"), "--display", display],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        r = subprocess.run([APP, "--comparar", png, ouro, os.path.join(saida, nome + "-mapa.png")], capture_output=True, text=True)
+        d = json.loads(r.stdout)
+        ok = "ok   " if d["ok"] else "FALHA"
+        ruim += 0 if d["ok"] else 1
+        print(f'{ok} {nome:36} diferentes {d["different"]*100:6.2f}%  media {d["mean"]*100:5.2f}%  pior bloco {d["worst_block"]*100:5.1f}% em {d["worst_at"]}'
+              + (f' tamanho {d["size_mismatch"]}' if d["size_mismatch"] else ""))
     sys.exit(1 if ruim else 0)
 
 main()

@@ -252,6 +252,24 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         .default_height(h)
         .build();
     window.add_css_class("mind");
+    // the client-side frame keeps invisible resize edges inside the size GTK is asked for, so the drawn window comes
+    // out a few pixels smaller than the design's (1640 x 930): once mapped, ask for the edges on top
+    {
+        let done = Cell::new(false);
+        window.connect_map(move |win| {
+            if done.replace(true) {
+                return;
+            }
+            let win = win.clone();
+            glib::idle_add_local_once(move || {
+                let (rw, rh) = win.default_size();
+                let (dw, dh) = (rw - win.width(), rh - win.height());
+                if win.width() > 0 && (dw > 0 || dh > 0) && !win.is_maximized() && !win.is_fullscreen() {
+                    win.set_default_size(rw + dw, rh + dh);
+                }
+            });
+        });
+    }
     window.set_icon_name(Some("kalango-mind"));
     // a titlebar of nothing: the window keeps the client-side frame (resize edges) and draws its own toolbar
     let no_titlebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -382,6 +400,7 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
     ] {
         let b = gtk::Button::new();
         b.add_css_class("winctl");
+        b.set_widget_name(&format!("winctl-{name}"));
         if name == "close" {
             b.add_css_class("close");
         }
@@ -763,7 +782,9 @@ impl Shell {
         }
         self.search.set_hexpand(!wide);
         self.search.set_size_request(if wide { 380 } else { -1 }, 32);
-        self.search_row.set_visible(!wide);
+        // the design's narrow state pages have no search row; the Explorador with data does
+        let has_data = matches!(&*self.ctx.state.borrow(), EngineState::Ready { empty: false });
+        self.search_row.set_visible(!wide && has_data);
     }
 
     fn dispatch(self: &Rc<Self>, r: Resp) {
@@ -777,6 +798,7 @@ impl Shell {
                 *self.ctx.probe.borrow_mut() = result.ok();
                 *self.ctx.state.borrow_mut() = state.clone();
                 self.explorer.set_state(&state);
+                self.place_search(self.ctx.layout.get() == Layout::Wide);
                 self.forget.set_state(&state);
             }
             Resp::Searched { generation, query, result } => self.explorer.on_searched(generation, &query, result),

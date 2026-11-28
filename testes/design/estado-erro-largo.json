@@ -1,0 +1,597 @@
+{
+"variant": "Mind · Estado · erro · largo",
+"window_id": 571549,
+"w": 1640.0,
+"h": 930.0,
+"nodes": [
+{
+"name": "Janela · Kalango Mind",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 1640.0,
+"h": 930.0,
+"fill": "#16171B"
+},
+{
+"name": "Trilho",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 64.0,
+"h": 928.0,
+"fill": "#121317"
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 14.5,
+"y": 13.0,
+"w": 36.0,
+"h": 36.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 14.5,
+"y": 13.0,
+"w": 36.0,
+"h": 36.0
+},
+{
+"name": "div",
+"type": "frame",
+"x": 18.5,
+"y": 53.0,
+"w": 28.0,
+"h": 1.0,
+"fill": "#26272F"
+},
+{
+"name": "Explorador",
+"type": "instance",
+"x": 10.5,
+"y": 58.0,
+"w": 44.0,
+"h": 40.0,
+"fill": "#A5A1E22E"
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 66.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/share",
+"type": "vector",
+"x": 26.5,
+"y": 71.0,
+"w": 12.0,
+"h": 14.0
+},
+{
+"name": "marcador",
+"type": "frame",
+"x": 10.5,
+"y": 70.0,
+"w": 3.0,
+"h": 16.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "Revisão",
+"type": "instance",
+"x": 10.5,
+"y": 102.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 110.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/check",
+"type": "vector",
+"x": 27.5,
+"y": 118.25,
+"w": 10.0,
+"h": 7.5
+},
+{
+"name": "Linha do tempo",
+"type": "instance",
+"x": 10.5,
+"y": 146.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 154.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/clock",
+"type": "vector",
+"x": 26.0,
+"y": 159.5,
+"w": 13.0,
+"h": 13.0
+},
+{
+"name": "Cofre",
+"type": "instance",
+"x": 10.5,
+"y": 190.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 198.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/folder",
+"type": "vector",
+"x": 26.0,
+"y": 204.5,
+"w": 13.0,
+"h": 11.0
+},
+{
+"name": "Contexto",
+"type": "instance",
+"x": 10.5,
+"y": 234.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 242.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/eye",
+"type": "vector",
+"x": 25.5,
+"y": 250.75,
+"w": 14.0,
+"h": 6.5
+},
+{
+"name": "Permissões",
+"type": "instance",
+"x": 10.5,
+"y": 278.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 286.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/shield",
+"type": "vector",
+"x": 27.0,
+"y": 291.5,
+"w": 11.0,
+"h": 13.0
+},
+{
+"name": "Quarentena",
+"type": "instance",
+"x": 10.5,
+"y": 322.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 330.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/alert",
+"type": "vector",
+"x": 26.0,
+"y": 336.25,
+"w": 13.0,
+"h": 11.5
+},
+{
+"name": "Esquecer e exportar",
+"type": "instance",
+"x": 10.5,
+"y": 366.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 374.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/trash",
+"type": "vector",
+"x": 27.0,
+"y": 379.75,
+"w": 11.0,
+"h": 12.5
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 32.0,
+"y": 410.0,
+"w": 1.0,
+"h": 463.0
+},
+{
+"name": "Ajustes",
+"type": "instance",
+"x": 10.5,
+"y": 877.0,
+"w": 44.0,
+"h": 40.0
+},
+{
+"name": "Ícone",
+"type": "instance",
+"x": 20.5,
+"y": 885.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "icon/gear",
+"type": "vector",
+"x": 26.0,
+"y": 890.5,
+"w": 13.0,
+"h": 13.0
+},
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 65.0,
+"y": 1.0,
+"w": 1574.0,
+"h": 928.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 65.0,
+"y": 1.0,
+"w": 1574.0,
+"h": 48.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 77.0,
+"y": 17.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "›  Explorador",
+"type": "text",
+"x": 174.0,
+"y": 17.0,
+"w": 79.0,
+"h": 16.0,
+"fill": "#8E8F99",
+"text": "›  Explorador"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 263.0,
+"y": 24.5,
+"w": 862.0,
+"h": 1.0
+},
+{
+"name": "Buscar ou pedir",
+"type": "instance",
+"x": 1135.0,
+"y": 9.0,
+"w": 380.0,
+"h": 32.0,
+"fill": "#1A1B21"
+},
+{
+"name": "icon/spark",
+"type": "vector",
+"x": 1146.0,
+"y": 18.5,
+"w": 13.0,
+"h": 13.0,
+"fill": "#A6A2E3"
+},
+{
+"name": "Texto",
+"type": "text",
+"x": 1167.0,
+"y": 17.5,
+"w": 286.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Buscar no conhecimento ou pedir…"
+},
+{
+"name": "Atalho",
+"type": "frame",
+"x": 1461.0,
+"y": 16.5,
+"w": 45.0,
+"h": 17.0,
+"fill": "#24252D"
+},
+{
+"name": "Ctrl K",
+"type": "text",
+"x": 1467.0,
+"y": 17.5,
+"w": 33.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Ctrl K"
+},
+{
+"name": "menu",
+"type": "frame",
+"x": 1525.0,
+"y": 10.0,
+"w": 30.0,
+"h": 30.0
+},
+{
+"name": "ícone/list",
+"type": "vector",
+"x": 1535.67,
+"y": 21.75,
+"w": 8.66,
+"h": 6.5
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 1565.0,
+"y": 17.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 1565.0,
+"y": 21.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 1569.0,
+"y": 25.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 1589.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 1593.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 1613.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 1617.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 65.0,
+"y": 49.0,
+"w": 1574.0,
+"h": 880.0,
+"fill": "#16171B"
+},
+{
+"name": "área do estado",
+"type": "frame",
+"x": 75.0,
+"y": 49.0,
+"w": 1554.0,
+"h": 870.0,
+"fill": "#18191E"
+},
+{
+"name": "estado",
+"type": "frame",
+"x": 592.0,
+"y": 359.0,
+"w": 520.0,
+"h": 250.0
+},
+{
+"name": "ícone",
+"type": "frame",
+"x": 820.0,
+"y": 359.0,
+"w": 64.0,
+"h": 64.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/alert",
+"type": "vector",
+"x": 841.5,
+"y": 381.67,
+"w": 21.0,
+"h": 18.66
+},
+{
+"name": "Não consegui abrir o ban",
+"type": "text",
+"x": 592.0,
+"y": 435.0,
+"w": 520.0,
+"h": 24.0,
+"fill": "#E2E2E6",
+"text": "Não consegui abrir o banco"
+},
+{
+"name": "O arquivo conhecimento.d",
+"type": "text",
+"x": 592.0,
+"y": 471.0,
+"w": 520.0,
+"h": 32.0,
+"fill": "#B9BAC4",
+"text": "O arquivo conhecimento.db está bloqueado por outro processo. Nada foi apagado; o cofre e os rastros do Train continuam intactos."
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 592.0,
+"y": 515.0,
+"w": 520.0,
+"h": 36.0
+},
+{
+"name": "botão · Tentar de novo",
+"type": "instance",
+"x": 667.5,
+"y": 515.0,
+"w": 126.0,
+"h": 36.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 683.5,
+"y": 525.0,
+"w": 94.0,
+"h": 16.0,
+"fill": "#1C1D24",
+"text": "Tentar de novo"
+},
+{
+"name": "botão · Abrir a pasta",
+"type": "instance",
+"x": 801.5,
+"y": 515.0,
+"w": 113.0,
+"h": 36.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 817.5,
+"y": 525.0,
+"w": 81.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Abrir a pasta"
+},
+{
+"name": "botão · Copiar o erro",
+"type": "instance",
+"x": 922.5,
+"y": 515.0,
+"w": 114.0,
+"h": 36.0
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 938.5,
+"y": 525.0,
+"w": 82.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Copiar o erro"
+},
+{
+"name": "detalhe",
+"type": "frame",
+"x": 592.0,
+"y": 563.0,
+"w": 520.0,
+"h": 46.0,
+"fill": "#121317"
+},
+{
+"name": "SQLITE_BUSY · ~/.local/s",
+"type": "text",
+"x": 602.0,
+"y": 571.0,
+"w": 500.0,
+"h": 30.0,
+"fill": "#8E8F99",
+"text": "SQLITE_BUSY · ~/.local/share/kalango/conhecimento/conhecimento.db · pid 48211"
+}
+]
+}

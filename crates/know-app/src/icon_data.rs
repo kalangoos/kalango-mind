@@ -145,7 +145,7 @@ pub const ICONS: &[IconData] = &[
         [3.3, 6.5, 3.3, 6.5, 4.9, 8.1, 4.9, 8.1],
         [4.9, 8.1, 4.9, 8.1, 7.9, 4.9, 7.9, 4.9],
     ] },
-    IconData { name: "spark", width: 13.0, height: 13.0, stroke: 1.5, fill: false, segments: &[
+    IconData { name: "spark", width: 13.0, height: 13.0, stroke: 1.5, fill: true, segments: &[
         [6.5, 0.0, 7.1, 3.6, 9.267, 5.767, 13.0, 6.5],
         [13.0, 6.5, 9.267, 7.233, 7.1, 9.4, 6.5, 13.0],
         [6.5, 13.0, 5.9, 9.4, 3.733, 7.233, 0.0, 6.5],

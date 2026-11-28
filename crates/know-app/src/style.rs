@@ -47,7 +47,7 @@ button.nav.selected { background: @k_select; }
 
 /* toolbar (48 px) */
 window.mind windowhandle, window.mind headerbar { background: transparent; box-shadow: none; border: none; }
-.toolbar { min-height: 48px; padding: 0 10px 0 12px; background: @k_bg; color: @k_text; }
+.toolbar { min-height: 48px; border-spacing: 0; padding: 0 10px 0 12px; background: @k_bg; color: @k_text; }
 .toolbar.narrow { padding: 0 10px 0 12px; }
 .app-title { font-size: 13px; font-weight: 600; }
 .searchbox { background: @k_field; border: 1px solid @k_border; border-radius: 4px; min-height: 30px; padding: 0 8px 0 10px; }
@@ -56,11 +56,11 @@ window.mind windowhandle, window.mind headerbar { background: transparent; box-s
 .kbd { background: @k_control; border-radius: 4px; padding: 1px 6px; color: @k_muted; font-size: 12px; font-weight: 600; }
 button.toolbtn { min-width: 30px; min-height: 30px; padding: 0; border-radius: 4px; background: transparent; border: none; box-shadow: none; color: @k_text2; }
 button.toolbtn:hover { background: @k_control; }
-button.winctl { min-width: 16px; min-height: 16px; padding: 0; border-radius: 99px; background: @k_surface2; border: none; box-shadow: none; color: @k_text; }
+button.winctl { min-width: 16px; min-height: 16px; margin: 0; padding: 0; border-radius: 99px; background: @k_surface2; border: none; box-shadow: none; color: @k_text; }
 button.winctl:hover { background: @k_raised; }
 button.winctl.close:hover { background: @k_red; color: @k_accent_fg; }
 menubutton.pagesel > button { min-height: 30px; padding: 0 8px 0 10px; border-radius: 4px; background: @k_surface2; border: none; box-shadow: none; color: @k_text; font-size: 12px; font-weight: 600; }
-menubutton.toolbtn > button { min-width: 30px; min-height: 30px; padding: 0; border-radius: 4px; background: transparent; border: none; box-shadow: none; color: @k_text2; }
+menubutton.toolbtn > button { min-width: 30px; min-height: 30px; margin: 0; padding: 0; border-radius: 4px; background: transparent; border: none; box-shadow: none; color: @k_text2; }
 menubutton.toolbtn > button:hover, menubutton.pagesel > button:hover { background: @k_control; }
 menubutton.btnflat > button { min-height: 36px; padding: 0 16px; border-radius: 4px; font-size: 13px; font-weight: 600; box-shadow: none; border: none; background: transparent; color: @k_text; }
 menubutton.btnflat > button:hover { background: @k_control; }

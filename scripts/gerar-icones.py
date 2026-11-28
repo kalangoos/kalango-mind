@@ -51,12 +51,15 @@ pub struct IconData {
 }
 
 pub const ICONS: &[IconData] = &[""")
+# a vector with a visible solid fill is drawn filled as well as stroked (the "faisca" of the search field)
+def filled(n):
+    return any(x.get("visible", True) and x.get("type") == "solid" and x.get("opacity", 1) > 0 for x in (n.get("fills") or []))
 r = lambda v: ("%.3f" % v).rstrip("0").rstrip(".") if abs(v) > 1e-9 else "0.0"
 f = lambda v: r(v) if "." in r(v) else r(v) + ".0"
 for name in sorted(found):
     n = found[name]; nw = n["network"]; V = nw["vertices"]
     w = (n.get("stroke") or {}).get("weight", 1.5)
-    print(f'    IconData {{ name: "{name}", width: {f(n["width"])}, height: {f(n["height"])}, stroke: {f(w)}, fill: false, segments: &[')
+    print(f'    IconData {{ name: "{name}", width: {f(n["width"])}, height: {f(n["height"])}, stroke: {f(w)}, fill: {"true" if filled(n) else "false"}, segments: &[')
     for s in nw["segments"]:
         a, b = V[s["a"]], V[s["b"]]
         row = [a["x"], a["y"], a["x"] + s["ta"][0], a["y"] + s["ta"][1], b["x"] + s["tb"][0], b["y"] + s["tb"][1], b["x"], b["y"]]
