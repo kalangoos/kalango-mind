@@ -57,3 +57,31 @@ Formato atual lido (testado contra o serviço real em `crates/know-app/src/servi
 15. **Confirmar com token.** O app não oferece "Confirmar" no Explorador nem no detalhe: confirmar é o fluxo da fila
     de revisão (com o token da seção 6 do TELAS). Quando a fila existir, o `show` deve dizer `pode_confirmar: false`
     para qualquer coisa com taint, e o app mostra o botão só quando for verdadeiro.
+
+## Sincronização do cofre (V3)
+
+Lido hoje, de verdade (testado contra o serviço real em `service_b_tests.rs`): `stats --json` (contagens, `db_bytes`,
+`tags`, `tainted_units`), `vault sync --json` → `{"import": {added, changed, unchanged, removed, ignored, assertions,
+quarantined, reviews, errors: [[caminho, mensagem]]}, "renamed": [[de, para]]}`. A tela mostra "Lendo…" enquanto o
+`vault sync` espera (o pedido bloqueia até acabar) e, ao fim, o resumo da leitura em linhas por tipo.
+
+C1. **Listar cofres e estado.** Hoje a tela diz "o serviço ainda não informa a pasta" e só tem a contagem de cofres.
+    Pedido: `vaults --json` → `[{"raiz","modo":"leitura|pasta_kalango|notas_da_pessoa","estado":"up_to_date|reading|paused|conflict",
+    "ultima_leitura":"2026-11-24T02:00:00-03:00","vigia":true,"notas":1284,"conflitos":0}]`. O app já tenta `vaults` a
+    cada abertura da tela e, se vier uma lista, mostra a pasta, o estado (Em dia, Lendo, Pausado, N conflitos) e o
+    número de conflitos; hoje a resposta é erro e as peças ficam "ainda não disponível". Há um teste que falha no dia
+    em que o serviço ganhar o comando (para tirar o aviso).
+C2. **Conflitos com diff.** Hoje o cartão "Conflitos" diz que o serviço não lista. Pedido: `vaults conflicts --json` →
+    `[{"nota","motivo":"fusao_3_vias|syncthing|marcadores_git","sua":"…","do_motor":"…"}]` (linhas do diff já
+    calculadas) e `vault resolve <nota> --keep mine|engine` (só a pessoa; nunca marcador `<<<<<<<` na nota dela).
+C3. **Progresso e leituras do dia.** Hoje só há o resumo final (contagens). Pedido: `vault sync` com progresso
+    (`--json-lines`: `{"feitas":120,"total":1284}`) ou `vaults` com `lendo: {"feitas","total"}`; e o histórico
+    `vault log --since hoje --json` → `[{"quando","tipo":"nova|alterada|movida|apagada|motor","nota","detalhe"}]`
+    (a lista do design "Hoje · 17 mudanças", com o arquivo de cada uma).
+C4. **Pausar e retomar a leitura.** `vault pause <cofre>` / `vault resume <cofre>`; hoje o vigia só se liga ou desliga
+    por `KALANGO_KNOWD_WATCH` ao iniciar o serviço. O botão "Pausar leitura" fica desligado com a explicação.
+C5. **Configuração de cada cofre.** Os três interruptores ("Notas suas: só leitura", "Escrever em Kalango/",
+    "Propriedades kalango-* nas suas notas") ficam apagados porque o serviço não diz o que cada cofre tem.
+    Pedido: `vaults --json` com `"politica": {"notas_so_leitura": true, "escreve_kalango": true, "propriedades": false}`
+    e `vault set <cofre> --propriedades on|off`.
+C6. **Notas do motor.** O número "Do motor · em Kalango/" precisa de `vaults` com `"geradas": 42`.

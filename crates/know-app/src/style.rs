@@ -263,10 +263,11 @@ textview, textview text { background: @k_field; color: @k_text2; }
 /// The full stylesheet for a theme.
 pub fn css(light: bool) -> String {
     format!(
-        "{}{}{}",
+        "{}{}{}{}",
         if light { LIGHT } else { DARK },
         if light { SELECT_LIGHT } else { SELECT_DARK },
-        RULES
+        RULES,
+        crate::ui::extra::css()
     )
 }
 
