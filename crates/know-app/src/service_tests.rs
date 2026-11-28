@@ -362,3 +362,99 @@ fn the_export_runs_with_the_default_switches_and_with_a_json_file() {
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok());
 }
+
+// ---- Explorador: search and show against the real service (invented corpus)
+
+fn imported_world() -> World {
+    let mut w = World::new();
+    w.cli(&["init", "--vault", w.data.join("cofre").to_str().unwrap()]);
+    w.cli(&["vault", "import", corpus().to_str().unwrap()]);
+    w.start();
+    w
+}
+
+#[test]
+fn the_search_finds_an_entity_and_notes_and_the_rows_are_openable() {
+    let w = imported_world();
+    let answer = api::search(&w.sock, "Farol", crate::explore::SEARCH_LIMIT).unwrap();
+    let rows = crate::explore::rows(&answer);
+    assert!(rows.iter().any(|r| r.kind == crate::explore::RowKind::Entity && r.title == "Farol"), "{rows:?}");
+    assert!(rows.iter().any(|r| r.kind == crate::explore::RowKind::Note && r.snippet.is_some()));
+    // every row that has a target can be opened by `show`, and the node says what it is
+    for r in rows.iter().filter(|r| r.target.is_some()) {
+        let n = api::show(&w.sock, r.target.as_ref().unwrap()).unwrap();
+        assert!(!n.title.is_empty(), "{r:?}");
+    }
+}
+
+#[test]
+fn an_empty_search_and_a_word_nobody_has_are_empty_not_errors() {
+    let w = imported_world();
+    assert!(crate::explore::rows(&api::search(&w.sock, "", 20).unwrap()).is_empty());
+    let none = api::search(&w.sock, "zzqxwv", 20).unwrap();
+    assert!(crate::explore::rows(&none).is_empty());
+    let phase = crate::explore::SearchPhase::from_answer("zzqxwv", Ok(none));
+    assert!(crate::explore::results_empty_text(&phase).is_some());
+}
+
+#[test]
+fn a_text_that_starts_with_a_dash_is_a_search_not_a_switch() {
+    let w = imported_world();
+    assert!(api::search(&w.sock, "-x", 5).is_ok());
+    assert!(api::search(&w.sock, "--help", 5).is_ok());
+}
+
+#[test]
+fn an_entity_shows_its_assertions_and_an_assertion_shows_its_state_and_evidence() {
+    let w = imported_world();
+    let answer = api::search(&w.sock, "Farol", 20).unwrap();
+    let ent = answer.entities.iter().find(|e| e.name == "Farol").expect("entity Farol");
+    let node = api::show(&w.sock, &ent.entity_id).unwrap();
+    assert_eq!(node.kind, crate::explore::NodeKind::Entity);
+    assert!(!node.assertions.is_empty());
+    let first = &node.assertions[0];
+    assert_eq!(first.status, crate::explore::Status::Fact);
+    let asr = api::show(&w.sock, &first.id).unwrap();
+    assert_eq!(asr.kind, crate::explore::NodeKind::Assertion);
+    let a = asr.assertion.as_ref().unwrap();
+    assert!(a.confidence > 0.0 && a.confidence <= 1.0);
+    assert!(!a.evidence.is_empty());
+    // a fact with direct evidence is not "confirmed": only a person's action creates that state
+    assert_ne!(a.status, crate::explore::Status::Confirmed);
+}
+
+#[test]
+fn outside_content_is_marked_in_the_search_and_in_the_node() {
+    let w = imported_world();
+    let answer = api::search(&w.sock, "atalhos", 20).unwrap();
+    let rows = crate::explore::rows(&answer);
+    let web = rows.iter().find(|r| r.tainted()).expect("a tainted row");
+    assert!(web.taint.iter().any(|k| k == "web"));
+    let node = api::show(&w.sock, web.target.as_ref().unwrap()).unwrap();
+    assert!(node.tainted());
+    assert!(node.taint_kinds().iter().any(|k| k == "web"));
+    // the inspector's actions never include a confirmation for it
+    assert_eq!(crate::explore::actions(&node), vec![crate::explore::Action::OpenDetail, crate::explore::Action::Forget]);
+}
+
+#[test]
+fn the_target_the_inspector_hands_to_forget_is_one_the_forget_screen_accepts() {
+    let w = imported_world();
+    let answer = api::search(&w.sock, "Farol", 20).unwrap();
+    let rows = crate::explore::rows(&answer);
+    for r in rows.iter().filter_map(|r| r.target.as_ref()).take(3) {
+        let preview = api::forget_preview(&w.sock, r).unwrap();
+        assert!(!Previewed::new(r.clone(), &preview).cascade.is_empty(), "{r}");
+    }
+    // a preview removes nothing
+    assert!(!api::search(&w.sock, "Farol", 20).unwrap().snippets.is_empty());
+}
+
+#[test]
+fn an_unknown_target_is_the_services_error() {
+    let w = imported_world();
+    match api::show(&w.sock, "ent-inexistente") {
+        Err(ApiError::Service(m)) => assert!(!m.is_empty()),
+        other => panic!("{other:?}"),
+    }
+}
