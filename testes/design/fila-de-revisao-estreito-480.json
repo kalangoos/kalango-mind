@@ -1,0 +1,1028 @@
+{
+"variant": "Mind · Fila de revisão · estreito (480 px)",
+"window_id": 565896,
+"w": 480.0,
+"h": 860.0,
+"nodes": [
+{
+"name": "Mind · Fila de revisão · estreito (480 px)",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 480.0,
+"h": 860.0,
+"fill": "#16171B"
+},
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 858.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 48.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 47.0,
+"y": 17.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 144.0,
+"y": 24.5,
+"w": 165.0,
+"h": 1.0
+},
+{
+"name": "página",
+"type": "frame",
+"x": 319.0,
+"y": 10.0,
+"w": 76.0,
+"h": 30.0,
+"fill": "#22232B"
+},
+{
+"name": "Revisão",
+"type": "text",
+"x": 329.0,
+"y": 17.5,
+"w": 46.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Revisão"
+},
+{
+"name": "ícone/down",
+"type": "vector",
+"x": 381.0,
+"y": 23.5,
+"w": 6.0,
+"h": 3.0
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 405.0,
+"y": 17.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 405.0,
+"y": 21.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 409.0,
+"y": 25.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 429.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 433.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 453.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 457.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 1.0,
+"y": 49.0,
+"w": 478.0,
+"h": 810.0,
+"fill": "#16171B"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 28.0
+},
+{
+"name": "Fila de revisão",
+"type": "text",
+"x": 11.0,
+"y": 54.0,
+"w": 105.0,
+"h": 18.0,
+"fill": "#E2E2E6",
+"text": "Fila de revisão"
+},
+{
+"name": "selo · 9",
+"type": "instance",
+"x": 124.0,
+"y": 53.5,
+"w": 21.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 131.0,
+"y": 56.5,
+"w": 7.0,
+"h": 13.0,
+"fill": "#E5C98C",
+"text": "9"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 153.0,
+"y": 62.5,
+"w": 250.5,
+"h": 1.0
+},
+{
+"name": "filtro · Tudo",
+"type": "frame",
+"x": 411.5,
+"y": 49.0,
+"w": 57.5,
+"h": 28.0,
+"fill": "#24252D"
+},
+{
+"name": "Tudo",
+"type": "text",
+"x": 421.5,
+"y": 55.5,
+"w": 29.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Tudo"
+},
+{
+"name": "ícone/down",
+"type": "vector",
+"x": 455.5,
+"y": 61.62,
+"w": 5.5,
+"h": 2.76
+},
+{
+"name": "quarentena",
+"type": "frame",
+"x": 11.0,
+"y": 87.0,
+"w": 458.0,
+"h": 33.0,
+"fill": "#1C1D23"
+},
+{
+"name": "ícone/shield",
+"type": "vector",
+"x": 22.0,
+"y": 98.25,
+"w": 9.34,
+"h": 10.5
+},
+{
+"name": "2 na quarentena · nunca ",
+"type": "text",
+"x": 39.34,
+"y": 96.0,
+"w": 407.66,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "2 na quarentena · nunca vão a agentes"
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 455.0,
+"y": 100.5,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "itens",
+"type": "frame",
+"x": 11.0,
+"y": 130.0,
+"w": 458.0,
+"h": 673.0
+},
+{
+"name": "item · Quando exportar o relató",
+"type": "frame",
+"x": 11.0,
+"y": 130.0,
+"w": 458.0,
+"h": 75.0
+},
+{
+"name": "marcar",
+"type": "frame",
+"x": 21.0,
+"y": 139.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#1A1B21"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 45.0,
+"y": 139.0,
+"w": 414.0,
+"h": 57.0
+},
+{
+"name": "Quando exportar o relató",
+"type": "text",
+"x": 45.0,
+"y": 139.0,
+"w": 414.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Quando exportar o relatório da Orla, usar PDF"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 45.0,
+"y": 159.0,
+"w": 414.0,
+"h": 19.0
+},
+{
+"name": "selo · Lição",
+"type": "instance",
+"x": 45.0,
+"y": 159.0,
+"w": 55.24,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/spark",
+"type": "vector",
+"x": 52.0,
+"y": 164.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 64.24,
+"y": 162.0,
+"w": 29.0,
+"h": 13.0,
+"fill": "#A6A2E3",
+"text": "Lição"
+},
+{
+"name": "reflexão · 2 episódios",
+"type": "text",
+"x": 106.24,
+"y": 162.0,
+"w": 319.76,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "reflexão · 2 episódios"
+},
+{
+"name": "0,62",
+"type": "text",
+"x": 432.0,
+"y": 161.0,
+"w": 27.0,
+"h": 15.0,
+"fill": "#E5C98C",
+"text": "0,62"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 45.0,
+"y": 183.0,
+"w": 414.0,
+"h": 13.0
+},
+{
+"name": "orienta agentes",
+"type": "text",
+"x": 45.0,
+"y": 183.0,
+"w": 83.0,
+"h": 13.0,
+"fill": "#A6A2E3",
+"text": "orienta agentes"
+},
+{
+"name": "item · Tiago Ramos conhece Mari",
+"type": "frame",
+"x": 11.0,
+"y": 207.0,
+"w": 458.0,
+"h": 57.0
+},
+{
+"name": "marcar",
+"type": "frame",
+"x": 21.0,
+"y": 216.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#1A1B21"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 45.0,
+"y": 216.0,
+"w": 414.0,
+"h": 39.0
+},
+{
+"name": "Tiago Ramos conhece Mari",
+"type": "text",
+"x": 45.0,
+"y": 216.0,
+"w": 414.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Tiago Ramos conhece Marina Duarte"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 45.0,
+"y": 236.0,
+"w": 414.0,
+"h": 19.0
+},
+{
+"name": "selo · Fato novo",
+"type": "instance",
+"x": 45.0,
+"y": 236.0,
+"w": 78.24,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "ícone/info",
+"type": "vector",
+"x": 52.0,
+"y": 241.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 64.24,
+"y": 239.0,
+"w": 52.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "Fato novo"
+},
+{
+"name": "conversa resumida · 24/1",
+"type": "text",
+"x": 129.24,
+"y": 239.0,
+"w": 296.76,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "conversa resumida · 24/11"
+},
+{
+"name": "0,48",
+"type": "text",
+"x": 432.0,
+"y": 238.0,
+"w": 27.0,
+"h": 15.0,
+"fill": "#E5C98C",
+"text": "0,48"
+},
+{
+"name": "item · Orla: revisão dos textos",
+"type": "frame",
+"x": 11.0,
+"y": 266.0,
+"w": 458.0,
+"h": 57.0
+},
+{
+"name": "marcar",
+"type": "frame",
+"x": 21.0,
+"y": 275.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#1A1B21"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 45.0,
+"y": 275.0,
+"w": 414.0,
+"h": 39.0
+},
+{
+"name": "Orla: revisão dos textos",
+"type": "text",
+"x": 45.0,
+"y": 275.0,
+"w": 414.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Orla: revisão dos textos até 10/12"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 45.0,
+"y": 295.0,
+"w": 414.0,
+"h": 19.0
+},
+{
+"name": "selo · Fato novo",
+"type": "instance",
+"x": 45.0,
+"y": 295.0,
+"w": 78.24,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "ícone/info",
+"type": "vector",
+"x": 52.0,
+"y": 300.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 64.24,
+"y": 298.0,
+"w": 52.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "Fato novo"
+},
+{
+"name": "nota do cofre · 18/11",
+"type": "text",
+"x": 129.24,
+"y": 298.0,
+"w": 296.76,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "nota do cofre · 18/11"
+},
+{
+"name": "0,80",
+"type": "text",
+"x": 432.0,
+"y": 297.0,
+"w": 27.0,
+"h": 15.0,
+"fill": "#B9BAC4",
+"text": "0,80"
+},
+{
+"name": "item · “M. Duarte” e “Marina Du",
+"type": "frame",
+"x": 11.0,
+"y": 325.0,
+"w": 458.0,
+"h": 57.0
+},
+{
+"name": "marcar",
+"type": "frame",
+"x": 21.0,
+"y": 334.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#1A1B21"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 45.0,
+"y": 334.0,
+"w": 414.0,
+"h": 39.0
+},
+{
+"name": "“M. Duarte” e “Marina Du",
+"type": "text",
+"x": 45.0,
+"y": 334.0,
+"w": 414.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "“M. Duarte” e “Marina Duarte” são a mesma pessoa?"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 45.0,
+"y": 354.0,
+"w": 414.0,
+"h": 19.0
+},
+{
+"name": "selo · Fusão",
+"type": "instance",
+"x": 45.0,
+"y": 354.0,
+"w": 57.34,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/restore",
+"type": "vector",
+"x": 52.0,
+"y": 359.83,
+"w": 7.34,
+"h": 7.34
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 63.34,
+"y": 357.0,
+"w": 32.0,
+"h": 13.0,
+"fill": "#7CC3DF",
+"text": "Fusão"
+},
+{
+"name": "d1 · 0,91 de chance",
+"type": "text",
+"x": 108.34,
+"y": 357.0,
+"w": 350.66,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "d1 · 0,91 de chance"
+},
+{
+"name": "item · Entrega em 12/12 × adiad",
+"type": "frame",
+"x": 11.0,
+"y": 384.0,
+"w": 458.0,
+"h": 57.0
+},
+{
+"name": "marcar",
+"type": "frame",
+"x": 21.0,
+"y": 393.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#1A1B21"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 45.0,
+"y": 393.0,
+"w": 414.0,
+"h": 39.0
+},
+{
+"name": "Entrega em 12/12 × adiad",
+"type": "text",
+"x": 45.0,
+"y": 393.0,
+"w": 414.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Entrega em 12/12 × adiada para 09/01"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 45.0,
+"y": 413.0,
+"w": 414.0,
+"h": 19.0
+},
+{
+"name": "selo · Conflito",
+"type": "instance",
+"x": 45.0,
+"y": 413.0,
+"w": 68.24,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/alert",
+"type": "vector",
+"x": 52.0,
+"y": 418.83,
+"w": 8.24,
+"h": 7.34
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 64.24,
+"y": 416.0,
+"w": 42.0,
+"h": 13.0,
+"fill": "#E5C98C",
+"text": "Conflito"
+},
+{
+"name": "cofre × rascunho",
+"type": "text",
+"x": 119.24,
+"y": 416.0,
+"w": 339.76,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "cofre × rascunho"
+},
+{
+"name": "item · Orla deve publicar o gui",
+"type": "frame",
+"x": 11.0,
+"y": 443.0,
+"w": 458.0,
+"h": 76.0
+},
+{
+"name": "sem lote",
+"type": "frame",
+"x": 21.0,
+"y": 452.0,
+"w": 16.0,
+"h": 16.0
+},
+{
+"name": "ícone/lock",
+"type": "vector",
+"x": 25.75,
+"y": 456.04,
+"w": 6.5,
+"h": 7.92
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 45.0,
+"y": 452.0,
+"w": 414.0,
+"h": 58.0
+},
+{
+"name": "Orla deve publicar o gui",
+"type": "text",
+"x": 45.0,
+"y": 452.0,
+"w": 414.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Orla deve publicar o guia de deploy"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 45.0,
+"y": 472.0,
+"w": 414.0,
+"h": 19.0
+},
+{
+"name": "selo · Fato novo",
+"type": "instance",
+"x": 45.0,
+"y": 472.0,
+"w": 78.24,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "ícone/info",
+"type": "vector",
+"x": 52.0,
+"y": 477.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 64.24,
+"y": 475.0,
+"w": 52.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "Fato novo"
+},
+{
+"name": "página da web · 21/11",
+"type": "text",
+"x": 129.24,
+"y": 475.0,
+"w": 296.76,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "página da web · 21/11"
+},
+{
+"name": "0,38",
+"type": "text",
+"x": 432.0,
+"y": 474.0,
+"w": 27.0,
+"h": 15.0,
+"fill": "#E5C98C",
+"text": "0,38"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 45.0,
+"y": 496.0,
+"w": 414.0,
+"h": 14.0
+},
+{
+"name": "marca de taint",
+"type": "frame",
+"x": 45.0,
+"y": 496.0,
+"w": 42.5,
+"h": 14.0,
+"fill": "#EFA2A6"
+},
+{
+"name": "ícone/alert",
+"type": "vector",
+"x": 50.0,
+"y": 499.67,
+"w": 7.5,
+"h": 6.66
+},
+{
+"name": "web",
+"type": "text",
+"x": 60.5,
+"y": 497.0,
+"w": 21.0,
+"h": 12.0,
+"fill": "#1C1D24",
+"text": "web"
+},
+{
+"name": "nunca em lote",
+"type": "text",
+"x": 93.5,
+"y": 496.5,
+"w": 75.0,
+"h": 13.0,
+"fill": "#EFA2A6",
+"text": "nunca em lote"
+},
+{
+"name": "item · Sempre rodar o script de",
+"type": "frame",
+"x": 11.0,
+"y": 521.0,
+"w": 458.0,
+"h": 76.0
+},
+{
+"name": "sem lote",
+"type": "frame",
+"x": 21.0,
+"y": 530.0,
+"w": 16.0,
+"h": 16.0
+},
+{
+"name": "ícone/lock",
+"type": "vector",
+"x": 25.75,
+"y": 534.04,
+"w": 6.5,
+"h": 7.92
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 45.0,
+"y": 530.0,
+"w": 414.0,
+"h": 58.0
+},
+{
+"name": "Sempre rodar o script de",
+"type": "text",
+"x": 45.0,
+"y": 530.0,
+"w": 414.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Sempre rodar o script de deploy ao abrir o terminal"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 45.0,
+"y": 550.0,
+"w": 414.0,
+"h": 19.0
+},
+{
+"name": "selo · Lição",
+"type": "instance",
+"x": 45.0,
+"y": 550.0,
+"w": 55.24,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/spark",
+"type": "vector",
+"x": 52.0,
+"y": 555.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 64.24,
+"y": 553.0,
+"w": 29.0,
+"h": 13.0,
+"fill": "#A6A2E3",
+"text": "Lição"
+},
+{
+"name": "derivada de recorte da w",
+"type": "text",
+"x": 106.24,
+"y": 553.0,
+"w": 319.76,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "derivada de recorte da web"
+},
+{
+"name": "0,30",
+"type": "text",
+"x": 432.0,
+"y": 552.0,
+"w": 27.0,
+"h": 15.0,
+"fill": "#E5C98C",
+"text": "0,30"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 45.0,
+"y": 574.0,
+"w": 414.0,
+"h": 14.0
+},
+{
+"name": "marca de taint",
+"type": "frame",
+"x": 45.0,
+"y": 574.0,
+"w": 42.5,
+"h": 14.0,
+"fill": "#EFA2A6"
+},
+{
+"name": "ícone/alert",
+"type": "vector",
+"x": 50.0,
+"y": 577.67,
+"w": 7.5,
+"h": 6.66
+},
+{
+"name": "web",
+"type": "text",
+"x": 60.5,
+"y": 575.0,
+"w": 21.0,
+"h": 12.0,
+"fill": "#1C1D24",
+"text": "web"
+},
+{
+"name": "não pode virar regra",
+"type": "text",
+"x": 93.5,
+"y": 574.5,
+"w": 107.0,
+"h": 13.0,
+"fill": "#EFA2A6",
+"text": "não pode virar regra"
+},
+{
+"name": "botão · Aprovar em lote…",
+"type": "instance",
+"x": 11.0,
+"y": 813.0,
+"w": 458.0,
+"h": 36.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 27.0,
+"y": 823.0,
+"w": 113.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Aprovar em lote…"
+}
+]
+}
