@@ -45,8 +45,7 @@ impl Config {
             db: know_store::default_db_path(),
             socket,
             idle,
-            agent_slice: std::env::var("KALANGO_KNOWD_AGENT_SLICE")
-                .unwrap_or_else(|_| peer::AGENTS_SLICE.into()),
+            agent_slice: peer::agents_slice(),
             watch_vaults: std::env::var("KALANGO_KNOWD_WATCH").as_deref() != Ok("0"),
             max_connections: std::env::var("KALANGO_KNOWD_MAX_CONN")
                 .ok()
