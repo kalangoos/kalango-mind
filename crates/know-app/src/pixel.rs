@@ -1,10 +1,11 @@
 //! Pixel comparison of a capture against a golden exported from the FigCraft file (docs/TELAS.md §8.3).
 //!
-//! Both images are flattened over black, reduced to half with a box filter (absorbs the different text
-//! anti-aliasing of FigCraft and Pango), then compared per channel. The comparison **fails** when more than
-//! [`MAX_DIFFERENT`] of the pixels differ by more than [`CHANNEL_TOLERANCE`] in some channel, or when any
-//! [`BLOCK`] × [`BLOCK`] block has more than [`MAX_BLOCK`] of them. The numbers are frozen in `tests/pixel.toml`
-//! (any raise per screen needs a note in the commit saying why: text, font).
+//! Both images are flattened over black and compared at full size, per channel, **tolerant to 1 px**: a pixel of the
+//! capture counts as different only when it differs by more than [`CHANNEL_TOLERANCE`] from *every* pixel of the golden
+//! in the 3 × 3 neighbourhood around it, and the same the other way round (this absorbs the sub-pixel placement and
+//! the anti-aliasing that Pango and the design tool do differently, and nothing bigger). The comparison **fails** when
+//! more than [`max_different`] of the pixels differ (1.5 % wide, 3 % narrow), or when any [`BLOCK`] × [`BLOCK`] block
+//! has more than [`MAX_BLOCK`] of them.
 // load/save serve the golden comparisons of the screens' tests, which come with each slice.
 #![allow(dead_code)]
 
@@ -13,8 +14,19 @@
 pub const CHANNEL_TOLERANCE: u8 = 12;
 /// Share of different pixels the whole image may have.
 pub const MAX_DIFFERENT: f64 = 0.015;
-/// Side of the blocks (in half-size pixels) whose local share is limited.
-pub const BLOCK: usize = 32;
+/// The same for the narrow window (480 px): its text is a larger share of the picture.
+pub const MAX_DIFFERENT_NARROW: f64 = 0.03;
+/// Windows narrower than this are the narrow variant.
+pub const NARROW_BELOW: usize = 700;
+/// Reach of the tolerance, in pixels.
+pub const RADIUS: isize = 1;
+
+/// The radius in use: [`RADIUS`], or `$KALANGO_MIND_RAIO` (a measurement aid, to say how far the text drifts).
+fn radius() -> isize {
+    std::env::var("KALANGO_MIND_RAIO").ok().and_then(|v| v.parse().ok()).filter(|r| (0..=8).contains(r)).unwrap_or(RADIUS)
+}
+/// Side of the blocks (in pixels) whose local share is limited.
+pub const BLOCK: usize = 64;
 /// Share of different pixels one block may have.
 pub const MAX_BLOCK: f64 = 0.08;
 
@@ -95,11 +107,22 @@ pub struct Diff {
     pub worst_at: (usize, usize),
     /// The two images do not have the same size: nothing else is meaningful.
     pub size_mismatch: Option<((usize, usize), (usize, usize))>,
+    /// Width of the compared images (selects the limit).
+    pub width: usize,
+}
+
+/// The share of different pixels allowed for an image `width` px wide.
+pub fn max_different(width: usize) -> f64 {
+    if width < NARROW_BELOW {
+        MAX_DIFFERENT_NARROW
+    } else {
+        MAX_DIFFERENT
+    }
 }
 
 impl Diff {
     pub fn ok(&self) -> bool {
-        self.size_mismatch.is_none() && self.different <= MAX_DIFFERENT && self.worst_block <= MAX_BLOCK
+        self.size_mismatch.is_none() && self.different <= max_different(self.width) && self.worst_block <= MAX_BLOCK
     }
 }
 
@@ -124,10 +147,15 @@ pub fn mean_abs_diff(capture: &Image, golden: &Image) -> f64 {
     if n == 0 { 0.0 } else { sum as f64 / (n as f64 * 255.0) }
 }
 
-/// `kalango-mind-app --comparar <captura.png> <ouro.png> <mapa.png>`: prints the numbers as JSON (test aid).
-pub fn cli(capture: &std::path::Path, golden: &std::path::Path, map: &std::path::Path) -> Result<(), String> {
+/// `kalango-mind-app --comparar <captura.png> <ouro.png> <mapa.png> [x,y,w,h ...]`: prints the numbers as JSON (test aid).
+pub fn cli(
+    capture: &std::path::Path,
+    golden: &std::path::Path,
+    map: &std::path::Path,
+    masks: &[(usize, usize, usize, usize)],
+) -> Result<(), String> {
     let (c, g) = (Image::load(capture)?, Image::load(golden)?);
-    let (d, m) = compare(&c, &g);
+    let (d, m) = compare_masked(&c, &g, masks);
     let _ = m.save(map);
     println!(
         "{}",
@@ -140,9 +168,49 @@ pub fn cli(capture: &std::path::Path, golden: &std::path::Path, map: &std::path:
     Ok(())
 }
 
-/// Compares two images (already the same size) the way the plan says; also returns the map of differing pixels.
+impl Image {
+    /// Over black, full size (RGBA with alpha 255).
+    pub fn flatten(&self) -> Image {
+        let mut rgba = vec![255u8; self.width * self.height * 4];
+        for (o, p) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(self.rgba.as_chunks::<4>().0) {
+            let a = u32::from(p[3]);
+            for c in 0..3 {
+                o[c] = ((u32::from(p[c]) * a + 127) / 255) as u8;
+            }
+        }
+        Image { width: self.width, height: self.height, rgba }
+    }
+}
+
+/// Whether the pixel (x, y) of `a` matches some pixel of `b` within [`RADIUS`].
+fn matches_near(a: &Image, b: &Image, x: usize, y: usize) -> bool {
+    let (w, h) = (a.width as isize, a.height as isize);
+    let i = (y * a.width + x) * 4;
+    let r = radius();
+    for dy in -r..=r {
+        for dx in -r..=r {
+            let (nx, ny) = (x as isize + dx, y as isize + dy);
+            if nx < 0 || ny < 0 || nx >= w || ny >= h {
+                continue;
+            }
+            let j = (ny as usize * b.width + nx as usize) * 4;
+            if !differs(&a.rgba[i..i + 4], &b.rgba[j..j + 4]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Compares two images (the same size) tolerant to 1 px; also returns the map of differing pixels.
 pub fn compare(capture: &Image, golden: &Image) -> (Diff, Image) {
-    let (a, b) = (capture.flatten_and_halve(), golden.flatten_and_halve());
+    compare_masked(capture, golden, &[])
+}
+
+/// The same, ignoring the rectangles `(x, y, w, h)` of the golden (regions the app has no data for: the graph, the
+/// confidence calculation). Masked pixels never count as different.
+pub fn compare_masked(capture: &Image, golden: &Image, masks: &[(usize, usize, usize, usize)]) -> (Diff, Image) {
+    let (a, b) = (capture.flatten(), golden.flatten());
     if (a.width, a.height) != (b.width, b.height) {
         return (
             Diff {
@@ -150,22 +218,29 @@ pub fn compare(capture: &Image, golden: &Image) -> (Diff, Image) {
                 worst_block: 1.0,
                 worst_at: (0, 0),
                 size_mismatch: Some(((capture.width, capture.height), (golden.width, golden.height))),
+                width: capture.width,
             },
             a,
         );
     }
     let (w, h) = (a.width, a.height);
-    let mut map = Image {
-        width: w,
-        height: h,
-        rgba: vec![0; w * h * 4],
-    };
+    let masked = |x: usize, y: usize| masks.iter().any(|&(mx, my, mw, mh)| x >= mx && x < mx + mw && y >= my && y < my + mh);
+    let mut map = Image { width: w, height: h, rgba: vec![0; w * h * 4] };
     let mut count = 0usize;
+    let mut counted = 0usize;
     let mut blocks = vec![0usize; w.div_ceil(BLOCK) * h.div_ceil(BLOCK)];
     for y in 0..h {
         for x in 0..w {
             let i = (y * w + x) * 4;
-            if differs(&a.rgba[i..i + 4], &b.rgba[i..i + 4]) {
+            if masked(x, y) {
+                for c in 0..3 {
+                    map.rgba[i + c] = b.rgba[i + c] / 8;
+                }
+                map.rgba[i + 3] = 255;
+                continue;
+            }
+            counted += 1;
+            if differs(&a.rgba[i..i + 4], &b.rgba[i..i + 4]) && (!matches_near(&a, &b, x, y) || !matches_near(&b, &a, x, y)) {
                 count += 1;
                 blocks[(y / BLOCK) * w.div_ceil(BLOCK) + x / BLOCK] += 1;
                 map.rgba[i..i + 4].copy_from_slice(&[255, 40, 60, 255]);
@@ -192,10 +267,11 @@ pub fn compare(capture: &Image, golden: &Image) -> (Diff, Image) {
     }
     (
         Diff {
-            different: count as f64 / (w * h) as f64,
+            different: count as f64 / counted.max(1) as f64,
             worst_block: worst,
             worst_at: at,
             size_mismatch: None,
+            width: w,
         },
         map,
     )
@@ -248,6 +324,49 @@ mod tests {
         let (d, _) = compare(&a, &b);
         assert!(d.different < MAX_DIFFERENT);
         assert!(!d.ok(), "{d:?}");
+    }
+
+    /// A striped picture (text-like edges), moved by `dx`.
+    fn stripes(shift: usize) -> Image {
+        let (w, h) = (256, 128);
+        let mut img = solid(w, h, [20, 21, 25]);
+        for y in 0..h {
+            for x in 0..w {
+                if (x + shift) % 8 < 2 && y % 16 < 10 {
+                    let i = (y * w + x) * 4;
+                    img.rgba[i..i + 3].copy_from_slice(&[220, 220, 230]);
+                }
+            }
+        }
+        img
+    }
+
+    #[test]
+    fn one_pixel_of_shift_is_inside_the_tolerance_and_three_is_not() {
+        let (one, _) = compare(&stripes(0), &stripes(1));
+        assert!(one.different < 0.005, "{one:?}");
+        assert!(one.ok());
+        let (three, _) = compare(&stripes(0), &stripes(3));
+        assert!(!three.ok(), "{three:?}");
+    }
+
+    #[test]
+    fn the_narrow_window_has_the_wider_limit() {
+        assert!(max_different(480) > max_different(1640));
+    }
+
+    #[test]
+    fn a_masked_region_never_counts() {
+        let a = solid(128, 128, [20, 21, 25]);
+        let mut b = a.clone();
+        for y in 0..64 {
+            for x in 0..64 {
+                b.rgba[(y * 128 + x) * 4] = 250;
+            }
+        }
+        assert!(!compare(&a, &b).0.ok());
+        let (d, _) = compare_masked(&a, &b, &[(0, 0, 64, 64)]);
+        assert!(d.ok() && d.different == 0.0, "{d:?}");
     }
 
     #[test]

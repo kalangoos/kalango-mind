@@ -208,9 +208,9 @@ scale slider { background: @k_knob; border-radius: 99px; min-width: 14px; min-he
 /* state pages (Estado: vazio / motor desligado / erro): sunken area, icon box, title, text, error detail */
 .state-area { background: @k_sunken; border: 1px solid @k_border; border-radius: 6px; padding: 24px; }
 .state-icon { background: @k_surface2; border-radius: 8px; min-width: 64px; min-height: 64px; }
-.state-title { font-size: 20px; font-weight: 600; }
+.state-title { font-size: 20px; font-weight: 600;  }
 .state-text { font-size: 13px; color: @k_text2; }
-.error-detail { background: @k_field; border: 1px solid @k_border; border-radius: 4px; padding: 6px 8px; font-size: 10px; color: @k_text2; }
+.error-detail { background: @k_base; border: none; border-radius: 4px; padding: 8px 10px; font-size: 11px; color: @k_muted; }
 button.menuitem { padding: 6px 10px; border-radius: 4px; min-height: 28px; }
 /* first use: step cards, vault choices, radio */
 .fu-card { padding: 14px; }

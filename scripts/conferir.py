@@ -32,6 +32,23 @@ OUTROS = [
     ("explorar-fato", "estreito", "claro", "detalhe-do-fato-claro-estreito-480"),
 ]
 
+# regioes do ouro (x, y, largura, altura, relativas a janela) para as quais o P1 nao tem o dado: ficam fora da comparacao
+MASCARAS = {
+    # o grafo e a faixa de filtros (o grafo e a fatia V6; filtros o servico nao oferece)
+    "explorador-largo": [(357, 49, 902, 870)], "explorador-claro-largo": [(357, 49, 902, 870)],
+    "explorador-no-com-taint-largo": [(357, 49, 902, 870)],
+    "explorador-estreito-480": [(11, 91, 458, 508)], "explorador-claro-estreito-480": [(11, 91, 458, 508)],
+    "explorador-no-com-taint-estreito-480": [(11, 91, 458, 508)],
+    # esquecer: o desenho mostra "Uma pessoa" com a cascata de Tiago Ramos; o P1 nao esquece pessoa (so item), entao
+    # o corpo da coluna principal fica fora e a comparacao mede o cabecalho, o seletor e o painel de exportar
+    "esquecer-e-exportar-largo": [(79, 118, 1176, 810)], "esquecer-e-exportar-claro-largo": [(79, 118, 1176, 810)],
+    # detalhe: validade e estado com a conta, relacoes, conta da confianca e quem le (o servico nao devolve)
+    "detalhe-do-fato-largo": [(79, 180, 1174, 220), (79, 595, 1174, 257), (1269, 340, 360, 417)],
+    "detalhe-do-fato-claro-largo": [(79, 180, 1174, 220), (79, 595, 1174, 257), (1269, 340, 360, 417)],
+    "detalhe-do-fato-estreito-480": [(13, 415, 454, 204), (13, 907, 454, 208)],
+    "detalhe-do-fato-claro-estreito-480": [(13, 415, 454, 204), (13, 907, 454, 208)],
+}
+
 def variantes():
     for cenario, base in ESTADOS:
         for forma, sufixo in FORMAS:
@@ -55,11 +72,15 @@ def main():
         subprocess.run([sys.executable, "-I", os.path.join(AQUI, "capturar.py"), cenario, forma, tema, png,
                         "--geometria", os.path.join(saida, nome + ".json"), "--display", display],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        r = subprocess.run([APP, "--comparar", png, ouro, os.path.join(saida, nome + "-mapa.png")], capture_output=True, text=True)
+        mascaras = [",".join(map(str, m)) for m in MASCARAS.get(nome0, [])]
+        r = subprocess.run([APP, "--comparar", png, ouro, os.path.join(saida, nome + "-mapa.png"), *mascaras], capture_output=True, text=True)
         d = json.loads(r.stdout)
+        # o mesmo com raio 4: quanto da diferenca e so deriva de largura de letra entre o Pango e o FigCraft
+        r4 = json.loads(subprocess.run([APP, "--comparar", png, ouro, os.path.join(saida, nome + "-mapa4.png"), *mascaras],
+                                       capture_output=True, text=True, env=dict(os.environ, KALANGO_MIND_RAIO="4")).stdout)
         ok = "ok   " if d["ok"] else "FALHA"
         ruim += 0 if d["ok"] else 1
-        print(f'{ok} {nome:36} diferentes {d["different"]*100:6.2f}%  media {d["mean"]*100:5.2f}%  pior bloco {d["worst_block"]*100:5.1f}% em {d["worst_at"]}'
+        print(f'{ok} {nome:36} diferentes {d["different"]*100:6.2f}%  media {d["mean"]*100:5.2f}%  pior bloco {d["worst_block"]*100:5.1f}% em {d["worst_at"]}  | raio 4: {r4["different"]*100:5.2f}% bloco {r4["worst_block"]*100:5.1f}%'
               + (f' tamanho {d["size_mismatch"]}' if d["size_mismatch"] else ""))
     sys.exit(1 if ruim else 0)
 

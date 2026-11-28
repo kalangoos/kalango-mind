@@ -44,10 +44,18 @@ fn main() -> gtk::glib::ExitCode {
             }
             "--comparar" => {
                 let (Some(c), Some(g), Some(m)) = (args.next(), args.next(), args.next()) else {
-                    eprintln!("kalango-mind-app: --comparar <captura.png> <ouro.png> <mapa.png>");
+                    eprintln!("kalango-mind-app: --comparar <captura.png> <ouro.png> <mapa.png> [x,y,w,h ...]");
                     return gtk::glib::ExitCode::FAILURE;
                 };
-                return match pixel::cli(c.as_ref(), g.as_ref(), m.as_ref()) {
+                // the rest are rectangles of the golden to ignore (no data in the app for them)
+                let masks: Vec<(usize, usize, usize, usize)> = args
+                    .by_ref()
+                    .filter_map(|r| {
+                        let v: Vec<usize> = r.split(',').filter_map(|n| n.parse().ok()).collect();
+                        (v.len() == 4).then(|| (v[0], v[1], v[2], v[3]))
+                    })
+                    .collect();
+                return match pixel::cli(c.as_ref(), g.as_ref(), m.as_ref(), &masks) {
                     Ok(()) => gtk::glib::ExitCode::SUCCESS,
                     Err(e) => {
                         eprintln!("kalango-mind-app: {e}");

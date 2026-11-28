@@ -100,7 +100,7 @@ impl Browse {
         let list_col = vbox(0);
         list_col.add_css_class("panel");
         list_col.set_widget_name("results-panel");
-        list_col.set_size_request(240, -1);
+        list_col.set_size_request(272, -1);
         list_col.set_hexpand(false);
         let head = hbox(8);
         head.add_css_class("panel-header");
@@ -158,7 +158,7 @@ impl Browse {
         let inspector_col = vbox(0);
         inspector_col.add_css_class("panel");
         inspector_col.set_widget_name("inspector-panel");
-        inspector_col.set_size_request(320, -1);
+        inspector_col.set_size_request(360, -1);
         inspector_col.set_hexpand(false);
         let inspector = vbox(12);
         inspector.add_css_class("panel-body");
@@ -209,7 +209,7 @@ impl Browse {
         self.inspector_col.set_hexpand(narrow);
         self.list_col.set_hexpand(false);
         self.inspector_col.set_vexpand(narrow);
-        self.inspector_col.set_size_request(if narrow { -1 } else { 320 }, -1);
+        self.inspector_col.set_size_request(if narrow { -1 } else { 360 }, -1);
         self.center.set_vexpand(true);
         self.center.set_size_request(-1, if narrow { 190 } else { -1 });
     }

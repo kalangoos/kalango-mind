@@ -27,13 +27,13 @@ PASSOS = {
 BUSCA = lambda texto: [("clique", "search-entry"), ("tipo", texto), ("espera", 3.0)]
 PASSOS.update({
     "explorar-vazio": [("espera", 1.0)],
-    "explorar": BUSCA("Farol"),
+    "explorar": BUSCA("Orla"),
     "explorar-taint": BUSCA("atalhos"),
     "explorar-sem-resultado": BUSCA("zzqx"),
-    "explorar-grafo": BUSCA("Farol") + [("clique", "tab-graph"), ("espera", 1.0)],
-    "explorar-detalhe": BUSCA("Farol") + [("clique", "btn-detail"), ("espera", 2.0)],
-    "explorar-fato": BUSCA("Farol") + [("clique", "assertion-0"), ("espera", 2.0)],
-    "explorar-esquecer": BUSCA("Farol") + [("clique", "btn-forget-node"), ("espera", 2.5)],
+    "explorar-grafo": BUSCA("Orla") + [("clique", "tab-graph"), ("espera", 1.0)],
+    "explorar-detalhe": BUSCA("Orla") + [("clique", "btn-detail"), ("espera", 2.0)],
+    "explorar-fato": BUSCA("Orla") + [("clique", "assertion-0"), ("espera", 2.0)],
+    "explorar-esquecer": BUSCA("Orla") + [("clique", "btn-forget-node"), ("espera", 2.5)],
 })
 
 
@@ -108,7 +108,7 @@ def main():
         "[Settings]\ngtk-xft-hinting=1\ngtk-xft-hintstyle=hintnone\ngtk-xft-antialias=1\ngtk-xft-rgba=none\ngtk-xft-dpi=98304\ngtk-hint-font-metrics=0\n")
     env = dict(os.environ, KALANGO_MIND_SEM_HINTING=os.environ.get("KALANGO_MIND_SEM_HINTING", "1"), FONTCONFIG_FILE=fc, XDG_RUNTIME_DIR=run, XDG_DATA_HOME=data, XDG_STATE_HOME=state, HOME=base,
                KALANGO_KNOWD_WATCH="0", KALANGO_KNOWD_IDLE_SECS="3600", KALANGO_MIND_NON_UNIQUE="1",
-               KALANGO_MIND_KNOWD=KNOWD, DISPLAY=display, GSK_RENDERER="cairo", GDK_SCALE="1",
+               KALANGO_MIND_KNOWD=KNOWD, DISPLAY=display, GSK_RENDERER=os.environ.get("GSK_RENDERER", "cairo"), GDK_SCALE="1",
                KALANGO_MIND_TAMANHO="1640x930" if forma == "largo" else "480x860",
                KALANGO_MIND_TEMA=tema, KALANGO_MIND_CAPTURA=saida, KALANGO_MIND_CAPTURA_MS="2500",
                KALANGO_MIND_TIMEOUT_MS="600", KALANGO_MIND_SONDA_S="3600", LANG="pt_BR.UTF-8", LANGUAGE="pt_BR")

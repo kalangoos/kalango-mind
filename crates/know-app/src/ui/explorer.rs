@@ -384,6 +384,7 @@ impl Explorer {
                     let l = widgets::wrapping(d, &["mono", "error-detail"]);
                     l.set_selectable(true);
                     l.set_xalign(0.0);
+                    widgets::line_height(&l, 15);
                     l.set_widget_name("error-detail");
                     self.body.append(&l);
                 }
