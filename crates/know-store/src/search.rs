@@ -119,7 +119,7 @@ pub fn fts_query(q: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
-fn scope_params(filter: &ScopeFilter, first: usize) -> (String, Vec<Value>) {
+pub(crate) fn scope_params(filter: &ScopeFilter, first: usize) -> (String, Vec<Value>) {
     let scopes: Vec<String> = filter.scopes().iter().map(Scope::to_string).collect();
     let ph: Vec<String> = (0..scopes.len())
         .map(|i| format!("?{}", first + i))
@@ -155,6 +155,18 @@ impl Store {
         let Some(m) = fts_query(q) else {
             return Ok(Vec::new());
         };
+        self.with_budget(budget, |deadline| {
+            self.search_inner(q, &m, filter, limit, deadline)
+        })
+    }
+
+    /// Runs `f` under a time budget: a watchdog interrupts the running SQL statement when it ends, and `f` gets the
+    /// deadline for its own loops. The overrun is reported as "the search took too long".
+    pub(crate) fn with_budget<T>(
+        &self,
+        budget: std::time::Duration,
+        f: impl FnOnce(std::time::Instant) -> Result<T>,
+    ) -> Result<T> {
         let deadline = std::time::Instant::now() + budget;
         // a watchdog interrupts the running SQL statement when the budget ends
         let handle = self.conn().get_interrupt_handle();
@@ -172,7 +184,7 @@ impl Store {
                 }
             }
         });
-        let r = self.search_inner(q, &m, filter, limit, deadline);
+        let r = f(deadline);
         let _ = done.send(());
         let _ = dog.join();
         match r {
@@ -185,7 +197,7 @@ impl Store {
         }
     }
 
-    fn search_inner(
+    pub(crate) fn search_inner(
         &self,
         q: &str,
         m: &str,
@@ -195,6 +207,17 @@ impl Store {
     ) -> Result<Vec<Hit>> {
         let ranking = self.ranking_for(q)?;
         let ranked = self.ranked_ids(m, filter, limit, ranking)?;
+        self.hits_for(ranked, q, ranking, deadline)
+    }
+
+    /// The hits (snippets built only here) for ranked unit ids.
+    pub(crate) fn hits_for(
+        &self,
+        ranked: Vec<(i64, f64)>,
+        q: &str,
+        ranking: Ranking,
+        deadline: std::time::Instant,
+    ) -> Result<Vec<Hit>> {
         let mut detail = self.conn().prepare_cached(
             "SELECT d.path, u.block_ref, u.title, u.provenance, u.taint, u.sensitivity, u.in_facts
              FROM units u LEFT JOIN documents d ON d.id = u.document_id WHERE u.id = ?1",

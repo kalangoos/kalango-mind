@@ -413,7 +413,16 @@ fn reads_only(cmd: &commands::Cmd) -> bool {
     use commands::Cmd;
     matches!(
         cmd,
-        Cmd::Search { .. } | Cmd::Show { .. } | Cmd::Status | Cmd::Stats
+        Cmd::Search { .. }
+            | Cmd::Show { .. }
+            | Cmd::Status
+            | Cmd::Stats
+            | Cmd::Vaults
+            | Cmd::Reviews { .. }
+            | Cmd::Review { .. }
+            | Cmd::Quarantine {
+                cmd: commands::QuarantineCmd::List { .. }
+            }
     )
 }
 
@@ -457,10 +466,16 @@ fn run_cli_within(
     pause: Duration,
 ) -> Output {
     // while forgetting, the watchers hold still (no WAL readers, no re-reading a mirror being removed)
-    let forgetting = matches!(cli.cmd, commands::Cmd::Forget { yes: true, .. });
+    let forgetting = matches!(
+        cli.cmd,
+        commands::Cmd::Forget { yes: true, .. }
+            | commands::Cmd::Quarantine {
+                cmd: commands::QuarantineCmd::Drop { .. } | commands::QuarantineCmd::Release { .. }
+            }
+    );
     if forgetting {
         match with_watchers_paused(gate, pause, || {
-            commands::execute(cli, store, &Ctx { served: true })
+            commands::execute(cli, store, &Ctx::served_person())
         }) {
             Some(o) => o,
             None => Output {
@@ -473,13 +488,13 @@ fn run_cli_within(
             },
         }
     } else {
-        commands::execute(cli, store, &Ctx { served: true })
+        commands::execute(cli, store, &Ctx::served_person())
     }
 }
 
 /// Work for the writer thread. Each job holds its slot of the write queue until it is done (or dropped).
 enum Job {
-    Cmd(commands::Cli, UnixStream, Slot),
+    Cmd(Box<commands::Cli>, UnixStream, Slot),
     /// Pending cleanup and the daily retention.
     Upkeep(Slot),
 }
@@ -739,7 +754,7 @@ pub fn serve(cfg: Config) -> Result<(), String> {
             match plan(req) {
                 Plan::Now(o) => answer(&mut s, &o),
                 Plan::Read(cli) => {
-                    let o = commands::execute(&cli, &mut store, &Ctx { served: true });
+                    let o = commands::execute(&cli, &mut store, &Ctx::served_person());
                     answer(&mut s, &o);
                     activity.store(now_s(), Ordering::Relaxed);
                 }
@@ -748,7 +763,7 @@ pub fn serve(cfg: Config) -> Result<(), String> {
                     None => busy(&mut s),
                     Some(slot) => {
                         if let Err(std::sync::mpsc::SendError(job)) =
-                            writer_tx.send(Job::Cmd(cli, s, slot))
+                            writer_tx.send(Job::Cmd(Box::new(cli), s, slot))
                         {
                             // the writer thread is gone: a new one, and the job goes to it
                             eprintln!("kalango-knowd: the writer thread stopped; starting another");
