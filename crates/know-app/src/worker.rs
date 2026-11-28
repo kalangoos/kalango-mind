@@ -34,6 +34,23 @@ pub enum Req {
     Show { generation: u64, slot: Slot, target: String },
     /// `vault export` with the person's switches.
     Export { generation: u64, options: ExportOptions },
+    /// A call of a page of `ui::extra` (see `extra::submit`): runs on this thread, answers with `Resp::Page`.
+    Page { page: &'static str, generation: u64, job: Job },
+}
+
+/// A closure a page hands the worker; it gets the service socket (None when there is no runtime folder).
+pub struct Job(Box<dyn FnOnce(Option<std::path::PathBuf>) -> Box<dyn std::any::Any + Send> + Send>);
+
+impl Job {
+    pub fn new(f: impl FnOnce(Option<std::path::PathBuf>) -> Box<dyn std::any::Any + Send> + Send + 'static) -> Job {
+        Job(Box::new(f))
+    }
+}
+
+impl std::fmt::Debug for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Job")
+    }
 }
 
 /// Where a `show` answer goes.
@@ -74,6 +91,12 @@ pub enum Resp {
         generation: u64,
         slot: Slot,
         result: Result<NodeView, ApiError>,
+    },
+    /// The answer of a `Req::Page`.
+    Page {
+        page: &'static str,
+        generation: u64,
+        payload: Box<dyn std::any::Any + Send>,
     },
 }
 
@@ -167,6 +190,11 @@ fn handle(r: Req) -> Resp {
         Req::Export { generation, options } => Resp::ExportDone {
             generation,
             result: on_socket(|s| api::export(s, &options)),
+        },
+        Req::Page { page, generation, job } => Resp::Page {
+            page,
+            generation,
+            payload: (job.0)(daemon::socket_path()),
         },
     }
 }

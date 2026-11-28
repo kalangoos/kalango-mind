@@ -11,9 +11,14 @@ pub mod browse;
 pub mod clamp;
 pub mod detail;
 pub mod explorer;
+pub mod extra;
 pub mod first_use;
 pub mod forget;
+pub mod kit;
 pub mod parts;
+pub mod settings;
+pub mod shells;
+pub mod vault;
 pub mod widgets;
 
 use std::cell::{Cell, RefCell};
@@ -64,6 +69,8 @@ pub enum Section {
     Quarantine,
     Forget,
     Settings,
+    /// "Por que você acredita nisso?": not a destination of the rail (the Explorer's inspector and the shells lead to it).
+    Why,
 }
 
 impl Section {
@@ -88,6 +95,7 @@ impl Section {
             Section::Quarantine => tr("Quarantine"),
             Section::Forget => tr("Forget and export"),
             Section::Settings => tr("Settings"),
+            Section::Why => tr("Why do you believe this?"),
         }
     }
     fn icon(self) -> &'static str {
@@ -101,6 +109,7 @@ impl Section {
             Section::Quarantine => "alert",
             Section::Forget => "trash",
             Section::Settings => "gear",
+            Section::Why => "graph",
         }
     }
     pub fn key(self) -> &'static str {
@@ -114,6 +123,7 @@ impl Section {
             Section::Quarantine => "quarantine",
             Section::Forget => "forget",
             Section::Settings => "settings",
+            Section::Why => "why",
         }
     }
     /// From the `--section` argument.
@@ -121,7 +131,7 @@ impl Section {
         Self::RAIL
             .iter()
             .copied()
-            .chain([Section::Settings])
+            .chain([Section::Settings, Section::Why])
             .find(|s| s.key() == k)
     }
 }
@@ -195,6 +205,7 @@ struct Shell {
     explorer: Rc<explorer::Explorer>,
     first_use: Rc<first_use::FirstUse>,
     forget: Rc<forget::Forget>,
+    extra: Vec<(Section, &'static str, Rc<dyn extra::Page>)>,
     toast_box: gtk::Box,
     toast_label: gtk::Label,
     toast_serial: Cell<u64>,
@@ -450,11 +461,16 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
     stack.add_named(&first_use.root, Some(FIRST_USE_PAGE));
     let forget = forget::Forget::new(ctx.clone());
     stack.add_named(&forget.root, Some(Section::Forget.key()));
+    let extra = extra::build(&ctx);
+    for (s, _, page) in &extra {
+        stack.add_named(&page.root(), Some(s.key()));
+    }
     for s in Section::RAIL
         .iter()
         .skip(1)
         .filter(|s| **s != Section::Forget)
         .chain([&Section::Settings])
+        .filter(|s| !extra.iter().any(|(e, _, _)| e == *s))
     {
         stack.add_named(&not_yet(*s), Some(s.key()));
     }
@@ -513,6 +529,7 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         explorer,
         first_use,
         forget,
+        extra,
         toast_box,
         toast_label,
         toast_serial: Cell::new(0),
@@ -745,8 +762,14 @@ impl Shell {
         if s == Section::Forget {
             self.forget.show();
         }
+        for (e, _, page) in &self.extra {
+            if *e == s {
+                page.show();
+            }
+        }
         for (sec, b, marker) in &self.nav_buttons {
-            let on = *sec == s;
+            // "Por quê" belongs to the Explorer in the rail
+            let on = *sec == if s == Section::Why { Section::Explorer } else { s };
             marker.set_visible(on);
             if on {
                 b.add_css_class("selected");
@@ -754,8 +777,10 @@ impl Shell {
                 b.remove_css_class("selected");
             }
         }
-        self.crumb.set_text(&format!("›  {}", s.title()));
-        self.page_label.set_text(s.title());
+        let crumb = if s == Section::Why { Section::Explorer } else { s };
+        self.crumb.set_text(&format!("›  {}", crumb.title()));
+        self.page_label.set_text(crumb.title());
+        self.place_search(self.ctx.layout.get() == Layout::Wide);
     }
 
     fn show_first_use(self: &Rc<Self>) {
@@ -780,6 +805,9 @@ impl Shell {
         self.explorer.set_layout(l);
         self.first_use.set_layout(l);
         self.forget.set_layout(l);
+        for (_, _, page) in &self.extra {
+            page.set_layout(l);
+        }
     }
 
     /// The search field sits in the toolbar when wide and in its own row under it when narrow (as in the design).
@@ -798,7 +826,8 @@ impl Shell {
         self.search.set_hexpand(!wide);
         self.search.set_size_request(if wide { 380 } else { -1 }, 32);
         // the design's narrow state pages have no search row; the Explorador with data does
-        let has_data = matches!(&*self.ctx.state.borrow(), EngineState::Ready { empty: false });
+        let has_data = matches!(&*self.ctx.state.borrow(), EngineState::Ready { empty: false })
+            && self.section.get() == Section::Explorer;
         self.search_row.set_visible(!wide && has_data);
     }
 
@@ -815,6 +844,9 @@ impl Shell {
                 self.explorer.set_state(&state);
                 self.place_search(self.ctx.layout.get() == Layout::Wide);
                 self.forget.set_state(&state);
+                for (_, _, page) in &self.extra {
+                    page.set_state(&state);
+                }
             }
             Resp::Searched { generation, query, result } => self.explorer.on_searched(generation, &query, result),
             Resp::Shown { generation, slot, result } => self.explorer.on_shown(generation, slot, result),
@@ -823,6 +855,11 @@ impl Shell {
             Resp::ForgetPreview { generation, target, result } => self.forget.on_preview(generation, &target, result),
             Resp::ForgetDone { generation, result } => self.forget.on_forgotten(generation, result),
             Resp::ExportDone { generation, result } => self.forget.on_exported(generation, result),
+            Resp::Page { page, generation, payload } => {
+                if let Some((_, _, p)) = self.extra.iter().find(|(_, k, _)| *k == page) {
+                    p.on_answer(generation, payload);
+                }
+            }
             Resp::EngineStarted(r) => {
                 match r {
                     Ok(()) => self.ctx.toast(tr("The engine is running."), Tone::Ok),

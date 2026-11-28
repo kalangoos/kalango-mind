@@ -1,0 +1,663 @@
+{
+"variant": "Mind · Permissões por agente · claro · estreito (480 px)",
+"window_id": 597016,
+"w": 480.0,
+"h": 860.0,
+"nodes": [
+{
+"name": "Mind · Permissões por agente · claro · estreito (480 px)",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 480.0,
+"h": 860.0,
+"fill": "#F0F0F5"
+},
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 858.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 48.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 47.0,
+"y": 17.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#322153",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 144.0,
+"y": 24.5,
+"w": 143.0,
+"h": 1.0
+},
+{
+"name": "página",
+"type": "frame",
+"x": 297.0,
+"y": 10.0,
+"w": 98.0,
+"h": 30.0,
+"fill": "#F7F7FA"
+},
+{
+"name": "Permissões",
+"type": "text",
+"x": 307.0,
+"y": 17.5,
+"w": 68.0,
+"h": 15.0,
+"fill": "#322153",
+"text": "Permissões"
+},
+{
+"name": "ícone/down",
+"type": "vector",
+"x": 381.0,
+"y": 23.5,
+"w": 6.0,
+"h": 3.0
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 405.0,
+"y": 17.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 405.0,
+"y": 21.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#F7F7FA"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 409.0,
+"y": 25.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 429.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#F7F7FA"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 433.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 453.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#F7F7FA"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 457.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 1.0,
+"y": 49.0,
+"w": 478.0,
+"h": 810.0,
+"fill": "#F0F0F5"
+},
+{
+"name": "rolagem",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 800.0
+},
+{
+"name": "cabeçalho da página",
+"type": "frame",
+"x": 13.0,
+"y": 53.0,
+"w": 454.0,
+"h": 56.0
+},
+{
+"name": "título da página",
+"type": "frame",
+"x": 17.0,
+"y": 57.0,
+"w": 446.0,
+"h": 44.0
+},
+{
+"name": "Permissões",
+"type": "text",
+"x": 17.0,
+"y": 57.0,
+"w": 125.0,
+"h": 27.0,
+"fill": "#322153",
+"text": "Permissões"
+},
+{
+"name": "Assistente",
+"type": "text",
+"x": 17.0,
+"y": 86.0,
+"w": 446.0,
+"h": 15.0,
+"fill": "#6C6C80",
+"text": "Assistente"
+},
+{
+"name": "seletor · Agente",
+"type": "frame",
+"x": 13.0,
+"y": 119.0,
+"w": 454.0,
+"h": 57.0
+},
+{
+"name": "Agente",
+"type": "text",
+"x": 13.0,
+"y": 119.0,
+"w": 41.0,
+"h": 15.0,
+"fill": "#6C6C80",
+"text": "Agente"
+},
+{
+"name": "seletor · Agente",
+"type": "instance",
+"x": 13.0,
+"y": 140.0,
+"w": 454.0,
+"h": 36.0
+},
+{
+"name": "campo",
+"type": "frame",
+"x": 13.0,
+"y": 140.0,
+"w": 454.0,
+"h": 36.0,
+"fill": "#F0F0F5"
+},
+{
+"name": "Valor",
+"type": "text",
+"x": 26.0,
+"y": 150.0,
+"w": 406.0,
+"h": 16.0,
+"fill": "#322153",
+"text": "Assistente"
+},
+{
+"name": "ic/chevdown",
+"type": "frame",
+"x": 440.0,
+"y": 150.0,
+"w": 16.0,
+"h": 16.0
+},
+{
+"name": "icon/chevdown",
+"type": "vector",
+"x": 443.5,
+"y": 155.75,
+"w": 9.0,
+"h": 4.5
+},
+{
+"name": "cartão",
+"type": "frame",
+"x": 13.0,
+"y": 186.0,
+"w": 454.0,
+"h": 93.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 197.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "pessoal",
+"type": "text",
+"x": 24.0,
+"y": 197.0,
+"w": 432.0,
+"h": 15.0,
+"fill": "#322153",
+"text": "pessoal"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 218.0,
+"w": 432.0,
+"h": 22.0
+},
+{
+"name": "Lê",
+"type": "text",
+"x": 24.0,
+"y": 221.5,
+"w": 384.0,
+"h": 15.0,
+"fill": "#3D3D4D",
+"text": "Lê"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 416.0,
+"y": 218.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#34CB79"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 436.0,
+"y": 220.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 246.0,
+"w": 432.0,
+"h": 22.0
+},
+{
+"name": "Propõe",
+"type": "text",
+"x": 24.0,
+"y": 249.5,
+"w": 384.0,
+"h": 15.0,
+"fill": "#3D3D4D",
+"text": "Propõe"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 416.0,
+"y": 246.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#E7E7EE"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 418.0,
+"y": 248.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "cartão",
+"type": "frame",
+"x": 13.0,
+"y": 289.0,
+"w": 454.0,
+"h": 93.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 300.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "espaço: Trabalho",
+"type": "text",
+"x": 24.0,
+"y": 300.0,
+"w": 432.0,
+"h": 15.0,
+"fill": "#322153",
+"text": "espaço: Trabalho"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 321.0,
+"w": 432.0,
+"h": 22.0
+},
+{
+"name": "Lê",
+"type": "text",
+"x": 24.0,
+"y": 324.5,
+"w": 384.0,
+"h": 15.0,
+"fill": "#3D3D4D",
+"text": "Lê"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 416.0,
+"y": 321.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#34CB79"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 436.0,
+"y": 323.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 349.0,
+"w": 432.0,
+"h": 22.0
+},
+{
+"name": "Propõe",
+"type": "text",
+"x": 24.0,
+"y": 352.5,
+"w": 384.0,
+"h": 15.0,
+"fill": "#3D3D4D",
+"text": "Propõe"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 416.0,
+"y": 349.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#34CB79"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 436.0,
+"y": 351.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "cartão",
+"type": "frame",
+"x": 13.0,
+"y": 392.0,
+"w": 454.0,
+"h": 93.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 403.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "espaço: Casa",
+"type": "text",
+"x": 24.0,
+"y": 403.0,
+"w": 432.0,
+"h": 15.0,
+"fill": "#322153",
+"text": "espaço: Casa"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 424.0,
+"w": 432.0,
+"h": 22.0
+},
+{
+"name": "Lê",
+"type": "text",
+"x": 24.0,
+"y": 427.5,
+"w": 384.0,
+"h": 15.0,
+"fill": "#3D3D4D",
+"text": "Lê"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 416.0,
+"y": 424.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#E7E7EE"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 418.0,
+"y": 426.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 452.0,
+"w": 432.0,
+"h": 22.0
+},
+{
+"name": "Propõe",
+"type": "text",
+"x": 24.0,
+"y": 455.5,
+"w": 384.0,
+"h": 15.0,
+"fill": "#3D3D4D",
+"text": "Propõe"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 416.0,
+"y": 452.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#E7E7EE"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 418.0,
+"y": 454.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "cartão",
+"type": "frame",
+"x": 13.0,
+"y": 495.0,
+"w": 454.0,
+"h": 93.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 506.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "agente: Assistente",
+"type": "text",
+"x": 24.0,
+"y": 506.0,
+"w": 432.0,
+"h": 15.0,
+"fill": "#322153",
+"text": "agente: Assistente"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 527.0,
+"w": 432.0,
+"h": 22.0
+},
+{
+"name": "Lê",
+"type": "text",
+"x": 24.0,
+"y": 530.5,
+"w": 384.0,
+"h": 15.0,
+"fill": "#3D3D4D",
+"text": "Lê"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 416.0,
+"y": 527.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#34CB79"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 436.0,
+"y": 529.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#FFFFFF"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 555.0,
+"w": 432.0,
+"h": 22.0
+},
+{
+"name": "Propõe",
+"type": "text",
+"x": 24.0,
+"y": 558.5,
+"w": 384.0,
+"h": 15.0,
+"fill": "#3D3D4D",
+"text": "Propõe"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 416.0,
+"y": 555.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#34CB79"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 436.0,
+"y": 557.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#FFFFFF"
+}
+]
+}

@@ -17,14 +17,20 @@ mod i18n;
 #[rustfmt::skip]
 mod icon_data;
 mod motion;
+mod service;
+mod settings_view;
+mod shells_view;
 mod style;
 mod ui;
 mod vm;
+mod vault_view;
 mod worker;
 
 #[cfg(test)]
 mod i18n_tests;
 mod pixel;
+#[cfg(test)]
+mod service_b_tests;
 #[cfg(test)]
 mod service_tests;
 

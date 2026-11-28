@@ -1,0 +1,1121 @@
+{
+"variant": "Mind · Sincronização do cofre · estreito (480 px)",
+"window_id": 567852,
+"w": 480.0,
+"h": 860.0,
+"nodes": [
+{
+"name": "Mind · Sincronização do cofre · estreito (480 px)",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 480.0,
+"h": 860.0,
+"fill": "#16171B"
+},
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 858.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 48.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 47.0,
+"y": 17.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 144.0,
+"y": 24.5,
+"w": 178.0,
+"h": 1.0
+},
+{
+"name": "página",
+"type": "frame",
+"x": 332.0,
+"y": 10.0,
+"w": 63.0,
+"h": 30.0,
+"fill": "#22232B"
+},
+{
+"name": "Cofre",
+"type": "text",
+"x": 342.0,
+"y": 17.5,
+"w": 33.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Cofre"
+},
+{
+"name": "ícone/down",
+"type": "vector",
+"x": 381.0,
+"y": 23.5,
+"w": 6.0,
+"h": 3.0
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 405.0,
+"y": 17.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 405.0,
+"y": 21.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 409.0,
+"y": 25.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 429.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 433.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 453.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 457.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 1.0,
+"y": 49.0,
+"w": 478.0,
+"h": 810.0,
+"fill": "#16171B"
+},
+{
+"name": "rolagem",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 800.0
+},
+{
+"name": "cabeçalho da página",
+"type": "frame",
+"x": 13.0,
+"y": 53.0,
+"w": 454.0,
+"h": 56.0
+},
+{
+"name": "título da página",
+"type": "frame",
+"x": 17.0,
+"y": 57.0,
+"w": 446.0,
+"h": 44.0
+},
+{
+"name": "Cofre",
+"type": "text",
+"x": 17.0,
+"y": 57.0,
+"w": 60.0,
+"h": 27.0,
+"fill": "#E2E2E6",
+"text": "Cofre"
+},
+{
+"name": "~/Notas · em dia · 3 con",
+"type": "text",
+"x": 17.0,
+"y": 86.0,
+"w": 446.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "~/Notas · em dia · 3 conflitos"
+},
+{
+"name": "conflitos",
+"type": "frame",
+"x": 13.0,
+"y": 121.0,
+"w": 454.0,
+"h": 421.0,
+"fill": "#1C1D23"
+},
+{
+"name": "título · Conflitos · 3",
+"type": "frame",
+"x": 26.0,
+"y": 134.0,
+"w": 428.0,
+"h": 13.0
+},
+{
+"name": "CONFLITOS · 3",
+"type": "text",
+"x": 26.0,
+"y": 134.5,
+"w": 73.0,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "CONFLITOS · 3"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 105.0,
+"y": 140.0,
+"w": 109.0,
+"h": 1.0
+},
+{
+"name": "nunca escrevemos <<<<<<<",
+"type": "text",
+"x": 220.0,
+"y": 134.0,
+"w": 234.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "nunca escrevemos <<<<<<< nas suas notas"
+},
+{
+"name": "conflito",
+"type": "frame",
+"x": 26.0,
+"y": 155.0,
+"w": 428.0,
+"h": 47.0,
+"fill": "#2A2B35"
+},
+{
+"name": "ícone/alert",
+"type": "vector",
+"x": 34.0,
+"y": 163.0,
+"w": 10.5,
+"h": 9.34
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 52.5,
+"y": 163.0,
+"w": 382.5,
+"h": 31.0
+},
+{
+"name": "Kalango/Orla.md",
+"type": "text",
+"x": 52.5,
+"y": 163.0,
+"w": 382.5,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango/Orla.md"
+},
+{
+"name": "gerada · você editou · f",
+"type": "text",
+"x": 52.5,
+"y": 181.0,
+"w": 382.5,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "gerada · você editou · fusão em 3 vias: a sua ficou"
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 443.0,
+"y": 163.0,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "conflito",
+"type": "frame",
+"x": 26.0,
+"y": 210.0,
+"w": 428.0,
+"h": 63.0
+},
+{
+"name": "ícone/alert",
+"type": "vector",
+"x": 34.0,
+"y": 218.0,
+"w": 10.5,
+"h": 9.34
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 52.5,
+"y": 218.0,
+"w": 382.5,
+"h": 47.0
+},
+{
+"name": "Trabalho/Orla · reunião ",
+"type": "text",
+"x": 52.5,
+"y": 218.0,
+"w": 382.5,
+"h": 32.0,
+"fill": "#E2E2E6",
+"text": "Trabalho/Orla · reunião 18-11.sync-conflict-20261124-1012.md"
+},
+{
+"name": "cópia de conflito do Syn",
+"type": "text",
+"x": 52.5,
+"y": 252.0,
+"w": 382.5,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "cópia de conflito do Syncthing · fora dos fatos até resolver"
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 443.0,
+"y": 218.0,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "conflito",
+"type": "frame",
+"x": 26.0,
+"y": 281.0,
+"w": 428.0,
+"h": 47.0
+},
+{
+"name": "ícone/alert",
+"type": "vector",
+"x": 34.0,
+"y": 289.0,
+"w": 10.5,
+"h": 9.34
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 52.5,
+"y": 289.0,
+"w": 382.5,
+"h": 31.0
+},
+{
+"name": "Casa/Mudança.md",
+"type": "text",
+"x": 52.5,
+"y": 289.0,
+"w": 382.5,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Casa/Mudança.md"
+},
+{
+"name": "marcadores <<<<<<< do gi",
+"type": "text",
+"x": 52.5,
+"y": 307.0,
+"w": 382.5,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "marcadores <<<<<<< do git · nota só leitura até resolver"
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 443.0,
+"y": 289.0,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "diff",
+"type": "frame",
+"x": 26.0,
+"y": 336.0,
+"w": 428.0,
+"h": 149.0
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 26.0,
+"y": 336.0,
+"w": 210.0,
+"h": 149.0,
+"fill": "#18191E"
+},
+{
+"name": "Sua versão (fica no disc",
+"type": "text",
+"x": 34.0,
+"y": 344.0,
+"w": 138.0,
+"h": 13.0,
+"fill": "#8ED2C3",
+"text": "Sua versão (fica no disco)"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 34.0,
+"y": 359.0,
+"w": 194.0,
+"h": 20.0
+},
+{
+"name": " ",
+"type": "text",
+"x": 42.0,
+"y": 361.0,
+"w": 1.0,
+"h": 16.0,
+"fill": "#B9BAC4",
+"text": " "
+},
+{
+"name": "## Orla",
+"type": "text",
+"x": 51.0,
+"y": 361.0,
+"w": 169.0,
+"h": 16.0,
+"fill": "#B9BAC4",
+"text": "## Orla"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 34.0,
+"y": 381.0,
+"w": 194.0,
+"h": 20.0,
+"fill": "#22232B"
+},
+{
+"name": "-",
+"type": "text",
+"x": 42.0,
+"y": 383.0,
+"w": 8.0,
+"h": 16.0,
+"fill": "#EFA2A6",
+"text": "-"
+},
+{
+"name": "Entrega: 12/12",
+"type": "text",
+"x": 58.0,
+"y": 383.0,
+"w": 162.0,
+"h": 16.0,
+"fill": "#EFA2A6",
+"text": "Entrega: 12/12"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 34.0,
+"y": 403.0,
+"w": 194.0,
+"h": 36.0,
+"fill": "#22232B"
+},
+{
+"name": "+",
+"type": "text",
+"x": 42.0,
+"y": 405.0,
+"w": 8.0,
+"h": 16.0,
+"fill": "#8ED2C3",
+"text": "+"
+},
+{
+"name": "Entrega: 12/12 (textos a",
+"type": "text",
+"x": 58.0,
+"y": 405.0,
+"w": 162.0,
+"h": 32.0,
+"fill": "#8ED2C3",
+"text": "Entrega: 12/12 (textos até 10/12)"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 34.0,
+"y": 441.0,
+"w": 194.0,
+"h": 36.0
+},
+{
+"name": " ",
+"type": "text",
+"x": 42.0,
+"y": 443.0,
+"w": 1.0,
+"h": 16.0,
+"fill": "#B9BAC4",
+"text": " "
+},
+{
+"name": "Responsável: [[Marina Du",
+"type": "text",
+"x": 51.0,
+"y": 443.0,
+"w": 169.0,
+"h": 32.0,
+"fill": "#B9BAC4",
+"text": "Responsável: [[Marina Duarte]]"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 244.0,
+"y": 336.0,
+"w": 210.0,
+"h": 149.0,
+"fill": "#18191E"
+},
+{
+"name": "Do motor (vira proposta)",
+"type": "text",
+"x": 252.0,
+"y": 344.0,
+"w": 131.0,
+"h": 13.0,
+"fill": "#A6A2E3",
+"text": "Do motor (vira proposta)"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 252.0,
+"y": 359.0,
+"w": 194.0,
+"h": 20.0
+},
+{
+"name": " ",
+"type": "text",
+"x": 260.0,
+"y": 361.0,
+"w": 1.0,
+"h": 16.0,
+"fill": "#B9BAC4",
+"text": " "
+},
+{
+"name": "## Orla",
+"type": "text",
+"x": 269.0,
+"y": 361.0,
+"w": 169.0,
+"h": 16.0,
+"fill": "#B9BAC4",
+"text": "## Orla"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 252.0,
+"y": 381.0,
+"w": 194.0,
+"h": 20.0,
+"fill": "#22232B"
+},
+{
+"name": "-",
+"type": "text",
+"x": 260.0,
+"y": 383.0,
+"w": 8.0,
+"h": 16.0,
+"fill": "#EFA2A6",
+"text": "-"
+},
+{
+"name": "Entrega: 12/12",
+"type": "text",
+"x": 276.0,
+"y": 383.0,
+"w": 162.0,
+"h": 16.0,
+"fill": "#EFA2A6",
+"text": "Entrega: 12/12"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 252.0,
+"y": 403.0,
+"w": 194.0,
+"h": 36.0,
+"fill": "#22232B"
+},
+{
+"name": "+",
+"type": "text",
+"x": 260.0,
+"y": 405.0,
+"w": 8.0,
+"h": 16.0,
+"fill": "#A6A2E3",
+"text": "+"
+},
+{
+"name": "Entrega: 12/12 · confian",
+"type": "text",
+"x": 276.0,
+"y": 405.0,
+"w": 162.0,
+"h": 32.0,
+"fill": "#A6A2E3",
+"text": "Entrega: 12/12 · confiança 0,86"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 252.0,
+"y": 441.0,
+"w": 194.0,
+"h": 36.0
+},
+{
+"name": " ",
+"type": "text",
+"x": 260.0,
+"y": 443.0,
+"w": 1.0,
+"h": 16.0,
+"fill": "#B9BAC4",
+"text": " "
+},
+{
+"name": "Responsável: [[Marina Du",
+"type": "text",
+"x": 269.0,
+"y": 443.0,
+"w": 169.0,
+"h": 32.0,
+"fill": "#B9BAC4",
+"text": "Responsável: [[Marina Duarte]]"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 26.0,
+"y": 493.0,
+"w": 428.0,
+"h": 36.0
+},
+{
+"name": "botão · Manter a sua",
+"type": "instance",
+"x": 26.0,
+"y": 493.0,
+"w": 114.0,
+"h": 36.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 42.0,
+"y": 503.0,
+"w": 82.0,
+"h": 16.0,
+"fill": "#1C1D24",
+"text": "Manter a sua"
+},
+{
+"name": "botão · Aceitar a do motor",
+"type": "instance",
+"x": 148.0,
+"y": 493.0,
+"w": 148.0,
+"h": 36.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 164.0,
+"y": 503.0,
+"w": 116.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Aceitar a do motor"
+},
+{
+"name": "botão · Editar",
+"type": "instance",
+"x": 304.0,
+"y": 493.0,
+"w": 69.0,
+"h": 36.0
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 320.0,
+"y": 503.0,
+"w": 37.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Editar"
+},
+{
+"name": "atividade",
+"type": "frame",
+"x": 13.0,
+"y": 554.0,
+"w": 454.0,
+"h": 317.0,
+"fill": "#1C1D23"
+},
+{
+"name": "título · Hoje",
+"type": "frame",
+"x": 22.0,
+"y": 567.0,
+"w": 436.0,
+"h": 13.0
+},
+{
+"name": "HOJE",
+"type": "text",
+"x": 22.0,
+"y": 567.5,
+"w": 28.0,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "HOJE"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 56.0,
+"y": 573.0,
+"w": 328.0,
+"h": 1.0
+},
+{
+"name": "17 mudanças",
+"type": "text",
+"x": 390.0,
+"y": 567.0,
+"w": 68.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "17 mudanças"
+},
+{
+"name": "mudança",
+"type": "frame",
+"x": 22.0,
+"y": 582.0,
+"w": 436.0,
+"h": 45.0
+},
+{
+"name": "selo · nova",
+"type": "instance",
+"x": 30.0,
+"y": 589.0,
+"w": 40.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 37.0,
+"y": 592.0,
+"w": 26.0,
+"h": 13.0,
+"fill": "#8ED2C3",
+"text": "nova"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 78.0,
+"y": 589.0,
+"w": 372.0,
+"h": 31.0
+},
+{
+"name": "Trabalho/Orla · checklis",
+"type": "text",
+"x": 78.0,
+"y": 589.0,
+"w": 372.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Trabalho/Orla · checklist.md"
+},
+{
+"name": "3 blocos · 2 fatos",
+"type": "text",
+"x": 78.0,
+"y": 607.0,
+"w": 372.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "3 blocos · 2 fatos"
+},
+{
+"name": "mudança",
+"type": "frame",
+"x": 22.0,
+"y": 629.0,
+"w": 436.0,
+"h": 45.0
+},
+{
+"name": "selo · alterada",
+"type": "instance",
+"x": 30.0,
+"y": 636.0,
+"w": 57.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 37.0,
+"y": 639.0,
+"w": 43.0,
+"h": 13.0,
+"fill": "#7CC3DF",
+"text": "alterada"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 95.0,
+"y": 636.0,
+"w": 355.0,
+"h": 31.0
+},
+{
+"name": "Trabalho/Orla · reunião ",
+"type": "text",
+"x": 95.0,
+"y": 636.0,
+"w": 355.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Trabalho/Orla · reunião 18-11.md"
+},
+{
+"name": "^prazo mudou · 1 fato re",
+"type": "text",
+"x": 95.0,
+"y": 654.0,
+"w": 355.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "^prazo mudou · 1 fato recalculado"
+},
+{
+"name": "mudança",
+"type": "frame",
+"x": 22.0,
+"y": 676.0,
+"w": 436.0,
+"h": 45.0
+},
+{
+"name": "selo · nova",
+"type": "instance",
+"x": 30.0,
+"y": 683.0,
+"w": 40.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 37.0,
+"y": 686.0,
+"w": 26.0,
+"h": 13.0,
+"fill": "#EFA2A6",
+"text": "nova"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 78.0,
+"y": 683.0,
+"w": 372.0,
+"h": 31.0
+},
+{
+"name": "Recortes/Guia de deploy.",
+"type": "text",
+"x": 78.0,
+"y": 683.0,
+"w": 372.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Recortes/Guia de deploy.md"
+},
+{
+"name": "recorte da web · 1 trech",
+"type": "text",
+"x": 78.0,
+"y": 701.0,
+"w": 372.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "recorte da web · 1 trecho em quarentena"
+},
+{
+"name": "mudança",
+"type": "frame",
+"x": 22.0,
+"y": 723.0,
+"w": 436.0,
+"h": 45.0
+},
+{
+"name": "selo · movida",
+"type": "instance",
+"x": 30.0,
+"y": 730.0,
+"w": 53.0,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 37.0,
+"y": 733.0,
+"w": 39.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "movida"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 91.0,
+"y": 730.0,
+"w": 359.0,
+"h": 31.0
+},
+{
+"name": "Casa/Receitas.md → Casa/",
+"type": "text",
+"x": 91.0,
+"y": 730.0,
+"w": 359.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Casa/Receitas.md → Casa/Cozinha/Receitas.md"
+},
+{
+"name": "mesma entidade, links re",
+"type": "text",
+"x": 91.0,
+"y": 748.0,
+"w": 359.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "mesma entidade, links refeitos"
+},
+{
+"name": "mudança",
+"type": "frame",
+"x": 22.0,
+"y": 770.0,
+"w": 436.0,
+"h": 45.0
+},
+{
+"name": "selo · motor",
+"type": "instance",
+"x": 30.0,
+"y": 777.0,
+"w": 45.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 37.0,
+"y": 780.0,
+"w": 31.0,
+"h": 13.0,
+"fill": "#A6A2E3",
+"text": "motor"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 83.0,
+"y": 777.0,
+"w": 367.0,
+"h": 31.0
+},
+{
+"name": "Kalango/Marina Duarte.md",
+"type": "text",
+"x": 83.0,
+"y": 777.0,
+"w": 367.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango/Marina Duarte.md"
+},
+{
+"name": "nota gerada atualizada",
+"type": "text",
+"x": 83.0,
+"y": 795.0,
+"w": 367.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "nota gerada atualizada"
+},
+{
+"name": "mudança",
+"type": "frame",
+"x": 22.0,
+"y": 817.0,
+"w": 436.0,
+"h": 45.0
+},
+{
+"name": "selo · apagada",
+"type": "instance",
+"x": 30.0,
+"y": 824.0,
+"w": 60.0,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 37.0,
+"y": 827.0,
+"w": 46.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "apagada"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 98.0,
+"y": 824.0,
+"w": 352.0,
+"h": 31.0
+},
+{
+"name": "Rascunhos/velho.md",
+"type": "text",
+"x": 98.0,
+"y": 824.0,
+"w": 352.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Rascunhos/velho.md"
+},
+{
+"name": "2 afirmações saíram",
+"type": "text",
+"x": 98.0,
+"y": 842.0,
+"w": 352.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "2 afirmações saíram"
+}
+]
+}

@@ -57,3 +57,100 @@ Formato atual lido (testado contra o serviço real em `crates/know-app/src/servi
 15. **Confirmar com token.** O app não oferece "Confirmar" no Explorador nem no detalhe: confirmar é o fluxo da fila
     de revisão (com o token da seção 6 do TELAS). Quando a fila existir, o `show` deve dizer `pode_confirmar: false`
     para qualquer coisa com taint, e o app mostra o botão só quando for verdadeiro.
+
+## Sincronização do cofre (V3)
+
+Lido hoje, de verdade (testado contra o serviço real em `service_b_tests.rs`): `stats --json` (contagens, `db_bytes`,
+`tags`, `tainted_units`), `vault sync --json` → `{"import": {added, changed, unchanged, removed, ignored, assertions,
+quarantined, reviews, errors: [[caminho, mensagem]]}, "renamed": [[de, para]]}`. A tela mostra "Lendo…" enquanto o
+`vault sync` espera (o pedido bloqueia até acabar) e, ao fim, o resumo da leitura em linhas por tipo.
+
+C1. **Listar cofres e estado.** Hoje a tela diz "o serviço ainda não informa a pasta" e só tem a contagem de cofres.
+    Pedido: `vaults --json` → `[{"raiz","modo":"leitura|pasta_kalango|notas_da_pessoa","estado":"em_dia|lendo|pausado|conflito",
+    "ultima_leitura":"2026-11-24T02:00:00-03:00","vigia":true,"notas":1284,"conflitos":0}]`. O app já tenta `vaults` a
+    cada abertura da tela e, se vier uma lista, mostra a pasta, o estado (Em dia, Lendo, Pausado, N conflitos) e o
+    número de conflitos; hoje a resposta é erro e as peças ficam "ainda não disponível". Há um teste que falha no dia
+    em que o serviço ganhar o comando (para tirar o aviso).
+C2. **Conflitos com diff.** Hoje o cartão "Conflitos" diz que o serviço não lista. Pedido: `vaults conflicts --json` →
+    `[{"nota","motivo":"fusao_3_vias|syncthing|marcadores_git","sua":"…","do_motor":"…"}]` (linhas do diff já
+    calculadas) e `vault resolve <nota> --keep mine|engine` (só a pessoa; nunca marcador `<<<<<<<` na nota dela).
+C3. **Progresso e leituras do dia.** Hoje só há o resumo final (contagens). Pedido: `vault sync` com progresso
+    (`--json-lines`: `{"feitas":120,"total":1284}`) ou `vaults` com `lendo: {"feitas","total"}`; e o histórico
+    `vault log --since hoje --json` → `[{"quando","tipo":"nova|alterada|movida|apagada|motor","nota","detalhe"}]`
+    (a lista do design "Hoje · 17 mudanças", com o arquivo de cada uma).
+C4. **Pausar e retomar a leitura.** `vault pause <cofre>` / `vault resume <cofre>`; hoje o vigia só se liga ou desliga
+    por `KALANGO_KNOWD_WATCH` ao iniciar o serviço. O botão "Pausar leitura" fica desligado com a explicação.
+C5. **Configuração de cada cofre.** Os três interruptores ("Notas suas: só leitura", "Escrever em Kalango/",
+    "Propriedades kalango-* nas suas notas") ficam apagados porque o serviço não diz o que cada cofre tem.
+    Pedido: `vaults --json` com `"politica": {"notas_so_leitura": true, "escreve_kalango": true, "propriedades": false}`
+    e `vault set <cofre> --propriedades on|off`.
+C6. **Notas do motor.** O número "Do motor · em Kalango/" precisa de `vaults` com `"geradas": 42`.
+
+## Ajustes (V11)
+
+Vivo hoje: o estado do motor (do `status`: quem respondeu e o pid) e o armazenamento (do `stats --json`: `db_bytes`,
+documentos, trechos, entidades, afirmações, evidências, links, etiquetas, registros, trechos com taint, lápides,
+segredos descartados) e o caminho do banco (`status.db`). O resto é o desenho com controles travados e a fase que o
+traz; nenhum modelo aparece como carregado e nenhum valor é inventado.
+
+A1. **Estado dos modelos (P2).** Pedido: `models --json` → `[{"papel":"vetores|reordenacao|extracao|decisoes",
+    "modelo":"LFM2.5-Embedding-350M","estado":"carregado|desligado|esperando|pronto|ausente","vram_mb":700,
+    "comando":"llama-server --embeddings"}]`. Hoje cada linha diz "chega com a P2" e o nome é o que o plano prevê.
+A2. **Regras de indexação que cede à pessoa (P2).** Pedido: `settings get|set` com `indexacao: {"so_sem_entrada_s":60,
+    "pausar_tela_cheia":true,"bateria_so_texto":true,"esperar_gpu":true}` e `indexacao_estado: {"pausada":true,
+    "motivo":"uso da maquina","retoma_em_s":60}` (para o aviso "Pausado: você está usando a máquina").
+A3. **Orçamento de contexto (P5).** Pedido: `settings` com `contexto: {"tokens_por_tarefa":2000,"maximo_por_fonte":2,
+    "hipoteses_se_sobrar":true}`; os campos ficam travados em "—" até lá.
+A4. **Retenção e limite do banco.** Pedido: `settings` com `retencao: {"hipoteses_dias":60,"contexto_dias":30,
+    "copia_propria":true}` e `armazenamento: {"limite_bytes":2147483648}` (a barra "412 MB de 2 GB"; sem limite
+    informado a tela mostra só o tamanho). Os seletores e o interruptor ficam travados.
+A5. **Aprender (P4).** Pedido: `settings` com `aprender: {"conversas":true,"episodios_train":true,
+    "reflexao_noturna":true,"email_web":false}` (e_mail e web sempre com taint, nunca regra).
+A6. **Gravar ajustes.** Só a pessoa grava; o serviço valida e devolve o valor aplicado (nunca a tela decide).
+
+## Cascas honestas das telas da trilha S
+
+As seis telas abaixo existem e são navegáveis (barra lateral, "Por quê" pelo botão do Explorador e das cascas), com o
+cabeçalho, os painéis e o ritmo do desenho. Dentro, só o que o serviço sabe: **contagens do `stats`** (itens na fila,
+trechos em quarentena), o estado do motor, e as regras que são do sistema (taint nunca vai a agente, o escopo vale no
+banco, confirmar só a pessoa). Cada lista é o estado vazio verdadeiro ("o serviço ainda não consegue listar") e cada
+botão que precisa do serviço fica desligado com o motivo. O cartão "O que falta no serviço" de cada tela lista estes
+pedidos pelos ids abaixo.
+
+**Fila de revisão** (R)
+R1. `reviews [--kind lesson|fact|merge|conflict|vault] [--state pending] --json` →
+    `[{"id","tipo","origem","confianca","taint":[],"criado_em","resumo"}]` ordenados "fonte primeiro". Hoje só se sabe
+    quantos (`stats.reviews_pending`), e a tela mostra esse número no cabeçalho da lista.
+R2. `review <id> --json` → o item com `fontes[]` (episódio, preferência, trecho, SHA-256, procedência), o texto editável
+    (`quando`, `fazer`, `porque`, `escopo`, `vale_para`) e `onde_entra` (quem lê se aprovar).
+R3. `approve <id> --token T [--edited <json>]`, `keep-hypothesis <id>`, `reject <id>` e `approve-batch --filter … --sample`
+    (só a pessoa; itens com taint nunca entram no lote nem viram regra, preferência, procedimento ou lição).
+R4. `reissue <revisão>` para o token (o token mora no tmpfs e some no reinício; TELAS §6).
+
+**Quarentena** (Q)
+Q1. `quarantine list --json` → `[{"id","motivo":"hidden_order|imita_sistema|envenenamento","trecho","fonte",
+    "procedencia","sha256","detectado_por","quando"}]`. Só o app lê (nenhuma ferramenta de agente). Hoje só
+    `stats.quarantine`.
+Q2. `quarantine drop <id>` e `quarantine block-source <fonte>`; **não** existe "liberar para o agente".
+
+**Linha do tempo de um fato** (T)
+T1. `timeline <afirmação> --json` → `versoes: [{"id","valor","mundo":{"de","ate"},"registro":{"de","ate"},"estado",
+    "substitui","motivo"}]` (as colunas `valid_from/valid_to/recorded_ns/retracted_ns/superseded_by` já existem no
+    armazém) e as duas perguntas "o que era verdade em <data>" / "o que o sistema achava em <data>".
+T2. `versoes[].quem` (pessoa, agente, importação) e `motivo`, se o registro de ações tiver o dado.
+
+**Por que você acredita nisso?** (W)
+W1. `why <afirmação> --json` → a árvore de derivação (`passos: [{"de","para","relacao","evidencia","estado"}]`).
+W2. `confianca_conta` (ver pedido 10 do Explorador) com `o_que_mudaria[]` (cenários: "um novo DOCX enviado…").
+
+**Permissões por agente** (G)
+G1. `grants list [--agent A] --json` → `{"escopos":[{"escopo","le","propoe"}],"sensibilidades":{"comum","pessoal",
+    "sensivel"}}` (segredo nunca).
+G2. `grants set <agente> <escopo> --reads on|off --proposes on|off` (só a pessoa; o serviço devolve o valor aplicado).
+G3. O roteiro de agentes e fluxos vem do `kalangod`; o app só mostra o que ele (ou o `know`) devolver.
+
+**Inspetor de contexto** (X, P5)
+X1. `context list [--agent A] --json` → `[{"id","agente","pergunta","quando","trace"}]` (sobre `context_log`).
+X2. `context show <id> --json` → `orcamento {fixo, tarefa, livre, limite}`, `bloco_fixo[]`, `bloco_tarefa[]` (citação,
+    pontuação, estado, taint), `cortados[]` (motivo), `resposta {texto, citacoes_usadas[]}`, `motor {estado, ms,
+    vetores, reordenacao}`. Hoje o bloco "Motor" da tela mostra só o que o app sabe: ligado/parado, sem vetores.
