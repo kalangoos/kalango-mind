@@ -16,6 +16,7 @@ pub mod first_use;
 pub mod forget;
 pub mod kit;
 pub mod parts;
+pub mod settings;
 pub mod vault;
 pub mod widgets;
 

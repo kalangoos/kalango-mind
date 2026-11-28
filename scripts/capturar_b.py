@@ -68,6 +68,8 @@ CENARIOS = {
     "cofre-importado": ("vault", True, [("espera", 1.5)], None),
     "cofre-em-dia": ("vault", True, [("clique", "btn-sync"), ("espera", 3.0)], None),
     "cofre-lendo": ("vault", True, [("clique", "btn-sync"), ("espera", 1.5)], '"sync"'),
+    "ajustes": ("settings", True, [("espera", 2.0)], None),
+    "ajustes-vazio": ("settings", False, [("espera", 2.0)], None),
 }
 
 

@@ -33,6 +33,7 @@ pub const CSS: &str = r#"
 .xlist-row.sel { background: @k_raised; }
 .xtab { padding: 4px 8px; border-radius: 4px; font-size: 12px; color: @k_muted; }
 .xtab.on { background: @k_surface2; color: @k_text; font-weight: 600; }
+switch { padding: 0; margin: 0; }
 switch:disabled { opacity: 0.55; }
 "#;
 
@@ -45,7 +46,12 @@ pub fn caps(text: &str) -> gtk::Label {
 
 /// The marker of something the service does not offer yet. The reason (what is missing) goes in the tooltip.
 pub fn soon_chip(reason: &str) -> gtk::Box {
-    let c = chip(&Chip::new(tr("not available yet"), Tone::Muted));
+    marker(tr("not available yet"), reason)
+}
+
+/// A muted chip with a tooltip: "arrives with P2", "not available yet", ...
+pub fn marker(text: &str, reason: &str) -> gtk::Box {
+    let c = chip(&Chip::new(text, Tone::Muted));
     c.set_tooltip_text(Some(reason));
     c.set_widget_name("soon");
     c
@@ -133,4 +139,43 @@ pub fn page_header(title: &str, subtitle: &str) -> (gtk::Box, gtk::Label, gtk::L
     col.append(&s);
     head.append(&col);
     (head, t, s)
+}
+
+/// A card with the capitals title (and an optional marker at the far end). Returns the card and the box the rows go in
+/// (the design's panels: 14 px of padding, 10 px between the title and the first row).
+pub fn section_card(name: &str, title: &str, marker: Option<gtk::Box>) -> (gtk::Box, gtk::Box) {
+    let card = vbox(0);
+    card.add_css_class("xcard");
+    card.set_widget_name(name);
+    let head = hbox(8);
+    head.append(&caps(title));
+    head.append(&widgets::spacer());
+    if let Some(m) = marker {
+        head.append(&m);
+    }
+    card.append(&head);
+    let body = vbox(10);
+    body.set_margin_top(10);
+    card.append(&body);
+    (card, body)
+}
+
+/// A labelled field that shows a value the person cannot change here (yet): label, a dark field, a hint.
+pub fn locked_field(name: &str, title: &str, value: &str, hint: &str) -> gtk::Box {
+    let b = vbox(6);
+    b.set_widget_name(name);
+    let t = label(title, &["xsub"]);
+    line_height(&t, 15);
+    b.append(&t);
+    let f = hbox(0);
+    f.add_css_class("field");
+    f.set_size_request(-1, 38);
+    let v = label(value, &["xmono", "dim"]);
+    v.set_valign(gtk::Align::Center);
+    f.append(&v);
+    b.append(&f);
+    let h = widgets::wrapping(hint, &["xnote"]);
+    h.set_max_width_chars(60);
+    b.append(&h);
+    b
 }

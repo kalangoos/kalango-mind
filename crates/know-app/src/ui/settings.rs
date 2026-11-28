@@ -1,0 +1,306 @@
+//! "Ajustes" (design: page "39 · Kalango Mind", frames "Ajustes"): models, indexing that yields to the person, the
+//! context budget, storage and retention, and learning. Three columns that fit the width (a flow box, one column when
+//! narrow). Only what has real data is alive: the engine's state (indexing card) and the database's size and counts
+//! (`stats`, storage card). The rest is the design's layout with locked controls and the phase that brings it
+//! (docs/TELAS-PEDIDOS-SERVICO.md, section "Ajustes"). Nothing here pretends a loaded model or a saved setting.
+
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gtk::prelude::*;
+
+use super::extra::{self, Page};
+use super::kit;
+use super::widgets::{self, hbox, icon, label, line_height, vbox};
+use super::{Ctx, Layout};
+use crate::api::ApiError;
+use crate::i18n::tr;
+use crate::service::{self, StatsFull};
+use crate::settings_view::{self as view, Phase};
+use crate::vm::EngineState;
+
+pub const KEY: &str = "settings";
+
+pub const CSS: &str = r#"
+.set-model { padding: 14px 10px; }
+.set-chip { background: @k_surface2; border-radius: 6px; min-width: 32px; min-height: 32px; }
+.set-notice { background: @k_surface; border: 1px solid @k_border; border-radius: 6px; padding: 12px; }
+.set-notice.ok { border-color: @k_teal; }
+.set-notice.warn { border-color: @k_gold; }
+.set-notice.error { border-color: @k_coral; }
+.set-kv { padding: 3px 0; }
+"#;
+
+pub struct SettingsPage {
+    root: gtk::Box,
+    ctx: Rc<Ctx>,
+    generation: Cell<u64>,
+    state: RefCell<EngineState>,
+    stats: RefCell<Option<StatsFull>>,
+    notice: gtk::Box,
+    db_line: gtk::Label,
+    db_size: gtk::Label,
+    counts: gtk::Box,
+    path: gtk::Label,
+}
+
+fn lock_row(text: &str, on: bool) -> gtk::Box {
+    let (r, _) = kit::switch_row(text, on, false);
+    r.set_tooltip_text(Some(tr("The engine does not have this setting yet.")));
+    r
+}
+
+fn model_row(m: &view::ModelRow) -> gtk::Box {
+    let row = hbox(10);
+    row.add_css_class("set-model");
+    let chip_box = hbox(0);
+    chip_box.add_css_class("set-chip");
+    chip_box.set_valign(gtk::Align::Center);
+    chip_box.append(&icon("cpu", 16, &["accent-fg"]));
+    chip_box.set_halign(gtk::Align::Center);
+    row.append(&chip_box);
+    let col = vbox(1);
+    col.set_hexpand(true);
+    let role = label(&m.role, &["xnote"]);
+    line_height(&role, 13);
+    let name = label(m.name, &["xmono", "semibold"]);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    line_height(&name, 16);
+    let detail = widgets::ellipsized(&m.detail, &["xnote"]);
+    line_height(&detail, 13);
+    col.append(&role);
+    col.append(&name);
+    col.append(&detail);
+    row.append(&col);
+    row.append(&kit::marker(Phase::P2.text(), tr("No model is loaded in this version: the search is text only.")));
+    row
+}
+
+impl SettingsPage {
+    pub fn build(ctx: Rc<Ctx>) -> Rc<dyn Page> {
+        let (root, body, _clamp) = kit::page_frame(2200);
+        root.set_widget_name("settings");
+
+        let head_row = hbox(0);
+        head_row.set_margin_start(8);
+        head_row.set_margin_end(8);
+        head_row.set_margin_top(8);
+        head_row.set_margin_bottom(12);
+        let (head, _t, _s) = kit::page_header(
+            tr("Settings"),
+            tr("All local. The service exits after 10 minutes without use; closing the window stops nothing."),
+        );
+        head.set_hexpand(true);
+        head_row.append(&head);
+        body.append(&head_row);
+
+        let cols = widgets::flow(380, 10);
+        cols.set_max_children_per_line(3);
+        cols.set_margin_start(4);
+        cols.set_margin_end(4);
+        cols.set_widget_name("settings-columns");
+
+        // ---- column 1: models, context budget
+        let c1 = vbox(10);
+        let (models, mb) = kit::section_card("set-models", tr("Models (GPU first)"), None);
+        let rows = vbox(4);
+        for m in view::model_rows() {
+            rows.append(&model_row(&m));
+        }
+        mb.append(&rows);
+        mb.append(&widgets::wrapping(tr("Never two big models at once in VRAM."), &["xnote"]));
+        c1.append(&models);
+        let (budget, bb) = kit::section_card(
+            "set-budget",
+            tr("Context budget"),
+            Some(kit::marker(Phase::P5.text(), tr("The context the agents receive is built from P5 on."))),
+        );
+        bb.append(&kit::locked_field("budget-tokens", tr("Tokens per task"), "—", tr("How much of the agent's context memory may take.")));
+        bb.append(&kit::locked_field("budget-source", tr("Maximum per source"), "—", tr("How many items of one source go in at most.")));
+        bb.append(&lock_row(tr("Hypotheses come in as “maybe” when there is room"), true));
+        c1.append(&budget);
+
+        // ---- column 2: indexing, learning
+        let c2 = vbox(10);
+        let (indexing, ib) = kit::section_card(
+            "set-indexing",
+            tr("Indexing that yields to you"),
+            Some(kit::marker(Phase::P2.text(), tr("The background indexing and its rules come with the vector models."))),
+        );
+        let notice = hbox(12);
+        notice.add_css_class("set-notice");
+        notice.set_widget_name("engine-notice");
+        ib.append(&notice);
+        let sw = vbox(8);
+        for (t, on) in view::indexing_switches() {
+            sw.append(&lock_row(t, on));
+        }
+        ib.append(&sw);
+        ib.append(&widgets::wrapping(
+            tr("Background work yields to the person: it stops when the machine or the GPU is in use. These rules arrive with the models."),
+            &["xnote"],
+        ));
+        c2.append(&indexing);
+        let (learn, lb) = kit::section_card(
+            "set-learn",
+            tr("Learn"),
+            Some(kit::marker(Phase::P4.text(), tr("Learning from conversations and episodes arrives with P4."))),
+        );
+        let sw = vbox(8);
+        for (t, on) in view::learning_switches() {
+            sw.append(&lock_row(t, on));
+        }
+        lb.append(&sw);
+        c2.append(&learn);
+
+        // ---- column 3: storage and retention
+        let c3 = vbox(10);
+        let (storage, sb) = kit::section_card(
+            "set-storage",
+            tr("Storage and retention"),
+            Some(kit::marker(Phase::Request.text(), tr("The service does not have retention settings yet."))),
+        );
+        let top = hbox(8);
+        let db_line = label(tr("Database (one SQLite file)"), &["t12"]);
+        db_line.set_hexpand(true);
+        let db_size = label("—", &["xsub", "tnum"]);
+        db_size.set_widget_name("db-size");
+        top.append(&db_line);
+        top.append(&db_size);
+        sb.append(&top);
+        let counts = vbox(0);
+        counts.set_widget_name("storage-counts");
+        sb.append(&counts);
+        let sel = |name: &str, title: &str| {
+            kit::locked_field(name, title, "—", tr("The service does not have retention settings yet."))
+        };
+        sb.append(&sel("retention-hyp", tr("Hypotheses with no new evidence expire in")));
+        sb.append(&sel("retention-ctx", tr("Context log kept for")));
+        sb.append(&lock_row(tr("Own backup (expires and rewrites)"), false));
+        let path = widgets::wrapping("", &["xmono", "dim", "t11"]);
+        path.set_selectable(true);
+        path.set_widget_name("db-path");
+        sb.append(&path);
+        sb.append(&widgets::wrapping(tr("Never on /mnt/servidores."), &["xnote"]));
+        c3.append(&storage);
+        c3.append(&widgets::spacer());
+
+        for c in [&c1, &c2, &c3] {
+            c.set_valign(gtk::Align::Start);
+            widgets::flow_add(&cols, c, 380);
+        }
+        body.append(&cols);
+
+        let page = Rc::new(SettingsPage {
+            root,
+            ctx,
+            generation: Cell::new(0),
+            state: RefCell::new(EngineState::Starting),
+            stats: RefCell::new(None),
+            notice,
+            db_line,
+            db_size,
+            counts,
+            path,
+        });
+        page.render();
+        page
+    }
+
+    fn refresh(&self) {
+        let g = self.generation.get() + 1;
+        self.generation.set(g);
+        extra::submit(&self.ctx, KEY, g, service::stats);
+    }
+
+    fn render(&self) {
+        // the engine's state
+        widgets::clear(&self.notice);
+        let probe = self.ctx.probe.borrow().clone();
+        let (tone, ic, title, text) = view::engine_notice(&self.state.borrow(), probe.as_ref().map(|p| &p.status));
+        for c in ["ok", "warn", "error"] {
+            self.notice.remove_css_class(c);
+        }
+        self.notice.add_css_class(tone.class());
+        let i = hbox(0);
+        i.add_css_class("set-chip");
+        i.set_valign(gtk::Align::Start);
+        i.set_halign(gtk::Align::Center);
+        i.append(&icon(ic, 16, &[match tone {
+            crate::vm::Tone::Ok => "ok-fg",
+            crate::vm::Tone::Warn => "warn-fg",
+            _ => "error-fg",
+        }]));
+        self.notice.append(&i);
+        let col = vbox(2);
+        col.set_hexpand(true);
+        col.append(&widgets::wrapping(&title, &["t12", "semibold"]));
+        if !text.is_empty() {
+            col.append(&widgets::wrapping(&text, &["xnote"]));
+        }
+        self.notice.append(&col);
+
+        // the database
+        self.db_line.set_text(tr("Database (one SQLite file)"));
+        widgets::clear(&self.counts);
+        match &*self.stats.borrow() {
+            Some(s) => {
+                self.db_size.set_text(&view::size_text(s.db_bytes));
+                for (k, v) in view::storage_rows(s) {
+                    let r = hbox(8);
+                    r.add_css_class("set-kv");
+                    let kl = widgets::ellipsized(&k, &["xsub"]);
+                    line_height(&kl, 15);
+                    r.append(&kl);
+                    let vl = label(&v, &["t12", "tnum"]);
+                    line_height(&vl, 15);
+                    r.append(&vl);
+                    self.counts.append(&r);
+                }
+            }
+            None => self.db_size.set_text("—"),
+        }
+        let db = probe.map(|p| p.status.db).unwrap_or_default();
+        self.path.set_text(&db);
+        self.path.set_visible(!db.is_empty());
+    }
+}
+
+impl Page for SettingsPage {
+    fn root(&self) -> gtk::Widget {
+        self.root.clone().upcast()
+    }
+
+    fn show(&self) {
+        self.ctx.anims.fade_in(&self.root);
+        if self.state.borrow().is_ready() {
+            self.refresh();
+        }
+        self.render();
+    }
+
+    fn set_layout(&self, _l: Layout) {}
+
+    fn set_state(&self, s: &EngineState) {
+        let was = self.state.replace(s.clone()).is_ready();
+        self.render();
+        if s.is_ready() && !was {
+            self.refresh();
+        }
+    }
+
+    fn on_answer(&self, generation: u64, payload: Box<dyn Any + Send>) {
+        if generation != self.generation.get() {
+            return;
+        }
+        if let Some(r) = extra::take::<StatsFull>(payload) {
+            match r {
+                Ok(s) => *self.stats.borrow_mut() = Some(s),
+                // a failed read keeps what was there: the engine state card already says what is wrong
+                Err(ApiError::Off | ApiError::TimedOut | ApiError::Service(_) | ApiError::Broken(_)) => {}
+            }
+            self.render();
+        }
+    }
+}

@@ -18,6 +18,7 @@ mod i18n;
 mod icon_data;
 mod motion;
 mod service;
+mod settings_view;
 mod style;
 mod ui;
 mod vm;

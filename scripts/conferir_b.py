@@ -14,6 +14,9 @@ VARIANTES = [
     ("cofre-importado", "estreito", "escuro", "sincronizacao-do-cofre-estreito-480"),
     ("cofre-em-dia", "largo", "escuro", "sincronizacao-do-cofre-largo"),
     ("cofre-lendo", "largo", "escuro", "sincronizacao-do-cofre-largo"),
+    ("ajustes", "largo", "escuro", "ajustes-largo"),
+    ("ajustes", "largo", "claro", "ajustes-claro-largo"),
+    ("ajustes", "estreito", "escuro", "ajustes-estreito-480"),
 ]
 
 

@@ -85,3 +85,25 @@ C5. **Configuração de cada cofre.** Os três interruptores ("Notas suas: só l
     Pedido: `vaults --json` com `"politica": {"notas_so_leitura": true, "escreve_kalango": true, "propriedades": false}`
     e `vault set <cofre> --propriedades on|off`.
 C6. **Notas do motor.** O número "Do motor · em Kalango/" precisa de `vaults` com `"geradas": 42`.
+
+## Ajustes (V11)
+
+Vivo hoje: o estado do motor (do `status`: quem respondeu e o pid) e o armazenamento (do `stats --json`: `db_bytes`,
+documentos, trechos, entidades, afirmações, evidências, links, etiquetas, registros, trechos com taint, lápides,
+segredos descartados) e o caminho do banco (`status.db`). O resto é o desenho com controles travados e a fase que o
+traz; nenhum modelo aparece como carregado e nenhum valor é inventado.
+
+A1. **Estado dos modelos (P2).** Pedido: `models --json` → `[{"papel":"vetores|reordenacao|extracao|decisoes",
+    "modelo":"LFM2.5-Embedding-350M","estado":"carregado|desligado|esperando|pronto|ausente","vram_mb":700,
+    "comando":"llama-server --embeddings"}]`. Hoje cada linha diz "chega com a P2" e o nome é o que o plano prevê.
+A2. **Regras de indexação que cede à pessoa (P2).** Pedido: `settings get|set` com `indexacao: {"so_sem_entrada_s":60,
+    "pausar_tela_cheia":true,"bateria_so_texto":true,"esperar_gpu":true}` e `indexacao_estado: {"pausada":true,
+    "motivo":"uso da maquina","retoma_em_s":60}` (para o aviso "Pausado: você está usando a máquina").
+A3. **Orçamento de contexto (P5).** Pedido: `settings` com `contexto: {"tokens_por_tarefa":2000,"maximo_por_fonte":2,
+    "hipoteses_se_sobrar":true}`; os campos ficam travados em "—" até lá.
+A4. **Retenção e limite do banco.** Pedido: `settings` com `retencao: {"hipoteses_dias":60,"contexto_dias":30,
+    "copia_propria":true}` e `armazenamento: {"limite_bytes":2147483648}` (a barra "412 MB de 2 GB"; sem limite
+    informado a tela mostra só o tamanho). Os seletores e o interruptor ficam travados.
+A5. **Aprender (P4).** Pedido: `settings` com `aprender: {"conversas":true,"episodios_train":true,
+    "reflexao_noturna":true,"email_web":false}` (e_mail e web sempre com taint, nunca regra).
+A6. **Gravar ajustes.** Só a pessoa grava; o serviço valida e devolve o valor aplicado (nunca a tela decide).

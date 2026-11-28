@@ -27,12 +27,13 @@ pub trait Page {
 pub fn build(ctx: &Rc<Ctx>) -> Vec<(Section, &'static str, Rc<dyn Page>)> {
     vec![
         (Section::Vault, super::vault::KEY, super::vault::VaultPage::build(ctx.clone())),
+        (Section::Settings, super::settings::KEY, super::settings::SettingsPage::build(ctx.clone())),
     ]
 }
 
 /// The CSS of the pages of this slice (appended to the shared rules).
 pub fn css() -> String {
-    [super::kit::CSS, super::vault::CSS].concat()
+    [super::kit::CSS, super::vault::CSS, super::settings::CSS].concat()
 }
 
 /// Runs `f` on the worker thread (never on the GTK thread) against the service socket and hands the typed result
