@@ -120,6 +120,10 @@ jobs:
         with:
           shared-key: testes
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # the app's tests run the real service binaries (kalango-knowd, kalango-mind) and refuse ones not built from this
+      # tree (service_tests.rs): cargo test builds only the test targets, so the binaries are built first
+      - name: Binários do serviço
+        run: cargo build --workspace --locked --bins
       - name: Testes do workspace
         run: cargo test --workspace --locked --no-fail-fast
 
