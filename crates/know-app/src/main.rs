@@ -33,6 +33,8 @@ mod vm;
 mod worker;
 
 #[cfg(test)]
+mod display_tests;
+#[cfg(test)]
 mod i18n_tests;
 mod pixel;
 #[cfg(test)]

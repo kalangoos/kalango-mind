@@ -160,7 +160,7 @@ impl Forget {
         let entry = gtk::Entry::new();
         entry.set_widget_name("forget-entry");
         entry.set_hexpand(true);
-        entry.set_placeholder_text(Some(tr("Path of a note, or ent-… / asr-… code")));
+        entry.set_placeholder_text(Some(tr("Path of a note in the vault")));
         field.append(&entry);
         field_row.append(&field);
         let see = button(tr("See what goes"), Kind::Secondary);
@@ -359,7 +359,7 @@ impl Forget {
         });
         self.left_clamp.set_max(4000);
         self.export_panel
-            .set_size_request(if wide { 370 } else { -1 }, -1);
+            .set_size_request(if wide { 360 } else { -1 }, -1);
         self.header_row.set_orientation(if wide {
             gtk::Orientation::Horizontal
         } else {
@@ -486,6 +486,8 @@ impl Forget {
         let gone = matches!(phase, Phase::Forgotten { .. });
         self.set_phase(phase);
         if gone {
+            // an export made before this forget no longer matches the data: its result goes away
+            self.export_result.set_visible(false);
             self.ctx.toast(
                 tr("Forgotten · erased from the disk, with what derived from it."),
                 Tone::Ok,
@@ -868,6 +870,8 @@ impl Forget {
             return;
         }
         if self.export_options.borrow().format == ExportFormat::Json {
+            // On KalangoOS this is the system's own chooser, not GTK's: the session sets GDK_DEBUG=portals and its portal
+            // config sends FileChooser to kalango-shell (docs/TELAS.md §5.4)
             let dialog = gtk::FileDialog::new();
             dialog.set_title(tr("Save the JSON export"));
             dialog.set_initial_name(Some("kalango-mind.json"));

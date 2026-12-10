@@ -44,7 +44,7 @@ impl Scope {
                 "The engine cannot forget a whole source yet. Forget its notes one at a time under “One item”.",
             )),
             Scope::Person => Some(tr(
-                "The engine cannot forget a person by name yet. To forget what it keeps about someone, use “One item” with the code of their entity (ent-…).",
+                "The engine cannot forget a person by name yet. To forget what it keeps about someone, open them in the Explorer and use “Forget…”.",
             )),
             Scope::Everything => Some(tr(
                 "The engine cannot forget everything in one go yet. Forget notes and entities one at a time under “One item”.",
@@ -105,7 +105,9 @@ pub enum TargetProblem {
 impl TargetProblem {
     pub fn text(self) -> &'static str {
         match self {
-            TargetProblem::Empty => tr("Type the path of a note, or the code of an entity (ent-…) or an assertion (asr-…)."),
+            TargetProblem::Empty => {
+                tr("Type the path of a note, or open an item in the Explorer and use “Forget…”.")
+            }
             TargetProblem::LooksLikeAnOption => tr("A target cannot start with “-”."),
         }
     }

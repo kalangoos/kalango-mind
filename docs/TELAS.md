@@ -94,7 +94,7 @@ Os nove quadros de "Fluxo 1/2/3" são protótipos (Por quê, Aprovar, Esquecer):
 | Vizinhança / grafo | FALTA | comando `neighbors <nó> --depth ≤2 --max 50` (consulta SQL sobre `assertions.subject_id/object_id`, `links` e `derivations`; o crate `know-graph` não existe). Meta do PLANO P6 (2 mil nós visíveis) exige o grafo em memória (P6) |
 | Caminho / "por quê" | PARCIAL | `show` traz as evidências, a conta da confiança (`conta`) e as relações `deriva_de` (a tela "Por quê" usa isso); falta `why <afirmação>` (árvore de derivação, W1) e `path <a> <b>` (P6) |
 | Linha do tempo de um fato | PARCIAL | `show` traz `versoes[]` e `validade` (mundo e registro); falta o tempo do mundo por versão e quem mudou (T1, T2) |
-| Fila de revisão | TEM (parcial) | `reviews --kind --state --limit --offset` (cada aba carrega e conta pelo serviço), `review <id>`, `rejeitar <id>`, `confirmar --token -- <id>` (token só pelo soquete, lido no clique); faltam `approve --edited`, `keep-hypothesis` e o lote (R3). Itens com taint nunca são confirmados |
+| Fila de revisão | TEM (parcial) | `reviews --kind --state --limit --offset` (cada aba carrega e conta pelo serviço), `review <id>`, `reject <id>`, `confirmar --token -- <id>` (token só pelo soquete, lido no clique); faltam `approve --edited`, `keep-hypothesis` e o lote (R3). Itens com taint nunca são confirmados |
 | Reemitir token | TEM | `reissue <revisão>`: o token some no reinício (tmpfs) e a tela oferece "Pedir uma chave nova" (seção 6) |
 | Quarentena | TEM | `quarantine list --limit --offset` e `quarantine drop`; o app não oferece `release` (o desenho não tem "liberar para o agente"); falta `block-source` |
 | Cofres e sincronização | PARCIAL | `vaults` (lista, modo, último escaneamento, estado, contagens), progresso de `import/sync`, lista de conflitos |
@@ -197,6 +197,11 @@ leem esse estado e mostram a faixa do design; nenhuma tela inventa o seu.
   atalho **Ctrl K** dentro do app (campo de busca); "Abrir no Kalango Mind" no Train (um rastro → `--node` ou, a partir
   da P4, a lista de episódios); chip "por quê?" na conversa do shell (`--why`); aviso "Lembrado" (`--review`); ilha de
   atividade (abre `--section vault`). Os quatro últimos são patches no KalangoOS (`PATCH-KALANGOOS.md`).
+- **Diálogos e apps do sistema, nunca os do GNOME**: "Escolher outra pasta…" (primeiro uso) e "Salvar a exportação JSON"
+  usam `gtk::FileDialog`, e "Ver o registro" / "Abrir a pasta" usam `gtk::FileLauncher`. No KalangoOS a sessão liga
+  `GDK_DEBUG=portals` e o `kalangoos-portals.conf` manda o `FileChooser` para o seletor do `kalango-shell`
+  (`arquivos_seletor.rs`); o texto abre no Editor do sistema (`kalangoos-mimeapps.list`: `text/plain=os.kalango.Editor`).
+  Fora do KalangoOS (o laboratório) vale o que a máquina tiver; o app não traz seletor próprio.
 
 ## 6. Fluxo seguro de confirmação (o token)
 
@@ -345,6 +350,15 @@ Duas fontes de captura, a mesma comparação:
 Auto-ajuste: varredura de largura de janela de 480 a 1640 em passos que cruzam os pontos de quebra; o teste falha se
 algum widget ficar cortado ou com largura mínima maior que o espaço (como o `KALANGO_TRAIN_DEBUG_WIDTH` do Train), se
 houver rolagem horizontal, ou se o tamanho mínimo da janela passar de 480 px.
+
+Feito em `know-app/src/display_tests.rs` (`#[ignore]`: precisa de um Xvfb e do app compilado desta árvore;
+`KALANGO_MIND_DISPLAY=:98 cargo test -p know-app -- --ignored display_`): as 11 telas e o primeiro uso em 8 larguras
+(480 a 1640) contra um serviço próprio com o corpus inventado. Falha se a janela crescer além do tamanho dado ou se um
+widget com nome sair dela de lado; e confere a ±1 px a moldura de cada tela contra o seu ouro (trilho, busca,
+controles da janela; as colunas de largura fixa em `COLUMNS`). O desenho tem 1 px de borda de janela que o app deixa
+ao compositor: o que se prende à esquerda/topo fica 1 px para dentro no ouro, o que se prende à direita/base 1 px
+para fora. Os números de pixel e o mapa de diferença de cada tela ficam em `target/<perfil>/mind-capturas/` para o
+olhar (os dados do corpus não são os do desenho, então o pixel não reprova).
 
 ### 8.4 Desempenho
 

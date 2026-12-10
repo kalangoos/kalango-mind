@@ -69,11 +69,11 @@ pub fn runtime_of(sock: &Path) -> Option<PathBuf> {
     Some(sock.parent()?.parent()?.to_path_buf())
 }
 
-/// Wipes a buffer that held the token (the write is kept by `black_box`).
-fn wipe(buf: &mut Vec<u8>) {
+/// Wipes a buffer that held the token: every byte becomes 0 in place, in the same allocation (the write is kept by
+/// `black_box`), and stays so until the buffer is dropped. Nothing is cleared or shrunk, so no copy is left behind.
+fn wipe(buf: &mut [u8]) {
     buf.iter_mut().for_each(|b| *b = 0);
     std::hint::black_box(&buf);
-    buf.clear();
 }
 
 /// Room for the whole request line: (128 + 64) bytes escaped at most 6× each, plus the fixed words.
@@ -532,14 +532,21 @@ mod tests {
         let line = Line {
             args: ["--json", "confirmar", "--token", "abc", "--", "rev-1"],
         };
-        let mut b = serde_json::to_vec(&line).unwrap();
+        // built as `send` builds it: in a buffer that never grows
+        let mut b = Vec::with_capacity(LINE_CAPACITY);
+        serde_json::to_writer(&mut b, &line).unwrap();
+        b.push(b'\n');
         // the service parses it as its own request
         let req: know_daemon::Request = serde_json::from_slice(&b).unwrap();
         assert_eq!(
             req.args,
             ["--json", "confirmar", "--token", "abc", "--", "rev-1"]
         );
+        let (at, len, capacity) = (b.as_ptr(), b.len(), b.capacity());
+        assert_eq!(capacity, LINE_CAPACITY);
         wipe(&mut b);
-        assert!(b.is_empty());
+        // every byte that held the line is 0, in the same allocation: no copy of the token was made or left
+        assert!(b.iter().all(|&x| x == 0), "{b:?}");
+        assert_eq!((b.as_ptr(), b.len(), b.capacity()), (at, len, capacity));
     }
 }

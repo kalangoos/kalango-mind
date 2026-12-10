@@ -19,7 +19,7 @@ Formato lido hoje (cada comando tem teste contra o serviço real em `crates/know
 - `vaults --json` → `{"cofres":[{raiz, modo, estado, ultimo_escaneamento, presente, vigiado, contagens {notas,
   trechos, notas_com_taint, quarentena, revisoes_pendentes}}]}`.
 - `reviews --state pendente --limit --offset --json` → `{"revisoes":[{id, tipo, estado, referencia, motivo, criado_em,
-  tem_token, taint, pode_confirmar}], "total"}`; `review <id> --json` (com `detalhe`); `rejeitar <id>`;
+  tem_token, taint, pode_confirmar}], "total"}`; `review <id> --json` (com `detalhe`); `reject <id>`;
   `reissue <id>`; `confirmar --token T -- <id>` (o app manda o token só pelo socket, lido no clique: TELAS §6).
 - `quarantine list --json` → `{"itens":[{id, motivo, origem, trecho, sha256, criado_em}], "total"}`;
   `quarantine drop <id>`.
@@ -49,8 +49,8 @@ Formato lido hoje (cada comando tem teste contra o serviço real em `crates/know
    `document_path` abre pelo `unit:` no inspetor (tipo "Trecho de texto", com o trecho, o escopo e a sensibilidade).
 6. **[entregue]** **Resumo do nó.** `show` traz `resumo` e `resumo_origem` na entidade; a tela mostra o resumo e o selo
    "gerado pelo modelo · hipótese" quando a origem é o modelo.
-7. **[entregue]** **Taint da entidade.** Só a nota e a afirmação trazem `taint`; a entidade herda por união das afirmações, que a
-   tela calcula. Pedido: `taint[]` e `procedencia[]` já agregados na entidade.
+7. **[entregue]** **Taint da entidade.** Antes só a nota e a afirmação traziam `taint`; a entidade herdava por união das afirmações, que a
+   tela calculava. Chegou: `show <entidade>` traz `taint[]` e `procedencia[]` já agregados, e a tela usa os do serviço.
 
 ## Detalhe do fato
 
@@ -144,7 +144,7 @@ R1. **[parcial]** `reviews --kind K` chegou: cada aba carrega a sua página e o 
       "ainda não disponível".
 R2. **[parcial]** `review <id> --json` → o item com `fontes[]` (episódio, preferência, trecho, SHA-256, procedência), o texto editável
     (`quando`, `fazer`, `porque`, `escopo`, `vale_para`) e `onde_entra` (quem lê se aprovar).
-R3. **[parcial]** Chegaram `confirmar --token` e `rejeitar`. Faltam `--edited`, `keep-hypothesis` e o lote
+R3. **[parcial]** Chegaram `confirmar --token` e `reject`. Faltam `--edited`, `keep-hypothesis` e o lote
     (os botões "Editar e aprovar", "Manter como hipótese" e "Aprovar em lote…" ficam desligados com o motivo).
     Pedido original: `approve <id> --token T [--edited <json>]`, `keep-hypothesis <id>`, `reject <id>` e `approve-batch --filter … --sample`
     (só a pessoa; itens com taint nunca entram no lote nem viram regra, preferência, procedimento ou lição).
@@ -183,7 +183,7 @@ X2. **[falta]** `context show <id> --json` → `orcamento {fixo, tarefa, livre, 
 
 ## Novos pedidos (vistos ao ligar as telas)
 
-N1. **[falta]** **"Está errado" fora da fila.** Hoje só se rejeita o que espera na fila (`rejeitar <revisão>`). O
+N1. **[falta]** **"Está errado" fora da fila.** Hoje só se rejeita o que espera na fila (`reject <revisão>`). O
     detalhe e o "Por quê" desligam "Está errado" para um fato sem revisão. Pedido: `retract <afirmação>` (só a pessoa;
     grava lápide sem conteúdo para não propor de novo) e `correct <afirmação> --text …` para "Corrigir…".
 N2. **[falta]** **Sem número quando não há número.** `show` manda `confianca: 0` num fato confirmado e num pedido sem

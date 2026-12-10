@@ -121,7 +121,7 @@ impl QuarantinePage {
         block.set_tooltip_text(Some(tr(
             "Not available yet: the service does not block sources.",
         )));
-        let bar = decision_bar(
+        let (bar, _) = decision_bar(
             &[&drop.button, &block],
             tr("There is no “release to the agent”."),
         );

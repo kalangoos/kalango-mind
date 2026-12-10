@@ -15,7 +15,7 @@ use crate::daemon::{self, Failure};
 use crate::forget::{self, ExportOptions, Phase, Previewed};
 use crate::vm::{EngineState, Probe};
 
-fn target_dir() -> PathBuf {
+pub(crate) fn target_dir() -> PathBuf {
     // target/debug/deps/<test exe> -> target/debug
     let exe = std::env::current_exe().unwrap();
     exe.parent().unwrap().parent().unwrap().to_path_buf()
@@ -47,14 +47,19 @@ pub(crate) fn bin(name: &str) -> PathBuf {
         .find(|(b, _)| *b == name)
         .unwrap_or_else(|| panic!("{name} is not one of the service's binaries"))
         .1;
+    built(name, krate, BUILD_THEM)
+}
+
+/// [`bin`] for any binary of the workspace: `krate` is the crate it is built from, `how` says how to build it.
+pub(crate) fn built(name: &str, krate: &str, how: &str) -> PathBuf {
     let p = target_dir().join(name);
     let built = std::fs::metadata(&p)
         .and_then(|m| m.modified())
-        .unwrap_or_else(|_| panic!("{} is not built: {BUILD_THEM}", p.display()));
+        .unwrap_or_else(|_| panic!("{} is not built: {how}", p.display()));
     let d = target_dir().join(format!("{name}.d"));
     let info = std::fs::read_to_string(&d).unwrap_or_else(|_| {
         panic!(
-            "{} has no dep-info ({}), so what it was built from is unknown: {BUILD_THEM}",
+            "{} has no dep-info ({}), so what it was built from is unknown: {how}",
             p.display(),
             d.display()
         )
@@ -71,7 +76,7 @@ pub(crate) fn bin(name: &str) -> PathBuf {
         })
         .collect();
     if let Some(why) = stale_reason(built, &listed, &crates) {
-        panic!("{} cannot be trusted: {why}; {BUILD_THEM}", p.display());
+        panic!("{} cannot be trusted: {why}; {how}", p.display());
     }
     p
 }
@@ -230,16 +235,16 @@ fn manifest_deps(toml: &str, section: &str) -> Vec<(String, Option<String>)> {
 }
 
 /// A private temporary world: runtime folder, data folder, and (optionally) a running service.
-struct World {
+pub(crate) struct World {
     _dir: tempfile::TempDir,
-    run: PathBuf,
-    data: PathBuf,
-    sock: PathBuf,
+    pub(crate) run: PathBuf,
+    pub(crate) data: PathBuf,
+    pub(crate) sock: PathBuf,
     knowd: Option<Child>,
 }
 
 impl World {
-    fn new() -> World {
+    pub(crate) fn new() -> World {
         // short path: a Unix socket path is limited to ~100 bytes
         let dir = tempfile::Builder::new()
             .prefix("mk")
@@ -263,7 +268,7 @@ impl World {
         }
     }
 
-    fn cli(&self, args: &[&str]) -> String {
+    pub(crate) fn cli(&self, args: &[&str]) -> String {
         let out = Command::new(bin("kalango-mind"))
             .args(args)
             .env("XDG_RUNTIME_DIR", &self.run)
@@ -278,7 +283,7 @@ impl World {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    fn start(&mut self) {
+    pub(crate) fn start(&mut self) {
         self.knowd = Some(
             Command::new(bin("kalango-knowd"))
                 .env("XDG_RUNTIME_DIR", &self.run)
@@ -322,7 +327,7 @@ fn probe(sock: &Path) -> Result<Probe, ApiError> {
     })
 }
 
-fn corpus() -> PathBuf {
+pub(crate) fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/corpus-cofre")
 }
 
@@ -706,7 +711,7 @@ fn the_export_runs_with_the_default_switches_and_with_a_json_file() {
 
 // ---- Explorador: search and show against the real service (invented corpus)
 
-fn imported_world() -> World {
+pub(crate) fn imported_world() -> World {
     let mut w = World::new();
     w.cli(&["init", "--vault", w.data.join("cofre").to_str().unwrap()]);
     w.cli(&["vault", "import", corpus().to_str().unwrap()]);

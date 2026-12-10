@@ -55,13 +55,27 @@ fn step(n: u32, title: &str) -> gtk::Box {
 }
 
 /// "VAI" / "NUNCA": a coloured heading and its lines, each with a small mark.
-fn promise_block(head: &str, tone: &str, mark: &'static str, items: &[&str]) -> gtk::Box {
+/// One promise list. An item with a marker is a promise for later (a chip says when, its tooltip why), so
+/// the list never claims today what the engine does not do yet.
+fn promise_block(
+    head: &str,
+    tone: &str,
+    mark: &'static str,
+    items: &[(&str, Option<(&str, &str)>)],
+) -> gtk::Box {
     let col = vbox(6);
     col.append(&label(head, &["fu-promise", tone]));
-    for it in items {
+    for (it, later) in items {
         let row = hbox(6);
         row.append(&icon(mark, 8, &[tone]));
-        row.append(&widgets::wrapping(it, &["t12", "text2"]));
+        let text = widgets::wrapping(it, &["t12", "text2"]);
+        text.set_hexpand(false);
+        row.append(&text);
+        if let Some((when, why)) = later {
+            let m = super::kit::marker(when, why);
+            m.set_valign(gtk::Align::Center);
+            row.append(&m);
+        }
         col.append(&row);
     }
     col
@@ -159,10 +173,22 @@ impl FirstUse {
             "ok-fg",
             "check",
             &[
-                tr("Read the vault and the conversations to propose facts"),
-                tr("Show the source of everything and the confidence calculation"),
-                tr("Give the machine and the GPU back when you use them"),
-                tr("Forget for real when you ask"),
+                (
+                    tr("Read the vault and the conversations to propose facts"),
+                    None,
+                ),
+                (
+                    tr("Show the source of everything and the confidence calculation"),
+                    None,
+                ),
+                (
+                    tr("Give the machine and the GPU back when you use them"),
+                    Some((
+                        tr("arrives with P2"),
+                        tr("The engine does not watch how you use the machine yet: this arrives with P2."),
+                    )),
+                ),
+                (tr("Forget for real when you ask"), None),
             ],
         ));
         c3.append(&promise_block(
@@ -170,10 +196,13 @@ impl FirstUse {
             "error-fg",
             "close",
             &[
-                tr("Keep passwords, tokens or keys"),
-                tr("Turn outside content into a rule or an instruction"),
-                tr("Confirm anything without you"),
-                tr("Send data out of this machine"),
+                (tr("Keep passwords, tokens or keys"), None),
+                (
+                    tr("Turn outside content into a rule or an instruction"),
+                    None,
+                ),
+                (tr("Confirm anything without you"), None),
+                (tr("Send data out of this machine"), None),
             ],
         ));
         c3.set_valign(gtk::Align::Start);
@@ -516,6 +545,8 @@ impl FirstUse {
     }
 
     fn pick_folder(self: &Rc<Self>) {
+        // On KalangoOS this is the system's own chooser, not GTK's: the session sets GDK_DEBUG=portals and its portal
+        // config sends FileChooser to kalango-shell (docs/TELAS.md §5.4)
         let dialog = gtk::FileDialog::new();
         dialog.set_title(tr("Choose another folder…"));
         let w = Rc::downgrade(self);
@@ -576,13 +607,10 @@ impl FirstUse {
             Ok(Some(report)) => {
                 let i = &report.import;
                 self.ctx.toast(
-                    &trf(
-                        "The vault is ready: {notes} notes read, {reviews} new in the review queue, {quarantined} held in quarantine.",
-                        &[
-                            ("notes", (i.added + i.changed + i.unchanged).to_string()),
-                            ("reviews", i.reviews.to_string()),
-                            ("quarantined", i.quarantined.to_string()),
-                        ],
+                    &first_use::ready_text(
+                        i.added + i.changed + i.unchanged,
+                        i.reviews,
+                        i.quarantined,
                     ),
                     Tone::Ok,
                 );

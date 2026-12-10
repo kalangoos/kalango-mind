@@ -324,6 +324,22 @@ pub fn kind_chip(kind: &str) -> Chip {
     c
 }
 
+/// What turning an item down does, by kind. Only a new fact or an expired hypothesis is retracted
+/// (know-store `reject_review`); for any other kind the request just leaves the queue and nothing else
+/// changes. With no item selected (`""`) the note speaks of the general case.
+pub fn reject_note(kind: &str) -> &'static str {
+    match kind {
+        "fato" | "expirada" => tr(
+            "Rejecting retracts the item: it leaves what holds today and stays only in the history.",
+        ),
+        "quarentena" => tr(
+            "Rejecting keeps the excerpt held: it does not become a fact and the request leaves the queue.",
+        ),
+        "" => tr("What rejecting does depends on the item: pick one to see it."),
+        _ => tr("Rejecting only closes the request: nothing changes in your notes or your facts."),
+    }
+}
+
 /// Why the item is in the queue, in words ("you asked to remember", "web clipping", …).
 pub fn reason_text(reason: &str) -> String {
     match reason {
@@ -532,11 +548,11 @@ pub fn detail_chips(d: &ReviewDetail) -> Vec<Chip> {
 pub fn lands_text(d: &ReviewDetail) -> String {
     match d.fact.as_ref().and_then(|a| a.scope.clone()) {
         Some(scope) => trf(
-            "It becomes “confirmed by you” in the {scope} scope, with the date and your name, and stays in the history. The token is used once and burnt.",
+            "It becomes “confirmed by you” in the {scope} scope, with the date, and stays in the history. The token is used once and burnt.",
             &[("scope", explore::shown(&scope))],
         ),
         // the service did not say the scope: nothing is promised about it
-        None => tr("It becomes “confirmed by you”, with the date and your name, and stays in the history. The token is used once and burnt.").to_owned(),
+        None => tr("It becomes “confirmed by you” with the date, and stays in the history. The token is used once and burnt.").to_owned(),
     }
 }
 
@@ -803,6 +819,24 @@ pub fn held_chip() -> Chip {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_facts_and_expired_hypotheses_say_they_are_retracted() {
+        let retracts = super::reject_note("fato");
+        assert_eq!(super::reject_note("expirada"), retracts);
+        for kind in [
+            "cofre",
+            "conflito",
+            "procedencia",
+            "licao",
+            "fusao",
+            "quarentena",
+            "",
+        ] {
+            assert_ne!(super::reject_note(kind), retracts, "{kind}");
+        }
+        assert!(super::reject_note("quarentena").contains("held"));
+    }
+
     use super::*;
     use crate::explore::Status;
 

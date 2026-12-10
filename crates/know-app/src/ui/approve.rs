@@ -255,7 +255,9 @@ impl Approve {
                     Tone::Error
                 };
                 self.say(Some(&r.text()), Some(tone));
-                self.renew.set_visible(r == Refusal::NoToken);
+                // a missing key, or one that is not in a safe place (a link, another owner, open to others): the
+                // service burns that file and writes a fresh one, so both can be asked again from here
+                self.renew.set_visible(renewable(&r));
                 // the item's facts, asked at the click, say no (they changed since the screen loaded): the button
                 // stays off with that reason until the screen binds the item again
                 if let Refusal::Gate(why) = r {
@@ -276,6 +278,12 @@ impl Approve {
         }
         self.sync();
     }
+}
+
+/// Whether “Ask for a new key” helps after this refusal: the service's `reissue` removes the old key file
+/// (without following a link) and writes a fresh private one.
+fn renewable(r: &Refusal) -> bool {
+    matches!(r, Refusal::NoToken | Refusal::Unsafe)
 }
 
 /// A service action on one target that asks for a second click (it cannot be undone).
@@ -446,7 +454,8 @@ pub fn two_click(text: &str, again: &str, kind: Kind, fire: impl Fn() + 'static)
 }
 
 /// The bottom decision bar of the queue and the quarantine: buttons on the left, a note on the right.
-pub fn decision_bar(buttons: &[&gtk::Button], note: &str) -> gtk::Box {
+/// The bar under a decision: its buttons and a note on what the decision does (returned to be updated).
+pub fn decision_bar(buttons: &[&gtk::Button], note: &str) -> (gtk::Box, gtk::Label) {
     let bar = vbox(8);
     bar.add_css_class("sh-bar");
     bar.set_widget_name("decision-bar");
@@ -463,5 +472,18 @@ pub fn decision_bar(buttons: &[&gtk::Button], note: &str) -> gtk::Box {
     n.set_valign(gtk::Align::Center);
     row.append(&n);
     bar.append(&row);
-    bar
+    (bar, n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_or_unsafe_key_can_be_asked_again() {
+        assert!(renewable(&Refusal::NoToken));
+        assert!(renewable(&Refusal::Unsafe));
+        assert!(!renewable(&Refusal::AgentSlice));
+        assert!(!renewable(&Refusal::Gate(String::new())));
+    }
 }

@@ -226,8 +226,52 @@ pub fn plan(vault: &Path, memory: Option<&MemoryInfo>) -> Vec<Vec<String>> {
     steps
 }
 
+/// What the first import did, in one sentence, each count in its own singular or plural ("1 note read",
+/// "3 notes read").
+pub fn ready_text(notes: u64, reviews: u64, quarantined: u64) -> String {
+    use crate::i18n::{tr, trf};
+    let n = |v: u64| [("n", v.to_string())];
+    let notes = if notes == 1 {
+        tr("1 note read").to_owned()
+    } else {
+        trf("{n} notes read", &n(notes))
+    };
+    let reviews = if reviews == 1 {
+        tr("1 new in the review queue").to_owned()
+    } else {
+        trf("{n} new in the review queue", &n(reviews))
+    };
+    let quarantined = if quarantined == 1 {
+        tr("1 held in quarantine").to_owned()
+    } else {
+        trf("{n} held in quarantine", &n(quarantined))
+    };
+    trf(
+        "The vault is ready: {notes}, {reviews}, {quarantined}.",
+        &[
+            ("notes", notes),
+            ("reviews", reviews),
+            ("quarantined", quarantined),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_ready_sentence_says_one_or_many() {
+        let one = super::ready_text(1, 1, 1);
+        assert!(
+            one.contains("1 note read") && one.contains("1 held"),
+            "{one}"
+        );
+        let many = super::ready_text(0, 2, 3);
+        assert!(
+            many.contains("0 notes read") && many.contains("3 held"),
+            "{many}"
+        );
+    }
+
     use super::*;
 
     fn note(dir: &Path, name: &str) {

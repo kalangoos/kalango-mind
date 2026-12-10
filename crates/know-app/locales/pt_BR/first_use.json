@@ -37,5 +37,12 @@
  "Confirm anything without you": "Confirmar qualquer coisa sem você",
  "Send data out of this machine": "Mandar dados para fora desta máquina",
  "It takes a few minutes; you can use the machine meanwhile.": "Leva uns minutos; você pode usar a máquina enquanto isso.",
- "The vault is ready: {notes} notes read, {reviews} new in the review queue, {quarantined} held in quarantine.": "O cofre está pronto: {notes} notas lidas, {reviews} novos na fila de revisão, {quarantined} retidos na quarentena."
+ "The vault is ready: {notes}, {reviews}, {quarantined}.": "O cofre está pronto: {notes}, {reviews}, {quarantined}.",
+ "1 note read": "1 nota lida",
+ "{n} notes read": "{n} notas lidas",
+ "1 new in the review queue": "1 novo na fila de revisão",
+ "{n} new in the review queue": "{n} novos na fila de revisão",
+ "1 held in quarantine": "1 retido na quarentena",
+ "{n} held in quarantine": "{n} retidos na quarentena",
+ "The engine does not watch how you use the machine yet: this arrives with P2.": "O motor ainda não observa como você usa a máquina: isso chega com a P2."
 }

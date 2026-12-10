@@ -408,7 +408,7 @@ impl Detail {
         let note = match (&a.confirmed_by, &a.confirmed_at) {
             (Some(who), Some(at)) => trf(
                 "Confirmed by {who} on {date}.",
-                &[("who", who.clone()), ("date", crate::dates::short(at))],
+                &[("who", confirmer(who)), ("date", crate::dates::short(at))],
             ),
             _ => tr(
                 "Calculated by the service; the account is in “How the confidence was calculated”.",
@@ -875,5 +875,13 @@ fn clip(s: &str) -> String {
         format!("{cut}…")
     } else {
         s.to_owned()
+    }
+}
+
+/// Who confirmed, in words: the service records the person as `pessoa`, which on screen is “you”.
+fn confirmer(who: &str) -> String {
+    match who {
+        "pessoa" => tr("you").to_owned(),
+        other => crate::explore::shown(other),
     }
 }

@@ -98,6 +98,8 @@ pub struct ReviewPage {
     held_count: gtk::Label,
     approve: Rc<Approve>,
     reject: Rc<Act>,
+    /// What rejecting the selected item does (it depends on the kind)
+    reject_note: gtk::Label,
     tab: Cell<Tab>,
     /// The chosen tab's list, as the service pages it (`reviews --kind K` for each kind of the tab).
     page: RefCell<Option<Result<QueuePage, ApiError>>>,
@@ -263,10 +265,11 @@ impl ReviewPage {
         keep.set_tooltip_text(Some(tr(
             "Not available yet: the service has no “keep as hypothesis”.",
         )));
-        let bar = decision_bar(
+        let (bar, reject_note) = decision_bar(
             &[&approve.button, &edit, &keep, &reject.button],
-            tr("Rejecting retracts the item: it leaves what holds today and stays only in the history."),
+            crate::queue::reject_note(""),
         );
+        reject_note.set_widget_name("reject-note");
         bar.append(&widgets::wrapping(
             tr("“Edit and approve” and “Keep as hypothesis” are not available yet: the service does not take them."),
             &["xnote"],
@@ -372,6 +375,7 @@ impl ReviewPage {
             held_count,
             approve,
             reject,
+            reject_note,
             tab: Cell::new(Tab::All),
             page: RefCell::new(None),
             counts: RefCell::new(None),
@@ -820,7 +824,7 @@ impl ReviewPage {
         if !r.item.taint.is_empty() {
             let t = hbox(6);
             for k in &r.item.taint {
-                let mut c = crate::vm::Chip::new(k.clone(), Tone::Error);
+                let mut c = crate::vm::Chip::new(crate::explore::taint_kind_label(k), Tone::Error);
                 c.icon = Some("alert");
                 t.append(&widgets::chip(&c));
             }
@@ -847,6 +851,7 @@ impl ReviewPage {
 
     fn render_detail(self: &Rc<Self>) {
         widgets::clear(&self.center);
+        self.reject_note.set_label(queue::reject_note(""));
         let d = self.detail.borrow();
         match &*d {
             Detail::None => {
@@ -881,6 +886,7 @@ impl ReviewPage {
 
     fn build_detail(self: &Rc<Self>, d: &ReviewDetail) {
         let decide = queue::decisions(&d.item);
+        self.reject_note.set_label(queue::reject_note(&d.item.kind));
         self.approve
             .set_review(Some(&d.item.id), decide.approve.clone());
         self.reject
@@ -992,13 +998,13 @@ impl ReviewPage {
         let scope = d
             .fact
             .as_ref()
-            .and_then(|a| a.scope.clone())
-            .unwrap_or_else(|| "—".to_owned());
+            .and_then(|a| a.scope.as_deref())
+            .map_or_else(|| "—".to_owned(), crate::explore::scope_label);
         let sens = d
             .fact
             .as_ref()
-            .and_then(|a| a.sensitivity.clone())
-            .unwrap_or_else(|| "—".to_owned());
+            .and_then(|a| a.sensitivity.as_deref())
+            .map_or_else(|| "—".to_owned(), crate::explore::sensitivity_label);
         widgets::flow_add(&two, &field(tr("Scope"), &scope), 220);
         widgets::flow_add(&two, &field(tr("Sensitivity"), &sens), 220);
         tb.append(&two);

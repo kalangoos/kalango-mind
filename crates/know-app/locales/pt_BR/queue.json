@@ -20,7 +20,7 @@
  "Content from outside is never confirmed: keep it as data or reject it.": "Conteúdo de fora nunca é confirmado: mantenha como dado ou rejeite.",
  "Pasted text has no confirmation key: it can only be rejected here.": "Texto colado não tem chave de confirmação: aqui ele só pode ser rejeitado.",
  "This kind of review is not confirmed with a key: open the note, or reject it.": "Este tipo de revisão não se confirma com chave: abra a nota ou rejeite.",
- "It becomes “confirmed by you” in the {scope} scope, with the date and your name, and stays in the history. The token is used once and burnt.": "Vira “confirmado por você” no escopo {scope}, com a data e o seu nome, e fica no histórico. A chave vale uma vez e é queimada.",
+ "It becomes “confirmed by you” in the {scope} scope, with the date, and stays in the history. The token is used once and burnt.": "Vira “confirmado por você” no escopo {scope}, com a data, e fica no histórico. A chave vale uma vez e é queimada.",
  "The service did not say the item was rejected.": "O serviço não disse que o item foi rejeitado.",
  "The service did not issue a new key.": "O serviço não emitiu uma chave nova.",
  "The service did not say the excerpt was erased.": "O serviço não disse que o trecho foi apagado.",
@@ -208,7 +208,7 @@
  "Question": "Pergunta",
  "Only a fact you asked to remember is confirmed with a key; the service does not allow this one.": "Só um fato que você pediu para lembrar se confirma com a chave; o serviço não permite este.",
  "Only a fact waiting in the review queue is confirmed with a key; this one is not.": "Só um fato que espera na fila de revisão se confirma com a chave; este não espera.",
- "It becomes “confirmed by you”, with the date and your name, and stays in the history. The token is used once and burnt.": "Vira “confirmado por você”, com a data e o seu nome, e fica no histórico. A chave vale uma vez e é queimada.",
+ "It becomes “confirmed by you” with the date, and stays in the history. The token is used once and burnt.": "Vira “confirmado por você” com a data, e fica no histórico. A chave vale uma vez e é queimada.",
  "Your notes read only · the engine writes in Kalango/": "Suas notas só leitura · o motor escreve em Kalango/",
  "Read only": "Só leitura",
  "Your notes, with kalango-* properties": "Suas notas, com propriedades kalango-*",
@@ -259,5 +259,8 @@
  "“Pause reading” is not available yet: the service has no pause.": "“Pausar leitura” ainda não está disponível: o serviço não tem pausa.",
  "a reason this app does not describe yet": "um motivo que este app ainda não descreve",
  "Not available yet: the service does not propose lessons for review.": "Ainda não disponível: o serviço ainda não propõe lições para revisão.",
- "Not available yet: the service does not propose merges for review.": "Ainda não disponível: o serviço ainda não propõe fusões para revisão."
+ "Not available yet: the service does not propose merges for review.": "Ainda não disponível: o serviço ainda não propõe fusões para revisão.",
+ "Rejecting keeps the excerpt held: it does not become a fact and the request leaves the queue.": "Rejeitar mantém o trecho retido: ele não vira fato e o pedido sai da fila.",
+ "What rejecting does depends on the item: pick one to see it.": "O que rejeitar faz depende do item: escolha um para ver.",
+ "Rejecting only closes the request: nothing changes in your notes or your facts.": "Rejeitar só fecha o pedido: nada muda nas suas notas nem nos seus fatos."
 }

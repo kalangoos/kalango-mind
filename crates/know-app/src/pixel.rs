@@ -6,8 +6,9 @@
 //! the anti-aliasing that Pango and the design tool do differently, and nothing bigger). The comparison **fails** when
 //! more than [`max_different`] of the pixels differ (1.5 % wide, 3 % narrow), or when any [`BLOCK`] × [`BLOCK`] block
 //! has more than [`MAX_BLOCK`] of them.
-// load/save serve the golden comparisons of the screens' tests, which come with each slice.
-#![allow(dead_code)]
+//!
+//! Used by `kalango-mind-app --comparar` (the lab's comparisons) and by the display test (`display_tests.rs`), which
+//! writes each screen's numbers and difference map next to its captures.
 
 /// Per-channel difference (out of 255) from which a pixel counts as different.
 pub const CHANNEL_TOLERANCE: u8 = 12;
@@ -232,6 +233,7 @@ fn matches_near(a: &Image, b: &Image, x: usize, y: usize) -> bool {
 }
 
 /// Compares two images (the same size) tolerant to 1 px; also returns the map of differing pixels.
+#[cfg(test)]
 pub fn compare(capture: &Image, golden: &Image) -> (Diff, Image) {
     compare_masked(capture, golden, &[])
 }
