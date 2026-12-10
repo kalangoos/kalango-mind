@@ -176,6 +176,10 @@ pub struct EvidenceRow {
     pub taint: Taint,
     pub captured_ns: Nanos,
     pub weight: f64,
+    pub quote_sha256: String,
+    pub source_sha256: String,
+    pub support: f64,
+    pub expires_ns: Option<Nanos>,
 }
 
 /// An assertion read back. A `confirmed` row is only returned after its proof was revalidated.
@@ -195,6 +199,11 @@ pub struct StoredAssertion {
     pub taint: Taint,
     pub recorded_ns: Nanos,
     pub retracted_ns: Option<Nanos>,
+    pub valid_from: Option<Nanos>,
+    pub valid_to: Option<Nanos>,
+    pub approved_ns: Option<Nanos>,
+    pub superseded_by: Option<String>,
+    pub label: Option<String>,
     pub confirmed_by: Option<String>,
     pub evidence: Vec<EvidenceRow>,
 }

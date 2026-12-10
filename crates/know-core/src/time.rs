@@ -67,7 +67,8 @@ pub fn parse_date_ns(s: &str) -> Option<Nanos> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
-    Some(days_from_civil(y, m, d) * DAY)
+    // a year far from now does not fit in nanoseconds (before 1678 or after 2262): not a date, never an overflow
+    days_from_civil(y, m, d).checked_mul(DAY)
 }
 
 #[cfg(test)]
@@ -96,5 +97,16 @@ mod tests {
         assert_eq!(days_from_civil(2000, 3, 1), 11_017);
         assert_eq!(parse_date_ns("2026-13-01"), None);
         assert_eq!(parse_date_ns("26-01-01"), None);
+        // out of the range of nanoseconds in an i64: refused, not wrapped
+        for far in [
+            "9999-12-31",
+            "2999-01-01",
+            "0000-01-01",
+            "2263-01-01",
+            "1600-01-01",
+        ] {
+            assert_eq!(parse_date_ns(far), None, "{far}");
+        }
+        assert!(parse_date_ns("2262-01-01").is_some() && parse_date_ns("1700-01-01").is_some());
     }
 }

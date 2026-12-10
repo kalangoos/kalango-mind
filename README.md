@@ -1,18 +1,23 @@
 # Kalango Mind
 
-> **Estado real: fase P1 em código** (núcleo, armazém, cofre, busca de texto e serviço; sem GPU nem modelo). Há
+> **Estado real: P0 e P1 feitas** (núcleo, armazém, cofre, busca de texto e serviço; sem GPU nem modelo; as três
+> pendências da P1 estão em [`docs/PLANO.md`](docs/PLANO.md), seção 18). Há
 > cinco crates em Rust: `know-core` (estados epistêmicos com `confirmed` só por ação da pessoa, procedência e taint
 > do Train, validade bitemporal, evidência e confiança), `know-store` (um arquivo SQLite em
 > `$XDG_DATA_HOME/kalango/mind/`, WAL, `secure_delete`, FTS5, migrações, esquecimento atômico, retenção, importação
 > da Memória do agente), `know-vault` (cofres do Obsidian: análise, ida e volta byte a byte, escrita atômica com
 > comparação, fusão em três vias, observador inotify), `know-daemon` (o serviço `kalango-knowd`: socket Unix,
 > conferência do par por uid e cgroup, ativação por socket) e `know-cli` (o binário `kalango-mind`). O que foi
-> medido e o que continua fora está em [`docs/DESEMPENHO.md`](docs/DESEMPENHO.md); a mudança a fazer no KalangoOS
-> está em [`docs/PATCH-KALANGOOS.md`](docs/PATCH-KALANGOOS.md). O plano é [`docs/PLANO.md`](docs/PLANO.md) e a
-> compatibilidade com o Obsidian é [`docs/OBSIDIAN.md`](docs/OBSIDIAN.md).
-> **Limite aberto**: a confirmação ("lembre que…" virar confirmado) depende de uma mudança no kalangod que ainda
-> não está no KalangoOS ([`docs/PATCH-KALANGOOS.md`](docs/PATCH-KALANGOOS.md) §2). Até ela entrar, qualquer processo
-> do mesmo usuário, inclusive um agente, consegue confirmar o que ele mesmo pediu para lembrar.
+> medido e o que continua fora está em [`docs/DESEMPENHO.md`](docs/DESEMPENHO.md); a mudança no KalangoOS (mesclada,
+> menos as unidades do serviço no pacote) está em [`docs/PATCH-KALANGOOS.md`](docs/PATCH-KALANGOOS.md). O plano é
+> [`docs/PLANO.md`](docs/PLANO.md) e a compatibilidade com o Obsidian é [`docs/OBSIDIAN.md`](docs/OBSIDIAN.md).
+> **Portão de confirmação**: o patch do `kalangod` que nega aos agentes a pasta `mind-confirm/` foi mesclado no
+> `main` do KalangoOS em 27/11 ([#70](https://github.com/kalangoos/kalangoos/pull/70) e
+> [#71](https://github.com/kalangoos/kalangoos/pull/71); `MIND_PROTECTED` em `crates/kalangod/src/policy.rs`). Ainda
+> não está numa versão publicada (a 0.1.2 é de 26/11) e falta prová-lo numa VM. Num sistema sem ele, a porta continua
+> aberta: um processo do mesmo usuário, inclusive um agente, confirma o que ele mesmo pediu para lembrar. O que o
+> patch fecha, o que continua aberto e os testes de cada negação estão em [`docs/DEFESA.md`](docs/DEFESA.md) (seção
+> "Portão de confirmação").
 > Licença: GPL-3.0-or-later (`LICENSE`); inspirações e terceiros em `NOTICE`.
 
 ```sh

@@ -345,7 +345,7 @@ código antigo passava nela; por isso os tamanhos e o limite mudaram.)
 | Importação da `memoria.json` (e `memoria.bin`, ChaCha20-Poly1305 com a chave do chaveiro) como registros `tool_local`, idempotente | `crates/know-store/tests/memory.rs`, `cli.rs` |
 | Observador inotify ligado ao plano de lotes (1,5 s; `IN_Q_OVERFLOW` e pastas novas → varredura completa) | `crates/know-vault/tests/watch.rs`, e pelo serviço em `daemon.rs` |
 | Seção delimitada `%% kalango:inicio %%` (só com `notas_da_pessoa`, só entre os marcadores, nunca recriada) | `generate.rs` (testes de unidade) e `tests/invariants.rs` |
-| `KALANGO_PROTECTED` no KalangoOS | nota de mudança em [`PATCH-KALANGOOS.md`](PATCH-KALANGOOS.md) (o repositório do sistema não é editado daqui) |
+| `KALANGO_PROTECTED` no KalangoOS | `MIND_PROTECTED` em `crates/kalangod/src/policy.rs`, mesclado no `main` do KalangoOS em 27/11 pelos [#70](https://github.com/kalangoos/kalangoos/pull/70) e [#71](https://github.com/kalangoos/kalangoos/pull/71) (detalhe e testes em `DEFESA.md`, "Portão de confirmação") |
 
 ## Correções da segunda revisão crítica
 
@@ -376,8 +376,8 @@ código antigo passava nela; por isso os tamanhos e o limite mudaram.)
 
 ## O que continua fora (e por quê)
 
-- **A mudança no KalangoOS em si** (a lista `KALANGO_PROTECTED` e as unidades no pacote): é um pull request no outro
-  repositório, descrito em `PATCH-KALANGOOS.md`.
+- **As unidades do serviço no pacote do KalangoOS** (`PATCH-KALANGOOS.md`, item 3): a lista protegida já foi
+  mesclada (#70 e #71, 27/11); as unidades do systemd ainda não estão no pacote, e o portão ainda não foi provado numa VM.
 - **Restaurar a versão da pessoa na janela entre a conferência e o `rename`** (§8): o observador existe, mas ligar
   um evento àquela janela de microssegundos não foi feito; os bytes lidos são devolvidos ao chamador para isso.
 - **Registro de escritas de agentes do `kalangod`** (procedência `vault:agent`): o tipo existe, a fonte não (depende
@@ -386,6 +386,7 @@ código antigo passava nela; por isso os tamanhos e o limite mudaram.)
 - **Confirmação**: o serviço não confia no chamador (nem num campo `typed`, nem num terminal, nem no cgroup, que um
   processo do mesmo usuário consegue trocar); lembrar cria item pendente e confirmar exige o código de uso único de
   `mind-confirm/`. A tela da pessoa que mostra o item e usa o código é da P6 (o app GTK); até lá o código é lido do
-  arquivo. A caixa de areia que nega essa pasta aos agentes é uma mudança no kalangod (`PATCH-KALANGOOS.md`).
+  arquivo. A caixa de areia que nega essa pasta aos agentes é o patch do `kalangod`, mesclado no KalangoOS em 27/11
+  (https://github.com/kalangoos/kalangoos/pull/70 e #71; falta a prova na VM, `DEFESA.md`).
 - Os crates compartilhados `kalango-procedencia` e `kalango-privacidade`: o redator e as regras de ordens escondidas
   são cópias das regras do Train e do `kalango-agente` (ver NOTICE), a mudar para lá.

@@ -20,6 +20,33 @@ pub enum PeerError {
     Unknown,
 }
 
+/// The slice whose members are refused. The trust boundary is fixed: an environment variable the caller controls
+/// never picks it. Only a build with the `test-hooks` feature (tests; never the released binaries) honours
+/// `KALANGO_KNOWD_AGENT_SLICE`, and only that build reads it at all (`tests/trust_boundary.rs` keeps it so).
+pub fn agents_slice() -> String {
+    slice_for(test_slice_override(), cfg!(feature = "test-hooks"))
+}
+
+/// Test builds: the tests play an agent by naming their own cgroup leaf as the agents' slice.
+#[cfg(feature = "test-hooks")]
+fn test_slice_override() -> Option<String> {
+    std::env::var("KALANGO_KNOWD_AGENT_SLICE").ok()
+}
+
+/// Released binaries: the environment is not read.
+#[cfg(not(feature = "test-hooks"))]
+fn test_slice_override() -> Option<String> {
+    None
+}
+
+/// [`agents_slice`] with its inputs explicit (so the production rule is testable inside a test build).
+pub fn slice_for(override_value: Option<String>, test_hooks: bool) -> String {
+    match override_value {
+        Some(v) if test_hooks && !v.is_empty() => v,
+        _ => AGENTS_SLICE.into(),
+    }
+}
+
 /// Whether a `/proc/<pid>/cgroup` text places the process inside `slice` (any path component).
 pub fn in_slice(cgroup: &str, slice: &str) -> bool {
     cgroup
@@ -47,6 +74,22 @@ pub fn check(s: &UnixStream, agent_slice: &str) -> Result<u32, PeerError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_environment_cannot_pick_the_trust_boundary_in_production() {
+        // production (no test-hooks): whatever the variable says, the real slice
+        for v in [
+            None,
+            Some("outro.slice".to_owned()),
+            Some(String::new()),
+            Some("app.slice".into()),
+        ] {
+            assert_eq!(slice_for(v, false), AGENTS_SLICE);
+        }
+        // only a test build honours it
+        assert_eq!(slice_for(Some("x.scope".into()), true), "x.scope");
+        assert_eq!(slice_for(None, true), AGENTS_SLICE);
+    }
 
     #[test]
     fn slices() {

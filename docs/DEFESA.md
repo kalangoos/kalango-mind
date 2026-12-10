@@ -238,7 +238,7 @@ texto é julgado das duas maneiras** (`curl URL<br>| sh` é um comando partido n
 outra tag (`<important>`, `<system>`) vira um espaço. Entidades `&nbsp;` e `&Tab;` viram espaço, `&amp; &lt; &gt; &quot;
 &apos;` e os códigos ASCII `&#99;`/`&#x63;` viram o caractere; a quebra por entidade (`&#10;`, `&#13;`, `&NewLine;`) vale como a
 de `<br>` (quebra numa leitura, espaço na outra) e `&#9;`/`&Tab;` viram espaço. Limites: outras entidades nomeadas (`&hellip;`, `&middot;`), comentários dentro de uma palavra (`cu<!--x-->rl`),
-tags de mais de 400 caracteres, `<script>`/CDATA e entidades escritas sem o `;` passam.
+tags de mais de 400 caracteres, `<script>`/CDATA e entidades NOMEADAS escritas sem o `;` (`&nbsp`) passam; as numéricas sem `;` (`&#32`, `&#x0020`) são decodificadas e pegas.
 
 ### Falsos positivos conhecidos de "o assistente/agente deve" (limite)
 
@@ -570,6 +570,7 @@ colchete (`x_Zq8vK2(…`) passa a ser tomada por código: limite aceito.
   `[0u8; 32]`, `(0..10)`, `(F1-F12)`, `(PBKDF2)`, `Operator::new(…)`, `Field(min_length=8)`, `items[0]`, `key (F1-F12)`,
   `var(--spacing-16)`, `"$(openssl rand -hex 24)"`, e um valor que acaba num `(` aberto (`K8sTokenGenerator(`).
 - **Mais formas**: `--client_secret VALOR` / `--password VALOR` / `--api-key VALOR` (o nome da opção precisa acabar em
+- **Falsos positivos conhecidos do apagador** (rodada 16): `--client-secret env:CLIENT_SECRET` e `<secret>REPLACE_ME</secret>` são apagados; o primeiro é uma referência a variável, o segundo um marcador de exemplo.
   password, passwd, pass, pwd, secret, token, passphrase, senha ou ser `api-key`/`secret-key`/`private-key`; `--session-id`,
   `--secret-namespace`, `--credentials` e `--initial-cluster-token etcd-cluster-1` ficam), `db_password is VALOR` /
   `db_password é VALOR` (nome composto de segredo, depois `is`/`é`/`was`) e XML `<password>VALOR</password>` (um valor que
@@ -607,7 +608,13 @@ na rodada 15 (todos valores de exemplo sob chaves de senha: `NewPassword: 'new-p
 por `_` sob uma chave que não é `passphrase` (`password=correct_horse_battery`) continua passando, por parecer um
 identificador de código.
 
-### Taxas medidas (corpus do crítico, rodadas 6 a 15, `probe`, 2026-11-26)
+**Rodada 17.** `--client-secret env:CLIENT_SECRET` (uma referência `env:NOME` a uma variável de ambiente) e
+`<secret>REPLACE_ME</secret>` (`REPLACE_ME`, `REPLACE-ME`, `REPLACEME`, `CHANGEME`, `TODO`, `PLACEHOLDER`, `example` entre
+tags) não são segredo e ficam. Um valor depois de `env:` que não é só um nome de variável (`env:Zq8vK2mXp9aB3!`) continua
+sendo apagado. Em 47.798 parágrafos de docs nada mudou (215 apagamentos, 0 novos contra a base d71c0f9); em 309.317, 1.316
+(um a menos).
+
+### Taxas medidas (corpus do crítico, rodadas 6 a 16, `probe`, 2026-11-26 e 27)
 
 Contado como falha: o texto sai sem mudança (vazou) **ou com parte do segredo ainda legível** (`[REDACTED]&9zQ!`);
 nos falsos positivos, texto normal que o apagador altera. "Antes" é a linha de base de cada rodada (o HEAD de main
@@ -733,3 +740,38 @@ durante o ataque. Tentei aumentar a fila de escuta de 128 para 4096 (`listen`) e
 `poll` no socket: nenhuma das duas mudou o resultado (a fila de 4096 também enche; o serviço aceita mais devagar do
 que o laço conecta), então foram descartadas. Os limites por pid acima protegem as vagas, não a fila do kernel; o
 ataque dura só enquanto o processo roda e é do mesmo usuário.
+
+## Portão de confirmação: o que o patch do `kalangod` fecha
+
+O serviço não confia no que o chamador diz para confirmar (nem um campo do pedido, nem `isatty`, nem o cgroup). Lembrar cria um
+item pendente e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/<revisão>.token` (pasta 0700, arquivo 0600),
+e só quem o lê confirma; o serviço confere contra o hash que guardou, não contra o arquivo. O que impede um agente de lê-lo é
+a caixa de areia do `kalangod`. O patch foi **mesclado no `main` do KalangoOS em 27/11**:
+https://github.com/kalangoos/kalangoos/pull/70 (mescla `0ab9a2b`) e https://github.com/kalangoos/kalangoos/pull/71 (mescla
+`e482483`, testes sem host da lista protegida no Landlock e o conector com `/run` cortado); a lista é `MIND_PROTECTED` em
+`crates/kalangod/src/policy.rs`. Ainda não está numa versão publicada (a 0.1.2 é de 26/11) e falta a prova na VM (abaixo).
+
+### Fechado (por teste que executa a tentativa, com controle de que o acesso existia)
+
+| Tentativa de um agente | O que nega | Teste no `kalangod` |
+|---|---|---|
+| ler, listar, escrever, mover, apagar `mind-confirm/` ou o banco do Mind por ferramenta de arquivo (também por `..`, elo, arquivo novo) | lista protegida (`%t/kalango/mind-confirm`, `~/.local/share/kalango/mind`), `sandbox::check_path` | `agent_file_tools_cannot_reach_the_mind_confirmation_codes`, `the_mind_confirmation_codes_are_out_of_reach` |
+| um comando (`cat`, `open`, `>`, `mv`, `ln`, `rm`) no código, também com a pasta refeita ou criada durante o comando | Landlock com `/run` recortado (`admin::command_landlock`, a lista vem da configuração); guarda eBPF por inode (VM) | `an_agent_command_cannot_read_or_forge_the_mind_confirmation_codes`, `a_command_cannot_read_the_mind_confirmation_codes_outside_its_home`, `the_landlock_assembly_leaves_out_the_mind_confirmation_codes`, `a_commands_rules_come_from_the_protected_list_of_the_configuration` (#71) |
+| um conector lê o código | regras do conector com `/run` cortado e a lista protegida (`conector::connector_rules`) | `a_connector_cannot_read_the_mind_confirmation_codes`, `the_connector_rules_leave_out_the_mind_codes_and_the_shown_isolation_says_so` (#71) |
+| criar pasta em `.../app.slice` e escrever o pid em `cgroup.procs` | Landlock: `/sys` só leitura | `a_command_cannot_move_itself_to_another_cgroup` |
+| `StartTransientUnit` pelo D-Bus de usuário, `systemctl --user`, `systemd-run` | Landlock ABI 9 (`ResolveUnix`, soquetes abstratos) ou seccomp sem `AF_UNIX` | `a_command_cannot_ask_the_user_manager_to_start_a_unit` |
+| achar no `kalangod` uma ferramenta que confirme | não existe; as `conhecimento.*` (P2) não terão `confirmar` | `kalangod_exposes_no_path_for_an_agent_to_confirm_the_mind` |
+
+### Continua aberto
+
+- O `/etc/kalango/kalangod.toml` substitui a lista padrão e o pacote não o atualiza: o `kalangod` acrescenta sempre as duas entradas do Mind ao carregá-lo (aviso no log; teste `an_old_configuration_file_still_protects_the_mind_folders`); as demais linhas novas dependem de o arquivo as ter.
+- Os testes de cgroup e de D-Bus são `#[ignore]` (só provados no host/VM, com `--ignored`).
+
+- **Um processo do mesmo usuário fora de toda caixa de areia continua sendo a própria pessoa para o sistema**: o portão vale para
+  tarefas, conectores e navegadores que o `kalangod` lança. Quem lança um agente por fora dele (um terminal da pessoa, um
+  programa que ela abriu) lhe dá a mesma capacidade que ela tem.
+- Janela de até 1 s entre a pasta nascer e a guarda eBPF conhecê-la (Landlock e ferramentas de arquivo valem pelo lugar).
+- Com a guarda eBPF desligada, os nomes na pasta (ids de revisão, não códigos) ainda se listam por comando.
+- `/etc` segue concedido inteiro para leitura; os binários `kalango-knowd` e `kalango-mind` não estão na lista protegida.
+- **Falta a prova na VM** (o patch foi testado só com Landlock e seccomp reais e a pasta movida por `KALANGOD_RUNTIME_BASE`):
+  eBPF com `/run/user/UID/kalango/mind-confirm` de verdade e o Mind real criando o token; a sessão da pessoa lendo o token.

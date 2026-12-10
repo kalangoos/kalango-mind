@@ -4,7 +4,8 @@ As regras da casa, as licenças aceitas e os não negociáveis são os do Kalang
 [AGENTS.md do KalangoOS](https://github.com/kalangoos/kalangoos/blob/main/AGENTS.md) antes de mexer aqui. O
 `CLAUDE.md`, se existir, só aponta para cá. O plano completo é [`docs/PLANO.md`](docs/PLANO.md) e a compatibilidade
 com o Obsidian é [`docs/OBSIDIAN.md`](docs/OBSIDIAN.md): leia a seção da fase em que você vai mexer e a lista
-"Não verificado" de cada um. O nome do app é provisório; os identificadores usam o prefixo neutro `know-`.
+"Não verificado" de cada um. O nome é Kalango Mind (decidido; `PLANO.md`, seção 1); os crates usam o prefixo neutro
+`know-`.
 
 O que vale a mais neste repositório:
 

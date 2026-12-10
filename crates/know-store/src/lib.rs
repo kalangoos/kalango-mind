@@ -24,6 +24,7 @@ pub mod memory;
 mod records;
 pub mod retention;
 pub mod search;
+pub mod view;
 
 pub use records::*;
 
@@ -333,7 +334,8 @@ impl Store {
             .conn
             .query_row(
                 "SELECT id, subject_id, predicate, object_id, object_value, text, status, kind, confidence, scope,
-                        sensitivity, taint, recorded_ns, retracted_ns, approved_ns, approval_json
+                        sensitivity, taint, recorded_ns, retracted_ns, approved_ns, approval_json, valid_from, valid_to,
+                        superseded_by, label
                  FROM assertions WHERE id = ?1",
                 [id],
                 |r| {
@@ -354,6 +356,10 @@ impl Store {
                         r.get::<_, Option<i64>>(13)?,
                         r.get::<_, Option<i64>>(14)?,
                         r.get::<_, Option<String>>(15)?,
+                        r.get::<_, Option<i64>>(16)?,
+                        r.get::<_, Option<i64>>(17)?,
+                        r.get::<_, Option<String>>(18)?,
+                        r.get::<_, Option<String>>(19)?,
                     ))
                 },
             )
@@ -369,7 +375,8 @@ impl Store {
             None
         };
         let mut st = self.conn.prepare(
-            "SELECT id, source_kind, source_ref, quote, provenance, taint, captured_ns, weight
+            "SELECT id, source_kind, source_ref, quote, provenance, taint, captured_ns, weight, quote_sha256,
+                    source_sha256, support, expires_ns
              FROM evidence WHERE assertion_id = ?1 ORDER BY captured_ns, id",
         )?;
         let evidence = st
@@ -383,6 +390,10 @@ impl Store {
                     taint: Taint::from_bits(r.get::<_, i64>(5)? as u8),
                     captured_ns: r.get(6)?,
                     weight: r.get(7)?,
+                    quote_sha256: r.get(8)?,
+                    source_sha256: r.get(9)?,
+                    support: r.get(10)?,
+                    expires_ns: r.get(11)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -401,6 +412,11 @@ impl Store {
             taint,
             recorded_ns: row.12,
             retracted_ns: row.13,
+            valid_from: row.16,
+            valid_to: row.17,
+            approved_ns: row.14,
+            superseded_by: row.18,
+            label: row.19,
             confirmed_by,
             evidence,
         })

@@ -26,7 +26,7 @@ fn direct(cli: &Cli) -> Output {
                     Ok(s) => s,
                     Err(e) => return fail(&e.to_string()),
                 };
-                return commands::execute(cli, &mut st, &Ctx { served: false });
+                return commands::execute(cli, &mut st, &Ctx::direct());
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
             Ok(None) => {
