@@ -38,8 +38,8 @@ Formato lido hoje (cada comando tem teste contra o serviço real em `crates/know
    `total` na resposta (`{"total": 14, ...}`) para o "Resultados · 14".
 4. **[falta]** **Destaque do trecho.** O `snippet` marca o termo com `[colchetes]`, que se confunde com os colchetes das notas.
    Pedido: `destaques: [[inicio, fim], ...]` (deslocamentos em caracteres do `snippet`) em cada trecho.
-5. **[falta]** **Trecho sem arquivo.** Um trecho sem `document_path` (memória, quarentena) aparece na lista mas não abre.
-   Pedido: `show unit:<unit_id>` (e `forget unit:<id>`), ou `alvo` pronto para `show` em cada trecho e entidade.
+5. **[entregue]** **Trecho sem arquivo.** `show unit:<unit_id>` e `forget unit:<id>` existem: um trecho sem
+   `document_path` abre pelo `unit:` no inspetor (tipo "Trecho de texto", com o trecho, o escopo e a sensibilidade).
 6. **[entregue]** **Resumo do nó.** `show` traz `resumo` e `resumo_origem` na entidade; a tela mostra o resumo e o selo
    "gerado pelo modelo · hipótese" quando a origem é o modelo.
 7. **[entregue]** **Taint da entidade.** Só a nota e a afirmação trazem `taint`; a entidade herda por união das afirmações, que a
@@ -187,3 +187,18 @@ N6. **[falta]** **Prévia do esquecer completa.** A prévia não conta "Derivado
 N3. **[falta]** **Relação com uma nota.** `relacoes[]` traz `{"no":"document:8","tipo":"deriva_de"}`, mas `show
     document:8` não abre. A linha mostra "nota nº 8 do cofre" sem clique. Pedido: o caminho da nota no lugar do id
     (`show` já abre caminhos) ou `show document:<id>`.
+N7. **[falta]** **Vizinhança do grafo.** O grafo do Explorador e o "caminho no grafo" do "Por quê" ficam para depois
+    (decisão do dono); as abas mostram "chega numa próxima versão" e a lista e o inspetor trazem os nós e as relações
+    que o `show` já dá. Pedido para quando o grafo entrar: `neighbors <alvo> [--hops 1] [--limit N] --json` →
+    `{"nos":[{id, nome, tipo, estado, confianca, taint}], "arestas":[{de, para, predicado, estado}], "total"}`.
+N8. **[falta]** **Esquecer por fonte, por pessoa e tudo.** As abas "Uma fonte", "Uma pessoa" e "Tudo" do Esquecer
+    ficam desligadas com o motivo: `forget` só aceita um alvo. Pedido: `forget --source <procedência>`,
+    `forget --person <entidade>` (o que fala dela e o que ela disse) e `forget --all` (sempre com prévia e lápides).
+N9. **[falta]** **Editar o resumo da entidade.** O inspetor mostra o resumo e quem o escreveu; o "Editar" do desenho
+    não existe porque o serviço não aceita resumo da pessoa. Pedido: `summary <entidade> --text …` (só a pessoa; o
+    resumo dela passa a valer sobre o do modelo).
+N10. **[falta]** **Fatos que vieram de um trecho retido.** O "Ver os N fatos" da quarentena não aparece: a lista não
+    diz quantos fatos saíram do resto da nota. Pedido: `fatos_da_nota` (contagem e ids) em cada item de
+    `quarantine list`.
+N11. **[falta]** **Modo de cada cofre.** `vaults` traz o `modo` e a tela de Cofre liga as três chaves a ele, mas não há
+    como mudar o modo pelo app. Pedido: `vault mode <cofre> leitura|pasta_kalango|notas_da_pessoa` (só a pessoa).
