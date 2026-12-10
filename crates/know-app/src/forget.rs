@@ -396,7 +396,8 @@ pub fn error_text(e: &ApiError) -> String {
     match e {
         ApiError::Off => tr("The engine is stopped. Start it and try again.").to_owned(),
         ApiError::TimedOut => tr("The engine took too long to answer.").to_owned(),
-        ApiError::Service(m) | ApiError::Broken(m) => m.clone(),
+        ApiError::Service(m) => m.clone(),
+        ApiError::Broken(_) => crate::explore::broken_text().to_owned(),
     }
 }
 
@@ -744,6 +745,9 @@ mod tests {
     fn every_api_error_has_a_sentence() {
         assert!(!error_text(&ApiError::Off).is_empty());
         assert!(!error_text(&ApiError::TimedOut).is_empty());
-        assert_eq!(error_text(&ApiError::Broken("quebrado".into())), "quebrado");
+        assert_eq!(
+            error_text(&ApiError::Broken("broken pipe".into())),
+            crate::explore::broken_text()
+        );
     }
 }

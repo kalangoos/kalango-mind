@@ -26,8 +26,6 @@
  "Listed in docs/TELAS-PEDIDOS-SERVICO.md": "Listados em docs/TELAS-PEDIDOS-SERVICO.md",
  "Merges": "Fusões",
  "names of third parties, contacts, addresses": "nomes de terceiros, contatos, endereços",
- "Needs grants: G1": "Precisa das concessões: G1",
- "Needs X2": "Precisa do X2",
  "No context record": "Sem registro de contexto",
  "No excerpt selected": "Nenhum trecho selecionado",
  "No item selected": "Nenhum item selecionado",
@@ -94,5 +92,7 @@
  "World time": "Tempo do mundo",
  "World time and record time": "Tempo do mundo e tempo do registro",
  "WORLD TIME · when it was true": "TEMPO DO MUNDO · quando era verdade",
- "you": "você"
+ "you": "você",
+ "The service does not list grants yet.": "O serviço ainda não lista as concessões.",
+ "The service does not show the context budget yet.": "O serviço ainda não mostra o orçamento de contexto."
 }

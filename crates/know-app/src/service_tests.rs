@@ -685,6 +685,13 @@ fn a_pasted_fact_has_no_key_is_never_confirmed_and_can_be_rejected() {
     let a = api::show(&w.sock, &asr).unwrap().assertion.unwrap();
     assert_ne!(a.status, Status::Confirmed);
     assert!(a.review.is_none() && !a.can_confirm, "{a:?}");
+    // what the decision bar promises: rejected, it leaves what holds today and stays in the history
+    assert!(!a.versions.is_empty(), "the history keeps it: {a:?}");
+    assert!(
+        !a.versions.iter().any(crate::fact_view::holds_today),
+        "nothing about it holds today: {:?}",
+        a.versions
+    );
     assert!(
         crate::queue::reject(&w.sock, &review).is_err(),
         "decided once"
@@ -756,6 +763,17 @@ fn show_carries_the_validity_the_versions_the_account_and_the_evidence() {
     assert!(
         acc.matches,
         "the account recomputes the stored number: {acc:?}"
+    );
+    // the app shows the formula and the kind of source in words, never the service's own text or id
+    assert_ne!(
+        crate::explore::formula_text(&acc.formula),
+        crate::explore::shown(&acc.formula),
+        "the app no longer knows the service's formula word for word: {}",
+        acc.formula
+    );
+    assert!(
+        crate::explore::source_kind_label(&e.source_kind).is_some(),
+        "{e:?}"
     );
     assert!(!acc.sources.is_empty());
     // the timeline lays it out without guessing

@@ -175,9 +175,51 @@ pub fn reason_text(reason: &str) -> String {
         "proposta_de_fusao" => tr("merge proposal for a note the engine wrote").into(),
         "hipotese_sem_evidencia_nova" => tr("hypothesis with no new evidence").into(),
         "ordem_escondida" => tr("hidden order").into(),
+        "editada_pela_pessoa" => tr("you edited a note the engine wrote").into(),
         "" => tr("no reason given").into(),
         other => explore::shown(other),
     }
+}
+
+/// The service's `detalhe` of a review, in words: only the fields the app knows (its keys are the service's
+/// names, never shown as they are); text and numbers as they came, lists joined, anything else left out.
+pub fn detail_fields(detail: &Value) -> Vec<(String, String)> {
+    let Some(obj) = detail.as_object() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (k, v) in obj {
+        let name = match k.as_str() {
+            "itens" => tr("Items"),
+            "taint" => tr("Outside content"),
+            "instancia" => tr("Installation"),
+            "links" => tr("Ambiguous links"),
+            "kalango_id" => tr("Engine id"),
+            "pedidos" => tr("Requests"),
+            "pergunta" => tr("Question"),
+            _ => continue,
+        };
+        let one = |x: &Value| match x {
+            Value::String(s) => Some(explore::shown(s)),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        };
+        let text = match v {
+            Value::Array(a) => {
+                let parts: Vec<String> = a.iter().filter_map(one).collect();
+                if parts.is_empty() {
+                    continue;
+                }
+                parts.join(" · ")
+            }
+            other => match one(other) {
+                Some(t) => t,
+                None => continue,
+            },
+        };
+        out.push((name.to_owned(), text));
+    }
+    out
 }
 
 /// The note a `doc:` reference points to, by its name (`Recortes/Guia.md` → `Guia`).
@@ -211,26 +253,78 @@ pub struct Decisions {
     pub reject: Result<(), String>,
 }
 
-/// The single rule: approving with the token only when the service says so (`pode_confirmar`); rejecting any
-/// pending item. Editing, keeping as a hypothesis and batches wait for the service (R3).
-pub fn decisions(item: &ReviewItem) -> Decisions {
-    let pending = item.state == "pendente";
-    let approve = if !pending {
+/// Whether a decision button is on: bound to an item (never while the next one loads), allowed by the rule and no
+/// request in flight.
+pub fn button_on(target: Option<&str>, allowed: &Result<(), String>, busy: bool) -> bool {
+    target.is_some() && allowed.is_ok() && !busy
+}
+
+/// What the "Approve" rule looks at, from a review item or from a fact's `show`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Gate<'a> {
+    pub pending: bool,
+    pub confirmed: bool,
+    pub taint: &'a [String],
+    pub pasted: bool,
+    pub is_fact: bool,
+    /// The service's `pode_confirmar`.
+    pub service_allows: bool,
+}
+
+/// The single rule for "Approve" on every screen (queue, detail, "Why"). Outside content and pasted text are refused
+/// first, whatever the service says; then only what the service allows (`pode_confirmar`).
+pub fn approval(g: Gate) -> Result<(), String> {
+    if g.confirmed {
+        Err(tr("Already confirmed.").to_owned())
+    } else if !g.pending {
         Err(tr("Already decided.").to_owned())
-    } else if item.can_confirm {
-        Ok(())
-    } else if !item.taint.is_empty() {
+    } else if !g.taint.is_empty() {
         Err(tr("Content from outside is never confirmed: keep it as data or reject it.").to_owned())
-    } else if item.reason == "colado" {
+    } else if g.pasted {
         Err(tr("Pasted text has no confirmation key: it can only be rejected here.").to_owned())
-    } else if item.kind != "fato" {
+    } else if !g.is_fact {
         Err(
             tr("This kind of review is not confirmed with a key: open the note, or reject it.")
                 .to_owned(),
         )
+    } else if !g.service_allows {
+        Err(tr("Only a fact you asked to remember is confirmed with a key; the service does not allow this one.").to_owned())
     } else {
-        Err(tr("The service does not allow confirming this item.").to_owned())
-    };
+        Ok(())
+    }
+}
+
+/// [`approval`] for a fact shown by `show` (detail and "Why"): it must be waiting in the queue.
+pub fn fact_approval(a: &AssertionView) -> Result<(), String> {
+    let confirmed = a.status == explore::Status::Confirmed;
+    if a.review.is_none() && !confirmed && a.taint.is_empty() {
+        return Err(tr(
+            "Only a fact waiting in the review queue is confirmed with a key; this one is not.",
+        )
+        .to_owned());
+    }
+    approval(Gate {
+        pending: true,
+        confirmed: a.status == explore::Status::Confirmed,
+        taint: &a.taint,
+        pasted: false,
+        is_fact: true,
+        service_allows: a.can_confirm,
+    })
+}
+
+/// What the person may do with a pending item. `Err` carries the reason a control stays off. Editing, keeping as
+/// a hypothesis and batches wait for the service.
+pub fn decisions(item: &ReviewItem) -> Decisions {
+    let pending = item.state == "pendente";
+    let approve = approval(Gate {
+        pending,
+        confirmed: false,
+        taint: &item.taint,
+        pasted: item.reason == "colado",
+        is_fact: item.kind == "fato",
+        service_allows: item.can_confirm,
+    });
     let reject = if pending {
         Ok(())
     } else {
@@ -244,7 +338,10 @@ pub fn detail_chips(d: &ReviewDetail) -> Vec<Chip> {
     let mut out = vec![kind_chip(&d.item.kind)];
     if let Some(a) = &d.fact {
         out.push(Chip::new(a.status.label(), a.status.tone()));
-        out.push(Chip::new(explore::meter(a.confidence).1, Tone::Neutral));
+        let (_, n) = explore::shown_confidence(&a.status, a.confidence);
+        if n != "—" {
+            out.push(Chip::new(n, Tone::Neutral));
+        }
     }
     for k in &d.item.taint {
         let mut c = Chip::new(trf("taint: {kind}", &[("kind", k.clone())]), Tone::Error);
@@ -256,15 +353,14 @@ pub fn detail_chips(d: &ReviewDetail) -> Vec<Chip> {
 
 /// "Where it lands if you approve": what the service will do, said without promises it does not keep.
 pub fn lands_text(d: &ReviewDetail) -> String {
-    let scope = d
-        .fact
-        .as_ref()
-        .and_then(|a| a.scope.clone())
-        .unwrap_or_else(|| tr("personal").to_owned());
-    trf(
-        "It becomes “confirmed by you” in the {scope} scope, with the date and your name, and stays in the history. The token is used once and burnt.",
-        &[("scope", scope)],
-    )
+    match d.fact.as_ref().and_then(|a| a.scope.clone()) {
+        Some(scope) => trf(
+            "It becomes “confirmed by you” in the {scope} scope, with the date and your name, and stays in the history. The token is used once and burnt.",
+            &[("scope", explore::shown(&scope))],
+        ),
+        // the service did not say the scope: nothing is promised about it
+        None => tr("It becomes “confirmed by you”, with the date and your name, and stays in the history. The token is used once and burnt.").to_owned(),
+    }
 }
 
 /// The facts behind a page of reviews: `show` of each assertion the page names (`None` when it is not one, or
@@ -323,7 +419,7 @@ pub fn reject(sock: &Path, id: &str) -> Result<(), ApiError> {
     let v: Value = call_json(sock, &["reject", "--", id], daemon::LONG)?;
     match v.get("decisao").and_then(Value::as_str) {
         Some("rejeitado") => Ok(()),
-        _ => Err(ApiError::Broken(
+        _ => Err(ApiError::Service(
             tr("The service did not say the item was rejected.").into(),
         )),
     }
@@ -338,7 +434,7 @@ pub fn reissue(sock: &Path, id: &str) -> Result<(), ApiError> {
     {
         Ok(())
     } else {
-        Err(ApiError::Broken(
+        Err(ApiError::Service(
             tr("The service did not issue a new key.").into(),
         ))
     }
@@ -379,10 +475,16 @@ pub struct HeldPage {
 }
 
 pub fn quarantine(sock: &Path) -> Result<HeldPage, ApiError> {
+    quarantine_page(sock, 0)
+}
+
+/// The quarantine from `offset` on (a page of [`PAGE`]).
+pub fn quarantine_page(sock: &Path, offset: usize) -> Result<HeldPage, ApiError> {
     let limit = PAGE.to_string();
+    let offset = offset.to_string();
     let a: HeldAnswer = call_json(
         sock,
-        &["quarantine", "list", "--limit", &limit],
+        &["quarantine", "list", "--limit", &limit, "--offset", &offset],
         daemon::timeout(),
     )?;
     Ok(HeldPage {
@@ -397,7 +499,7 @@ pub fn drop_held(sock: &Path, id: &str) -> Result<(), ApiError> {
     if v.get("esquecido") == Some(&Value::Bool(true)) {
         Ok(())
     } else {
-        Err(ApiError::Broken(
+        Err(ApiError::Service(
             tr("The service did not say the excerpt was erased.").into(),
         ))
     }
@@ -513,12 +615,61 @@ mod tests {
         assert!(decisions(&item("fato", "lembrar", &[], false))
             .approve
             .is_err());
+        // outside content and pasted text are refused first, even when the service says `pode_confirmar`
+        assert!(decisions(&item("fato", "lembrar", &["web"], true))
+            .approve
+            .unwrap_err()
+            .contains("outside"));
+        assert!(decisions(&item("fato", "colado", &[], true))
+            .approve
+            .unwrap_err()
+            .contains("Pasted"));
+        assert!(decisions(&item("cofre", "links_ambiguos", &[], true))
+            .approve
+            .is_err());
         let mut done = item("fato", "lembrar", &[], true);
         done.state = "decidido".into();
         assert!(decisions(&done).approve.is_err() && decisions(&done).reject.is_err());
         assert_eq!(
             decisions(&item("quarentena", "ordem_escondida", &["web"], false)).reject,
             Ok(())
+        );
+    }
+
+    #[test]
+    fn a_button_is_off_while_loading_for_outside_content_and_while_busy() {
+        let tainted = decisions(&item("fato", "lembrar", &["web"], true)).approve;
+        assert!(
+            !button_on(Some("rev-1"), &tainted, false),
+            "outside content"
+        );
+        assert!(!button_on(None, &Ok(()), false), "the next item is loading");
+        assert!(
+            !button_on(Some("rev-1"), &Ok(()), true),
+            "a request in flight"
+        );
+        assert!(button_on(Some("rev-1"), &Ok(()), false));
+    }
+
+    #[test]
+    fn the_review_detail_shows_known_fields_in_words_only() {
+        let d = serde_json::json!({
+            "motivo": "afirmacoes_de_outra_instalacao",
+            "instancia": "inst-outra-maquina",
+            "itens": 3,
+            "links": ["Orla", "Orla (antiga)"],
+            "algo_novo": {"x": 1},
+        });
+        assert_eq!(
+            detail_fields(&d),
+            vec![
+                ("Installation".to_owned(), "inst-outra-maquina".to_owned()),
+                ("Items".to_owned(), "3".to_owned()),
+                (
+                    "Ambiguous links".to_owned(),
+                    "Orla · Orla (antiga)".to_owned()
+                ),
+            ]
         );
     }
 

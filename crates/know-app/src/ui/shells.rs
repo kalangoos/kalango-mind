@@ -162,7 +162,7 @@ impl ShellPage {
                 let (sc, sb) = kit::section_card(
                     "perm-scopes",
                     tr("Scopes"),
-                    Some(kit::soon_chip(tr("Needs grants: G1"))),
+                    Some(kit::soon_chip(tr("The service does not list grants yet."))),
                 );
                 let th = hbox(8);
                 let l = label(tr("Scope"), &["sh-th"]);
@@ -203,7 +203,7 @@ impl ShellPage {
                 let (sens, sn) = kit::section_card(
                     "perm-sens",
                     tr("Sensitivities an agent may see"),
-                    Some(kit::soon_chip(tr("Needs grants: G1"))),
+                    Some(kit::soon_chip(tr("The service does not list grants yet."))),
                 );
                 sens.set_hexpand(true);
                 for (k, d) in [
@@ -282,7 +282,9 @@ impl ShellPage {
                 let (bc, bb) = kit::section_card(
                     "ctx-budget",
                     tr("Context budget"),
-                    Some(kit::soon_chip(tr("Needs X2"))),
+                    Some(kit::soon_chip(tr(
+                        "The service does not show the context budget yet.",
+                    ))),
                 );
                 let bar = gtk::ProgressBar::new();
                 bar.add_css_class("meter");
@@ -306,7 +308,9 @@ impl ShellPage {
                 let (a, ab) = kit::section_card(
                     "ctx-answer",
                     tr("Agent's answer"),
-                    Some(kit::soon_chip(tr("Needs X2"))),
+                    Some(kit::soon_chip(tr(
+                        "The service does not show the context budget yet.",
+                    ))),
                 );
                 ab.append(&label("—", &["muted"]));
                 s.append(&a);

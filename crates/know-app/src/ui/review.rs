@@ -140,17 +140,23 @@ impl ReviewPage {
         foot.set_margin_top(10);
         let fi = icon("filter", 12, &["muted-fg"]);
         foot.append(&fi);
-        foot.append(&widgets::ellipsized(
-            tr("Batch only with a filter and a sample"),
-            &["xnote"],
-        ));
+        let ft = widgets::ellipsized(tr("Batch only with a filter and a sample"), &["xnote"]);
+        ft.set_hexpand(true);
+        foot.append(&ft);
         let batch = button(tr("Approve in batch…"), Btn::Secondary);
         batch.set_sensitive(false);
         batch.set_tooltip_text(Some(tr(
-            "Not available yet: the service does not approve in batch (R3).",
+            "Not available yet: the service does not approve in batch.",
         )));
         foot.append(&batch);
         left.append(&foot);
+        // the reason is written, not only in a tooltip (the side column with the batch card hides at 480 px)
+        let fr = widgets::wrapping(
+            tr("Not available yet: the service does not approve in batch."),
+            &["xnote"],
+        );
+        fr.set_margin_top(4);
+        left.append(&fr);
 
         // middle: the chosen item
         let center = vbox(12);
@@ -177,17 +183,21 @@ impl ReviewPage {
         let edit = button(tr("Edit and approve"), Btn::Secondary);
         edit.set_sensitive(false);
         edit.set_tooltip_text(Some(tr(
-            "Not available yet: the service does not take an edited text (R3).",
+            "Not available yet: the service does not take an edited text.",
         )));
         let keep = button(tr("Keep as hypothesis"), Btn::Secondary);
         keep.set_sensitive(false);
         keep.set_tooltip_text(Some(tr(
-            "Not available yet: the service has no “keep as hypothesis” (R3).",
+            "Not available yet: the service has no “keep as hypothesis”.",
         )));
         let bar = decision_bar(
             &[&approve.button, &edit, &keep, &reject.button],
             tr("Rejecting retracts the item: it leaves what holds today and stays only in the history."),
         );
+        bar.append(&widgets::wrapping(
+            tr("“Edit and approve” and “Keep as hypothesis” are not available yet: the service does not take them."),
+            &["xnote"],
+        ));
         bar.append(&approve.status);
         let mid = vbox(10);
         mid.set_hexpand(true);
@@ -227,7 +237,7 @@ impl ReviewPage {
             "review-batch",
             tr("Approve in batch"),
             Some(kit::soon_chip(tr(
-                "The service does not approve in batch yet (R3)",
+                "The service does not approve in batch yet",
             ))),
         );
         bb.append(&widgets::wrapping(
@@ -236,6 +246,9 @@ impl ReviewPage {
         ));
         let sample = button(tr("Check the sample"), Btn::Secondary);
         sample.set_sensitive(false);
+        sample.set_tooltip_text(Some(tr(
+            "Not available yet: the service does not approve in batch.",
+        )));
         bb.append(&sample);
         let lock = hbox(6);
         let li = icon("lock", 10, &["error-fg"]);
@@ -292,16 +305,19 @@ impl ReviewPage {
             }
         });
         let w = Rc::downgrade(&page);
-        page.approve.on_confirmed(move |_| {
+        page.approve.on_confirmed(move |review, _| {
             if let Some(p) = w.upgrade() {
-                p.after_decision(tr("Confirmed by you. It left the queue."));
+                // the approval itself says "Confirmado por você" (one toast)
+                p.after_decision(review, None);
             }
         });
         let w = Rc::downgrade(&page);
-        page.reject.on_done(move |r| {
+        page.reject.on_done(move |review, r| {
             if let Some(p) = w.upgrade() {
                 match r {
-                    Ok(()) => p.after_decision(tr("Rejected: nothing was confirmed.")),
+                    Ok(()) => {
+                        p.after_decision(review, Some(tr("Rejected: nothing was confirmed.")))
+                    }
                     Err(e) => p.ctx.toast(&crate::explore::error_text(&e), Tone::Error),
                 }
             }
@@ -357,9 +373,35 @@ impl ReviewPage {
         }
     }
 
+    /// Keeps the chosen item when the tab still shows it; otherwise the tab's first item, or nothing (an empty tab
+    /// never shows an item of another tab).
+    fn fit_selection(self: &Rc<Self>) {
+        let rows = self.visible_rows();
+        let sel = self.selected.borrow().clone();
+        if sel.is_some_and(|s| rows.iter().any(|r| r.item.id == s)) {
+            self.render_list();
+            return;
+        }
+        match rows.first() {
+            Some(r) => {
+                let id = r.item.id.clone();
+                self.select(&id);
+            }
+            None => {
+                *self.selected.borrow_mut() = None;
+                *self.detail.borrow_mut() = Detail::None;
+                self.render_list();
+                self.render_detail();
+            }
+        }
+    }
+
     fn select(self: &Rc<Self>, id: &str) {
         *self.selected.borrow_mut() = Some(id.to_owned());
         *self.detail.borrow_mut() = Detail::Loading;
+        // never bound to the previous item while this one loads
+        self.approve.set_review(None, Err(String::new()));
+        self.reject.set_target(None, Err(String::new()));
         let g = self.next();
         self.gen_detail.set(g);
         let id = id.to_owned();
@@ -368,13 +410,18 @@ impl ReviewPage {
         self.render_detail();
     }
 
-    /// After a decision: the item leaves the list, the next one is chosen, the counts are asked again.
-    fn after_decision(self: &Rc<Self>, text: &str) {
-        self.ctx.toast(text, Tone::Ok);
-        self.focused.set(false);
-        self.arrange();
-        *self.selected.borrow_mut() = None;
-        *self.detail.borrow_mut() = Detail::None;
+    /// After a decision on `decided`: it leaves the list and the counts are asked again. When the person is still
+    /// on it, the next one is chosen; when they moved on meanwhile, their choice stays.
+    fn after_decision(self: &Rc<Self>, decided: &str, text: Option<&str>) {
+        if let Some(t) = text {
+            self.ctx.toast(t, Tone::Ok);
+        }
+        if self.selected.borrow().as_deref() == Some(decided) {
+            self.focused.set(false);
+            self.arrange();
+            *self.selected.borrow_mut() = None;
+            *self.detail.borrow_mut() = Detail::None;
+        }
         self.refresh();
         self.ctx.refresh();
     }
@@ -398,16 +445,21 @@ impl ReviewPage {
             Some(Ok(p)) => &p.rows,
             _ => &[],
         };
+        // a kind's count is known only when the whole queue is loaded (the service counts only the total)
+        let complete = matches!(&*page, Some(Ok(p)) if p.rows.len() as u64 >= p.total);
         for t in Tab::ALL {
-            let n = if t == Tab::All {
-                match &*page {
+            let text = if t == Tab::All {
+                let n = match &*page {
                     Some(Ok(p)) => p.total as usize,
                     _ => 0,
-                }
+                };
+                format!("{} {n}", t.label())
+            } else if complete {
+                format!("{} {}", t.label(), queue::tab_count(rows, t))
             } else {
-                queue::tab_count(rows, t)
+                t.label().to_owned()
             };
-            let b = gtk::Button::with_label(&format!("{} {n}", t.label()));
+            let b = gtk::Button::with_label(&text);
             b.add_css_class("rv-tab");
             b.set_widget_name(&format!("tab-{}", t.key()));
             if t == self.tab.get() {
@@ -417,7 +469,7 @@ impl ReviewPage {
             b.connect_clicked(move |_| {
                 if let Some(p) = w.upgrade() {
                     p.tab.set(t);
-                    p.render_list();
+                    p.fit_selection();
                 }
             });
             self.tabs.append(&b);
@@ -515,10 +567,10 @@ impl ReviewPage {
             &["xnote"],
         ));
         if let Some(a) = &r.fact {
-            meta.append(&label(
-                &crate::explore::shown_confidence(&a.status, a.confidence).1,
-                &["tnum", "t11", "warn-fg"],
-            ));
+            let (_, n) = crate::explore::shown_confidence(&a.status, a.confidence);
+            if n != "—" {
+                meta.append(&label(&n, &["tnum", "t11", "warn-fg"]));
+            }
         }
         col.append(&meta);
         if !r.item.taint.is_empty() {
@@ -563,6 +615,8 @@ impl ReviewPage {
                 ));
             }
             Detail::Loading => {
+                self.approve.set_review(None, Err(String::new()));
+                self.reject.set_target(None, Err(String::new()));
                 let (sk, _) = widgets::skeleton(4);
                 self.center.append(&sk);
             }
@@ -624,10 +678,13 @@ impl ReviewPage {
         head.append(&kit::caps(tr("Where it came from (the source first)")));
         head.append(&widgets::spacer());
         let evidence = d.fact.as_ref().map_or(0, |a| a.evidence_detail.len());
-        head.append(&label(
-            &trf("{n} pieces of evidence", &[("n", evidence.to_string())]),
-            &["xnote"],
-        ));
+        // no count when there is none: the card below says where the request came from
+        if evidence > 0 {
+            head.append(&label(
+                &trf("evidence: {n}", &[("n", evidence.to_string())]),
+                &["xnote"],
+            ));
+        }
         self.center.append(&head);
         let sources = widgets::flow(300, 10);
         match &d.fact {
@@ -679,7 +736,7 @@ impl ReviewPage {
         let (tc, tb) = kit::section_card(
             "review-text",
             tr("Text that goes to memory"),
-            Some(kit::soon_chip(tr("Editing waits for the service (R3)"))),
+            Some(kit::soon_chip(tr("Editing waits for the service"))),
         );
         let text = d
             .fact
@@ -820,26 +877,8 @@ fn origin_card(d: &ReviewDetail) -> gtk::Box {
         &queue::reason_text(&d.item.reason),
         &["t12"],
     ));
-    if let Some(obj) = d.detail.as_object() {
-        for (k, v) in obj {
-            if k == "motivo" {
-                continue;
-            }
-            let text = match v {
-                serde_json::Value::String(s) => s.clone(),
-                serde_json::Value::Array(a) => a
-                    .iter()
-                    .map(|x| x.as_str().map_or_else(|| x.to_string(), str::to_owned))
-                    .collect::<Vec<_>>()
-                    .join(" · "),
-                serde_json::Value::Null => continue,
-                other => other.to_string(),
-            };
-            card.append(&parts::kv(
-                &crate::explore::shown(k),
-                &crate::explore::shown(&text),
-            ));
-        }
+    for (k, v) in queue::detail_fields(&d.detail) {
+        card.append(&parts::kv(&k, &v));
     }
     card.append(&label(
         &crate::dates::short(&d.item.created_at),
@@ -898,25 +937,8 @@ impl Page for ReviewPage {
                         }
                         p
                     });
-                    let first = r
-                        .as_ref()
-                        .ok()
-                        .and_then(|p| p.rows.first().map(|x| x.item.id.clone()));
-                    let keep = self.selected.borrow().clone().filter(|s| {
-                        r.as_ref()
-                            .is_ok_and(|p| p.rows.iter().any(|x| &x.item.id == s))
-                    });
                     *self.page.borrow_mut() = Some(r);
-                    match (keep, first) {
-                        (Some(_), _) => me.render_list(),
-                        (None, Some(id)) => me.select(&id),
-                        (None, None) => {
-                            *self.selected.borrow_mut() = None;
-                            *self.detail.borrow_mut() = Detail::None;
-                            me.render_list();
-                            me.render_detail();
-                        }
-                    }
+                    me.fit_selection();
                 }
                 return;
             }

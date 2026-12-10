@@ -165,7 +165,8 @@ pub fn read_token(runtime: &std::path::Path, review: &str) -> std::io::Result<Op
     }
     let root = rustix::fs::open(
         runtime,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        // NOFOLLOW: the runtime folder itself is not a link either (the reader is the window, not the service)
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
     if rustix::fs::fstat(&root)?.st_uid != rustix::process::getuid().as_raw() {

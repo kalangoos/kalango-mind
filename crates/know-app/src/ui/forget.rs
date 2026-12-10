@@ -197,8 +197,27 @@ impl Forget {
         export_tainted.set_widget_name("switch-tainted");
         let (sensitive_row, export_sensitive) = switch_row(tr("Include sensitive items"));
         export_sensitive.set_widget_name("switch-sensitive");
+        // the design's scope, hypotheses and estimate: the service does not take them yet (said, not hidden)
+        let scope_row = hbox(10);
+        scope_row.append(&widgets::wrapping(tr("Scope"), &["t12"]));
+        scope_row.append(&widgets::spacer());
+        scope_row.append(&super::kit::soon_chip(tr(
+            "The service exports everything you may see; it does not take a scope yet.",
+        )));
+        export_panel.append(&scope_row);
         export_panel.append(&tainted_row);
         export_panel.append(&sensitive_row);
+        let (hyp_row, hyp) = switch_row(tr("Include hypotheses"));
+        hyp.set_active(true);
+        hyp.set_sensitive(false);
+        hyp_row.set_tooltip_text(Some(tr(
+            "The service always exports the hypotheses; it does not take this choice yet.",
+        )));
+        export_panel.append(&hyp_row);
+        export_panel.append(&widgets::wrapping(
+            tr("Hypotheses always go in: the service does not take this choice yet. The estimate (how many items, how many MB) is not available yet."),
+            &["muted", "t11"],
+        ));
         let export_warning = widgets::wrapping("", &["warn-fg", "t11"]);
         export_warning.set_visible(false);
         export_panel.append(&export_warning);
@@ -632,6 +651,38 @@ impl Forget {
             rows.push(row.upcast::<gtk::Widget>());
         }
         self.result.append(&list);
+        // the design also lists what derived only from it, the tombstone and "erase what derived too": the
+        // service's preview does not count them yet
+        let more = vbox(6);
+        more.add_css_class("card");
+        more.set_widget_name("cascade-unavailable");
+        for (t, why) in [
+            (
+                tr("Derived only from it"),
+                tr("The preview does not count the hypotheses, summaries and lessons that exist only because of it."),
+            ),
+            (
+                tr("Tombstone without content"),
+                tr("The service keeps a tombstone so as not to learn it again; the preview does not list it yet."),
+            ),
+        ] {
+            let r = hbox(8);
+            r.append(&label(t, &["t12", "medium"]));
+            r.append(&widgets::spacer());
+            r.append(&super::kit::soon_chip(why));
+            more.append(&r);
+        }
+        let (derived_row, derived) = switch_row(tr("Also erase what derived from it"));
+        derived.set_sensitive(false);
+        derived_row.set_tooltip_text(Some(tr(
+            "The service decides this by itself today; the choice is not available yet.",
+        )));
+        more.append(&derived_row);
+        more.append(&widgets::wrapping(
+            tr("Not available yet: the service decides by itself what derived goes with it."),
+            &["muted", "t11"],
+        ));
+        self.result.append(&more);
         *self.cascade_rows.borrow_mut() = rows;
         self.ctx.anims.enter_rows(&self.cascade_rows.borrow());
 
@@ -719,15 +770,17 @@ impl Forget {
             }
             c = w.next_sibling();
         }
-        // remove everything under the cascade, keep the target card and the cascade
+        // remove everything but the cascade (it fades below); the target card comes back in the past tense, without
+        // the "N items go with it" of the preview
         let mut c = self.result.first_child();
         while let Some(w) = c {
             c = w.next_sibling();
-            let n = w.widget_name();
-            if n != "target-card" && n != "cascade" {
+            if w.widget_name() != "cascade" {
                 self.result.remove(&w);
             }
         }
+        self.result
+            .prepend(&self.target_card(previewed.target(), None));
         for (i, r) in rows.iter().enumerate() {
             let r = r.clone();
             let anims = self.ctx.anims.clone();
@@ -800,10 +853,13 @@ impl Forget {
             .set_text(&format!("{} {tail}", self.export_note.text()));
         let busy = self.export_busy.get();
         self.export_button.set_sensitive(self.ready.get() && !busy);
+        // "…" only when a dialog follows (JSON asks for the file; the vault is written in place)
         self.export_button.set_label(if busy {
             tr("Exporting…")
-        } else {
+        } else if o.format == ExportFormat::Json {
             tr("Export…")
+        } else {
+            tr("Export")
         });
     }
 

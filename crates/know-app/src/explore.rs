@@ -157,11 +157,22 @@ fn file_stem(path: &str) -> String {
     name.strip_suffix(".md").unwrap_or(name).to_owned()
 }
 
-/// Cuts long text at a character boundary and drops control characters (nothing from a note may steer the layout).
+/// Characters that change how text reads without being seen: bidi overrides and isolates, zero-width marks, the
+/// soft hyphen and the BOM. A hostile excerpt could use them to disguise what it shows.
+fn invisible(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}'
+        | '\u{FFF0}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
+}
+
+/// Cuts long text at a character boundary and drops control and invisible characters (nothing from a note may
+/// steer the layout or disguise what it shows).
 pub fn shown(s: &str) -> String {
     let clean: String = s
         .chars()
-        .filter(|c| !c.is_control() || *c == '\n')
+        .filter(|c| (!c.is_control() || *c == '\n') && !invisible(*c))
         .collect();
     if clean.chars().count() > SHOWN_MAX {
         let cut: String = clean.chars().take(SHOWN_MAX).collect();
@@ -169,6 +180,38 @@ pub fn shown(s: &str) -> String {
     } else {
         clean
     }
+}
+
+/// The service's formula of the confidence (`show` → `conta.formula`), word for word.
+const SERVICE_FORMULA: &str = "peso(e) = prior(procedencia) × suporte × decaimento; confianca = 1 − Π(1 − peso) sobre fontes independentes (a mesma fonte conta uma vez); × (1 − 0,5 × maior contradição vigente); teto 0,85 para hipótese e 0,60 só com fontes externas";
+
+/// The formula in the person's language when it is the one the app knows; another one (a newer service) is shown
+/// as it came, cleaned.
+pub fn formula_text(service: &str) -> String {
+    if service == SERVICE_FORMULA {
+        tr("weight(e) = prior(provenance) × support × decay; confidence = 1 − Π(1 − weight) over independent sources (the same source counts once); × (1 − 0.5 × the largest contradiction in force); cap 0.85 for a hypothesis and 0.60 with only outside sources").to_owned()
+    } else {
+        shown(service)
+    }
+}
+
+/// The kind of an evidence's source in words (`vault_block` → "trecho de nota do cofre"); an unknown kind is left out
+/// rather than shown as the service's id.
+pub fn source_kind_label(kind: &str) -> Option<String> {
+    let t = match kind {
+        "vault_block" => tr("read from a vault note"),
+        "conversation_turn" => tr("said in a conversation"),
+        "person_statement" => tr("said by you"),
+        "trace_span" => tr("from an agent's trace"),
+        "episode" => tr("from an episode"),
+        "file_range" => tr("from a file"),
+        "web_page" => tr("from a web page"),
+        "mail" => tr("from an e-mail"),
+        "system_observation" => tr("seen by the system"),
+        "derived_from" => tr("derived from another item"),
+        _ => return None,
+    };
+    Some(t.to_owned())
 }
 
 /// "vault:own" is the person's own note; anything else keeps the service's words (`external:web`).
@@ -261,8 +304,14 @@ pub fn error_text(e: &ApiError) -> String {
     match e {
         ApiError::Off => tr("The engine is stopped.").into(),
         ApiError::TimedOut => tr("The engine took too long to answer.").into(),
-        ApiError::Service(m) | ApiError::Broken(m) => shown(m),
+        ApiError::Service(m) => shown(m),
+        ApiError::Broken(_) => broken_text().into(),
     }
+}
+
+/// An answer the window could not read (an io or JSON error, in English and technical: not shown).
+pub fn broken_text() -> &'static str {
+    tr("The engine answered something this window cannot read. Nothing was changed; try again.")
 }
 
 /// "Resultados · N" header and the footer line (what the service did, said plainly). `total` is the service's count
@@ -371,7 +420,11 @@ impl Status {
 /// sum of sources: the bar is full and the number is "—"); the rest is the service's own number.
 pub fn shown_confidence(status: &Status, confidence: f64) -> (f64, String) {
     if *status == Status::Confirmed {
+        // the design: a person's action is the premise; the bar is full and there is no number
         (1.0, "—".to_owned())
+    } else if confidence.is_nan() || confidence <= 0.0 {
+        // nothing supports it yet (a request without evidence): no "0,00" in place of a number
+        (0.0, "—".to_owned())
     } else {
         meter(confidence)
     }
@@ -868,6 +921,13 @@ mod tests {
     }
 
     #[test]
+    fn shown_drops_bidi_and_zero_width_characters() {
+        assert_eq!(shown("rm\u{202E}txt.exe\u{200B}\u{FEFF}"), "rmtxt.exe");
+        assert_eq!(shown("a\u{2066}b\u{2069}c\u{00AD}d"), "abcd");
+        assert_eq!(shown("linha\nnova"), "linha\nnova");
+    }
+
+    #[test]
     fn rows_put_entities_first_and_fold_excerpts_of_one_note() {
         let r = rows(&answer());
         assert_eq!(r.len(), 3);
@@ -945,6 +1005,7 @@ mod tests {
         assert_eq!(meter(f64::NAN).0, 0.0);
         assert_eq!(shown_confidence(&Status::Confirmed, 0.0), (1.0, "—".into()));
         assert_eq!(shown_confidence(&Status::Fact, 0.86).1, "0,86");
+        assert_eq!(shown_confidence(&Status::Fact, 0.0), (0.0, "—".into()));
     }
 
     #[test]

@@ -18,7 +18,7 @@ pub struct Last {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Model {
     pub stats: Option<StatsFull>,
-    /// `Some` only when the service answered `vaults` (it does not yet); `None` = "not available yet".
+    /// `Some` when the service answered `vaults`; `None` (an older service, or not asked yet) = "not available yet".
     pub vaults: Option<Vec<VaultInfo>>,
     pub last: Option<Last>,
     pub reading: bool,
@@ -108,13 +108,48 @@ pub fn subtitle(m: &Model) -> String {
     }
 }
 
-/// The narrow window's line under "Cofre": how many vaults and the state in words.
+/// A folder the way the design writes it: the home folder as `~`.
+pub fn tilde(path: &str, home: Option<&str>) -> String {
+    match home.filter(|h| h.len() > 1) {
+        Some(h) if path == h => "~".to_owned(),
+        Some(h) => match path.strip_prefix(h).and_then(|r| r.strip_prefix('/')) {
+            Some(rest) => format!("~/{rest}"),
+            None => path.to_owned(),
+        },
+        None => path.to_owned(),
+    }
+}
+
+/// How the engine uses a vault, in words (the service's `modo`).
+pub fn mode_text(mode: &str, watched: bool) -> String {
+    let m = match mode {
+        "pasta_kalango" => tr("Your notes read only · the engine writes in Kalango/"),
+        "leitura" => tr("Read only"),
+        "notas_da_pessoa" => tr("Your notes, with kalango-* properties"),
+        _ => tr("Vault folder"),
+    };
+    if watched {
+        trf("{mode} · watching for changes", &[("mode", m.to_owned())])
+    } else {
+        m.to_owned()
+    }
+}
+
+/// The narrow window's line under "Cofre": the folder (or how many) and the state in words.
 pub fn short_line(m: &Model) -> String {
     let n = m.vault_count();
-    let head = match n {
-        0 => return tr("No vault imported yet").to_owned(),
-        1 => tr("1 vault").to_owned(),
-        n => trf("{n} vaults", &[("n", n.to_string())]),
+    let one_root = m
+        .vaults
+        .as_ref()
+        .filter(|v| v.len() == 1)
+        .map(|v| v[0].root.clone())
+        .filter(|r| !r.is_empty());
+    let home = std::env::var("HOME").ok();
+    let head = match (n, one_root) {
+        (0, _) => return tr("No vault imported yet").to_owned(),
+        (1, Some(root)) => tilde(&root, home.as_deref()),
+        (1, None) => tr("1 vault").to_owned(),
+        (n, _) => trf("{n} vaults", &[("n", n.to_string())]),
     };
     match status_chip(m) {
         Some(c) => format!("{head} · {}", c.text.to_lowercase()),
@@ -347,6 +382,22 @@ mod tests {
         };
         assert_eq!(status_chip(&m), None);
         assert_eq!(short_line(&m), "No vault imported yet");
+    }
+
+    #[test]
+    fn a_folder_is_written_from_home_and_the_mode_in_words() {
+        assert_eq!(tilde("/home/ana/Notas", Some("/home/ana")), "~/Notas");
+        assert_eq!(tilde("/home/ana", Some("/home/ana")), "~");
+        assert_eq!(
+            tilde("/home/anabela/Notas", Some("/home/ana")),
+            "/home/anabela/Notas"
+        );
+        assert_eq!(tilde("/srv/Notas", None), "/srv/Notas");
+        assert_eq!(
+            mode_text("pasta_kalango", true),
+            "Your notes read only · the engine writes in Kalango/ · watching for changes"
+        );
+        assert_eq!(mode_text("outro", false), "Vault folder");
     }
 
     #[test]

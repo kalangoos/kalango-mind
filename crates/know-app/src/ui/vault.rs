@@ -56,7 +56,6 @@ pub struct VaultPage {
     sync: gtk::Button,
     title: gtk::Label,
     subtitle: gtk::Label,
-    head_chip: gtk::Box,
     changes: gtk::Box,
     empty: gtk::Box,
 }
@@ -88,6 +87,7 @@ impl VaultPage {
         folder_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         line_height(&folder_title, 18);
         let folder_sub = widgets::ellipsized("", &["xnote"]);
+        folder_title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         line_height(&folder_sub, 13);
         col.append(&folder_title);
         col.append(&folder_sub);
@@ -142,9 +142,16 @@ impl VaultPage {
         pause.set_tooltip_text(Some(tr("The service has no pause yet.")));
         let folder_btn = button(tr("Change folder…"), Kind::Flat);
         folder_btn.set_widget_name("btn-folder");
-        let actions = kit::button_row(&[&sync, &pause, &folder_btn]);
+        // the card keeps the two actions of the design; "Sincronizar agora" sits by the page title
+        let actions = kit::button_row(&[&pause, &folder_btn]);
         actions.set_margin_top(12);
         left.append(&actions);
+        let pause_why = widgets::wrapping(
+            tr("“Pause reading” is not available yet: the service has no pause."),
+            &["xnote"],
+        );
+        pause_why.set_margin_top(6);
+        left.append(&pause_why);
 
         // ---- right column
         let right = vbox(12);
@@ -163,6 +170,7 @@ impl VaultPage {
         let head_chip = hbox(0);
         head_chip.set_valign(gtk::Align::Center);
         head_chip.set_widget_name("vault-chip");
+        head_chip.append(&sync);
         head_row.append(&head_chip);
         right.append(&head_row);
 
@@ -232,7 +240,6 @@ impl VaultPage {
             sync: sync.clone(),
             title,
             subtitle,
-            head_chip,
             changes,
             empty,
         });
@@ -301,31 +308,40 @@ impl VaultPage {
             view::short_line(&m)
         });
 
-        self.folder_title.set_text(&match n {
-            0 => tr("No vault yet").to_owned(),
-            1 => tr("Vault imported").to_owned(),
-            n => trf("{n} vaults imported", &[("n", n.to_string())]),
-        });
-        let roots = m
-            .vaults
-            .as_ref()
-            .map(|v| {
-                v.iter()
-                    .map(|x| x.root.as_str())
-                    .filter(|r| !r.is_empty())
+        // one vault: its folder is the title (the design's "~/Notas") and how the engine uses it below
+        let home = std::env::var("HOME").ok();
+        let list = m.vaults.clone().unwrap_or_default();
+        let (title, sub, tip) = match (n, list.as_slice()) {
+            (0, _) => (tr("No vault yet").to_owned(), "—".to_owned(), None),
+            (1, [v]) if !v.root.is_empty() => (
+                view::tilde(&v.root, home.as_deref()),
+                view::mode_text(&v.mode, v.watched),
+                Some(v.root.clone()),
+            ),
+            (1, _) => (tr("Vault imported").to_owned(), "—".to_owned(), None),
+            (n, l) => (
+                trf("{n} vaults imported", &[("n", n.to_string())]),
+                l.iter()
+                    .map(|x| view::tilde(&x.root, home.as_deref()))
                     .collect::<Vec<_>>()
-                    .join(" · ")
-            })
-            .filter(|r| !r.is_empty());
-        self.folder_sub.set_text(roots.as_deref().unwrap_or("—"));
+                    .join(" · "),
+                None,
+            ),
+        };
+        self.folder_title.set_text(&title);
+        self.folder_title.set_tooltip_text(tip.as_deref());
+        if tip.is_some() {
+            self.folder_title.add_css_class("mono");
+        } else {
+            self.folder_title.remove_css_class("mono");
+        }
+        self.folder_sub.set_text(&sub);
 
-        widgets::clear(&self.head_chip);
         widgets::clear(&self.state_row);
         if let Some(c) = view::status_chip(&m) {
             let big = chip(&c);
             big.set_widget_name("status-chip");
-            self.head_chip.append(&big);
-            self.state_row.append(&chip(&c));
+            self.state_row.append(&big);
         }
         if known {
             let scanned = m
@@ -362,14 +378,20 @@ impl VaultPage {
                 for r in view::change_rows(&l.report) {
                     self.changes.append(&change_row(&r));
                 }
+                self.changes
+                    .set_visible(self.changes.first_child().is_some());
                 if let Some(total) = find_label(&self.right, "vault-total") {
                     total.set_text(&view::changes_total(&l.report));
+                    total.set_visible(true);
                 }
             }
             None => {
                 self.empty.set_visible(true);
+                // nothing to count: no zero-size pieces in the layout
+                self.changes.set_visible(false);
                 if let Some(total) = find_label(&self.right, "vault-total") {
                     total.set_text("");
+                    total.set_visible(false);
                 }
             }
         }
@@ -433,7 +455,8 @@ fn describe(e: ApiError) -> String {
     match e {
         ApiError::Off => tr("The engine is stopped.").to_owned(),
         ApiError::TimedOut => tr("The engine took too long to answer.").to_owned(),
-        ApiError::Service(s) | ApiError::Broken(s) => s,
+        ApiError::Service(s) => s,
+        ApiError::Broken(_) => crate::explore::broken_text().to_owned(),
     }
 }
 

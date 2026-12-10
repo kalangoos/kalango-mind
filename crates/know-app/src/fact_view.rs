@@ -149,9 +149,10 @@ pub fn lanes(a: &AssertionView, now: i64) -> Lanes {
     }
     let min = points.iter().copied().min().unwrap_or(now);
     let max = points.iter().copied().max().unwrap_or(now);
-    // a margin on both sides, at least a month either way
-    let pad = ((max - min) / 8).max(30 * 86_400);
-    let (from, to) = (min - pad, max + pad);
+    // a margin on both sides: a week before the first point (no empty half when the fact is new) and three weeks
+    // after the last one (room for "today" and the open end)
+    let pad = (max - min) / 8;
+    let (from, to) = (min - pad.max(7 * 86_400), max + pad.max(21 * 86_400));
     let mut world = Vec::new();
     if validity.world_from.is_some() || validity.world_to.is_some() {
         let s = validity.world_from.as_deref().and_then(ep).unwrap_or(from);
@@ -207,6 +208,21 @@ fn ticks(from: i64, to: i64) -> Vec<(f64, String)> {
     };
     let span_days = (to - from) / 86_400;
     let mut out = Vec::new();
+    if span_days <= 62 {
+        // a short span (a new fact) may hold no month start: one tick a week ("07/12"), or a day when shorter
+        let step = if span_days <= 14 { 86_400 } else { 7 * 86_400 };
+        let mut t = (from / 86_400 + 1) * 86_400;
+        while t <= to && out.len() < 16 {
+            if let Ok(d) = DateTime::from_unix_local(t) {
+                out.push((
+                    frac(t, from, to),
+                    d.format("%d/%m").map(|s| s.to_string()).unwrap_or_default(),
+                ));
+            }
+            t += step;
+        }
+        return out;
+    }
     if span_days <= 400 {
         let Ok(mut d) = DateTime::from_utc(start.year(), start.month(), 1, 0, 0, 0.0) else {
             return out;
@@ -289,6 +305,7 @@ pub fn why_text(a: &AssertionView) -> String {
     match a.status {
         Status::Confirmed => tr("You confirmed it: a person's action is the premise, not a sum of sources.").into(),
         Status::Hypothesis => tr("A hypothesis: the model inferred it, it has no direct evidence and it loses confidence without new evidence.").into(),
+        Status::Fact if a.evidence_detail.is_empty() => tr("A fact without evidence of its own: it came from a request, not from a source.").into(),
         Status::Fact => tr("A fact with a source: what the evidence below says, weighed by where each piece came from.").into(),
         _ => tr("A record of what happened, not a claim about the world.").into(),
     }
@@ -324,6 +341,19 @@ mod tests {
             },
         ];
         a
+    }
+
+    #[test]
+    fn a_new_fact_still_has_ticks_on_its_axis() {
+        // 2026-12-03 to 2026-12-31: no month starts inside, one tick a week
+        let from = 1_764_720_000;
+        let t = ticks(from, from + 28 * 86_400);
+        assert!(t.len() >= 3 && t.len() <= 5, "{t:?}");
+        assert!(
+            t.iter()
+                .all(|(f, l)| (0.0..=1.0).contains(f) && l.len() == 5 && l.contains('/')),
+            "{t:?}"
+        );
     }
 
     #[test]

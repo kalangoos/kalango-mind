@@ -35,16 +35,20 @@ pub const CSS: &str = r#"
 .tl-bar.ok label { color: @k_bg; }
 .tl-bar.info, .tl-bar.accent { background: alpha(@k_accent, 0.85); }
 .tl-bar.info label, .tl-bar.accent label { color: @k_bg; }
-.tl-bar.warn { background: none; border: 1px dashed @k_gold; }
+.tl-bar.warn { background: @k_surface; border: 1px dashed @k_gold; }
 .tl-bar.warn label { color: @k_gold; }
-.tl-bar.ended { background: none; border: 1px dashed @k_border; }
+.tl-bar.ended { background: @k_surface; border: 1px dashed @k_border; }
 .tl-bar.ended label { color: @k_muted; }
-.tl-bar.error { background: none; border: 1px dashed @k_coral; }
+.tl-bar.error { background: @k_surface; border: 1px dashed @k_coral; }
 .tl-bar.error label { color: @k_coral; }
 .tl-today { background: @k_gold; min-width: 2px; }
+.tl-lane { background: @k_surface; padding: 0 4px; border-radius: 3px; }
+.tl-bar.unknown { background: @k_surface; border: 1px dashed @k_border; }
+.tl-bar.unknown label { color: @k_dim; font-style: italic; }
 .tl-today-chip { background: @k_gold; color: @k_bg; border-radius: 4px; padding: 0 6px; font-size: 10px; font-weight: 600; }
 .tl-row { padding: 8px 12px; border-bottom: 1px solid @k_border; }
-.tl-row.current { background: @k_raised; }
+.tl-cell { padding: 8px 8px; border-bottom: 1px solid @k_border; }
+.tl-row.current, .tl-cell.current { background: @k_raised; }
 .why-q { background: @k_surface2; border-radius: 6px; min-width: 32px; min-height: 32px; }
 .why-step { background: @k_accent; color: @k_bg; border-radius: 9px; min-width: 18px; min-height: 18px; font-size: 10px; font-weight: 700; }
 .ev-quote { background: @k_bg; border: 1px solid @k_border; border-radius: 4px; padding: 8px 10px; }
@@ -87,6 +91,11 @@ pub struct FactPage {
     only_today: Cell<bool>,
     /// The date picked on the axis (seconds), or today.
     cursor: Cell<Option<i64>>,
+    /// Narrow "Why": the step shown (one at a time, "Passo 2 de 3").
+    step: Cell<usize>,
+    /// Step titles that show a node's id, waiting for its name (asked with `show`).
+    names: RefCell<Vec<(String, gtk::Label)>>,
+    name_generation: Cell<u64>,
     state: RefCell<EngineState>,
     generation: Cell<u64>,
     approve: Rc<Approve>,
@@ -131,20 +140,43 @@ impl FactPage {
             shown: RefCell::new(None),
             only_today: Cell::new(false),
             cursor: Cell::new(None),
+            step: Cell::new(0),
+            names: RefCell::new(Vec::new()),
+            name_generation: Cell::new(0),
             state: RefCell::new(EngineState::Starting),
             generation: Cell::new(0),
             approve,
             wrong,
         });
         let w = Rc::downgrade(&page);
-        page.approve.on_confirmed(move |_| {
+        page.ctx.on_answer(
+            "why-names",
+            Rc::new(move |generation, payload| {
+                let Some(p) = w.upgrade() else { return };
+                if generation != p.name_generation.get() {
+                    return;
+                }
+                if let Some(Ok(found)) = extra::take::<Vec<(String, String)>>(payload) {
+                    for (target, name) in found {
+                        for (t, l) in p.names.borrow().iter() {
+                            if *t == target {
+                                l.set_text(&trf("derives from {node}", &[("node", name.clone())]));
+                                l.set_tooltip_text(Some(&target));
+                            }
+                        }
+                    }
+                }
+            }),
+        );
+        let w = Rc::downgrade(&page);
+        page.approve.on_confirmed(move |_, _| {
             if let Some(p) = w.upgrade() {
                 p.load(true);
                 p.ctx.refresh();
             }
         });
         let w = Rc::downgrade(&page);
-        page.wrong.on_done(move |r| {
+        page.wrong.on_done(move |_, r| {
             if let Some(p) = w.upgrade() {
                 match r {
                     Ok(()) => {
@@ -172,6 +204,7 @@ impl FactPage {
         }
         if want != *self.shown.borrow() {
             self.cursor.set(None);
+            self.step.set(0);
         }
         *self.shown.borrow_mut() = want.clone();
         let Some(id) = want else {
@@ -328,7 +361,7 @@ impl FactPage {
             if dated_world {
                 tr("Not true at that date, by the current version.").to_owned()
             } else {
-                tr("The service does not say when it was true in the world (T1).").to_owned()
+                tr("The service does not say when it was true in the world.").to_owned()
             }
         });
         let believed = believed
@@ -379,25 +412,44 @@ impl FactPage {
         // the versions
         let (vc, vb) = kit::section_card("timeline-versions", tr("Versions"), None);
         vb.set_spacing(0);
-        let th = hbox(8);
-        th.add_css_class("tl-row");
-        for (t, w) in [
-            (tr("Version"), 50),
-            (tr("Value"), -1),
-            (tr("World time"), 180),
-            (tr("Record time"), 200),
-            (tr("State"), 130),
-            (tr("Who changed it and why"), 220),
-        ] {
-            let l = widgets::ellipsized(t, &["sh-th"]);
-            if w > 0 {
-                l.set_hexpand(false);
-                l.set_size_request(w, -1);
+        // wide: a grid, so every cell sits under its header whatever the text's length
+        let grid = gtk::Grid::new();
+        grid.set_widget_name("versions-table");
+        grid.set_hexpand(true);
+        const COLUMNS: [i32; 6] = [64, -1, 170, 190, 120, 200];
+        let cell = |w: &gtk::Widget, col: i32, row: i32, classes: &[&str]| {
+            let c = hbox(0);
+            c.add_css_class("tl-cell");
+            for k in classes {
+                c.add_css_class(k);
             }
-            th.append(&l);
+            c.set_hexpand(COLUMNS[col as usize] < 0);
+            if COLUMNS[col as usize] > 0 {
+                c.set_size_request(COLUMNS[col as usize], -1);
+            }
+            c.append(w);
+            grid.attach(&c, col, row, 1, 1);
+        };
+        for (col, t) in [
+            tr("Version"),
+            tr("Value"),
+            tr("World time"),
+            tr("Record time"),
+            tr("State"),
+            tr("Who changed it and why"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cell(
+                &widgets::ellipsized(t, &["sh-th"]).upcast(),
+                col as i32,
+                0,
+                &[],
+            );
         }
         if !narrow {
-            vb.append(&th);
+            vb.append(&grid);
         }
         let n = a.versions.len();
         let mut shown = 0;
@@ -406,7 +458,7 @@ impl FactPage {
                 continue;
             }
             shown += 1;
-            // the service dates the world only for the fact as a whole (T1): the current version carries it
+            // the service dates the world only for the fact as a whole: the current version carries it
             let world = match (view::version_state(v), &a.validity) {
                 (view::VersionState::Current, Some(w))
                     if w.world_from.is_some() || w.world_to.is_some() =>
@@ -427,7 +479,12 @@ impl FactPage {
                 top.append(&label(&format!("v{}", i + 1), &["t12", "tnum", "muted"]));
                 let val = widgets::wrapping(&v.text, &["t12", "semibold"]);
                 top.append(&val);
-                let (t, tone) = view::version_label(v);
+                let (t, tone) = if view::version_state(v) == view::VersionState::Current {
+                    // the version that holds carries the fact's state ("Confirmado", "Fato com fonte"…)
+                    (a.status.label().to_string(), a.status.tone())
+                } else {
+                    view::version_label(v)
+                };
                 top.append(&chip(&Chip::new(t, tone)));
                 c.append(&top);
                 c.append(&parts::kv(tr("World"), &world));
@@ -439,38 +496,43 @@ impl FactPage {
                 vb.append(&c);
                 continue;
             }
-            let r = hbox(8);
-            r.add_css_class("tl-row");
-            if view::version_state(v) == view::VersionState::Current {
-                r.add_css_class("current");
-            }
-            r.set_widget_name(&format!("version-{i}"));
+            let row = shown;
+            let cur: &[&str] = if view::version_state(v) == view::VersionState::Current {
+                &["current"]
+            } else {
+                &[]
+            };
+            // text cells wrap inside their column (a natural width of one character: the column decides)
+            let text = |t: &str, classes: &[&str]| {
+                let l = widgets::wrapping(t, classes);
+                l.set_max_width_chars(1);
+                l.set_hexpand(true);
+                l.upcast::<gtk::Widget>()
+            };
             let num = label(&format!("v{}", i + 1), &["t12", "tnum"]);
-            num.set_size_request(50, -1);
-            r.append(&num);
-            let val = widgets::wrapping(&v.text, &["t12"]);
-            r.append(&val);
-            let wl = widgets::wrapping(&world, &["t12", "tnum"]);
-            wl.set_hexpand(false);
-            wl.set_size_request(180, -1);
-            r.append(&wl);
-            let rec = widgets::wrapping(
-                &view::span(Some(&v.from), v.to.as_deref()),
-                &["t12", "tnum"],
+            num.set_widget_name(&format!("version-{i}"));
+            cell(&num.upcast(), 0, row, cur);
+            cell(&text(&v.text, &["t12"]), 1, row, cur);
+            cell(&text(&world, &["t12", "tnum"]), 2, row, cur);
+            cell(
+                &text(
+                    &view::span(Some(&v.from), v.to.as_deref()),
+                    &["t12", "tnum"],
+                ),
+                3,
+                row,
+                cur,
             );
-            rec.set_hexpand(false);
-            rec.set_size_request(200, -1);
-            r.append(&rec);
-            let (t, tone) = view::version_label(v);
-            let sc = hbox(0);
-            sc.set_size_request(130, -1);
-            sc.append(&chip(&Chip::new(t, tone)));
-            r.append(&sc);
-            let who = widgets::wrapping(&view_reason(v), &["t12", "muted"]);
-            who.set_hexpand(false);
-            who.set_size_request(220, -1);
-            r.append(&who);
-            vb.append(&r);
+            let (t, tone) = if view::version_state(v) == view::VersionState::Current {
+                // the version that holds carries the fact's state ("Confirmado", "Fato com fonte"…)
+                (a.status.label().to_string(), a.status.tone())
+            } else {
+                view::version_label(v)
+            };
+            let st = chip(&Chip::new(t, tone));
+            st.set_halign(gtk::Align::Start);
+            cell(&st.upcast(), 4, row, cur);
+            cell(&text(&view_reason(v), &["t12", "muted"]), 5, row, cur);
         }
         if shown == 0 {
             vb.append(&kit::empty_block(
@@ -482,9 +544,9 @@ impl FactPage {
         }
         vb.append(&widgets::wrapping(
             &if n == 1 {
-                tr("1 version in the chain. Who changed it is not reported by the service yet (T2).").to_owned()
+                tr("1 version in the chain. Who changed it is not reported by the service yet.").to_owned()
             } else {
-                trf("{n} versions in the chain. Who changed each one is not reported by the service yet (T2).", &[("n", n.to_string())])
+                trf("{n} versions in the chain. Who changed each one is not reported by the service yet.", &[("n", n.to_string())])
             },
             &["xnote"],
         ));
@@ -493,6 +555,25 @@ impl FactPage {
     }
 
     // ---- why
+
+    /// Asks the names of the nodes the derivation steps point to; the titles keep the id until the answer comes.
+    fn ask_names(&self) {
+        let targets: Vec<String> = self.names.borrow().iter().map(|(t, _)| t.clone()).collect();
+        if targets.is_empty() {
+            return;
+        }
+        let g = self.name_generation.get() + 1;
+        self.name_generation.set(g);
+        extra::submit(&self.ctx, "why-names", g, move |sock| {
+            let mut found = Vec::new();
+            for t in targets {
+                if let Ok(n) = crate::api::show(sock, &t) {
+                    found.push((t, n.title));
+                }
+            }
+            Ok(found)
+        });
+    }
 
     fn why(&self, a: &AssertionView) {
         let narrow = self.layout.get() == Layout::Narrow;
@@ -519,11 +600,14 @@ impl FactPage {
         col.append(&widgets::wrapping(&view::why_text(a), &["t12", "muted"]));
         let chips = hbox(8);
         chips.append(&chip(&Chip::new(a.status.label(), a.status.tone())));
-        chips.append(&label(
-            &explore::shown_confidence(&a.status, a.confidence).1,
-            &["mono", "t12", "warn-fg"],
-        ));
-        let line = widgets::wrapping(&format!("· {}", view::why_line(a)), &["xnote"]);
+        // a confirmed fact has no number: nothing is written in its place
+        if a.status != explore::Status::Confirmed {
+            chips.append(&label(
+                &explore::shown_confidence(&a.status, a.confidence).1,
+                &["mono", "t12", "warn-fg"],
+            ));
+        }
+        let line = widgets::wrapping(&view::why_line(a), &["xnote"]);
         chips.append(&line);
         col.append(&chips);
         head.append(&col);
@@ -571,11 +655,13 @@ impl FactPage {
                 },
             ));
         }
-        let steps = widgets::flow(280, 10);
+        let mut cards: Vec<gtk::Box> = Vec::new();
+        self.names.borrow_mut().clear();
         let mut n = 0;
         for e in &a.evidence_detail {
             n += 1;
             let card = vbox(8);
+            card.set_valign(gtk::Align::Start);
             let top = hbox(8);
             let num = label(&n.to_string(), &["why-step"]);
             num.set_xalign(0.5);
@@ -587,30 +673,86 @@ impl FactPage {
             ));
             card.append(&top);
             card.append(&parts::evidence_detail_card(n - 1, e));
-            widgets::flow_add(&steps, &card, 280);
+            cards.push(card);
         }
         for r in a.relations.iter().filter(|r| r.kind == "deriva_de") {
             n += 1;
             let card = vbox(8);
             card.add_css_class("card");
+            card.set_valign(gtk::Align::Start);
             let top = hbox(8);
             let num = label(&n.to_string(), &["why-step"]);
             num.set_xalign(0.5);
             top.append(&num);
-            top.append(&widgets::wrapping(
+            let title = widgets::wrapping(
                 &trf(
                     "derives from {node}",
                     &[("node", view::node_name(&r.target))],
                 ),
                 &["t12", "semibold"],
-            ));
-            card.append(&top);
-            if let Some(t) = &r.text {
-                card.append(&widgets::wrapping(t, &["t12"]));
+            );
+            if r.text.is_none() && (r.target.starts_with("ent-") || r.target.starts_with("asr-")) {
+                self.names
+                    .borrow_mut()
+                    .push((r.target.clone(), title.clone()));
             }
-            widgets::flow_add(&steps, &card, 280);
+            top.append(&title);
+            card.append(&top);
+            card.append(&widgets::wrapping(
+                r.text.as_deref().unwrap_or(if r.target.starts_with("document:") {
+                    tr("The belief was read from this note: the step before it is the excerpt of the note.")
+                } else {
+                    tr("The belief was derived from this item.")
+                }),
+                &["xnote"],
+            ));
+            cards.push(card);
         }
-        sb.append(&steps);
+        self.ask_names();
+        if narrow && cards.len() > 1 {
+            // the design's 480 px screen: one step at a time, with "Passo k de N"
+            let total = cards.len();
+            let k = self.step.get().min(total - 1);
+            sb.append(&cards[k]);
+            let pager = hbox(8);
+            pager.set_widget_name("why-pager");
+            pager.set_margin_top(6);
+            let prev = button("‹", Btn::Secondary);
+            prev.set_widget_name("btn-step-prev");
+            prev.set_sensitive(k > 0);
+            let next = button("›", Btn::Secondary);
+            next.set_widget_name("btn-step-next");
+            next.set_sensitive(k + 1 < total);
+            let at = label(
+                &trf(
+                    "Step {k} of {n}",
+                    &[("k", (k + 1).to_string()), ("n", total.to_string())],
+                ),
+                &["t12", "semibold"],
+            );
+            at.set_hexpand(true);
+            pager.append(&prev);
+            pager.append(&at);
+            pager.append(&next);
+            for (b, d) in [(&prev, -1i32), (&next, 1)] {
+                let w = self.me.clone();
+                b.connect_clicked(move |_| {
+                    if let Some(p) = w.upgrade() {
+                        let s = p.step.get() as i32 + d;
+                        p.step.set(s.clamp(0, total as i32 - 1) as usize);
+                        p.render();
+                    }
+                });
+            }
+            sb.append(&pager);
+        } else if !cards.is_empty() {
+            let steps = widgets::flow(280, 10);
+            steps.set_homogeneous(false);
+            for c in &cards {
+                widgets::flow_add(&steps, c, 280);
+            }
+            sb.append(&steps);
+        }
         main.append(&sc);
 
         // the side: what weighed, what would change, the decisions
@@ -628,11 +770,12 @@ impl FactPage {
                     wb.append(&account_row(s));
                 }
                 if acc.sources.is_empty() {
+                    // nothing to multiply: no "0,00" lines, the sentence says it
                     wb.append(&widgets::wrapping(
-                        tr("No source with a weight."),
+                        tr("No source with a weight yet: the number appears when evidence arrives."),
                         &["xnote"],
                     ));
-                }
+                } else {
                 let total = hbox(8);
                 let f = label(&view::product_text(acc), &["mono", "t11", "muted"]);
                 f.set_hexpand(true);
@@ -642,9 +785,10 @@ impl FactPage {
                     &["mono", "t13", "semibold", "warn-fg"],
                 ));
                 wb.append(&total);
-                let formula = widgets::wrapping(&acc.formula, &["xnote"]);
+                let formula = widgets::wrapping(&explore::formula_text(&acc.formula), &["xnote"]);
                 formula.set_selectable(true);
                 wb.append(&formula);
+                }
             }
             None => wb.append(&widgets::wrapping(
                 tr("The service did not send the account."),
@@ -656,22 +800,14 @@ impl FactPage {
             "why-would",
             tr("What would change the account"),
             Some(kit::soon_chip(tr(
-                "The service does not compute scenarios yet (W2).",
+                "The service does not compute scenarios yet.",
             ))),
         );
         mb.append(&widgets::wrapping(tr("New evidence, a contradiction or your confirmation change the number; the scenarios appear here when the service computes them."), &["xnote"]));
         side.append(&mc);
 
         let (ac, ab) = kit::section_card("why-actions", tr("This fact"), None);
-        let allowed = if a.can_confirm {
-            Ok(())
-        } else if a.status == explore::Status::Confirmed {
-            Err(tr("Already confirmed.").to_owned())
-        } else if !a.taint.is_empty() {
-            Err(tr("Content from outside is never confirmed.").to_owned())
-        } else {
-            Err(tr("Only a fact you asked to remember is confirmed here; the rest goes through the review queue.").to_owned())
-        };
+        let allowed = crate::queue::fact_approval(a);
         self.approve
             .set_review(a.review.as_deref(), allowed.clone());
         detach(&self.approve.button);
@@ -688,7 +824,7 @@ impl FactPage {
         let keep = button(tr("Keep hypothesis"), Btn::Secondary);
         keep.set_sensitive(false);
         keep.set_tooltip_text(Some(tr(
-            "Not available yet: the service has no “keep as hypothesis” (R3).",
+            "Not available yet: the service has no “keep as hypothesis”.",
         )));
         two.append(&keep);
         two.append(&self.wrong.button);
@@ -699,8 +835,17 @@ impl FactPage {
                     .to_owned(),
             ),
         };
+        let wrong_off = wrong_ok.clone().err();
         self.wrong.set_target(a.review.as_deref(), wrong_ok);
         ab.append(&two);
+        // the reasons of the buttons that are off, written (not only in a tooltip)
+        let mut off =
+            tr("“Keep hypothesis” is not available yet: the service does not take it.").to_owned();
+        if let Some(why) = wrong_off {
+            off.push(' ');
+            off.push_str(&trf("“It is wrong”: {why}", &[("why", why)]));
+        }
+        ab.append(&widgets::wrapping(&off, &["xnote"]));
         let queue = button(tr("Open the review queue"), Btn::Flat);
         queue.set_widget_name("btn-open-review");
         queue.set_halign(gtk::Align::Start);
@@ -775,7 +920,18 @@ pub fn lanes_widget(
     b.set_widget_name("timeline-axis");
     let fixed = gtk::Fixed::new();
     fixed.set_hexpand(true);
-    let height = 200;
+    // rows: up to two bars per lane (overlapping versions alternate)
+    let shown = |list: &[Bar]| {
+        list.iter()
+            .filter(|bar| !(only_today && bar.ended))
+            .count()
+            .clamp(1, 2) as i32
+    };
+    let world_y = 40;
+    let record_label_y = world_y + shown(&l.world) * 30 + 8;
+    let record_y = record_label_y + 18;
+    let line_end = record_y + shown(&l.record) * 30;
+    let height = line_end + 24;
     fixed.set_size_request(-1, height);
     let area = gtk::DrawingArea::new();
     area.set_hexpand(true);
@@ -786,24 +942,29 @@ pub fn lanes_widget(
     overlay.add_overlay(&fixed);
     b.append(&overlay);
 
-    // the children, placed when the width is known
+    // the children, placed when the width is known; later ones are drawn on top: the "today" line first, so the
+    // lane names and the bars stay readable over it
     let mut items: Vec<(gtk::Widget, f64, f64, i32, i32)> = Vec::new(); // widget, start, end (fractions), y, h
+    let today = hbox(0);
+    today.add_css_class("tl-today");
+    items.push((today.upcast(), mark, -2.0, 16, line_end - 16));
     for (f, t) in &l.ticks {
         let tl = label(t, &["tl-tick"]);
         items.push((tl.upcast(), *f, -1.0, 0, 14));
     }
     items.push((
-        label(tr("WORLD TIME · when it was true"), &["sh-lane"]).upcast(),
+        label(tr("WORLD TIME · when it was true"), &["sh-lane", "tl-lane"]).upcast(),
         0.0,
         -1.0,
         22,
         14,
     ));
     let bars = |list: &[Bar], y: i32, items: &mut Vec<(gtk::Widget, f64, f64, i32, i32)>| {
-        for (i, bar) in list.iter().enumerate() {
-            if only_today && bar.ended {
-                continue;
-            }
+        for (i, bar) in list
+            .iter()
+            .filter(|bar| !(only_today && bar.ended))
+            .enumerate()
+        {
             let w = hbox(0);
             w.add_css_class("tl-bar");
             w.add_css_class(if bar.ended && bar.tone == Tone::Muted {
@@ -817,20 +978,33 @@ pub fn lanes_widget(
             items.push((w.upcast(), bar.start, bar.end, y + (i as i32 % 2) * 30, 26));
         }
     };
-    bars(&l.world, 40, &mut items);
+    if l.world.is_empty() {
+        // the service did not say when it was true in the world: an honest empty lane, not a blank
+        let w = hbox(0);
+        w.add_css_class("tl-bar");
+        w.add_css_class("unknown");
+        w.append(&widgets::ellipsized(
+            tr("the service does not say when it was true"),
+            &[],
+        ));
+        items.push((w.upcast(), 0.0, 1.0, world_y, 26));
+    } else {
+        bars(&l.world, world_y, &mut items);
+    }
     items.push((
-        label(tr("RECORD TIME · what the engine believed"), &["sh-lane"]).upcast(),
+        label(
+            tr("RECORD TIME · what the engine believed"),
+            &["sh-lane", "tl-lane"],
+        )
+        .upcast(),
         0.0,
         -1.0,
-        104,
+        record_label_y,
         14,
     ));
-    bars(&l.record, 122, &mut items);
-    let today = hbox(0);
-    today.add_css_class("tl-today");
-    items.push((today.upcast(), mark, -2.0, 16, 160));
+    bars(&l.record, record_y, &mut items);
     let chip = label(mark_text, &["tl-today-chip"]);
-    items.push((chip.upcast(), mark, -3.0, 178, 16));
+    items.push((chip.upcast(), mark, -3.0, line_end + 4, 16));
     for (w, ..) in &items {
         fixed.put(w, 0.0, 0.0);
     }

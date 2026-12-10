@@ -40,9 +40,8 @@ Formato lido hoje (cada comando tem teste contra o serviço real em `crates/know
    Pedido: `destaques: [[inicio, fim], ...]` (deslocamentos em caracteres do `snippet`) em cada trecho.
 5. **[falta]** **Trecho sem arquivo.** Um trecho sem `document_path` (memória, quarentena) aparece na lista mas não abre.
    Pedido: `show unit:<unit_id>` (e `forget unit:<id>`), ou `alvo` pronto para `show` em cada trecho e entidade.
-6. **[entregue]** **Resumo do nó.** `show` não traz resumo. Hoje a tela mostra a afirmação (texto) ou, para entidade e nota,
-   apenas a lista de afirmações. Pedido: `resumo` (texto curto) em entidade e nota, com `resumo_origem`
-   (`modelo` ou `pessoa`) para o selo "gerado pelo modelo · hipótese" do desenho.
+6. **[entregue]** **Resumo do nó.** `show` traz `resumo` e `resumo_origem` na entidade; a tela mostra o resumo e o selo
+   "gerado pelo modelo · hipótese" quando a origem é o modelo.
 7. **[entregue]** **Taint da entidade.** Só a nota e a afirmação trazem `taint`; a entidade herda por união das afirmações, que a
    tela calcula. Pedido: `taint[]` e `procedencia[]` já agregados na entidade.
 
@@ -58,18 +57,19 @@ Formato lido hoje (cada comando tem teste contra o serviço real em `crates/know
 10. **[entregue]** **Conta da confiança.** A tela mostra o número do serviço e diz que a conta não aparece. Pedido:
     `confianca_conta: {"prior":…, "fontes":[{"ref","prior","suporte","decaimento","peso"}], "independentes":0.945,
     "contradicao":…, "formula":"…"}`.
-11. **[parcial]** **Relações do fato.** Chegaram tipo, alvo, estado e confiança; falta o **nome** do alvo (a tela
-    mostra o id, que abre o nó). O desenho lista sujeito, substitui, contradiz e deriva. Pedido: `relacoes: [{"tipo":
-    "sujeito|substitui|contradiz|deriva", "id", "texto", "estado", "confianca", "taint"}]`.
+11. **[parcial]** **Relações do fato.** Chegaram tipo, alvo, estado e confiança, sem o **nome** do alvo: o app pede `show`
+    de cada `ent-`/`asr-` para escrever o nome (o id fica na dica). Pedido: `texto` (o nome) em cada relação, para
+    não precisar de um `show` por linha; e N3 para as notas.
 12. **[falta]** **Quem lê este fato.** O desenho mostra, por agente, se pode ler. Pedido: `leitores: [{"agente","acesso":
     "le|sem_acesso"}]` respeitando o escopo de quem pergunta.
 13. **[entregue]** **Quem confirmou.** `estado: confirmed` vem sem a pessoa e a data. Pedido: `confirmado_por`, `confirmado_em`.
 14. **[falta]** **Fonte da nota com taint.** O desenho mostra endereço, data de captura e SHA-256 da fonte de uma nota da web.
     Pedido: `fonte: {"endereco","capturado_em","sha256"}` na nota; e o trecho em quarentena ligado ao nó
     (`quarentena: [{"id","trecho"}]`).
-15. **[entregue]** **Confirmar com token.** O app não oferece "Confirmar" no Explorador nem no detalhe: confirmar é o fluxo da fila
-    de revisão (com o token da seção 6 do TELAS). Quando a fila existir, o `show` deve dizer `pode_confirmar: false`
-    para qualquer coisa com taint, e o app mostra o botão só quando for verdadeiro.
+15. **[entregue]** **Confirmar com token.** `show` traz `revisao` e `pode_confirmar`. O detalhe e o "Por quê" mostram
+    "Confirmar" sempre, ligado só para um fato que espera na fila, sem taint, que o serviço permite; desligado, a
+    razão fica escrita embaixo. A chave é lida no clique (TELAS §6). Conteúdo de fora é recusado pelo app antes de
+    olhar o `pode_confirmar`.
 
 ## Sincronização do cofre (V3)
 
@@ -127,9 +127,9 @@ com o motivo; o cartão "O que falta no serviço" lista os pedidos G e X.
 
 **Fila de revisão** (R)
 R1. **[parcial]** A lista chegou sem texto nem confiança: o app pede `show` de cada `asr-` para o título e o
-    número, e ordena "mais antigos primeiro" (o serviço não ordena "fonte primeiro"). Pedido original: `reviews [--kind lesson|fact|merge|conflict|vault] [--state pending] --json` →
-    `[{"id","tipo","origem","confianca","taint":[],"criado_em","resumo"}]` ordenados "fonte primeiro". Hoje só se sabe
-    quantos (`stats.reviews_pending`), e a tela mostra esse número no cabeçalho da lista.
+    número, e ordena "mais antigos primeiro" (o serviço não ordena "fonte primeiro"). As abas por tipo só mostram o número
+    quando a fila inteira está carregada (o serviço conta só o total). Pedido do que falta: `resumo`, `confianca` e
+    `total_por_tipo` na resposta de `reviews`, e `--kind` para filtrar no serviço.
 R2. **[parcial]** `review <id> --json` → o item com `fontes[]` (episódio, preferência, trecho, SHA-256, procedência), o texto editável
     (`quando`, `fazer`, `porque`, `escopo`, `vale_para`) e `onde_entra` (quem lê se aprovar).
 R3. **[parcial]** Chegaram `confirmar --token` e `rejeitar`. Faltam `--edited`, `keep-hypothesis` e o lote
@@ -139,9 +139,9 @@ R3. **[parcial]** Chegaram `confirmar --token` e `rejeitar`. Faltam `--edited`, 
 R4. **[entregue]** `reissue <revisão>` para o token (o token mora no tmpfs e some no reinício; TELAS §6).
 
 **Quarentena** (Q)
-Q1. **[entregue]** (faltam só `procedencia` e `detectado_por` por item) `quarantine list --json` → `[{"id","motivo":"hidden_order|imita_sistema|envenenamento","trecho","fonte",
-    "procedencia","sha256","detectado_por","quando"}]`. Só o app lê (nenhuma ferramenta de agente). Hoje só
-    `stats.quarantine`.
+Q1. **[entregue]** `quarantine list --limit --offset --json` → `{"itens":[{id, motivo, origem, trecho, sha256,
+    criado_em}], "total"}`; a tela pagina com "Mostrar mais". Só o app lê (nenhuma ferramenta de agente). Faltam só
+    `procedencia` e `detectado_por` por item, e um filtro por motivo (o "Motivo ▾" do desenho estreito).
 Q2. **[parcial]** `drop` chegou ("Apagar o trecho"); falta `block-source` ("Bloquear a fonte" desligado). O
     `release` do serviço não é oferecido pelo app, como manda o desenho. `quarantine drop <id>` e `quarantine block-source <fonte>`; **não** existe "liberar para o agente".
 
@@ -174,8 +174,16 @@ X2. **[falta]** `context show <id> --json` → `orcamento {fixo, tarefa, livre, 
 N1. **[falta]** **"Está errado" fora da fila.** Hoje só se rejeita o que espera na fila (`rejeitar <revisão>`). O
     detalhe e o "Por quê" desligam "Está errado" para um fato sem revisão. Pedido: `retract <afirmação>` (só a pessoa;
     grava lápide sem conteúdo para não propor de novo) e `correct <afirmação> --text …` para "Corrigir…".
-N2. **[falta]** **Fato confirmado sem número.** `show` manda `confianca: 0` num fato confirmado; o app mostra "—" (a
-    premissa é a ação da pessoa, como no desenho). Pedido: `confianca: null` quando `estado = confirmado`.
+N2. **[falta]** **Sem número quando não há número.** `show` manda `confianca: 0` num fato confirmado e num pedido sem
+    evidência; o app mostra "—" nos dois (a premissa é a ação da pessoa, ou ainda não há fonte). Pedido:
+    `confianca: null` nesses casos.
+N4. **[falta]** **Fórmula da conta.** `conta.formula` vem como texto em português sem acentos. O app traduz a fórmula que
+    conhece palavra por palavra (um teste avisa se ela mudar) e mostra outra como veio. Pedido: um código da fórmula
+    (`formula_id`) em vez do texto.
+N5. **[falta]** **Estimativa e escolhas da exportação.** O desenho mostra escopo, "Incluir hipóteses" e "Estimativa: N
+    afirmações, M MB". Pedido: `export --scope`, `--hypotheses on|off` e `export --estimate --json`.
+N6. **[falta]** **Prévia do esquecer completa.** A prévia não conta "Derivados só dele" nem a lápide, e o serviço decide
+    sozinho o que derivou sai junto. Pedido: essas linhas na prévia e `forget --with-derived on|off`.
 N3. **[falta]** **Relação com uma nota.** `relacoes[]` traz `{"no":"document:8","tipo":"deriva_de"}`, mas `show
     document:8` não abre. A linha mostra "nota nº 8 do cofre" sem clique. Pedido: o caminho da nota no lugar do id
     (`show` já abre caminhos) ou `show document:<id>`.

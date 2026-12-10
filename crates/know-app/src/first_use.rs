@@ -123,25 +123,29 @@ pub fn default_new_vault(home: &Path) -> PathBuf {
 pub fn scan(home: &Path, data_home: &Path) -> Scan {
     let new_path = default_new_vault(home);
     let mut found: Vec<VaultCandidate> = Vec::new();
-    let mut consider = |dir: &Path| {
+    // whether `dir` was taken as a vault (its subfolders are part of it, never vaults of their own)
+    let mut consider = |dir: &Path| -> bool {
         if dir == new_path {
-            return;
+            return false;
         }
         let kind = if dir.join(".obsidian").is_dir() {
             VaultKind::Obsidian
         } else if direct_notes(dir) >= MIN_DIRECT_NOTES {
             VaultKind::Markdown
         } else {
-            return;
+            return false;
         };
         found.push(VaultCandidate {
             path: dir.to_path_buf(),
             kind,
             notes: count_notes(dir),
         });
+        true
     };
     for d1 in visible_subdirs(home) {
-        consider(&d1);
+        if consider(&d1) {
+            continue;
+        }
         // a folder of folders (Documentos, Documents): one level more
         for d2 in visible_subdirs(&d1) {
             consider(&d2);
@@ -229,6 +233,19 @@ mod tests {
     fn note(dir: &Path, name: &str) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join(name), "# Marina Duarte\nem Orla, Maré Alta\n").unwrap();
+    }
+
+    #[test]
+    fn a_folder_inside_a_vault_is_not_another_vault() {
+        let d = tempfile::tempdir().unwrap();
+        let h = d.path();
+        std::fs::create_dir_all(h.join("Notas/.obsidian")).unwrap();
+        for i in 0..6 {
+            note(&h.join("Notas/Notas"), &format!("n{i}.md"));
+        }
+        let s = scan(h, &h.join(".local/share"));
+        let paths: Vec<_> = s.vaults.iter().map(|v| v.path.clone()).collect();
+        assert_eq!(paths, vec![h.join("Notas")]);
     }
 
     #[test]

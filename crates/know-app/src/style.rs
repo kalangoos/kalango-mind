@@ -56,7 +56,7 @@ window.mind windowhandle, window.mind headerbar { background: transparent; box-s
 .kbd { background: @k_control; border-radius: 4px; padding: 1px 6px; color: @k_muted; font-size: 12px; font-weight: 600; }
 button.toolbtn { min-width: 30px; min-height: 30px; padding: 0; border-radius: 4px; background: transparent; border: none; box-shadow: none; color: @k_text2; }
 button.toolbtn:hover { background: @k_control; }
-button.winctl { min-width: 16px; min-height: 16px; margin: 0; padding: 0; border-radius: 99px; background: @k_surface2; border: none; box-shadow: none; color: @k_text; }
+button.winctl { min-width: 16px; min-height: 16px; margin: 0; padding: 0; border-radius: 99px; background: transparent; border: none; box-shadow: none; color: @k_text; outline: none; }
 button.winctl:hover { background: @k_raised; }
 button.winctl.close:hover { background: @k_red; color: @k_accent_fg; }
 menubutton.pagesel > button { min-height: 30px; padding: 0 8px 0 10px; border-radius: 4px; background: @k_surface2; border: none; box-shadow: none; color: @k_text; font-size: 12px; font-weight: 600; }
@@ -119,6 +119,11 @@ button.todo { padding: 0; min-height: 15px; border-radius: 4px; }
 button.trow-button { padding: 0; min-height: 0; border-radius: 0; }
 button.link { padding: 0; min-height: 0; background: transparent; border: none; box-shadow: none; color: @k_accent_text; font-size: 11px; }
 button.link:hover { text-decoration: underline; }
+/* the default theme underlines a link's label: the design's links are plain until hovered */
+window.mind button.link > label { text-decoration-line: none; }
+window.mind button.link:hover > label { text-decoration-line: underline; }
+/* selected text in the theme's colour, never the default blue */
+window.mind label > selection, window.mind text > selection { background-color: alpha(@k_accent, 0.35); color: @k_text; }
 
 /* segmented */
 .segmented { background: @k_bg; border: 1px solid @k_border; border-radius: 4px; padding: 3px; }
@@ -253,6 +258,9 @@ progressbar progress { background: @k_coral; border-radius: 99px; min-height: 4p
 checkbutton.mindradio { padding: 0; min-width: 0; min-height: 0; }
 checkbutton.mindradio radio { min-width: 14px; min-height: 14px; border-radius: 99px; border: 1px solid @k_border; background-color: @k_field; background-image: none; box-shadow: none; -gtk-icon-source: none; }
 checkbutton.mindradio radio:checked { border-color: @k_accent; background-image: radial-gradient(@k_accent 40%, transparent 46%); }
+/* a single choice has no group, so GTK draws it as a check: the same round mark as the radios */
+checkbutton.mindradio check { min-width: 14px; min-height: 14px; border-radius: 99px; border: 1px solid @k_border; background-color: @k_field; background-image: none; box-shadow: none; -gtk-icon-source: none; }
+checkbutton.mindradio check:checked { border-color: @k_accent; background-image: radial-gradient(@k_accent 40%, transparent 46%); }
 scrolledwindow, viewport { background: transparent; }
 scrolledwindow undershoot, scrolledwindow overshoot { background: none; }
 scrollbar { background: transparent; border: none; }

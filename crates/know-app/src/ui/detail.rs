@@ -48,6 +48,8 @@ pub struct Detail {
     /// The relation rows that show an id, waiting for the node's name (asked with `show`).
     names: RefCell<Vec<(String, gtk::Label)>>,
     name_generation: Cell<u64>,
+    /// Narrow: the design keeps Confirmar, Está errado and Esquecer in a bar at the foot, out of the scroll.
+    foot: gtk::Box,
 }
 
 impl Detail {
@@ -68,6 +70,12 @@ impl Detail {
         scroll.set_hexpand(true);
         scroll.set_child(Some(&content));
         root.append(&scroll);
+        let foot = hbox(8);
+        foot.set_homogeneous(true);
+        foot.add_css_class("sh-bar");
+        foot.set_widget_name("detail-foot");
+        foot.set_visible(false);
+        root.append(&foot);
         let approve = Approve::new(ctx.clone(), "detail-approve", tr("Confirm"));
         let wrong = Act::new(
             ctx.clone(),
@@ -93,6 +101,7 @@ impl Detail {
             current: RefCell::new(None),
             names: RefCell::new(Vec::new()),
             name_generation: Cell::new(0),
+            foot,
         });
         let w = Rc::downgrade(&d);
         d.ctx.on_answer(
@@ -115,13 +124,13 @@ impl Detail {
             }),
         );
         let w = Rc::downgrade(&d);
-        d.approve.on_confirmed(move |_| {
+        d.approve.on_confirmed(move |_, _| {
             if let Some(d) = w.upgrade() {
                 d.reopen();
             }
         });
         let w = Rc::downgrade(&d);
-        d.wrong.on_done(move |r| {
+        d.wrong.on_done(move |_, r| {
             if let Some(d) = w.upgrade() {
                 match r {
                     Ok(()) => {
@@ -194,6 +203,8 @@ impl Detail {
     fn render(self: &Rc<Self>) {
         self.render_crumbs();
         widgets::clear(&self.content);
+        widgets::clear(&self.foot);
+        self.foot.set_visible(false);
         match &*self.loaded.borrow() {
             Loaded::Nothing => {}
             Loaded::Loading => {
@@ -267,6 +278,8 @@ impl Detail {
 
         let columns = if narrow { vbox(12) } else { hbox(12) };
         let main = vbox(12);
+        widgets::clear(&self.foot);
+        self.foot.set_visible(narrow && n.assertion.is_some());
         main.set_hexpand(true);
         let side = vbox(12);
         side.set_size_request(if narrow { -1 } else { 360 }, -1);
@@ -274,8 +287,9 @@ impl Detail {
         side.append(&self.actions_card(n));
         if let Some(a) = &n.assertion {
             let top = widgets::flow(320, 12);
-            // two cards side by side, sharing the width (one under the other when narrow)
+            // two cards side by side, sharing the width (one under the other when narrow, each its own height)
             top.set_max_children_per_line(2);
+            top.set_homogeneous(!narrow);
             widgets::flow_add(&top, &self.state_card(a), 320);
             widgets::flow_add(&top, &self.validity_card(a), 320);
             main.append(&top);
@@ -588,25 +602,33 @@ impl Detail {
     fn actions_card(self: &Rc<Self>, n: &NodeView) -> gtk::Box {
         let (card, body) = Self::card(tr("Actions"));
         card.set_widget_name("actions-card");
+        // narrow: the three main buttons go to the foot bar; their reasons stay written here
+        let narrow = self.layout.get() == Layout::Narrow && n.assertion.is_some();
+        let forget = button(tr("Forget…"), Kind::Danger);
+        forget.set_widget_name("btn-forget-node");
+        let target = n.target.clone();
+        let ctx = self.ctx.clone();
+        forget.connect_clicked(move |_| ctx.forget_target(&target));
         if let Some(a) = &n.assertion {
             // only what the service allows: a pending fact the person typed, without outside content
-            let allowed = if a.can_confirm {
-                Ok(())
-            } else if a.status == explore::Status::Confirmed {
-                Err(tr("Already confirmed.").to_owned())
-            } else if !a.taint.is_empty() {
-                Err(tr("Content from outside is never confirmed.").to_owned())
+            let allowed = crate::queue::fact_approval(a);
+            // always there, as in the design: off with the reason written under it when it cannot be used
+            self.approve.button.set_hexpand(true);
+            detach(&self.approve.button);
+            detach(&self.approve.status);
+            if narrow {
+                self.foot.append(&self.approve.button);
             } else {
-                Err(tr("Only a fact you asked to remember is confirmed here; the rest goes through the review queue.").to_owned())
-            };
-            if allowed.is_ok() {
-                self.approve.button.set_hexpand(true);
-                detach(&self.approve.button);
-                detach(&self.approve.status);
                 body.append(&self.approve.button);
-                body.append(&widgets::wrapping(tr("It becomes “confirmed by you”. The key is read at the click and used once."), &["t11", "muted"]));
-                body.append(&self.approve.status);
             }
+            body.append(&widgets::wrapping(
+                match &allowed {
+                    Ok(()) => tr("It becomes “confirmed by you”. The key is read at the click and used once."),
+                    Err(why) => why,
+                },
+                &["t11", "muted"],
+            ));
+            body.append(&self.approve.status);
             self.approve.set_review(a.review.as_deref(), allowed);
             let two = hbox(8);
             two.set_homogeneous(true);
@@ -617,7 +639,11 @@ impl Detail {
             )));
             two.append(&fix);
             detach(&self.wrong.button);
-            two.append(&self.wrong.button);
+            if narrow {
+                self.foot.append(&self.wrong.button);
+            } else {
+                two.append(&self.wrong.button);
+            }
             let wrong_ok = match &a.review {
                 Some(_) if a.status != explore::Status::Confirmed => Ok(()),
                 _ => Err(tr(
@@ -625,9 +651,19 @@ impl Detail {
                 )
                 .to_owned()),
             };
+            let wrong_off = wrong_ok.clone().err();
             self.wrong.set_target(a.review.as_deref(), wrong_ok);
             body.append(&two);
-            body.append(&widgets::wrapping(tr("“It is wrong” rejects the pending item: it leaves what holds today and stays in the history."), &["t11", "muted"]));
+            // the reasons of the buttons that are off, written (not only in a tooltip)
+            let mut off =
+                tr("“Correct…” is not available yet: the service does not take a correction.")
+                    .to_owned();
+            off.push(' ');
+            off.push_str(&match wrong_off {
+                Some(why) => trf("“It is wrong”: {why}", &[("why", why)]),
+                None => tr("“It is wrong” rejects the pending item: it leaves what holds today and stays in the history.").to_owned(),
+            });
+            body.append(&widgets::wrapping(&off, &["t11", "muted"]));
         }
         let why = button(
             tr("Why do you believe this?"),
@@ -651,12 +687,11 @@ impl Detail {
             }
         });
         body.append(&why);
-        let forget = button(tr("Forget…"), Kind::Danger);
-        forget.set_widget_name("btn-forget-node");
-        let target = n.target.clone();
-        let ctx = self.ctx.clone();
-        forget.connect_clicked(move |_| ctx.forget_target(&target));
-        body.append(&forget);
+        if narrow {
+            self.foot.append(&forget);
+        } else {
+            body.append(&forget);
+        }
         body.append(&widgets::wrapping(
             tr("Erases from the disk this item, its evidence and what derived only from it. You see the list before anything goes."),
             &["t11", "muted"],
@@ -693,11 +728,19 @@ fn account_card(a: &explore::AssertionView) -> gtk::Box {
         return card;
     }
     body.append(&label(
-        "peso = prior(procedência) × suporte × decaimento",
+        tr("weight = prior(provenance) × support × decay"),
         &["mono", "t11", "muted"],
     ));
     for s in &acc.sources {
         body.append(&crate::ui::fact::account_row(s));
+    }
+    if acc.sources.is_empty() {
+        // nothing to multiply: no "0,00" lines, the sentence says it
+        body.append(&widgets::wrapping(
+            tr("No source with a weight yet: the number appears when evidence arrives."),
+            &["t12", "muted"],
+        ));
+        return card;
     }
     let total = hbox(8);
     let l = widgets::wrapping(tr("independent sources"), &["t12"]);
@@ -730,7 +773,7 @@ fn account_card(a: &explore::AssertionView) -> gtk::Box {
             &["t11", "warn-fg"],
         ));
     }
-    let f = widgets::wrapping(&acc.formula, &["t11", "muted"]);
+    let f = widgets::wrapping(&explore::formula_text(&acc.formula), &["t11", "muted"]);
     f.set_selectable(true);
     body.append(&f);
     card

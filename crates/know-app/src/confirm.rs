@@ -23,8 +23,9 @@ pub enum Refusal {
     AgentSlice,
     /// There is no token for this review: ask the service for a new one.
     NoToken,
-    /// The token folder or file is not safe to read (a link, another owner, loose permissions).
-    Unsafe(String),
+    /// The token folder or file is not safe to read (a link, another owner, loose permissions, not text). The
+    /// service's own wording (English, technical) is not shown.
+    Unsafe,
     /// The service did not confirm (its own message) or did not answer.
     Service(ApiError),
 }
@@ -36,10 +37,10 @@ impl Refusal {
             Refusal::NoToken => {
                 tr("No confirmation key: the key is kept only until the machine restarts. Ask for a new one.").into()
             }
-            Refusal::Unsafe(m) => crate::i18n::trf(
-                "The confirmation key is not in a safe place, so nothing was confirmed ({why}).",
-                &[("why", m.clone())],
-            ),
+            Refusal::Unsafe => tr(
+                "The confirmation key is not in a safe place (a link, another owner or open to others), so nothing was confirmed. Ask for a new key.",
+            )
+            .into(),
             Refusal::Service(e) => crate::explore::error_text(e),
         }
     }
@@ -64,6 +65,9 @@ fn wipe(buf: &mut Vec<u8>) {
     std::hint::black_box(&buf);
     buf.clear();
 }
+
+/// Room for the whole request line: (128 + 64) bytes escaped at most 6× each, plus the fixed words.
+const LINE_CAPACITY: usize = 2048;
 
 #[derive(serde::Serialize)]
 struct Line<'a> {
@@ -93,23 +97,33 @@ pub fn approve_as(sock: &Path, review: &str, cgroup: Option<&str>) -> Result<Str
     let mut token = match know_daemon::confirm::read_token(&runtime, review) {
         Ok(Some(t)) => t,
         Ok(None) => return Err(Refusal::NoToken),
-        Err(e) => return Err(Refusal::Unsafe(e.to_string())),
+        Err(_) => return Err(Refusal::Unsafe),
     };
     let result = match std::str::from_utf8(&token) {
         Ok(t) if !t.is_empty() => send(sock, review, t),
-        _ => Err(Refusal::Unsafe(tr("the key is not text").into())),
+        _ => Err(Refusal::Unsafe),
     };
     wipe(&mut token);
     result
 }
 
 fn send(sock: &Path, review: &str, token: &str) -> Result<String, Refusal> {
+    // review ids are short (`valid_review`), the token at most 64 bytes: even escaped, the line fits the buffer, so
+    // it never grows (a reallocation would leave a copy of the token that the wipe below does not reach)
+    if review.len() > 128 {
+        return Err(Refusal::NoToken);
+    }
     let line = Line {
         args: ["--json", "confirmar", "--token", token, "--", review],
     };
-    let mut bytes =
-        serde_json::to_vec(&line).map_err(|e| Refusal::Service(ApiError::Broken(e.to_string())))?;
+    let mut bytes = Vec::with_capacity(LINE_CAPACITY);
+    let written = serde_json::to_writer(&mut bytes, &line);
     bytes.push(b'\n');
+    debug_assert_eq!(bytes.capacity(), LINE_CAPACITY);
+    if written.is_err() {
+        wipe(&mut bytes);
+        return Err(Refusal::Service(ApiError::Broken(String::new())));
+    }
     let answer = daemon::exchange(sock, &bytes, daemon::LONG);
     wipe(&mut bytes);
     let a = answer.map_err(|f| Refusal::Service(f.into()))?;
@@ -125,7 +139,7 @@ fn send(sock: &Path, review: &str, token: &str) -> Result<String, Refusal> {
     if c.confirmed {
         Ok(c.id)
     } else {
-        Err(Refusal::Service(ApiError::Broken(
+        Err(Refusal::Service(ApiError::Service(
             tr("The service did not confirm.").into(),
         )))
     }

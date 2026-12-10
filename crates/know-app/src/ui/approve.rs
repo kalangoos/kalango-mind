@@ -40,10 +40,10 @@ fn set_tone(l: &gtk::Label, tone: Option<Tone>) {
     });
 }
 
-/// Called with the confirmed assertion's id.
-type Confirmed = Rc<dyn Fn(String)>;
-/// Called with the outcome of an armed action.
-type Finished = Rc<dyn Fn(Result<(), ApiError>)>;
+/// Called with the review decided and the confirmed assertion's id.
+type Confirmed = Rc<dyn Fn(&str, String)>;
+/// Called with the target and the outcome of an armed action.
+type Finished = Rc<dyn Fn(&str, Result<(), ApiError>)>;
 
 pub struct Approve {
     pub button: gtk::Button,
@@ -57,6 +57,8 @@ pub struct Approve {
     allowed: RefCell<Result<(), String>>,
     busy: Cell<bool>,
     generation: Cell<u64>,
+    /// The review the request in flight is about (the selection may move on meanwhile).
+    inflight: RefCell<Option<String>>,
     done: RefCell<Option<Confirmed>>,
 }
 
@@ -87,6 +89,7 @@ impl Approve {
             allowed: RefCell::new(Err(String::new())),
             busy: Cell::new(false),
             generation: Cell::new(0),
+            inflight: RefCell::new(None),
             done: RefCell::new(None),
         });
         let w = Rc::downgrade(&me);
@@ -118,26 +121,41 @@ impl Approve {
     }
 
     /// Called with the confirmed assertion's id after a confirmation.
-    pub fn on_confirmed(&self, f: impl Fn(String) + 'static) {
+    pub fn on_confirmed(&self, f: impl Fn(&str, String) + 'static) {
         *self.done.borrow_mut() = Some(Rc::new(f));
     }
 
-    /// The review the button decides and whether the service allows it (`Err` = the reason, in the tooltip).
+    /// The review the button decides and whether the service allows it (`Err` = the reason; the screen writes it
+    /// near the button). `None` while the next item loads: the button is off, never bound to the previous item. A
+    /// request in flight keeps the button off until its answer, which still arrives (toast and refresh) even if
+    /// the selection moved on.
     pub fn set_review(&self, review: Option<&str>, allowed: Result<(), String>) {
         let same = self.review.borrow().as_deref() == review;
         *self.review.borrow_mut() = review.map(str::to_owned);
         *self.allowed.borrow_mut() = allowed;
         if !same {
-            self.generation.set(self.generation.get() + 1);
-            self.busy.set(false);
-            self.say(None, None);
+            if self.busy.get() {
+                self.message.set_text("");
+                self.status.set_visible(false);
+                self.renew.set_visible(false);
+            } else {
+                self.say(None, None);
+            }
         }
         self.sync();
     }
 
+    /// Whether the answer in flight is about the review on screen.
+    fn on_screen(&self) -> bool {
+        *self.inflight.borrow() == *self.review.borrow()
+    }
+
     fn sync(&self) {
-        let ok = self.review.borrow().is_some() && self.allowed.borrow().is_ok();
-        self.button.set_sensitive(ok && !self.busy.get());
+        self.button.set_sensitive(queue::button_on(
+            self.review.borrow().as_deref(),
+            &self.allowed.borrow(),
+            self.busy.get(),
+        ));
         self.button.set_tooltip_text(match &*self.allowed.borrow() {
             Err(r) if !r.is_empty() => Some(r.as_str()),
             _ => None,
@@ -166,6 +184,7 @@ impl Approve {
         self.sync();
         let g = self.generation.get() + 1;
         self.generation.set(g);
+        *self.inflight.borrow_mut() = Some(review.clone());
         extra::submit(&self.ctx, self.key, g, move |sock: &Path| {
             Ok::<Outcome, ApiError>(Outcome::Confirmed(confirm::approve(sock, &review)))
         });
@@ -175,12 +194,16 @@ impl Approve {
         let Some(review) = self.review.borrow().clone() else {
             return;
         };
+        if self.busy.get() {
+            return;
+        }
         self.busy.set(true);
         self.renew.set_sensitive(false);
         self.say(Some(tr("Asking the service for a new key…")), None);
         self.sync();
         let g = self.generation.get() + 1;
         self.generation.set(g);
+        *self.inflight.borrow_mut() = Some(review.clone());
         extra::submit(&self.ctx, self.key, g, move |sock: &Path| {
             Ok::<Outcome, ApiError>(Outcome::Renewed(queue::reissue(sock, &review)))
         });
@@ -189,6 +212,28 @@ impl Approve {
     fn answered(&self, o: Outcome) {
         self.busy.set(false);
         self.renew.set_sensitive(true);
+        if !self.on_screen() {
+            // the person moved to another item meanwhile: the outcome is told by a toast, the screen keeps the
+            // item it shows now
+            match &o {
+                Outcome::Confirmed(Ok(_)) => {}
+                Outcome::Confirmed(Err(r)) => self.ctx.toast(&r.text(), Tone::Error),
+                Outcome::Renewed(Ok(())) => self.ctx.toast(tr("A new key is ready."), Tone::Ok),
+                Outcome::Renewed(Err(e)) => {
+                    self.ctx.toast(&crate::explore::error_text(e), Tone::Error)
+                }
+            }
+            if let Outcome::Confirmed(Ok(id)) = o {
+                self.ctx.toast(tr("Confirmed by you."), Tone::Ok);
+                let f = self.done.borrow().clone();
+                let review = self.inflight.borrow().clone().unwrap_or_default();
+                if let Some(f) = f {
+                    f(&review, id);
+                }
+            }
+            self.sync();
+            return;
+        }
         match o {
             Outcome::Confirmed(Ok(id)) => {
                 self.say(Some(tr("Confirmed by you.")), Some(Tone::Ok));
@@ -196,8 +241,9 @@ impl Approve {
                 self.sync();
                 self.ctx.toast(tr("Confirmed by you."), Tone::Ok);
                 let f = self.done.borrow().clone();
+                let review = self.inflight.borrow().clone().unwrap_or_default();
                 if let Some(f) = f {
-                    f(id);
+                    f(&review, id);
                 }
                 return;
             }
@@ -211,6 +257,7 @@ impl Approve {
                 self.renew.set_visible(r == Refusal::NoToken);
             }
             Outcome::Renewed(Ok(())) => {
+                self.renew.set_visible(false);
                 self.say(
                     Some(tr("A new key is ready. Click “Approve” again to confirm.")),
                     Some(Tone::Ok),
@@ -237,6 +284,8 @@ pub struct Act {
     armed: Cell<u64>,
     busy: Cell<bool>,
     generation: Cell<u64>,
+    /// The target of the request in flight (the selection may move on meanwhile).
+    inflight: RefCell<Option<String>>,
     job: fn(&Path, &str) -> Result<(), ApiError>,
     done: RefCell<Option<Finished>>,
 }
@@ -263,6 +312,7 @@ impl Act {
             armed: Cell::new(0),
             busy: Cell::new(false),
             generation: Cell::new(0),
+            inflight: RefCell::new(None),
             job,
             done: RefCell::new(None),
         });
@@ -282,8 +332,9 @@ impl Act {
                             me.busy.set(false);
                             me.sync();
                             let f = me.done.borrow().clone();
+                            let target = me.inflight.borrow_mut().take().unwrap_or_default();
                             if let Some(f) = f {
-                                f(r);
+                                f(&target, r);
                             }
                         }
                     }
@@ -293,15 +344,14 @@ impl Act {
         me
     }
 
-    pub fn on_done(&self, f: impl Fn(Result<(), ApiError>) + 'static) {
+    /// Called with the target the action ran on (maybe no longer the one on screen) and the outcome.
+    pub fn on_done(&self, f: impl Fn(&str, Result<(), ApiError>) + 'static) {
         *self.done.borrow_mut() = Some(Rc::new(f));
     }
 
+    /// `None` while the next item loads: off, never bound to the previous item. A request in flight keeps the
+    /// button off until its answer arrives.
     pub fn set_target(&self, target: Option<&str>, allowed: Result<(), String>) {
-        if self.target.borrow().as_deref() != target {
-            self.generation.set(self.generation.get() + 1);
-            self.busy.set(false);
-        }
         *self.target.borrow_mut() = target.map(str::to_owned);
         *self.allowed.borrow_mut() = allowed;
         self.disarm();
@@ -314,8 +364,11 @@ impl Act {
     }
 
     fn sync(&self) {
-        let ok = self.target.borrow().is_some() && self.allowed.borrow().is_ok();
-        self.button.set_sensitive(ok && !self.busy.get());
+        self.button.set_sensitive(queue::button_on(
+            self.target.borrow().as_deref(),
+            &self.allowed.borrow(),
+            self.busy.get(),
+        ));
         self.button.set_tooltip_text(match &*self.allowed.borrow() {
             Err(r) if !r.is_empty() => Some(r.as_str()),
             _ => None,
@@ -349,11 +402,41 @@ impl Act {
         self.sync();
         let g = self.generation.get() + 1;
         self.generation.set(g);
+        *self.inflight.borrow_mut() = Some(target.clone());
         let job = self.job;
         extra::submit(&self.ctx, self.key, g, move |sock: &Path| {
             job(sock, &target)
         });
     }
+}
+
+/// A button that asks for a second click within 4 s before `fire` runs: for cards that each carry their own
+/// irreversible action (the screen's [`Act`] serves one target at a time).
+pub fn two_click(text: &str, again: &str, kind: Kind, fire: impl Fn() + 'static) -> gtk::Button {
+    let b = button(text, kind);
+    let serial = Rc::new(Cell::new(0u64));
+    let (text, again) = (text.to_owned(), again.to_owned());
+    b.connect_clicked(move |b| {
+        if b.label().as_deref() == Some(again.as_str()) {
+            serial.set(serial.get() + 1);
+            b.set_label(&text);
+            b.set_sensitive(false);
+            fire();
+            return;
+        }
+        let s = serial.get() + 1;
+        serial.set(s);
+        b.set_label(&again);
+        let (w, serial, text) = (b.downgrade(), serial.clone(), text.clone());
+        glib::timeout_add_seconds_local_once(4, move || {
+            if let Some(b) = w.upgrade() {
+                if serial.get() == s {
+                    b.set_label(&text);
+                }
+            }
+        });
+    });
+    b
 }
 
 /// The bottom decision bar of the queue and the quarantine: buttons on the left, a note on the right.

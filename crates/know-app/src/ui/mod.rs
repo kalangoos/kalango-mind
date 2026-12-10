@@ -688,7 +688,7 @@ pub fn build(
     }
     {
         // the engine is polled only while the window is visible and active: a closed or minimised window sends
-        // nothing, so it never keeps alive a service that would exit by itself after 10 minutes (R11)
+        // nothing, so it never keeps alive a service that would exit by itself after 10 minutes
         let s = Rc::downgrade(&shell);
         glib::timeout_add_seconds_local(probe_interval(), move || {
             let Some(s) = s.upgrade() else {

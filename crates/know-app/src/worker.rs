@@ -258,7 +258,7 @@ fn apply(steps: &[Vec<String>]) -> Result<(), String> {
             Err(daemon::Failure::TimedOut) => {
                 return Err(tr("The engine took too long to answer.").to_owned())
             }
-            Err(daemon::Failure::Broken(m)) => return Err(m),
+            Err(daemon::Failure::Broken(_)) => return Err(crate::explore::broken_text().to_owned()),
         }
     }
     Ok(())

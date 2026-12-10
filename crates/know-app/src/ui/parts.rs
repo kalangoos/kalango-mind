@@ -139,9 +139,9 @@ pub fn evidence_detail_card(i: usize, e: &EvidenceView) -> gtk::Box {
     let foot = hbox(6);
     foot.append(&icon("clock", 11, &["muted-fg"]));
     let mut when = crate::dates::short(&e.captured_at);
-    if !e.source_kind.is_empty() {
+    if let Some(kind) = explore::source_kind_label(&e.source_kind) {
         when.push_str(" · ");
-        when.push_str(&e.source_kind);
+        when.push_str(&kind);
     }
     foot.append(&widgets::ellipsized(&when, &["t11", "muted"]));
     let w = label(
@@ -206,7 +206,10 @@ pub fn assertion_row(i: usize, a: &AssertionView, on_open: Rc<dyn Fn(String)>) -
     }
     let meta = hbox(6);
     meta.append(&chips_row(&chips));
-    meta.append(&label(&conf, &["tnum", "t11", "muted"]));
+    // no number to show (confirmed, or nothing supports it yet): nothing in its place
+    if conf != "—" {
+        meta.append(&label(&conf, &["tnum", "t11", "muted"]));
+    }
     col.append(&meta);
     row.append(&col);
     row.append(&icon("right", 12, &["muted"]));

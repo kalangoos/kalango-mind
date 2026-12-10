@@ -3,7 +3,7 @@
 //! legitimate reader of these excerpts: no agent tool lists them.
 //!
 //! Real today: the list (`quarantine list`) and "Apagar o trecho" (`quarantine drop`, the same erase as "Esquecer").
-//! "Bloquear a fonte" waits for the service (Q2). There is no "release to the agent": the service's `release` (the
+//! "Bloquear a fonte" waits for the service. There is no "release to the agent": the service's `release` (the
 //! excerpt becomes ordinary outside text) is not offered, as the design says.
 
 use std::any::Any;
@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 
-use super::approve::{decision_bar, Act};
+use super::approve::{decision_bar, two_click, Act};
 use super::extra::{self, Page};
 use super::forget::banner;
 use super::kit;
@@ -32,7 +32,14 @@ window.mind button.flat.qt-row.sel { background: @k_raised; }
 .qt-row .qt-title { color: @k_coral; font-weight: 600; font-size: 12px; }
 .qt-excerpt { background: @k_bg; border: 1px solid @k_coral; border-radius: 6px; padding: 12px 14px; }
 .qt-excerpt label { color: @k_coral; }
+.qt-card { border: 1px solid alpha(@k_coral, 0.75); border-radius: 8px; padding: 12px; }
+.qt-card .qt-title { color: @k_coral; font-weight: 600; font-size: 12px; }
+.qt-card .qt-excerpt { padding: 8px 10px; }
 "#;
+
+/// Answers of "Mostrar mais" and of a card's own "Apagar" (the narrow list).
+const MORE: &str = "quarantine-more";
+const CARD_DROP: &str = "quarantine-card-drop";
 
 pub struct QuarantinePage {
     me: std::rc::Weak<QuarantinePage>,
@@ -53,6 +60,7 @@ pub struct QuarantinePage {
     selected: RefCell<Option<String>>,
     state: RefCell<EngineState>,
     generation: Cell<u64>,
+    more_generation: Cell<u64>,
 }
 
 impl QuarantinePage {
@@ -111,12 +119,16 @@ impl QuarantinePage {
         let block = button(tr("Block the source"), Btn::Secondary);
         block.set_sensitive(false);
         block.set_tooltip_text(Some(tr(
-            "Not available yet: the service does not block sources (Q2).",
+            "Not available yet: the service does not block sources.",
         )));
         let bar = decision_bar(
             &[&drop.button, &block],
             tr("There is no “release to the agent”."),
         );
+        bar.append(&widgets::wrapping(
+            tr("“Block the source” is not available yet: the service does not block sources."),
+            &["xnote"],
+        ));
         let mid = vbox(10);
         mid.set_hexpand(true);
         let back = button(tr("‹ Quarantine"), Btn::Flat);
@@ -148,7 +160,52 @@ impl QuarantinePage {
             selected: RefCell::new(None),
             state: RefCell::new(EngineState::Starting),
             generation: Cell::new(0),
+            more_generation: Cell::new(0),
         });
+        let w = Rc::downgrade(&page);
+        page.ctx.on_answer(
+            MORE,
+            Rc::new(move |g, payload| {
+                let Some(p) = w.upgrade() else { return };
+                if g != p.more_generation.get() {
+                    return;
+                }
+                match extra::take::<HeldPage>(payload) {
+                    Some(Ok(more)) => {
+                        if let Some(Ok(cur)) = &mut *p.page.borrow_mut() {
+                            for h in more.items {
+                                if !cur.items.iter().any(|x| x.id == h.id) {
+                                    cur.items.push(h);
+                                }
+                            }
+                            cur.total = more.total;
+                        }
+                        p.render();
+                    }
+                    Some(Err(e)) => p.ctx.toast(&crate::explore::error_text(&e), Tone::Error),
+                    None => {}
+                }
+            }),
+        );
+        let w = Rc::downgrade(&page);
+        page.ctx.on_answer(
+            CARD_DROP,
+            Rc::new(move |_, payload| {
+                let Some(p) = w.upgrade() else { return };
+                match extra::take::<()>(payload) {
+                    Some(Ok(())) => {
+                        p.ctx.toast(tr("The excerpt was erased."), Tone::Ok);
+                        p.refresh();
+                        p.ctx.refresh();
+                    }
+                    Some(Err(e)) => {
+                        p.ctx.toast(&crate::explore::error_text(&e), Tone::Error);
+                        p.render();
+                    }
+                    None => {}
+                }
+            }),
+        );
         let w = Rc::downgrade(&page);
         page.back.connect_clicked(move |_| {
             if let Some(p) = w.upgrade() {
@@ -157,13 +214,15 @@ impl QuarantinePage {
             }
         });
         let w = Rc::downgrade(&page);
-        page.drop.on_done(move |r| {
+        page.drop.on_done(move |target, r| {
             if let Some(p) = w.upgrade() {
                 match r {
                     Ok(()) => {
                         p.ctx.toast(tr("The excerpt was erased."), Tone::Ok);
-                        *p.selected.borrow_mut() = None;
-                        p.focused.set(false);
+                        if p.selected.borrow().as_deref() == Some(target) {
+                            *p.selected.borrow_mut() = None;
+                            p.focused.set(false);
+                        }
                         p.arrange();
                         p.refresh();
                         p.ctx.refresh();
@@ -188,7 +247,24 @@ impl QuarantinePage {
     fn refresh(&self) {
         let g = self.generation.get() + 1;
         self.generation.set(g);
+        // a refresh replaces the list: a "show more" still on its way is dropped
+        self.more_generation.set(self.more_generation.get() + 1);
         extra::submit(&self.ctx, KEY, g, queue::quarantine);
+    }
+
+    fn load_more(&self, offset: usize) {
+        let g = self.more_generation.get() + 1;
+        self.more_generation.set(g);
+        extra::submit(&self.ctx, MORE, g, move |sock| {
+            queue::quarantine_page(sock, offset)
+        });
+    }
+
+    /// A card's own "Apagar" (narrow list): the same erase as the detail's.
+    fn drop_card(&self, id: String) {
+        extra::submit(&self.ctx, CARD_DROP, 0, move |sock| {
+            queue::drop_held(sock, &id)
+        });
     }
 
     fn render(&self) {
@@ -231,20 +307,60 @@ impl QuarantinePage {
             }
             Some(Ok(_)) => {}
         }
-        let items: Vec<Held> = match &*page {
-            Some(Ok(p)) => p.items.clone(),
-            _ => Vec::new(),
+        let (items, total): (Vec<Held>, u64) = match &*page {
+            Some(Ok(p)) => (p.items.clone(), p.total),
+            _ => (Vec::new(), 0),
         };
         drop(page);
+        let narrow = self.layout.get() == Layout::Narrow;
         let sel = {
             let s = self.selected.borrow().clone();
             s.filter(|id| items.iter().any(|h| &h.id == id))
                 .or_else(|| items.first().map(|h| h.id.clone()))
         };
         *self.selected.borrow_mut() = sel.clone();
+        if narrow && !items.is_empty() {
+            // the design's 480 px screen: the rule first, then one card per excerpt with its own actions
+            let b = banner(
+                Tone::Error,
+                "alert",
+                tr("Never goes to an agent"),
+                tr("Text that gives orders or imitates the system is held here before being indexed. There is no “release to the agent”."),
+            );
+            b.set_margin_bottom(8);
+            self.list.append(&b);
+        }
         for (i, h) in items.iter().enumerate() {
-            self.list
-                .append(&me.row(i, h, sel.as_deref() == Some(h.id.as_str())));
+            if narrow {
+                self.list.append(&me.card(i, h));
+            } else {
+                self.list
+                    .append(&me.row(i, h, sel.as_deref() == Some(h.id.as_str())));
+            }
+        }
+        if total > items.len() as u64 {
+            let foot = vbox(6);
+            foot.set_margin_top(10);
+            foot.append(&widgets::wrapping(
+                &trf(
+                    "Showing {n} of {total}.",
+                    &[("n", items.len().to_string()), ("total", total.to_string())],
+                ),
+                &["xnote"],
+            ));
+            let more = button(tr("Show more"), Btn::Secondary);
+            more.set_widget_name("btn-quarantine-more");
+            more.set_halign(gtk::Align::Start);
+            let w = Rc::downgrade(&me);
+            let offset = items.len();
+            more.connect_clicked(move |b| {
+                if let Some(p) = w.upgrade() {
+                    b.set_sensitive(false);
+                    p.load_more(offset);
+                }
+            });
+            foot.append(&more);
+            self.list.append(&foot);
         }
         match items.iter().find(|h| Some(&h.id) == sel.as_ref()) {
             Some(h) => self.detail(h),
@@ -258,6 +374,62 @@ impl QuarantinePage {
                 ));
             }
         }
+    }
+
+    /// Narrow: one excerpt as the design's card (reason, date, the excerpt, the source, "Ver a fonte" and "Apagar").
+    fn card(self: &Rc<Self>, i: usize, h: &Held) -> gtk::Box {
+        let c = vbox(10);
+        c.add_css_class("qt-card");
+        c.set_widget_name(&format!("quarantine-card-{i}"));
+        let top = hbox(6);
+        top.append(&icon("shield", 12, &["error-fg"]));
+        let t = widgets::ellipsized(&queue::held_title(&h.reason), &["qt-title"]);
+        t.set_hexpand(true);
+        top.append(&t);
+        top.append(&label(
+            &crate::dates::short(&h.created_at),
+            &["xnote", "tnum"],
+        ));
+        c.append(&top);
+        let ex = vbox(0);
+        ex.add_css_class("qt-excerpt");
+        let et = widgets::wrapping(&crate::explore::shown(&h.excerpt), &["xmono", "t11"]);
+        et.set_lines(2);
+        et.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        ex.append(&et);
+        c.append(&ex);
+        let src = hbox(6);
+        let si = icon("doc", 11, &["muted"]);
+        src.append(&si);
+        src.append(&widgets::ellipsized(&queue::held_source(h).0, &["xnote"]));
+        c.append(&src);
+        let acts = hbox(8);
+        let see = button(tr("See the source"), Btn::Secondary);
+        see.set_widget_name(&format!("btn-card-source-{i}"));
+        let id = h.id.clone();
+        let w = Rc::downgrade(self);
+        see.connect_clicked(move |_| {
+            if let Some(p) = w.upgrade() {
+                *p.selected.borrow_mut() = Some(id.clone());
+                p.focused.set(true);
+                p.arrange();
+                p.render();
+            }
+        });
+        acts.append(&see);
+        let id = h.id.clone();
+        let w = Rc::downgrade(self);
+        let del = two_click(tr("Delete"), tr("Delete for good?"), Btn::Flat, move || {
+            if let Some(p) = w.upgrade() {
+                p.drop_card(id.clone());
+            }
+        });
+        del.set_widget_name(&format!("btn-card-drop-{i}"));
+        acts.append(&del);
+        acts.append(&widgets::spacer());
+        acts.append(&label(tr("never goes to an agent"), &["t11", "error-fg"]));
+        c.append(&acts);
+        c
     }
 
     fn row(self: &Rc<Self>, i: usize, h: &Held, on: bool) -> gtk::Button {
@@ -396,7 +568,7 @@ impl Page for QuarantinePage {
     }
 
     fn set_layout(&self, l: Layout) {
-        self.layout.set(l);
+        let changed = self.layout.replace(l) != l;
         let wide = l == Layout::Wide;
         self.columns.set_orientation(if wide {
             gtk::Orientation::Horizontal
@@ -406,6 +578,10 @@ impl Page for QuarantinePage {
         self.left.set_size_request(if wide { 380 } else { -1 }, -1);
         self.left.set_vexpand(true);
         self.arrange();
+        if changed {
+            // rows (wide) or cards (narrow)
+            self.render();
+        }
     }
 
     fn set_state(&self, s: &EngineState) {
