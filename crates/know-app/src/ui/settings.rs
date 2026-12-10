@@ -43,12 +43,24 @@ pub struct SettingsPage {
     db_size: gtk::Label,
     counts: gtk::Box,
     path: gtk::Label,
+    subtitle: gtk::Label,
+    /// The first two columns and the indexing card, which goes first when narrow (the design's 480 px frame).
+    models_col: gtk::Box,
+    indexing_col: gtk::Box,
+    indexing: gtk::Box,
 }
 
-fn lock_row(text: &str, on: bool) -> gtk::Box {
-    let (r, _) = kit::switch_row(text, on, false);
-    r.set_tooltip_text(Some(tr("The engine does not have this setting yet.")));
-    r
+/// A setting row: the switch with the service's value (off the person's reach: nothing is saved from here yet), or
+/// "—" when the service does not have the setting.
+fn setting_row(r: &view::SettingRow) -> gtk::Box {
+    let why = tr("The engine does not have this setting yet.");
+    match r.value {
+        Some(on) => {
+            let (row, _) = kit::switch_row(r.label, on, false);
+            row
+        }
+        None => kit::unknown_row(r.label, why),
+    }
 }
 
 fn model_row(m: &view::ModelRow) -> gtk::Box {
@@ -90,7 +102,7 @@ impl SettingsPage {
         head_row.set_margin_end(8);
         head_row.set_margin_top(8);
         head_row.set_margin_bottom(12);
-        let (head, _t, _s) = kit::page_header(
+        let (head, _t, subtitle) = kit::page_header(
             tr("Settings"),
             tr("All local. The service exits after 10 minutes without use; closing the window stops nothing."),
         );
@@ -137,10 +149,9 @@ impl SettingsPage {
             "—",
             tr("How many items of one source go in at most."),
         ));
-        bb.append(&lock_row(
-            tr("Hypotheses come in as “maybe” when there is room"),
-            true,
-        ));
+        for r in view::budget_rows() {
+            bb.append(&setting_row(&r));
+        }
         c1.append(&budget);
 
         // ---- column 2: indexing, learning
@@ -158,8 +169,8 @@ impl SettingsPage {
         notice.set_widget_name("engine-notice");
         ib.append(&notice);
         let sw = vbox(8);
-        for (t, on) in view::indexing_switches() {
-            sw.append(&lock_row(t, on));
+        for r in view::indexing_rows() {
+            sw.append(&setting_row(&r));
         }
         ib.append(&sw);
         ib.append(&widgets::wrapping(
@@ -176,8 +187,8 @@ impl SettingsPage {
             )),
         );
         let sw = vbox(8);
-        for (t, on) in view::learning_switches() {
-            sw.append(&lock_row(t, on));
+        for r in view::learning_rows() {
+            sw.append(&setting_row(&r));
         }
         lb.append(&sw);
         c2.append(&learn);
@@ -216,7 +227,9 @@ impl SettingsPage {
             tr("Hypotheses with no new evidence expire in"),
         ));
         sb.append(&sel("retention-ctx", tr("Context log kept for")));
-        sb.append(&lock_row(tr("Own backup (expires and rewrites)"), false));
+        for r in view::retention_rows() {
+            sb.append(&setting_row(&r));
+        }
         let path = widgets::wrapping("", &["xmono", "dim", "t11"]);
         path.set_selectable(true);
         path.set_widget_name("db-path");
@@ -245,6 +258,10 @@ impl SettingsPage {
             db_size,
             counts,
             path,
+            subtitle,
+            models_col: c1,
+            indexing_col: c2,
+            indexing,
         });
         page.render();
         page
@@ -327,7 +344,26 @@ impl Page for SettingsPage {
         self.render();
     }
 
-    fn set_layout(&self, _l: Layout) {}
+    fn set_layout(&self, l: Layout) {
+        let wide = l == Layout::Wide;
+        // narrow: the short line and the indexing card first, the models after it (the design's 480 px frame)
+        self.subtitle.set_text(if wide {
+            tr("All local. The service exits after 10 minutes without use; closing the window stops nothing.")
+        } else {
+            tr("All local")
+        });
+        let home = if wide {
+            &self.indexing_col
+        } else {
+            &self.models_col
+        };
+        if self.indexing.parent().as_ref() != Some(home.upcast_ref()) {
+            if let Some(p) = self.indexing.parent().and_downcast::<gtk::Box>() {
+                p.remove(&self.indexing);
+            }
+            home.prepend(&self.indexing);
+        }
+    }
 
     fn set_state(&self, s: &EngineState) {
         let was = self.state.replace(s.clone()).is_ready();

@@ -1,7 +1,6 @@
-//! View model of the honest shells (permissions, context inspector): the engine's state and the list of what each
-//! screen still needs from the service. Pure functions, tested without GTK. A shell never shows made-up items: where
-//! the design has a list, the screen has the true empty state and says what is missing
-//! (docs/TELAS-PEDIDOS-SERVICO.md).
+//! View model of the honest shells (permissions, context inspector): their titles and the engine's state. Pure
+//! functions, tested without GTK. A shell never shows made-up items: where the design has a list, the screen has the
+//! true empty state and says what is missing (the requests live in docs/TELAS-PEDIDOS-SERVICO.md).
 
 use crate::i18n::tr;
 use crate::vm::{EngineState, Tone};
@@ -32,6 +31,14 @@ impl Kind {
         }
     }
 
+    /// The title of the narrow window (the design's 480 px frames).
+    pub fn short_title(self) -> &'static str {
+        match self {
+            Kind::Context => tr("Context"),
+            Kind::Permissions => tr("Permissions"),
+        }
+    }
+
     /// The line under the title: what the screen is for (true today and tomorrow).
     pub fn subtitle(self) -> &'static str {
         match self {
@@ -41,48 +48,16 @@ impl Kind {
     }
 }
 
-/// One thing a screen needs from the service: the command (or field) and what it is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Need {
-    pub id: &'static str,
-    pub command: &'static str,
-    pub what: &'static str,
+/// One row of the engine block: its name and its value, `None` when the service does not give it (shown as "—").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineRow {
+    pub key: String,
+    pub value: Option<(String, Tone)>,
 }
 
-/// What each shell still needs, in the words of docs/TELAS-PEDIDOS-SERVICO.md (the ids are that file's).
-pub fn needs(kind: Kind) -> Vec<Need> {
-    let n = |id, command, what| Need { id, command, what };
-    match kind {
-        Kind::Context => vec![
-            n(
-                "X1",
-                "context list --json",
-                tr("the tasks that received context"),
-            ),
-            n(
-                "X2",
-                "context show <task> --json",
-                tr("fixed block, task block, cut items, budget and the agent's answer"),
-            ),
-        ],
-        Kind::Permissions => vec![
-            n(
-                "G1",
-                "grants list --json",
-                tr("scopes read and proposed per agent"),
-            ),
-            n("G2", "grants set", tr("only the person writes grants")),
-            n(
-                "G3",
-                "agents (from kalangod)",
-                tr("the roster of agents and flows"),
-            ),
-        ],
-    }
-}
-
-/// The engine block of the context inspector: the state in words, from what the shell knows.
-pub fn engine_rows(state: &EngineState) -> Vec<(String, String, Tone)> {
+/// The engine block of the context inspector: the state in words, from what the shell knows. Which models are loaded
+/// is not said by the service (docs/TELAS-PEDIDOS-SERVICO.md A1): vectors and reranking stay unknown.
+pub fn engine_rows(state: &EngineState) -> Vec<EngineRow> {
     let (status, tone) = match state {
         EngineState::Ready { .. } => (tr("on"), Tone::Ok),
         EngineState::Off { .. } => (tr("stopped"), Tone::Warn),
@@ -90,17 +65,18 @@ pub fn engine_rows(state: &EngineState) -> Vec<(String, String, Tone)> {
         _ => (tr("starting"), Tone::Muted),
     };
     vec![
-        (tr("State").to_owned(), status.to_owned(), tone),
-        (
-            tr("Vectors").to_owned(),
-            tr("none yet (text search only)").to_owned(),
-            Tone::Muted,
-        ),
-        (
-            tr("Reranking").to_owned(),
-            tr("off").to_owned(),
-            Tone::Muted,
-        ),
+        EngineRow {
+            key: tr("State").to_owned(),
+            value: Some((status.to_owned(), tone)),
+        },
+        EngineRow {
+            key: tr("Vectors").to_owned(),
+            value: None,
+        },
+        EngineRow {
+            key: tr("Reranking").to_owned(),
+            value: None,
+        },
     ]
 }
 
@@ -109,11 +85,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_shell_says_what_it_needs() {
+    fn every_shell_has_its_titles_and_a_unique_key() {
         for k in Kind::ALL {
-            assert!(!needs(k).is_empty(), "{k:?}");
             assert!(!k.title().is_empty() && !k.subtitle().is_empty());
+            assert!(!k.short_title().is_empty());
         }
+        assert_eq!(Kind::Context.short_title(), "Context");
         let keys: Vec<_> = Kind::ALL.iter().map(|k| k.key()).collect();
         let mut sorted = keys.clone();
         sorted.sort_unstable();
@@ -122,13 +99,16 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_block_has_no_model_the_plan_has_not_delivered() {
+    fn the_engine_block_says_only_what_the_service_gives() {
         let rows = engine_rows(&EngineState::Ready { empty: false });
-        assert_eq!(rows[0].1, "on");
-        assert_eq!(rows[1].1, "none yet (text search only)");
+        assert_eq!(rows[0].value, Some(("on".to_owned(), Tone::Ok)));
+        // the service does not say which models are loaded: never "none" nor "off" from the app
+        assert_eq!(rows[1].key, "Vectors");
+        assert_eq!(rows[1].value, None);
+        assert_eq!(rows[2].value, None);
         assert_eq!(
-            engine_rows(&EngineState::Off { timed_out: true })[0].2,
-            Tone::Warn
+            engine_rows(&EngineState::Off { timed_out: true })[0].value,
+            Some(("stopped".to_owned(), Tone::Warn))
         );
     }
 }

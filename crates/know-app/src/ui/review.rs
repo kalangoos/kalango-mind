@@ -73,6 +73,8 @@ pub struct ReviewPage {
     focused: Cell<bool>,
     /// Narrow: the person opened the chosen item (the automatic first choice is not marked in the list).
     picked: Cell<bool>,
+    /// An item another screen opened (`Ctx::open_review`): it stays chosen even beyond the tab's first page.
+    wanted: RefCell<Option<String>>,
     count: gtk::Label,
     /// The list's head (title, count, order or filter, banner, tabs), the rules around the rows and the foot: a
     /// card with insets when wide, flat on the page at 480 px.
@@ -354,6 +356,7 @@ impl ReviewPage {
             layout: Cell::new(Layout::Wide),
             focused: Cell::new(false),
             picked: Cell::new(false),
+            wanted: RefCell::new(None),
             count,
             head_box,
             rules,
@@ -493,6 +496,7 @@ impl ReviewPage {
             return;
         }
         self.tab.set(t);
+        self.wanted.take();
         self.load_tab(true);
         self.render_list();
     }
@@ -570,7 +574,8 @@ impl ReviewPage {
     fn fit_selection(self: &Rc<Self>) {
         let rows = self.visible_rows();
         let sel = self.selected.borrow().clone();
-        if sel.is_some_and(|s| rows.iter().any(|r| r.item.id == s)) {
+        let wanted = self.wanted.borrow().clone();
+        if sel.is_some_and(|s| rows.iter().any(|r| r.item.id == s) || wanted == Some(s)) {
             self.render_list();
             return;
         }
@@ -1162,6 +1167,19 @@ impl Page for ReviewPage {
 
     fn show(&self) {
         self.ctx.anims.fade_in(&self.root);
+        // another screen asked for a tab and, maybe, one of its items (the vault's conflicts)
+        let asked = self.ctx.review.borrow_mut().take();
+        if let (Some((tab, item)), Some(me)) = (asked, self.me.upgrade()) {
+            me.tab.set(tab);
+            *me.wanted.borrow_mut() = item.clone();
+            me.focused.set(item.is_some());
+            me.arrange();
+            if let Some(id) = item {
+                me.picked.set(true);
+                me.select(&id);
+            }
+            me.render_list();
+        }
         if self.state.borrow().is_ready() {
             self.refresh();
         }

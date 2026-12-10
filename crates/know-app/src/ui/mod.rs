@@ -158,6 +158,8 @@ pub struct Ctx {
     pub fact: RefCell<Option<String>>,
     /// The report of the import the first use ran, for the vault page to show as its last reading.
     pub imported: RefCell<Option<crate::service::SyncReport>>,
+    /// The tab and, maybe, the item the review queue opens on when it shows next (the vault's conflicts lead there).
+    pub review: RefCell<Option<(crate::queue::Tab, Option<String>)>>,
     /// Worker answers for controls that are not pages (`extra::submit` with their own key).
     handlers: RefCell<Vec<(&'static str, AnswerFn)>>,
 }
@@ -170,6 +172,11 @@ impl Ctx {
     pub fn open_fact(&self, s: Section, assertion: &str) {
         *self.fact.borrow_mut() = Some(assertion.to_owned());
         self.go(s);
+    }
+    /// Opens the review queue on a tab and, when given, one of its items.
+    pub fn open_review(&self, tab: crate::queue::Tab, item: Option<&str>) {
+        *self.review.borrow_mut() = Some((tab, item.map(str::to_owned)));
+        self.go(Section::Review);
     }
     /// Opens a node in the Explorer's detail page.
     pub fn open_detail(&self, target: &str) {
@@ -461,6 +468,7 @@ pub fn build(
         detail_to: RefCell::new(None),
         fact: RefCell::new(None),
         imported: RefCell::new(None),
+        review: RefCell::new(None),
         handlers: RefCell::new(Vec::new()),
     });
 
