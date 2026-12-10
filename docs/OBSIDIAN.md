@@ -1,9 +1,9 @@
 # Compatibilidade com cofres do Obsidian (`know-vault`)
 
-Estado: **especificação**, 2026-11-26. Não há código. As regras de sintaxe do Obsidian abaixo foram escritas a partir
-da documentação pública conhecida e do uso comum de cofres; **não foram conferidas contra a ajuda oficial atual nem
-contra o app** (seção 11). O corpus em [`../testes/corpus-cofre/`](../testes/corpus-cofre/) é a referência executável
-quando o código existir; até lá é só dado.
+Estado: **especificação** de 2026-11-26, implementada na P1 (`crates/know-vault`). As regras de sintaxe do Obsidian
+abaixo foram escritas a partir da documentação pública conhecida e do uso comum de cofres; **não foram conferidas
+contra a ajuda oficial atual nem contra o app** (seção 11). O corpus em [`../testes/corpus-cofre/`](../testes/corpus-cofre/)
+é a referência executável dos testes do `know-vault`.
 
 ## 1. Princípios
 
@@ -251,8 +251,9 @@ quarentena.
   sem mudanças devolve os mesmos bytes; (c) uma edição de `kalango-*` muda só as linhas dela; (d) nenhuma escrita em
   nota da pessoa com o modo padrão; (e) troca com comparação aborta quando o arquivo muda no meio (teste com uma
   escrita concorrente injetada); (f) `esperado.json` bate 100 %.
-- **Antes da P1 fechar**, o cofre do corpus é aberto num Obsidian real e as expectativas marcadas `nao_conferido` são
-  confirmadas ou corrigidas (o campo `conferido_no_obsidian` passa a `true` com a versão do app).
+- **Pendência da P1** (a fase foi fechada sem isto; `PLANO.md`, seção 18): o cofre do corpus é aberto num Obsidian
+  real e as expectativas marcadas `nao_conferido` são confirmadas ou corrigidas (o campo `conferido_no_obsidian` passa
+  a `true` com a versão do app).
 
 ## 11. Não verificado
 

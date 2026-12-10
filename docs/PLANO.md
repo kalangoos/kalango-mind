@@ -1,8 +1,8 @@
 # Kalango Mind — plano
 
-Estado: **plano**, 2026-11-26. Não há código. Tudo o que está escrito como "o motor faz" é o que o código **será
-escrito para fazer**. A seção 19 lista o que não foi verificado; leia-a antes de confiar em qualquer número ou
-promessa daqui. A compatibilidade com o Obsidian tem documento próprio: [`OBSIDIAN.md`](OBSIDIAN.md).
+Estado (2026-12-10): **P0 e P1 feitas** (seção 18; a P1 com três pendências), P6 parcial no ramo `mind-app`, P2 a P5
+e P7 não começadas. O que vai além da P1 é o que o código **será escrito para fazer**. A seção 19 lista o que não foi
+verificado; leia-a antes de confiar em qualquer número ou promessa daqui. A compatibilidade com o Obsidian tem documento próprio: [`OBSIDIAN.md`](OBSIDIAN.md).
 
 Fontes lidas (2026-11-25): os README e a documentação pública de getzep/graphiti (`b8ea9c5`), obra/knowledge-graph
 (`1d2481e`, README, `package.json`, lista de `src/`), microsoft/graphrag (`bc7c828`, README, `docs/query/overview.md`,
@@ -25,8 +25,9 @@ baixado); do Kalango Train, `docs/PLANO.md`, `docs/INGEST.md`, `crates/train-sto
 | Kalango Atlas | Mapa do conhecimento, o grafo; igual nas duas línguas | Não diz "memória" |
 | Kalango Memória | Continua a página "Agentes › Memória" que já existe | "Memória" também é a RAM no Monitor; confunde |
 
-Os identificadores usam o prefixo neutro `know-` (crates) e `kalango-know*` (binários) para o nome poder mudar sem
-renomear código; as ferramentas MCP ficam em `conhecimento.*` (o padrão `memoria.lembrar` já é em português).
+Os crates usam o prefixo neutro `know-`. Os binários (decidido em 2026-11-27): o serviço `kalango-knowd`, o CLI
+`kalango-mind` e a janela `kalango-mind-app` (o id do app é `kalango-mind`, no padrão de Remote, Audio, Cast e Train).
+As ferramentas MCP ficam em `conhecimento.*` (o padrão `memoria.lembrar` já é em português).
 
 ## 2. Decisões e suposições
 
@@ -42,6 +43,19 @@ renomear código; as ferramentas MCP ficam em `conhecimento.*` (o padrão `memor
 | Procedência, taint e detectores | **Dois crates compartilhados no repositório do KalangoOS**: `kalango-procedencia` (tipos de procedência e taint) e `kalango-privacidade` (detectores de dados pessoais e segredos, redator); o produtor (`kalango-agente`), o Train e o Mind dependem deles (o Train e o Mind por dependência git com commit fixado) | Uma regra, um código: o E2E do Train mostrou o que acontece quando dois lados interpretam a mesma coisa de jeitos diferentes |
 | Rust | Tudo o que é nosso em Rust (núcleo, armazém, índice, vetores com `sqlite-vec` no mesmo arquivo, ferramentas, interface GTK); modelos na GPU pelo `llama.cpp` | Desempenho e um processo só; Rust é preferência, a GPU vem primeiro quando não houver pilha Rust compatível |
 
+### Decididas em 2026-11-27 (para construir as telas)
+
+| Pergunta | Decisão |
+|---|---|
+| Id e binários | `kalango-mind`, no padrão dos outros apps; a janela é `kalango-mind-app` (como a do Train) e o CLI continua `kalango-mind` |
+| Grafo | **Entra na primeira versão** do app (não espera a P6 inteira) |
+| Código de confirmação perdido (o `tmpfs` some no reinício) | Comando `reissue` que reemite o código de uso único, só para a sessão da pessoa |
+| Clique em "Aprovar" | O app lê o código na hora do clique, da pasta 0700 da sessão da pessoa; recusa aprovar se roda dentro de `kalango-agentes.slice`; `kalango-tela` e agentes nunca recebem o código; um teste prova que um agente não aprova |
+| Construção das telas | Até dois construtores em paralelo por onda; o plano das telas é `docs/TELAS.md` (ramo `telas-plano`) |
+
+Com o portão de confirmação (14.10), "confirmado na hora" do "Lembre que…" digitado (2026-11-26) passa pelo código de
+uso único lido pela sessão da pessoa: nada que o chamador diz prova que foi ela.
+
 ### Suposições anteriores
 
 | Decisão | Efeito no plano |
@@ -56,7 +70,7 @@ renomear código; as ferramentas MCP ficam em `conhecimento.*` (o padrão `memor
 | **Reusar o que existe** | A memória episódica bruta **é** o armazém de rastros do Kalango Train (consumido por um contrato de leitura, nunca copiado); procedência e taint seguem os mesmos valores do `train-core`; a defesa contra instruções escondidas é a do `kalango-agente` (`defesa.rs`); a "Memória" atual (`memoria.json`) é importada e passa a ser servida pelo motor |
 | **Privacidade e segurança primeiro** | Procedência + taint em cada nó, aresta e evidência; conteúdo externo nunca cria fato confirmado nem instrução; escopos por agente e por espaço no SQL; esquecer apaga de verdade; segredos nunca gravados (seção 14) |
 | **Testes com modelos reais** | Extração, vetores, d1 e a avaliação rodam com os modelos de verdade na RTX 3090; o resto é função pura com teste de unidade |
-| **Suposição**: um usuário Linux = uma pessoa = um banco | Cada uid tem o seu banco em `$XDG_DATA_HOME/kalango/conhecimento/`; nada é compartilhado entre uids; "por pessoa" dentro do banco quer dizer as pessoas **sobre quem** há dados (contatos, família), que são dados pessoais com regras próprias (6.5) |
+| **Suposição**: um usuário Linux = uma pessoa = um banco | Cada uid tem o seu banco em `$XDG_DATA_HOME/kalango/mind/`; nada é compartilhado entre uids; "por pessoa" dentro do banco quer dizer as pessoas **sobre quem** há dados (contatos, família), que são dados pessoais com regras próprias (6.5) |
 
 ## 3. Não negociáveis (além dos do KalangoOS)
 
@@ -142,8 +156,8 @@ kalango-knowledge/
     know-reflect   reflexão pós-tarefa e consolidação em segundo plano (lições como hipóteses)
     know-context   construtor de contexto para o kalango-agente: busca híbrida, fusão, orçamento, citações, manifesto
     know-daemon    kalango-knowd: serviço de usuário, socket Unix, SO_PEERCRED + cgroup, agendador que cede à pessoa
-    know-app       kalango-know: o Explorador (GTK 4), cliente fino do serviço
-    know-cli       kalango-know-cli: importar/exportar, buscar, esquecer, estatísticas (para testes e para quem usa terminal)
+    know-app       kalango-mind-app: o Explorador (GTK 4), cliente fino do serviço
+    know-cli       kalango-mind: importar/exportar, buscar, esquecer, estatísticas (para testes e para quem usa terminal)
     know-eval      suíte congelada (seção 16), métricas de recuperação, citação, calibração
     know-testkit   cofres e rastros inventados, cofre envenenado, harness da GPU (#[ignore])
   docs/  testes/corpus-cofre/  design/ (exportações do FigCraft)
@@ -159,7 +173,7 @@ publicado também como biblioteca que o `kalango-agente` usa do lado dele (só a
 ```
  kalango-agente (motor) ──┐  socket Unix $XDG_RUNTIME_DIR/kalango/know.sock (0600, SO_PEERCRED, fora do cgroup
  kalango-shell (conversa) ┤  dos agentes)
- kalango-know (app GTK) ──┤
+ kalango-mind-app (GTK) ──┤
  kalangod ────────────────┴─► kalango-knowd (serviço de usuário, ativado por socket)
    ▲ ferramentas conhecimento.*      │ store (SQLite) + grafo sob demanda + agendador
    │ (níveis, aprovações, escopo     ├─► llama-server: LFM2.5-Embedding (vetores), LFM2.5-ColBERT (opcional)
@@ -369,8 +383,8 @@ emprego), rápido (meia-vida 7 dias: estado de dispositivo, rotina recente).
 | `vec_chunks` | `vec0`: `embedding int8[d]`, `scope` (partição), `kind`, `status` (metadados) |
 
 O banco fica cifrado em repouso? A `memoria.json` de hoje é cifrada (ChaCha20-Poly1305, chave no chaveiro). Um
-SQLite cifrado exige SQLCipher (licença BSD-3, mas outro SQLite) ou cifra por página própria; a P1 mede o custo e
-decide (pergunta 5).
+SQLite cifrado exige SQLCipher (licença BSD-3, mas outro SQLite) ou cifra por página própria. **Decidido em
+2026-11-26 (seção 2): sem cifra própria**; disco cifrado (LUKS), pasta protegida pelo `kalangod` e `secure-delete`.
 
 ## 7. Extração (`know-extract`), na GPU
 
@@ -413,7 +427,7 @@ dias; `docs/INGEST.md` versão 1). O motor **não copia** esse armazém: lê por
 - **Modo de privacidade**: o padrão do gancho do agente é `metadata` (sem texto). Então, por padrão, os episódios
   são **estrutura**: sequência de ferramentas, aprovações, negações, desfazer, erros, tempos. Isso já basta para lições
   de procedimento ("mover em lote pela ferramenta X foi desfeito 3 vezes nesta semana"). Conteúdo só com o modo
-  `content` (pergunta 3).
+  `content` do Train **e** o interruptor do Mind (decidido em 2026-11-26, seção 2).
 - **Conversas**: o arquivo de conversas do shell (`~/.local/share/kalango/conversas`, protegido) é a outra fonte do
   que a pessoa disse; só com a chave "Aprender com o que eu faço" (que a Memória já tem) e nunca de sessões no modo
   anônimo.
@@ -512,7 +526,7 @@ Resumo; a especificação completa (sintaxe, ida e volta, conflitos, corpus) é 
 
 ## 13. Explorador (GTK) e inventário de telas
 
-O app `kalango-know` é cliente fino do serviço (fechar a janela não para nada). As telas abaixo são as seções da
+O app `kalango-mind-app` é cliente fino do serviço (fechar a janela não para nada). As telas abaixo são as seções da
 página **39 · Kalango Mind** do Design System (FigCraft), cada uma larga (1640) e estreita (480), as principais
 também no tema claro:
 
@@ -554,7 +568,7 @@ também no tema claro:
 | 14.7 | Dados pessoais | Dados de terceiros (contatos, endereços) chegam a um agente de trabalho, à exportação ou ao cofre | Sensibilidade por item; concessões com teto de sensibilidade; exportação e escrita no cofre sem `sensivel` por padrão; detectores do Train | Detectores acham padrões; nomes livres só a revisão pega |
 | 14.8 | Segredos | Senha colada numa nota ou dita na conversa | Detector antes de gravar (descarta o trecho, conta); spans `result_secret` do Train nunca lidos; o cofre do `kalangod` nunca é fonte | Segredos sem padrão conhecido (frase-senha) passam; a interface ensina a usar o cofre |
 | 14.9 | **Garantias de apagamento** | O que foi esquecido sobra no WAL, nas páginas livres, no FTS, nos vetores, no cofre, no Train, em cópias | `PRAGMA secure_delete=ON`, FTS5 `secure-delete`, vetores na mesma transação, `wal_checkpoint(TRUNCATE)` depois de esquecer, cópias de segurança próprias com expiração e regravação, nota gerada no cofre apagada, oferta de apagar os rastros no Train, lápide sem conteúdo para não reaprender; teste: procurar a frase esquecida nos bytes do banco e do WAL depois do checkpoint | O que está fora do nosso alcance: git do cofre, Syncthing/backup da pessoa, blocos remapeados do SSD. A tela diz isso com todas as letras |
-| 14.10 | Adulteração do banco e confirmação forjada | Um processo de agente escreve no SQLite, ou fala com o socket do serviço dizendo "a pessoa digitou" | Pasta em `KALANGO_PROTECTED` (Landlock/eBPF do `kalangod`); arquivos 0600, pasta 0700; o socket confere uid e cgroup do par, mas o cgroup é só **dica** (um processo do mesmo usuário sai de `kalango-agentes.slice` criando uma pasta em `/sys/fs/cgroup/.../app.slice` e escrevendo o próprio pid em `cgroup.procs`, sem root); por isso **nada que o chamador diz confirma**: nem um campo do pedido, nem `isatty` (fingível com `script`). Lembrar cria item pendente e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/` (0700/0600) que só a sessão da pessoa (shell, app) lê; a caixa de areia dos agentes nega essa pasta, escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run` (`docs/PATCH-KALANGOOS.md`) | **Fechado pelo patch do `kalangod` (https://github.com/kalangoos/kalangoos/pull/70, ainda não mesclado: até a mescla e a prova na VM, a porta segue aberta)**: depois dele a caixa de areia dos agentes (tarefas, conectores, ferramentas de arquivo) nega `%t/kalango/mind-confirm/` (lista protegida: ferramentas de arquivo, Landlock com `/run` recortado, guarda eBPF por inode), a escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run`; as três últimas já eram negadas e agora têm teste que executa a tentativa. **Continua aberto**: um processo do mesmo usuário fora de toda caixa de areia é a própria pessoa para o sistema; a janela de até 1 s até a guarda eBPF conhecer a pasta recém-criada (Landlock e ferramentas de arquivo valem pelo lugar); com a guarda eBPF desligada os nomes (ids de revisão) ainda se listam; a prova com eBPF e Landlock reais e o `/run/user/UID` de verdade fica para a VM. Detalhe e testes em `DEFESA.md` |
+| 14.10 | Adulteração do banco e confirmação forjada | Um processo de agente escreve no SQLite, ou fala com o socket do serviço dizendo "a pessoa digitou" | Pasta em `KALANGO_PROTECTED` (Landlock/eBPF do `kalangod`); arquivos 0600, pasta 0700; o socket confere uid e cgroup do par, mas o cgroup é só **dica** (um processo do mesmo usuário sai de `kalango-agentes.slice` criando uma pasta em `/sys/fs/cgroup/.../app.slice` e escrevendo o próprio pid em `cgroup.procs`, sem root); por isso **nada que o chamador diz confirma**: nem um campo do pedido, nem `isatty` (fingível com `script`). Lembrar cria item pendente e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/` (0700/0600) que só a sessão da pessoa (shell, app) lê; a caixa de areia dos agentes nega essa pasta, escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run` (`docs/PATCH-KALANGOOS.md`) | **Fechado pelo patch do `kalangod`, mesclado no `main` do KalangoOS em 27/11 (https://github.com/kalangoos/kalangoos/pull/70 e #71; `MIND_PROTECTED` em `crates/kalangod/src/policy.rs`; ainda em nenhuma versão publicada, e num sistema sem ele a porta segue aberta)**: com ele a caixa de areia dos agentes (tarefas, conectores, ferramentas de arquivo) nega `%t/kalango/mind-confirm/` (lista protegida: ferramentas de arquivo, Landlock com `/run` recortado, guarda eBPF por inode), a escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run`; as três últimas já eram negadas e agora têm teste que executa a tentativa. **Continua aberto**: um processo do mesmo usuário fora de toda caixa de areia é a própria pessoa para o sistema; a janela de até 1 s até a guarda eBPF conhecer a pasta recém-criada (Landlock e ferramentas de arquivo valem pelo lugar); com a guarda eBPF desligada os nomes (ids de revisão) ainda se listam; a prova com eBPF e Landlock reais e o `/run/user/UID` de verdade fica para a VM. Detalhe e testes em `DEFESA.md` |
 | 14.11 | Notas que chegam por sincronização | Syncthing/Obsidian Sync traz notas escritas em outra máquina | Escritor desconhecido = `vault:own` com marca "sincronizado"; arquivos de conflito de sincronização ficam fora dos fatos até resolvidos | Outra máquina comprometida é outra pessoa escrevendo |
 | 14.12 | Alucinação na extração | O LFM3 inventa um fato | Trecho literal obrigatório; sem trecho = hipótese; esquema restrito; d1 para suporte; amostragem na avaliação de extração (16.4) | Inferências erradas existem: são hipóteses e aparecem como "talvez" |
 | 14.13 | Lembrar pelo modelo o que veio de fora | O modelo chama `lembrar` com texto de uma página | A regra de hoje do `memoria.lembrar` (pedido com conteúdo externo ou argumento com taint é recusado) vale para `conhecimento.lembrar` | — |
@@ -646,16 +660,23 @@ confirmação.
 Página **39 · Kalango Mind** no FigCraft (seção 13: telas larga e estreita, estados, claro, especificação de
 movimento com protótipos: "por quê?", aprovar na fila, esquecer, quarentena), ícone do app na família `icones/`.
 **Saída**: o mantenedor aprova o desenho e o nome; perguntas da seção 20 respondidas.
+**Feita**: a página 39, o ícone e os fluxos entraram no Design System pelo PR #5 do `kalangoos/design` (mesclado em
+2026-11-26); o nome e as perguntas foram decididos em 2026-11-26 e 2026-11-27 (seção 2).
 
 ### P1 — Núcleo, armazém, cofre e texto
 `know-core` (estados com `Confirmed` só por `Approval`, bitemporal, confiança como função pura), `know-store`
 (migrações, `secure_delete`, FTS5 com `secure-delete`, cascata, lápides), `know-vault` (análise, índice, escrita
-atômica com comparação, fusão em três vias), importação da `memoria.json`, `kalango-know-cli` (importar/exportar
+atômica com comparação, fusão em três vias), importação da `memoria.json`, `kalango-mind` (importar/exportar
 cofre, buscar, esquecer, estatísticas), serviço com socket e `SO_PEERCRED` + cgroup; no KalangoOS, a pasta em
 `KALANGO_PROTECTED`.
 **Saída**: corpus do cofre: 100 % das expectativas de análise e ida e volta byte a byte; teste de esquecimento nos
 bytes do banco passa; busca de texto p95 < 20 ms em 10 mil notas sintéticas e RAM em repouso **medidas** e escritas
 em `docs/DESEMPENHO.md`.
+**Feita** no `main`: os números medidos estão em `docs/DESEMPENHO.md`, e a pasta protegida entrou no KalangoOS pelos
+PRs #70 e #71 (27/11). **Três pendências**: (1) conferir o corpus num Obsidian real (`OBSIDIAN.md`;
+`conferido_no_obsidian` segue `false`); (2) colocar as unidades do systemd (`kalango-knowd.socket` e
+`kalango-knowd.service`) no pacote do KalangoOS (`PATCH-KALANGOOS.md`, item 3); (3) provar o portão de confirmação
+numa VM, com eBPF e Landlock reais e o `/run/user/UID` de verdade (`DEFESA.md`, "Portão de confirmação").
 
 ### P2 — Vetores, busca híbrida e ferramentas MCP
 `know-embed` (LFM2.5-Embedding no `llama-server --embeddings`, prefixos `query: `/`document: `, fila na GPU),
@@ -711,7 +732,7 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
   instant-distance só monta em lote: lido de memória.
 - **Comportamentos do Obsidian** (regras de etiquetas, ids de bloco, resolução de links, propriedades): escritos a
   partir da documentação pública conhecida e de cofres comuns, **não conferidos contra a ajuda oficial atual nem
-  contra o app**; o corpus tem de ser aberto num Obsidian real antes da P1 fechar (ver `OBSIDIAN.md`).
+  contra o app**; abrir o corpus num Obsidian real é uma das três pendências da P1 (ver `OBSIDIAN.md`).
 - **Contrato com o Train** (`/v1/episodes`, `/v1/deleted`, `kalango.knowledge.items`): proposta; o Train ainda não tem.
 - **Registro de escritas de agentes no `kalangod`** (14.3): o `kalangod` tem a linha do tempo com as ações; não foi
   conferido se ela guarda o hash do conteúdo escrito.
@@ -723,16 +744,6 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
 
 ## 20. Perguntas ao mantenedor
 
-1. **Nome**: Kalango Mind (recomendado), Kalango Mind, Kalango Atlas ou Kalango Memória?
-2. **Cofre**: o padrão é criar um cofre novo (`~/Documentos/Kalango Mind`) e oferecer apontar para um cofre do
-   Obsidian que já exista, escrevendo só em `Kalango/` e nunca nas notas da pessoa sem opção explícita. Está bom?
-3. **Episódios com conteúdo**: por padrão o motor aprende só a estrutura dos rastros (modo `metadata` do Train) e o que
-   a pessoa disse nas conversas (com "Aprender com o que eu faço"). Aprender do conteúdo dos rastros exige o modo
-   `content` do Train **e** uma chave própria na Mente. Concorda, ou o modo `content` sozinho basta?
-4. **"Lembre que…"**: o pedido explícito da pessoa vira confirmado na hora, com aviso e desfazer (como hoje), e tudo
-   o mais passa pela fila. Ou quer tudo pela fila?
-5. **Cifra em repouso**: a `memoria.json` de hoje é cifrada com a chave no chaveiro. Para o banco: SQLCipher (outro
-   SQLite, BSD-3), cifra por página própria, ou confiar na cifra do disco e na pasta protegida?
-6. **Peças comuns**: tirar do Train para o repositório do KalangoOS dois crates compartilhados, `kalango-procedencia`
-   (procedência e taint) e `kalango-privacidade` (detectores de dados pessoais e segredos), usados pelo Train e pela
-   Mente, em vez de cada um ter a sua cópia?
+Nenhuma aberta. As seis perguntas da primeira versão do plano (nome, cofre, episódios com conteúdo, "Lembre que…",
+cifra em repouso, peças comuns) foram decididas em 2026-11-26, e as das telas (id e binários, grafo na primeira
+versão, `reissue`, clique em "Aprovar", construtores) em 2026-11-27. As respostas estão na seção 2.

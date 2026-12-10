@@ -1,15 +1,17 @@
 # Mudanças a fazer no KalangoOS para a P1 do Kalango Mind
 
-**Estado:** as linhas do item 1 (banco) e a pasta `mind-confirm/` do item 2 estão implementadas em https://github.com/kalangoos/kalangoos/pull/70
-(não mescladas); o item 2 de `/sys/fs/cgroup`, D-Bus e `systemd-run` já era negado pelo Landlock e pelo seccomp e agora tem teste.
+**Estado:** as linhas do item 1 (banco) e a pasta `mind-confirm/` do item 2 foram **mescladas no `main` do KalangoOS em
+27/11** por https://github.com/kalangoos/kalangoos/pull/70 (mescla `0ab9a2b`) e https://github.com/kalangoos/kalangoos/pull/71
+(mescla `e482483`): a lista é `MIND_PROTECTED` em `crates/kalangod/src/policy.rs`. Ainda não estão numa versão publicada (a 0.1.2
+é de 26/11). O item 2 de `/sys/fs/cgroup`, D-Bus e `systemd-run` já era negado pelo Landlock e pelo seccomp e agora tem teste.
 Não foram feitos: os binários `kalango-knowd`/`kalango-mind` na lista (o `/usr/bin` é do root e `~/.local/bin` já passa pelo portão de
-arquivos de partida) e o item 3 (unidades no pacote). Um `/etc/kalango/kalangod.toml` antigo substitui a lista padrão: o `kalangod`
+arquivos de partida) e o item 3 (unidades no pacote, **pendente**). Falta provar o portão numa VM. Um `/etc/kalango/kalangod.toml` antigo substitui a lista padrão: o `kalangod`
 acrescenta sempre `~/.local/share/kalango/mind` e `%t/kalango/mind-confirm` ao carregá-lo (com aviso no log); para tê-las no arquivo,
 acrescentar essas duas linhas a `protected_paths`. `DEFESA.md` diz o que fica aberto.
 
-Nota para um pull request no repositório do KalangoOS (`kalangoos/kalangoos`). Este repositório **não edita** o do
-sistema; o texto abaixo diz o que mudar, onde e por quê. Lido no `main` local do KalangoOS em f5e031f
-(`crates/kalangod/src/policy.rs`).
+Nota escrita para os pull requests no repositório do KalangoOS (`kalangoos/kalangoos`); os itens 1 e 2 já entraram (acima).
+Este repositório **não edita** o do sistema; o texto abaixo diz o que mudar, onde e por quê. Lido no `main` local do
+KalangoOS em f5e031f (`crates/kalangod/src/policy.rs`), antes dos #70 e #71.
 
 ## 1. Pasta do banco em `KALANGO_PROTECTED` (PLANO §5.2, §14.10)
 

@@ -741,27 +741,30 @@ durante o ataque. Tentei aumentar a fila de escuta de 128 para 4096 (`listen`) e
 que o laço conecta), então foram descartadas. Os limites por pid acima protegem as vagas, não a fila do kernel; o
 ataque dura só enquanto o processo roda e é do mesmo usuário.
 
-## Portão de confirmação: o que fica fechado depois do patch do `kalangod`
+## Portão de confirmação: o que o patch do `kalangod` fecha
 
 O serviço não confia no que o chamador diz para confirmar (nem um campo do pedido, nem `isatty`, nem o cgroup). Lembrar cria um
 item pendente e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/<revisão>.token` (pasta 0700, arquivo 0600),
 e só quem o lê confirma; o serviço confere contra o hash que guardou, não contra o arquivo. O que impede um agente de lê-lo é
-a caixa de areia do `kalangod`. O patch está em https://github.com/kalangoos/kalangoos/pull/70 (branch `kalangod-portao-mind`, commit `17c1a84`; **não mesclado**: até
-a mescla e a prova na VM, vale o limite aberto do README).
+a caixa de areia do `kalangod`. O patch foi **mesclado no `main` do KalangoOS em 27/11**:
+https://github.com/kalangoos/kalangoos/pull/70 (mescla `0ab9a2b`) e https://github.com/kalangoos/kalangoos/pull/71 (mescla
+`e482483`, testes sem host da lista protegida no Landlock e o conector com `/run` cortado); a lista é `MIND_PROTECTED` em
+`crates/kalangod/src/policy.rs`. Ainda não está numa versão publicada (a 0.1.2 é de 26/11) e falta a prova na VM (abaixo).
 
 ### Fechado (por teste que executa a tentativa, com controle de que o acesso existia)
 
 | Tentativa de um agente | O que nega | Teste no `kalangod` |
 |---|---|---|
 | ler, listar, escrever, mover, apagar `mind-confirm/` ou o banco do Mind por ferramenta de arquivo (também por `..`, elo, arquivo novo) | lista protegida (`%t/kalango/mind-confirm`, `~/.local/share/kalango/mind`), `sandbox::check_path` | `agent_file_tools_cannot_reach_the_mind_confirmation_codes`, `the_mind_confirmation_codes_are_out_of_reach` |
-| um comando (`cat`, `open`, `>`, `mv`, `ln`, `rm`) no código, também com a pasta refeita ou criada durante o comando | Landlock com `/run` recortado (`admin::system_read`); guarda eBPF por inode (VM) | `an_agent_command_cannot_read_or_forge_the_mind_confirmation_codes`, `the_system_grants_leave_out_the_mind_confirmation_codes` |
+| um comando (`cat`, `open`, `>`, `mv`, `ln`, `rm`) no código, também com a pasta refeita ou criada durante o comando | Landlock com `/run` recortado (`admin::command_landlock`, a lista vem da configuração); guarda eBPF por inode (VM) | `an_agent_command_cannot_read_or_forge_the_mind_confirmation_codes`, `a_command_cannot_read_the_mind_confirmation_codes_outside_its_home`, `the_landlock_assembly_leaves_out_the_mind_confirmation_codes`, `a_commands_rules_come_from_the_protected_list_of_the_configuration` (#71) |
+| um conector lê o código | regras do conector com `/run` cortado e a lista protegida (`conector::connector_rules`) | `a_connector_cannot_read_the_mind_confirmation_codes`, `the_connector_rules_leave_out_the_mind_codes_and_the_shown_isolation_says_so` (#71) |
 | criar pasta em `.../app.slice` e escrever o pid em `cgroup.procs` | Landlock: `/sys` só leitura | `a_command_cannot_move_itself_to_another_cgroup` |
 | `StartTransientUnit` pelo D-Bus de usuário, `systemctl --user`, `systemd-run` | Landlock ABI 9 (`ResolveUnix`, soquetes abstratos) ou seccomp sem `AF_UNIX` | `a_command_cannot_ask_the_user_manager_to_start_a_unit` |
 | achar no `kalangod` uma ferramenta que confirme | não existe; as `conhecimento.*` (P2) não terão `confirmar` | `kalangod_exposes_no_path_for_an_agent_to_confirm_the_mind` |
 
 ### Continua aberto
 
-- O `/etc/kalango/kalangod.toml` substitui a lista padrão e o pacote não o atualiza: o `kalangod` acrescenta sempre as duas entradas do Mind ao carregá-lo (aviso no log); as demais linhas novas dependem de o arquivo as ter.
+- O `/etc/kalango/kalangod.toml` substitui a lista padrão e o pacote não o atualiza: o `kalangod` acrescenta sempre as duas entradas do Mind ao carregá-lo (aviso no log; teste `an_old_configuration_file_still_protects_the_mind_folders`); as demais linhas novas dependem de o arquivo as ter.
 - Os testes de cgroup e de D-Bus são `#[ignore]` (só provados no host/VM, com `--ignored`).
 
 - **Um processo do mesmo usuário fora de toda caixa de areia continua sendo a própria pessoa para o sistema**: o portão vale para
