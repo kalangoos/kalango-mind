@@ -5,7 +5,7 @@
 //! `#[ignore]` and runs on purpose:
 //! `cargo build -p know-app -p know-daemon -p know-cli && KALANGO_MIND_DISPLAY=:98 cargo test -p know-app -- --ignored display_`.
 //! The captures, their geometry and each screen's pixel numbers and difference map go to `target/<profile>/mind-capturas/`
-//! (never the repository).
+//! (never the repository; `KALANGO_MIND_CAPTURAS` moves them). `KALANGO_MIND_TELAS=review,first-use` runs only those.
 //!
 //! Two checks:
 //! - **auto-adjust**: at every width the window keeps the size it was given (no content forces it wider or taller)
@@ -181,10 +181,20 @@ fn display() -> String {
     d
 }
 
+/// Where the captures go: `target/<profile>/mind-capturas/`, or `$KALANGO_MIND_CAPTURAS` (one folder per work tree
+/// when several share a target folder).
 fn out_dir() -> PathBuf {
-    let d = target_dir().join("mind-capturas");
+    let d = std::env::var_os("KALANGO_MIND_CAPTURAS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| target_dir().join("mind-capturas"));
     std::fs::create_dir_all(&d).unwrap();
     d
+}
+
+/// The screens to run: all, or only those named in `$KALANGO_MIND_TELAS` (`review,quarantine`; `first-use` for the
+/// first use), to look at a few while working on them.
+fn wanted(name: &str) -> bool {
+    std::env::var("KALANGO_MIND_TELAS").map_or(true, |v| v.split(',').any(|n| n.trim() == name))
 }
 
 fn golden_dir() -> PathBuf {
@@ -418,7 +428,7 @@ fn display_every_screen_keeps_its_window_at_every_width() {
     let w = imported_world();
     let fact = a_fact(&w);
     let mut problems = Vec::new();
-    for s in screens(&fact) {
+    for s in screens(&fact).into_iter().filter(|s| wanted(s.name)) {
         for width in WIDTHS {
             let height = if width < 700 { 860 } else { 930 };
             let name = format!("{}-{width}", s.name);
@@ -440,7 +450,7 @@ fn display_the_frame_of_every_screen_matches_its_golden_within_one_pixel() {
     let fact = a_fact(&w);
     let mut problems = Vec::new();
     let mut notes = Vec::new();
-    for s in screens(&fact) {
+    for s in screens(&fact).into_iter().filter(|s| wanted(s.name)) {
         for (golden, anchors) in [(s.wide, &WIDE_ANCHORS[..]), (s.narrow, &NARROW_ANCHORS[..])] {
             let (frame, _) = golden_nodes(golden);
             let name = format!("{}-ouro-{golden}", s.name);
@@ -460,6 +470,9 @@ fn display_the_frame_of_every_screen_matches_its_golden_within_one_pixel() {
 #[test]
 #[ignore = "needs a virtual display and the app built: see the module's note"]
 fn display_the_first_use_fits_and_matches_its_frame() {
+    if !wanted("first-use") {
+        return;
+    }
     let mut w = World::new();
     w.start();
     let mut problems = Vec::new();
