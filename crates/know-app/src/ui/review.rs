@@ -2,6 +2,10 @@
 //! the design's tabs, the chosen item in the middle (the source first, the text that goes to memory, where it lands),
 //! the decisions at the foot, and the quarantine and the batch on the right.
 //!
+//! Each tab is the service's own list of its kinds (`reviews --kind K`, one call per kind, merged oldest first and
+//! paged by a cursor per kind) and its count is the service's total (`--limit 0`, one light call per kind); at 480 px
+//! the tabs are the "Tudo ▾" menu.
+//!
 //! Real today: the list (`reviews`), each item whole (`review`), "Aprovar na memória" with the one-time key
 //! (`confirmar`, through `confirm.rs`), "Pedir nova chave" (`reissue`) and "Rejeitar" (`reject`). Editing, keeping as
 //! a hypothesis and batches wait for the service (R3 of docs/TELAS-PEDIDOS-SERVICO.md) and say so.
@@ -21,19 +25,26 @@ use super::widgets::{self, button, hbox, icon, label, line_height, vbox, Kind as
 use super::{Ctx, Layout, Section};
 use crate::api::ApiError;
 use crate::i18n::{tr, trf};
-use crate::queue::{self, HeldPage, QueuePage, ReviewDetail, ReviewRow, Tab};
+use crate::queue::{self, HeldPage, QueuePage, ReviewDetail, ReviewRow, Tab, TabCounts};
 use crate::vm::{EngineState, Tone};
 
 pub const KEY: &str = "review";
 
 pub const CSS: &str = r#"
+.rv-list-card { background: @k_surface; border: 1px solid @k_border; border-radius: 8px; }
 .rv-row { padding: 9px 10px; border-radius: 6px; }
 window.mind button.flat.rv-row.sel { background: @k_raised; }
-window.mind button.flat.rv-held-banner { border: 1px solid alpha(@k_coral, 0.7); border-radius: 6px; padding: 8px 10px; }
-.rv-check { border: 1px solid @k_border; border-radius: 3px; min-width: 12px; min-height: 12px; }
+window.mind box button.flat.rv-held-banner { background: @k_surface; border: 1px solid alpha(@k_coral, 0.7); border-radius: 6px; padding: 8px 10px; min-height: 0; }
+.rv-check { background: @k_field; border: 1px solid @k_border; border-radius: 4px; min-width: 14px; min-height: 14px; }
 .rv-row .rv-lock { color: @k_coral; }
-button.rv-tab { padding: 4px 8px; border-radius: 4px; font-size: 12px; color: @k_muted; min-height: 0; background: none; border: none; }
-button.rv-tab.on { background: @k_surface2; color: @k_text; font-weight: 600; }
+button.rv-tab { padding: 0 10px; min-height: 28px; border-radius: 4px; font-size: 12px; color: @k_muted; background: none; border: none; box-shadow: none; }
+button.rv-tab:hover { background: alpha(@k_raised, 0.5); }
+button.rv-tab.on { background: @k_raised; color: @k_text; font-weight: 600; }
+button.rv-tab.tight { padding: 0 6px; }
+menubutton.rv-filter > button { min-height: 28px; padding: 0 8px 0 10px; border-radius: 4px; background: @k_control; border: none; box-shadow: none; color: @k_muted; font-size: 12px; }
+menubutton.rv-filter > button:hover, menubutton.rv-filter > button:checked { background: @k_raised; }
+window.mind popover button.flat.menuitem.rv-filter-item { min-width: 128px; }
+window.mind popover button.flat.menuitem.rv-filter-item.on { background: @k_raised; font-weight: 600; }
 .rv-field { background: @k_bg; border: 1px solid @k_border; border-radius: 4px; padding: 9px 12px; }
 .rv-held { border: 1px solid alpha(@k_coral, 0.55); border-radius: 6px; padding: 10px; }
 .rv-held .rv-held-title { color: @k_coral; font-weight: 600; font-size: 12px; }
@@ -60,8 +71,26 @@ pub struct ReviewPage {
     layout: Cell<Layout>,
     /// Narrow: the chosen item fills the page (the list comes back with "‹ Fila").
     focused: Cell<bool>,
+    /// Narrow: the person opened the chosen item (the automatic first choice is not marked in the list).
+    picked: Cell<bool>,
     count: gtk::Label,
+    /// The list's head (title, count, order or filter, banner, tabs), the rules around the rows and the foot: a
+    /// card with insets when wide, flat on the page at 480 px.
+    head_box: gtk::Box,
+    rules: [gtk::Box; 2],
+    scroll: gtk::ScrolledWindow,
+    foot: gtk::Box,
+    foot_note: gtk::Box,
+    foot_reason: gtk::Label,
+    batch: gtk::Button,
+    order_note: gtk::Label,
     tabs: gtk::Box,
+    /// The tabs as a menu ("Tudo ▾"): at 480 px, and wide when the counts make the row too long for the column.
+    filter: gtk::MenuButton,
+    filter_label: gtk::Label,
+    filter_items: gtk::Box,
+    /// Whether the tab row fits the wide column with the counts it shows now.
+    tabs_fit: Cell<bool>,
     list: gtk::Box,
     more: gtk::Button,
     center: gtk::Box,
@@ -70,16 +99,27 @@ pub struct ReviewPage {
     approve: Rc<Approve>,
     reject: Rc<Act>,
     tab: Cell<Tab>,
+    /// The chosen tab's list, as the service pages it (`reviews --kind K` for each kind of the tab).
     page: RefCell<Option<Result<QueuePage, ApiError>>>,
+    /// The service's count of every tab (`None` until it answers, or when it fails: no number is guessed).
+    counts: RefCell<Option<TabCounts>>,
     held: RefCell<Option<HeldPage>>,
     selected: RefCell<Option<String>>,
     detail: RefCell<Detail>,
     state: RefCell<EngineState>,
     gen_list: Cell<u64>,
+    gen_counts: Cell<u64>,
     gen_detail: Cell<u64>,
     gen_held: Cell<u64>,
     generation: Cell<u64>,
 }
+
+/// The wide list column (the design's 420 px) and what its tab row may take inside the 12 px insets and the border.
+const LIST_WIDE: i32 = 420;
+const TABS_ROOM: i32 = LIST_WIDE - 2 * 12 - 2;
+/// A tab's side insets (`button.rv-tab` and `button.rv-tab.tight` in [`CSS`]).
+const TAB_PAD: i32 = 10;
+const TAB_PAD_TIGHT: i32 = 6;
 
 impl ReviewPage {
     pub fn build(ctx: Rc<Ctx>) -> Rc<dyn Page> {
@@ -93,20 +133,43 @@ impl ReviewPage {
 
         // left: the queue
         let left = vbox(0);
-        left.add_css_class("xcard");
         left.set_widget_name("review-list");
         left.set_hexpand(false);
+        let head_box = vbox(0);
         let head = hbox(8);
+        // the design's head row is as tall as its menu (28 px), wide or narrow
+        head.set_size_request(-1, 28);
         let t = label(tr("Review queue"), &["sh-panel-title"]);
         line_height(&t, 18);
+        t.set_valign(gtk::Align::Center);
         head.append(&t);
         let count = label("—", &["sh-count", "warn", "tnum"]);
         count.set_widget_name("review-count");
         count.set_valign(gtk::Align::Center);
         head.append(&count);
         head.append(&widgets::spacer());
-        head.append(&label(tr("oldest first"), &["xnote"]));
-        left.append(&head);
+        let order_note = label(tr("oldest first"), &["xnote"]);
+        order_note.set_valign(gtk::Align::Center);
+        head.append(&order_note);
+        let filter_label = label(Tab::All.label(), &[]);
+        let filter_inner = hbox(6);
+        filter_inner.append(&filter_label);
+        filter_inner.append(&icon("chevdown", 8, &["muted-fg"]));
+        let filter = gtk::MenuButton::new();
+        filter.add_css_class("rv-filter");
+        filter.set_widget_name("review-filter");
+        filter.set_child(Some(&filter_inner));
+        filter.set_valign(gtk::Align::Center);
+        filter.set_always_show_arrow(false);
+        filter.set_visible(false);
+        let filter_items = vbox(2);
+        filter_items.set_widget_name("review-filter-items");
+        let pop = gtk::Popover::new();
+        pop.set_has_arrow(false);
+        pop.set_child(Some(&filter_items));
+        filter.set_popover(Some(&pop));
+        head.append(&filter);
+        head_box.append(&head);
         let held_banner = gtk::Button::new();
         held_banner.add_css_class("flat");
         held_banner.add_css_class("rv-held-banner");
@@ -117,11 +180,19 @@ impl ReviewPage {
             let c = ctx.clone();
             held_banner.connect_clicked(move |_| c.go(Section::Quarantine));
         }
-        left.append(&held_banner);
+        head_box.append(&held_banner);
         let tabs = hbox(2);
-        tabs.set_margin_top(12);
+        tabs.set_margin_top(10);
         tabs.set_widget_name("review-tabs");
-        left.append(&tabs);
+        head_box.append(&tabs);
+        left.append(&head_box);
+        let rule = || {
+            let r = hbox(0);
+            r.add_css_class("xdivider");
+            r
+        };
+        let rules = [rule(), rule()];
+        left.append(&rules[0]);
         let list = vbox(2);
         list.set_widget_name("review-rows");
         let more = button(tr("Show more"), Btn::Flat);
@@ -133,17 +204,19 @@ impl ReviewPage {
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroll.set_vexpand(true);
-        scroll.set_margin_top(10);
         scroll.set_child(Some(&lcol));
         left.append(&scroll);
+        left.append(&rules[1]);
         let foot = hbox(8);
-        foot.set_margin_top(10);
+        let foot_note = hbox(8);
+        foot_note.set_hexpand(true);
         let fi = icon("filter", 12, &["muted-fg"]);
-        foot.append(&fi);
+        foot_note.append(&fi);
         let ft = widgets::ellipsized(tr("Batch only with a filter and a sample"), &["xnote"]);
-        ft.set_hexpand(true);
-        foot.append(&ft);
+        foot_note.append(&ft);
+        foot.append(&foot_note);
         let batch = button(tr("Approve in batch…"), Btn::Secondary);
+        batch.set_widget_name("btn-batch");
         batch.set_sensitive(false);
         batch.set_tooltip_text(Some(tr(
             "Not available yet: the service does not approve in batch.",
@@ -151,12 +224,12 @@ impl ReviewPage {
         foot.append(&batch);
         left.append(&foot);
         // the reason is written, not only in a tooltip (the side column with the batch card hides at 480 px)
-        let fr = widgets::wrapping(
+        let foot_reason = widgets::wrapping(
             tr("Not available yet: the service does not approve in batch."),
             &["xnote"],
         );
-        fr.set_margin_top(4);
-        left.append(&fr);
+        foot_reason.set_margin_top(4);
+        left.append(&foot_reason);
 
         // middle: the chosen item
         let center = vbox(12);
@@ -277,8 +350,21 @@ impl ReviewPage {
             held_banner,
             layout: Cell::new(Layout::Wide),
             focused: Cell::new(false),
+            picked: Cell::new(false),
             count,
+            head_box,
+            rules,
+            scroll,
+            foot,
+            foot_note,
+            foot_reason,
+            batch,
+            order_note,
             tabs,
+            filter,
+            filter_label,
+            filter_items,
+            tabs_fit: Cell::new(true),
             list,
             more,
             center,
@@ -288,11 +374,13 @@ impl ReviewPage {
             reject,
             tab: Cell::new(Tab::All),
             page: RefCell::new(None),
+            counts: RefCell::new(None),
             held: RefCell::new(None),
             selected: RefCell::new(None),
             detail: RefCell::new(Detail::None),
             state: RefCell::new(EngineState::Starting),
             gen_list: Cell::new(0),
+            gen_counts: Cell::new(0),
             gen_detail: Cell::new(0),
             gen_held: Cell::new(0),
             generation: Cell::new(0),
@@ -328,9 +416,28 @@ impl ReviewPage {
                 p.load_more();
             }
         });
+        page.shape_list();
         page.render_list();
         page.render_detail();
+        page.test_aid();
         page
+    }
+
+    /// Test aid for the captures, never set in the real app: `KALANGO_MIND_ABA_FILA=<tab key>` opens the queue on
+    /// that tab, `menu` opens the "Tudo ▾" menu 3.5 s after the start (the counts are in by then; the menu opens
+    /// under itself, centred: on X11 any other placement of a popover keeps it from showing).
+    fn test_aid(self: &Rc<Self>) {
+        let Ok(v) = std::env::var("KALANGO_MIND_ABA_FILA") else {
+            return;
+        };
+        if let Some(t) = Tab::ALL.into_iter().find(|t| t.key() == v) {
+            self.tab.set(t);
+        } else if v == "menu" {
+            let menu = self.filter.clone();
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(3500), move || {
+                menu.popup();
+            });
+        }
     }
 
     fn next(&self) -> u64 {
@@ -339,24 +446,62 @@ impl ReviewPage {
         g
     }
 
+    /// The chosen tab from its first page, the counts of every tab and the quarantine.
     fn refresh(&self) {
+        self.load_tab(false);
         let g = self.next();
-        self.gen_list.set(g);
-        extra::submit(&self.ctx, KEY, g, |sock| queue::pending(sock, 0));
+        self.gen_counts.set(g);
+        extra::submit(&self.ctx, KEY, g, queue::tab_counts);
         let g = self.next();
         self.gen_held.set(g);
         extra::submit(&self.ctx, KEY, g, queue::quarantine);
     }
 
+    /// The first page of the chosen tab from the service. `clear`: the rows of another tab leave at once.
+    fn load_tab(&self, clear: bool) {
+        let tab = self.tab.get();
+        if clear {
+            *self.page.borrow_mut() = None;
+        }
+        let g = self.next();
+        self.gen_list.set(g);
+        extra::submit(&self.ctx, KEY, g, move |sock| {
+            queue::tab_page(sock, tab, &tab.start())
+        });
+    }
+
+    /// The next page of the chosen tab, from where each of its kinds stopped.
     fn load_more(&self) {
-        let offset = match &*self.page.borrow() {
-            Some(Ok(p)) => p.rows.len(),
+        let (tab, cursors) = match &*self.page.borrow() {
+            Some(Ok(p)) => (p.tab, p.cursors.clone()),
             _ => return,
         };
         let g = self.next();
         self.gen_list.set(g);
         self.more.set_sensitive(false);
-        extra::submit(&self.ctx, KEY, g, move |sock| queue::pending(sock, offset));
+        extra::submit(&self.ctx, KEY, g, move |sock| {
+            queue::tab_page(sock, tab, &cursors)
+        });
+    }
+
+    fn choose(self: &Rc<Self>, t: Tab) {
+        if t == self.tab.get() {
+            return;
+        }
+        self.tab.set(t);
+        self.load_tab(true);
+        self.render_list();
+    }
+
+    /// The count of a tab: the service's totals, or the total of the tab's own list while they are not there.
+    fn count_of(&self, t: Tab) -> Option<u64> {
+        if let Some(n) = self.counts.borrow().as_ref().and_then(|c| c.get(t)) {
+            return Some(n);
+        }
+        match &*self.page.borrow() {
+            Some(Ok(p)) if p.tab == t => Some(p.total),
+            _ => None,
+        }
     }
 
     /// Wide: the three columns. Narrow: the list, or the chosen item with "‹ Fila" (the design's 480 px screen).
@@ -370,6 +515,49 @@ impl ReviewPage {
             .set_visible(!wide && self.held.borrow().as_ref().is_some_and(|h| h.total > 0));
         if let Some(b) = self.mid.first_child() {
             b.set_visible(focused);
+        }
+        // the tab row when it fits the wide column; otherwise the same tabs in the "Tudo ▾" menu
+        let row = wide && self.tabs_fit.get();
+        self.tabs.set_visible(row);
+        self.order_note.set_visible(row);
+        self.filter.set_visible(!row);
+    }
+
+    /// Wide: the design's card (12 px insets, the rows 6 px from its edge, rules under the head and over the foot).
+    /// Narrow: the list lies on the page, and "Aprovar em lote…" takes the whole width.
+    fn shape_list(&self) {
+        let wide = self.layout.get() == Layout::Wide;
+        if wide {
+            self.left.add_css_class("rv-list-card");
+        } else {
+            self.left.remove_css_class("rv-list-card");
+        }
+        let (pad, inset) = if wide { (12, 6) } else { (0, 0) };
+        for w in [
+            self.head_box.upcast_ref::<gtk::Widget>(),
+            self.foot.upcast_ref(),
+            self.foot_reason.upcast_ref(),
+        ] {
+            w.set_margin_start(pad);
+            w.set_margin_end(pad);
+        }
+        self.head_box.set_margin_top(pad);
+        self.head_box.set_margin_bottom(10);
+        for r in &self.rules {
+            r.set_visible(wide);
+        }
+        self.scroll.set_margin_start(inset);
+        self.scroll.set_margin_end(inset);
+        self.scroll.set_margin_top(inset);
+        self.foot.set_margin_top(if wide { 6 } else { 10 });
+        self.foot.set_margin_bottom(if wide { 6 } else { 0 });
+        self.foot_reason
+            .set_margin_bottom(if wide { 10 } else { 0 });
+        self.foot_note.set_visible(wide);
+        self.batch.set_hexpand(!wide);
+        // the design's 480 px button reads from the left
+        if let Some(l) = self.batch.child().and_downcast::<gtk::Label>() {
+            l.set_xalign(if wide { 0.5 } else { 0.0 });
         }
     }
 
@@ -385,6 +573,7 @@ impl ReviewPage {
         match rows.first() {
             Some(r) => {
                 let id = r.item.id.clone();
+                self.picked.set(false);
                 self.select(&id);
             }
             None => {
@@ -426,67 +615,106 @@ impl ReviewPage {
         self.ctx.refresh();
     }
 
+    /// The chosen tab's rows (its own page from the service; nothing while it loads). A row of another kind never
+    /// shows, even if a service answered without filtering.
     fn visible_rows(&self) -> Vec<ReviewRow> {
+        let tab = self.tab.get();
         match &*self.page.borrow() {
-            Some(Ok(p)) => p
+            Some(Ok(p)) if p.tab == tab => p
                 .rows
                 .iter()
-                .filter(|r| self.tab.get().holds(&r.item.kind))
+                .filter(|r| tab.holds(&r.item.kind))
                 .cloned()
                 .collect(),
             _ => Vec::new(),
         }
     }
 
-    fn render_tabs(self: &Rc<Self>) {
+    /// The head of the list: the queue's count, the tab row and the "Tudo ▾" menu, with the service's counts.
+    fn render_head(self: &Rc<Self>) {
+        self.count.set_text(
+            &self
+                .count_of(Tab::All)
+                .map_or_else(|| "—".to_owned(), crate::vault_view::group),
+        );
+        let current = self.tab.get();
+        self.filter_label.set_text(current.label());
         widgets::clear(&self.tabs);
-        let page = self.page.borrow();
-        let rows: &[ReviewRow] = match &*page {
-            Some(Ok(p)) => &p.rows,
-            _ => &[],
-        };
-        // a kind's count is known only when the whole queue is loaded (the service counts only the total)
-        let complete = matches!(&*page, Some(Ok(p)) if p.rows.len() as u64 >= p.total);
+        widgets::clear(&self.filter_items);
+        let mut need = 0;
         for t in Tab::ALL {
-            let text = if t == Tab::All {
-                let n = match &*page {
-                    Some(Ok(p)) => p.total as usize,
-                    _ => 0,
-                };
-                format!("{} {n}", t.label())
-            } else if complete {
-                format!("{} {}", t.label(), queue::tab_count(rows, t))
-            } else {
-                t.label().to_owned()
+            let n = self.count_of(t).map(crate::vault_view::group);
+            // no number when the service did not count it (never a count of what happens to be loaded)
+            let text = match &n {
+                Some(n) => format!("{} {n}", t.label()),
+                None => t.label().to_owned(),
             };
             let b = gtk::Button::with_label(&text);
             b.add_css_class("rv-tab");
             b.set_widget_name(&format!("tab-{}", t.key()));
-            if t == self.tab.get() {
+            if t == current {
                 b.add_css_class("on");
             }
             let w = Rc::downgrade(self);
             b.connect_clicked(move |_| {
                 if let Some(p) = w.upgrade() {
-                    p.tab.set(t);
-                    p.fit_selection();
+                    p.choose(t);
                 }
             });
             self.tabs.append(&b);
+            need += b.measure(gtk::Orientation::Horizontal, -1).0 + self.tabs.spacing();
+
+            let item = gtk::Button::new();
+            item.add_css_class("menuitem");
+            item.add_css_class("flat");
+            item.add_css_class("rv-filter-item");
+            item.set_widget_name(&format!("filter-{}", t.key()));
+            if t == current {
+                item.add_css_class("on");
+            }
+            let row = hbox(10);
+            let l = label(t.label(), &[]);
+            l.set_hexpand(true);
+            row.append(&l);
+            if let Some(n) = &n {
+                row.append(&label(n, &["tnum", "muted"]));
+            }
+            item.set_child(Some(&row));
+            let w = Rc::downgrade(self);
+            let menu = self.filter.clone();
+            item.connect_clicked(move |_| {
+                menu.popdown();
+                if let Some(p) = w.upgrade() {
+                    p.choose(t);
+                }
+            });
+            self.filter_items.append(&item);
         }
+        // the design's 10 px insets, 6 px when the counts make the row long (the design's own row of one-digit
+        // counts already passes its 396 px), the menu when not even that fits
+        let need = need - self.tabs.spacing();
+        let spare = 2 * (TAB_PAD - TAB_PAD_TIGHT) * Tab::ALL.len() as i32;
+        let tight = need > TABS_ROOM && need - spare <= TABS_ROOM;
+        if tight {
+            let mut c = self.tabs.first_child();
+            while let Some(w) = c {
+                w.add_css_class("tight");
+                c = w.next_sibling();
+            }
+        }
+        self.tabs_fit
+            .set(need - if tight { spare } else { 0 } <= TABS_ROOM);
+        self.arrange();
     }
 
     fn render_list(self: &Rc<Self>) {
-        self.render_tabs();
+        self.render_head();
         widgets::clear(&self.list);
         let state = self.state.borrow().clone();
         let page_total = match &*self.page.borrow() {
             Some(Ok(p)) => Some((p.total, p.rows.len())),
             _ => None,
         };
-        self.count.set_text(
-            &page_total.map_or_else(|| "—".to_owned(), |(t, _)| crate::vault_view::group(t)),
-        );
         match &*self.page.borrow() {
             None if !state.is_ready() => {
                 self.list.append(&kit::empty_block(
@@ -511,8 +739,9 @@ impl ReviewPage {
             Some(Ok(_)) => {}
         }
         let rows = self.visible_rows();
+        let tab = self.tab.get();
         if matches!(&*self.page.borrow(), Some(Ok(_))) && rows.is_empty() {
-            let (t, x) = if self.tab.get() == Tab::All {
+            let (t, x) = if tab == Tab::All {
                 (tr("Nothing waits for you"), tr("What the agents propose and what the vault needs you to decide appears here."))
             } else {
                 (
@@ -520,17 +749,31 @@ impl ReviewPage {
                     tr("The other tabs may have items."),
                 )
             };
-            self.list
-                .append(&kit::empty_block("review-empty", "check", t, x));
+            let empty = kit::empty_block("review-empty", "check", t, x);
+            // lessons and merges are the plan's kinds: the service filters them but never writes one yet
+            if let (Some(why), Some(col)) =
+                (not_yet(tab), empty.last_child().and_downcast::<gtk::Box>())
+            {
+                let chip = kit::soon_chip(why);
+                chip.set_halign(gtk::Align::Start);
+                chip.set_margin_top(6);
+                col.append(&chip);
+                let s = widgets::wrapping(why, &["xnote"]);
+                s.set_widget_name("review-tab-soon");
+                col.append(&s);
+            }
+            self.list.append(&empty);
         }
         let selected = self.selected.borrow().clone();
+        // narrow: only an item the person opened is marked (the design's 480 px list marks none)
+        let mark = self.layout.get() == Layout::Wide || self.picked.get();
         for (i, r) in rows.iter().enumerate() {
-            self.list
-                .append(&self.row(i, r, selected.as_deref() == Some(r.item.id.as_str())));
+            let on = mark && selected.as_deref() == Some(r.item.id.as_str());
+            self.list.append(&self.row(i, r, on));
         }
         self.more.set_sensitive(true);
         self.more
-            .set_visible(page_total.is_some_and(|(t, n)| t as usize > n));
+            .set_visible(page_total.is_some_and(|(t, n)| t > n as u64));
     }
 
     fn row(self: &Rc<Self>, i: usize, r: &ReviewRow, on: bool) -> gtk::Button {
@@ -558,7 +801,8 @@ impl ReviewPage {
         col.set_hexpand(true);
         let title = widgets::wrapping(&queue::row_title(r), &["t12", "medium"]);
         title.set_max_width_chars(1);
-        line_height(&title, 16);
+        // the design's row title is a 15 px line
+        line_height(&title, 15);
         col.append(&title);
         let meta = hbox(6);
         meta.append(&widgets::chip(&queue::kind_chip(&r.item.kind)));
@@ -594,6 +838,7 @@ impl ReviewPage {
                     p.focused.set(true);
                     p.arrange();
                 }
+                p.picked.set(true);
                 p.select(&id);
             }
         });
@@ -802,9 +1047,13 @@ impl ReviewPage {
                 ),
                 &["t12"],
             );
+            // the design's banner is 33 px: a 15 px line in 8 px insets
+            line_height(&t, 15);
             t.set_hexpand(true);
             b.append(&t);
-            b.append(&label("›", &["muted"]));
+            let more = label("›", &["muted"]);
+            line_height(&more, 15);
+            b.append(&more);
             b
         }));
         self.held_banner
@@ -834,6 +1083,19 @@ impl ReviewPage {
             ));
             self.held_box.append(&c);
         }
+    }
+}
+
+/// Why a tab is empty for now: the service filters its kind (`reviews --kind`) but writes no review of it yet.
+fn not_yet(tab: Tab) -> Option<&'static str> {
+    match tab {
+        Tab::Lessons => Some(tr(
+            "Not available yet: the service does not propose lessons for review.",
+        )),
+        Tab::Merges => Some(tr(
+            "Not available yet: the service does not propose merges for review.",
+        )),
+        _ => None,
     }
 }
 
@@ -907,10 +1169,16 @@ impl Page for ReviewPage {
         } else {
             gtk::Orientation::Vertical
         });
-        self.left.set_size_request(if wide { 420 } else { -1 }, -1);
+        self.left
+            .set_size_request(if wide { LIST_WIDE } else { -1 }, -1);
         self.left.set_vexpand(true);
         self.side.set_size_request(if wide { 330 } else { -1 }, -1);
+        self.shape_list();
         self.arrange();
+        // the marks and the menu follow the layout
+        if let Some(me) = self.me.upgrade() {
+            me.render_list();
+        }
     }
 
     fn set_state(&self, s: &EngineState) {
@@ -927,18 +1195,30 @@ impl Page for ReviewPage {
             Ok(r) => {
                 if generation == self.gen_list.get() {
                     let r = r.map(|mut p| {
-                        // a "show more" page appends to what is listed
+                        // a "show more" page appends to what the same tab lists
                         if p.offset > 0 {
                             if let Some(Ok(old)) = &*self.page.borrow() {
-                                let mut rows = old.rows.clone();
-                                rows.append(&mut p.rows);
-                                p.rows = rows;
+                                if old.tab == p.tab {
+                                    let mut rows = old.rows.clone();
+                                    rows.append(&mut p.rows);
+                                    p.rows = rows;
+                                }
                             }
                         }
                         p
                     });
                     *self.page.borrow_mut() = Some(r);
                     me.fit_selection();
+                }
+                return;
+            }
+            Err(p) => p,
+        };
+        let payload = match extra::take_or::<TabCounts>(payload) {
+            Ok(r) => {
+                if generation == self.gen_counts.get() {
+                    *self.counts.borrow_mut() = r.ok();
+                    me.render_head();
                 }
                 return;
             }

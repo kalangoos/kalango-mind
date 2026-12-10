@@ -4,6 +4,7 @@
 //! `service_tests.rs`, against the real service. Nothing here confirms: the protected click is `confirm.rs`.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 
@@ -16,6 +17,10 @@ use crate::vm::{Chip, Tone};
 
 /// One page of the queue asks for this many items (each item of a fact also costs one `show`).
 pub const PAGE: usize = 50;
+
+/// At most this many calls to the service at once from one page load (the `show` of each row, a tab's kinds, the
+/// counts): well under what the service accepts from one process (`KALANGO_KNOWD_MAX_CONN`, 32 by default).
+pub const AT_ONCE: usize = 8;
 
 // ---- review queue
 
@@ -64,13 +69,37 @@ pub struct ReviewRow {
     pub fact: Option<AssertionView>,
 }
 
-/// One page of the pending queue.
+/// One page of a tab of the pending queue.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QueuePage {
+    /// The tab the page was asked for.
+    pub tab: Tab,
     pub rows: Vec<ReviewRow>,
-    /// Everything pending, as the service counts it (beyond this page).
+    /// Everything pending in the tab, as the service counts it (beyond this page): the sum of its kinds' totals.
     pub total: u64,
+    /// How many rows of the tab were listed before this page (0: the first page).
     pub offset: usize,
+    /// Where the tab's list stands after this page, one cursor per kind: what "Show more" asks next.
+    pub cursors: Vec<Cursor>,
+}
+
+/// How far one kind of a tab is listed. The service pages each kind on its own (`reviews --kind K` takes one kind),
+/// so a tab of several kinds keeps one cursor per kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    /// The service's kind (`--kind`); `None` lists every kind ("All").
+    pub kind: Option<&'static str>,
+    /// How many of its items are listed.
+    pub offset: usize,
+    /// How many it has pending, as the service counted it last (`None` before the first answer).
+    pub total: Option<u64>,
+}
+
+impl Cursor {
+    /// Whether the service already said there is nothing more of this kind (no call needed).
+    pub fn done(&self) -> bool {
+        self.total.is_some_and(|t| self.offset as u64 >= t)
+    }
 }
 
 /// `review <id> --json`: the item with its whole detail (and the assertion, for a fact).
@@ -83,8 +112,9 @@ pub struct ReviewDetail {
 }
 
 /// The tabs of the design: Tudo, Lições, Fatos, Fusões, Conflitos, Cofre.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
+    #[default]
     All,
     Lessons,
     Facts,
@@ -125,22 +155,155 @@ impl Tab {
         }
     }
 
+    /// The service's review kinds this tab lists, each asked with `reviews --kind K`; none for "All" (no filter,
+    /// every kind, also those no tab names). `licao` and `fusao` are the plan's kinds: the service has the filter
+    /// but writes no review of them yet.
+    pub fn kinds(self) -> &'static [&'static str] {
+        match self {
+            Tab::All => &[],
+            Tab::Lessons => &["licao"],
+            Tab::Facts => &["fato", "expirada"],
+            Tab::Merges => &["fusao"],
+            Tab::Conflicts => &["conflito"],
+            Tab::Vault => &["cofre", "procedencia", "quarentena"],
+        }
+    }
+
     /// Whether a review of `kind` belongs in this tab (every kind is in "All").
     pub fn holds(self, kind: &str) -> bool {
-        match self {
-            Tab::All => true,
-            Tab::Lessons => kind == "licao",
-            Tab::Facts => kind == "fato" || kind == "expirada",
-            Tab::Merges => kind == "fusao",
-            Tab::Conflicts => kind == "conflito",
-            Tab::Vault => matches!(kind, "cofre" | "procedencia" | "quarentena"),
-        }
+        self == Tab::All || self.kinds().contains(&kind)
+    }
+
+    /// The cursors the tab's list starts from: one per kind ("All": one with no kind), nothing listed.
+    pub fn start(self) -> Vec<Cursor> {
+        let kinds: Vec<Option<&'static str>> = if self.kinds().is_empty() {
+            vec![None]
+        } else {
+            self.kinds().iter().copied().map(Some).collect()
+        };
+        kinds
+            .into_iter()
+            .map(|kind| Cursor {
+                kind,
+                offset: 0,
+                total: None,
+            })
+            .collect()
     }
 }
 
-/// How many rows of the page each tab holds.
-pub fn tab_count(rows: &[ReviewRow], tab: Tab) -> usize {
-    rows.iter().filter(|r| tab.holds(&r.item.kind)).count()
+/// The arguments of `reviews` for the pending items of one kind (or of every kind) from `offset`, `limit` at most.
+/// `--limit 0` is the light call that only counts.
+pub fn reviews_args(kind: Option<&str>, limit: usize, offset: usize) -> Vec<String> {
+    let mut a = vec!["reviews".to_owned()];
+    if let Some(k) = kind {
+        a.push("--kind".into());
+        a.push(k.into());
+    }
+    a.extend([
+        "--state".into(),
+        "pendente".into(),
+        "--limit".into(),
+        limit.to_string(),
+        "--offset".into(),
+        offset.to_string(),
+    ]);
+    a
+}
+
+/// The pending count of each tab, from the service's totals.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TabCounts(pub Vec<(Tab, u64)>);
+
+impl TabCounts {
+    pub fn get(&self, tab: Tab) -> Option<u64> {
+        self.0.iter().find(|(t, _)| *t == tab).map(|(_, n)| *n)
+    }
+}
+
+/// Every kind a tab names, once each (the tabs' kinds never overlap).
+pub fn tab_kinds() -> Vec<&'static str> {
+    Tab::ALL.iter().flat_map(|t| t.kinds()).copied().collect()
+}
+
+/// The counts of the tabs from the service's totals: "All" is the service's own total (it counts kinds no tab names
+/// too), every other tab the sum of its kinds'. A kind missing from `per_kind` leaves its tab without a count.
+pub fn tab_totals(all: u64, per_kind: &[(&str, u64)]) -> TabCounts {
+    let mut out = vec![(Tab::All, all)];
+    for t in Tab::ALL.into_iter().filter(|t| *t != Tab::All) {
+        let mut sum = 0;
+        let mut known = true;
+        for k in t.kinds() {
+            match per_kind.iter().find(|(x, _)| x == k) {
+                Some((_, n)) => sum += n,
+                None => known = false,
+            }
+        }
+        if known {
+            out.push((t, sum));
+        }
+    }
+    TabCounts(out)
+}
+
+/// Runs `f` on every item with at most `at_once` running together (scoped threads that take the next item in turn,
+/// on the calling thread's behalf), and gives the answers back in the items' order.
+pub fn map_bounded<T: Sync, R: Send>(
+    items: &[T],
+    at_once: usize,
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let width = at_once.clamp(1, items.len().max(1));
+    if width == 1 {
+        return items.iter().map(f).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut done: Vec<(usize, R)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..width)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(x) = items.get(i) else { break };
+                        mine.push((i, f(x)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    done.sort_unstable_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
+}
+
+/// Oldest first across the kinds of a tab: takes the oldest head of the lists (each already oldest first, as the
+/// service orders it) until `limit` items. Returns them and how many came from each list, always a prefix of it,
+/// so the cursors stay exact page after page.
+pub fn merge_oldest(
+    mut lists: Vec<Vec<ReviewItem>>,
+    limit: usize,
+) -> (Vec<ReviewItem>, Vec<usize>) {
+    let mut taken = vec![0; lists.len()];
+    let mut out = Vec::new();
+    while out.len() < limit {
+        // the first list wins a tie, so the order never depends on how the answers arrived
+        let oldest = lists
+            .iter()
+            .zip(&taken)
+            .enumerate()
+            .filter_map(|(i, (l, &n))| l.get(n).map(|h| (i, h)))
+            .min_by(|(_, a), (_, b)| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)))
+            .map(|(i, _)| i);
+        let Some(i) = oldest else { break };
+        out.push(std::mem::take(&mut lists[i][taken[i]]));
+        taken[i] += 1;
+    }
+    (out, taken)
 }
 
 /// The chip of a review's kind ("Fato novo", "Cofre", …).
@@ -387,29 +550,96 @@ fn fact_of(sock: &Path, reference: &str) -> Option<AssertionView> {
     explore::parse_fact(&v).ok()
 }
 
-/// `reviews --state pendente` from `offset`, with the fact of each row.
+/// `reviews` of one kind (or of every kind), pending only.
+fn reviews(
+    sock: &Path,
+    kind: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> Result<ReviewsAnswer, ApiError> {
+    let args = reviews_args(kind, limit, offset);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    call_json(sock, &args, daemon::timeout())
+}
+
+/// Every pending item ("All") from `offset`, with the fact of each row (what the service tests read).
+#[cfg(test)]
 pub fn pending(sock: &Path, offset: usize) -> Result<QueuePage, ApiError> {
-    let (limit, from) = (PAGE.to_string(), offset.to_string());
-    let a: ReviewsAnswer = call_json(
-        sock,
-        &[
-            "reviews", "--state", "pendente", "--limit", &limit, "--offset", &from,
-        ],
-        daemon::timeout(),
-    )?;
-    let rows = a
-        .revisoes
-        .into_iter()
-        .map(|item| {
-            let fact = fact_of(sock, &item.reference);
-            ReviewRow { item, fact }
+    let from = [Cursor {
+        kind: None,
+        offset,
+        total: None,
+    }];
+    page_after(sock, Tab::All, &from, PAGE)
+}
+
+/// The next page of `tab` after `cursors` (from [`Tab::start`] for the first one), with the fact of each row.
+pub fn tab_page(sock: &Path, tab: Tab, cursors: &[Cursor]) -> Result<QueuePage, ApiError> {
+    page_after(sock, tab, cursors, PAGE)
+}
+
+/// [`tab_page`] with pages of `limit` items. Each kind of the tab is asked for `limit` items from its own cursor
+/// (together, a kind already exhausted costs no call); the oldest `limit` of them make the page.
+pub(crate) fn page_after(
+    sock: &Path,
+    tab: Tab,
+    cursors: &[Cursor],
+    limit: usize,
+) -> Result<QueuePage, ApiError> {
+    let answers = map_bounded(cursors, AT_ONCE, |c| {
+        if c.done() {
+            Ok(ReviewsAnswer {
+                total: c.total.unwrap_or_default(),
+                revisoes: Vec::new(),
+            })
+        } else {
+            reviews(sock, c.kind, limit, c.offset)
+        }
+    });
+    let answers = answers.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let total = answers.iter().map(|a| a.total).sum();
+    let totals: Vec<u64> = answers.iter().map(|a| a.total).collect();
+    let (items, taken) = merge_oldest(answers.into_iter().map(|a| a.revisoes).collect(), limit);
+    let next = cursors
+        .iter()
+        .zip(taken.iter().zip(totals))
+        .map(|(c, (n, t))| Cursor {
+            kind: c.kind,
+            offset: c.offset + n,
+            total: Some(t),
         })
         .collect();
+    let facts = map_bounded(&items, AT_ONCE, |item| fact_of(sock, &item.reference));
+    let rows = items
+        .into_iter()
+        .zip(facts)
+        .map(|(item, fact)| ReviewRow { item, fact })
+        .collect();
     Ok(QueuePage {
+        tab,
         rows,
-        total: a.total,
-        offset,
+        total,
+        offset: cursors.iter().map(|c| c.offset).sum(),
+        cursors: next,
     })
+}
+
+/// The count of every tab from the service's totals: one light call (`--limit 0`) for every kind and one for
+/// everything, together.
+pub fn tab_counts(sock: &Path) -> Result<TabCounts, ApiError> {
+    let asks: Vec<Option<&'static str>> = std::iter::once(None)
+        .chain(tab_kinds().into_iter().map(Some))
+        .collect();
+    let answers = map_bounded(&asks, AT_ONCE, |k| reviews(sock, *k, 0, 0).map(|a| a.total));
+    let mut all = 0;
+    let mut per_kind = Vec::new();
+    for (k, n) in asks.iter().zip(answers) {
+        match k {
+            None => all = n?,
+            Some(k) => per_kind.push((*k, n?)),
+        }
+    }
+    Ok(tab_totals(all, &per_kind))
 }
 
 /// `review <id>`: one item, whole.
@@ -689,27 +919,174 @@ mod tests {
 
     #[test]
     fn tabs_hold_their_kinds_and_all_holds_every_kind() {
-        let rows: Vec<ReviewRow> = [
+        assert_eq!(Tab::All.kinds(), &[] as &[&str]);
+        assert_eq!(Tab::Lessons.kinds(), ["licao"]);
+        assert_eq!(Tab::Facts.kinds(), ["fato", "expirada"]);
+        assert_eq!(Tab::Merges.kinds(), ["fusao"]);
+        assert_eq!(Tab::Conflicts.kinds(), ["conflito"]);
+        assert_eq!(Tab::Vault.kinds(), ["cofre", "procedencia", "quarentena"]);
+        // every kind the service writes today has a tab, and no kind is in two tabs
+        let kinds = tab_kinds();
+        for k in [
             "fato",
-            "cofre",
-            "conflito",
-            "quarentena",
             "expirada",
-            "outra",
-        ]
-        .iter()
-        .map(|k| ReviewRow {
-            item: item(k, "", &[], false),
-            fact: None,
-        })
-        .collect();
-        assert_eq!(tab_count(&rows, Tab::All), 6);
-        assert_eq!(tab_count(&rows, Tab::Facts), 2);
-        assert_eq!(tab_count(&rows, Tab::Vault), 2);
-        assert_eq!(tab_count(&rows, Tab::Conflicts), 1);
-        assert_eq!(tab_count(&rows, Tab::Lessons), 0);
+            "cofre",
+            "procedencia",
+            "quarentena",
+            "conflito",
+        ] {
+            assert_eq!(
+                Tab::ALL
+                    .iter()
+                    .filter(|t| **t != Tab::All && t.holds(k))
+                    .count(),
+                1,
+                "{k}"
+            );
+            assert!(kinds.contains(&k));
+        }
+        let mut unique = kinds.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), kinds.len(), "{kinds:?}");
+        assert!(Tab::All.holds("outra") && !Tab::Facts.holds("outra"));
         assert_eq!(kind_chip("fato").text, "New fact");
         assert_eq!(kind_chip("novo-tipo").text, "novo-tipo");
+    }
+
+    #[test]
+    fn a_tab_starts_with_one_cursor_per_kind_and_asks_the_service_by_kind() {
+        let c = Tab::Vault.start();
+        assert_eq!(
+            c.iter().map(|c| c.kind).collect::<Vec<_>>(),
+            [Some("cofre"), Some("procedencia"), Some("quarentena")]
+        );
+        assert!(c
+            .iter()
+            .all(|c| c.offset == 0 && c.total.is_none() && !c.done()));
+        assert_eq!(
+            Tab::All.start(),
+            [Cursor {
+                kind: None,
+                offset: 0,
+                total: None
+            }]
+        );
+        assert_eq!(
+            reviews_args(Some("fato"), 50, 100),
+            [
+                "reviews", "--kind", "fato", "--state", "pendente", "--limit", "50", "--offset",
+                "100"
+            ]
+        );
+        // "All" has no kind; the light call only counts
+        assert_eq!(
+            reviews_args(None, 0, 0),
+            ["reviews", "--state", "pendente", "--limit", "0", "--offset", "0"]
+        );
+        let spent = Cursor {
+            kind: Some("fato"),
+            offset: 3,
+            total: Some(3),
+        };
+        assert!(spent.done());
+    }
+
+    #[test]
+    fn the_tab_counts_add_their_kinds_and_all_is_the_services_own_total() {
+        let c = tab_totals(
+            12,
+            &[
+                ("licao", 0),
+                ("fato", 2),
+                ("expirada", 1),
+                ("fusao", 0),
+                ("conflito", 1),
+                ("cofre", 4),
+                ("procedencia", 1),
+                ("quarentena", 1),
+            ],
+        );
+        assert_eq!(
+            c.get(Tab::All),
+            Some(12),
+            "a kind no tab names is counted in All"
+        );
+        assert_eq!(c.get(Tab::Facts), Some(3));
+        assert_eq!(c.get(Tab::Vault), Some(6));
+        assert_eq!(c.get(Tab::Conflicts), Some(1));
+        assert_eq!(c.get(Tab::Lessons), Some(0));
+        // a kind the service did not count leaves its tab without a number, never a guess
+        let partial = tab_totals(5, &[("fato", 2)]);
+        assert_eq!(partial.get(Tab::Facts), None);
+        assert_eq!(partial.get(Tab::All), Some(5));
+    }
+
+    fn at(id: &str, when: &str) -> ReviewItem {
+        ReviewItem {
+            id: id.into(),
+            created_at: when.into(),
+            ..ReviewItem::default()
+        }
+    }
+
+    #[test]
+    fn the_kinds_of_a_tab_merge_oldest_first_and_only_prefixes_are_taken() {
+        let facts = vec![
+            at("f1", "2026-12-01T10:00:00Z"),
+            at("f2", "2026-12-03T10:00:00Z"),
+        ];
+        let expired = vec![
+            at("e1", "2026-12-02T10:00:00Z"),
+            at("e2", "2026-12-04T10:00:00Z"),
+        ];
+        let (items, taken) = merge_oldest(vec![facts.clone(), expired.clone()], 3);
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["f1", "e1", "f2"]);
+        assert_eq!(taken, [2, 1]);
+        // the next page asks each kind from where it stopped and goes on without a gap or a repeat
+        let (rest, taken) = merge_oldest(vec![facts[2..].to_vec(), expired[1..].to_vec()], 3);
+        assert_eq!(
+            rest.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["e2"]
+        );
+        assert_eq!(taken, [0, 1]);
+        // the same second: the id decides, as the service orders it
+        let (tie, _) = merge_oldest(
+            vec![
+                vec![at("rev-b", "2026-12-01T10:00:00Z")],
+                vec![at("rev-a", "2026-12-01T10:00:00Z")],
+            ],
+            2,
+        );
+        assert_eq!(tie[0].id, "rev-a");
+        let (none, taken) = merge_oldest(vec![Vec::new(), Vec::new()], 5);
+        assert!(none.is_empty() && taken == [0, 0]);
+    }
+
+    #[test]
+    fn the_calls_of_a_page_run_together_bounded_and_keep_the_row_order() {
+        use std::time::Duration;
+        let items: Vec<usize> = (0..40).collect();
+        let running = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        let out = map_bounded(&items, AT_ONCE, |&i| {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            // the first rows take the longest: they finish last, yet stay first
+            std::thread::sleep(Duration::from_millis(((40 - i) % 7) as u64 * 3 + 2));
+            running.fetch_sub(1, Ordering::SeqCst);
+            format!("row-{i}")
+        });
+        assert_eq!(
+            out,
+            items.iter().map(|i| format!("row-{i}")).collect::<Vec<_>>()
+        );
+        let most = most.load(Ordering::SeqCst);
+        assert!(most <= AT_ONCE, "{most} at once");
+        assert!(most > 1, "the calls ran one after another");
+        assert!(map_bounded(&[] as &[u8], AT_ONCE, |x| *x).is_empty());
+        assert_eq!(map_bounded(&[7], AT_ONCE, |x| x + 1), [8]);
     }
 
     #[test]
@@ -728,7 +1105,7 @@ mod tests {
             0.5,
         ));
         assert_eq!(row_title(&r), "Marina prefere PDF");
-        // a word the app does not know is never shown as the service wrote it
+        // a reason the app does not know is said in words, never the service's own word
         assert_eq!(
             reason_text("algo_novo"),
             "a reason this app does not describe yet"
