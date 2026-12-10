@@ -17,6 +17,7 @@ pub mod confirm;
 pub mod lock;
 pub mod peer;
 pub mod server;
+pub mod views;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;

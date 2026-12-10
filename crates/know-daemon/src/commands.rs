@@ -4,6 +4,7 @@
 use clap::{Parser, Subcommand};
 use know_core::i18n::{tr, trf};
 use know_core::{Scope, ScopeFilter};
+use know_store::view::SearchQuery;
 use know_store::{NodeRef, Store};
 use know_vault::import::ImportOptions;
 use know_vault::write::{VaultMode, WritePolicy};
@@ -39,9 +40,47 @@ pub enum Cmd {
         query: String,
         #[arg(long, default_value_t = 10, help = tr("Maximum number of results"))]
         limit: usize,
+        #[arg(long, value_delimiter = ',', help = tr("Only these kinds (entity or note), comma separated"))]
+        kind: Vec<String>,
+        #[arg(long, alias = "state", value_delimiter = ',', help = tr("Only these states: fact, hypothesis, confirmed, record"))]
+        status: Vec<String>,
+        #[arg(long, value_delimiter = ',', help = tr("Only these sources, such as vault:own or external:web"))]
+        source: Vec<String>,
+        #[arg(long, help = tr("Only from this day on (YYYY-MM-DD)"))]
+        since: Option<String>,
+        #[arg(long, help = tr("Only up to this day, inclusive (YYYY-MM-DD)"))]
+        until: Option<String>,
+        #[arg(long, value_delimiter = ',', help = tr("Only these scopes (never more than you may see)"))]
+        scope: Vec<String>,
+        #[arg(long, default_value_t = 0, help = tr("Skip this many results"))]
+        offset: usize,
     },
-    #[command(about = tr("Show a note, an entity or an assertion"))]
+    #[command(about = tr("Show a note, an entity, an assertion or an excerpt (unit:<id>)"))]
     Show { target: String },
+    #[command(about = tr("The vaults: mode, last scan, state and counts"))]
+    Vaults,
+    #[command(about = tr("The review queue (only you)"))]
+    Reviews {
+        #[arg(long, help = tr("Only this kind of review"))]
+        kind: Option<String>,
+        #[arg(long, help = tr("Only this state: pendente, decidido"))]
+        state: Option<String>,
+        #[arg(long, default_value_t = 50, help = tr("Maximum number of results"))]
+        limit: usize,
+        #[arg(long, default_value_t = 0, help = tr("Skip this many results"))]
+        offset: usize,
+    },
+    #[command(about = tr("One review with the item it is about (only you)"))]
+    Review { id: String },
+    #[command(about = tr("Turn a review down: nothing is confirmed (only you)"))]
+    Reject { id: String },
+    #[command(about = tr("Issue a new confirmation token for a pending request (only you)"))]
+    Reissue { review: String },
+    #[command(about = tr("The quarantine of text that gives orders (only you)"))]
+    Quarantine {
+        #[command(subcommand)]
+        cmd: QuarantineCmd,
+    },
     #[command(about = tr("Forget a note, an entity or an assertion, and everything derived only from it"))]
     Forget {
         target: String,
@@ -83,6 +122,21 @@ pub enum Cmd {
         #[arg(long, help = tr("The text was pasted from elsewhere: it goes to the review queue"))]
         pasted: bool,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum QuarantineCmd {
+    #[command(about = tr("List the quarantined excerpts (the only place their text is shown)"))]
+    List {
+        #[arg(long, default_value_t = 50, help = tr("Maximum number of results"))]
+        limit: usize,
+        #[arg(long, default_value_t = 0, help = tr("Skip this many results"))]
+        offset: usize,
+    },
+    #[command(about = tr("Say the excerpt is not an order: it becomes ordinary text, still marked as external"))]
+    Release { id: String },
+    #[command(about = tr("Forget the excerpt for good"))]
+    Drop { id: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -250,6 +304,18 @@ fn resolve_target(st: &Store, t: &str) -> Res<NodeRef> {
     if t.starts_with("ent-") && st.entity(t).map_err(err)?.is_some() {
         return Ok(NodeRef::Entity(t.into()));
     }
+    if let Some(n) = t.strip_prefix("unit:") {
+        let n: i64 = n
+            .parse()
+            .map_err(|_| trf("Nothing found for {target}", &[("target", t.chars().take(80).collect())]))?;
+        let there = st
+            .conn()
+            .query_row("SELECT 1 FROM units WHERE id = ?1", [n], |_| Ok(()))
+            .is_ok();
+        if there {
+            return Ok(NodeRef::Unit(n));
+        }
+    }
     if t.starts_with("asr-") {
         return Ok(NodeRef::Assertion(t.into()));
     }
@@ -266,6 +332,169 @@ fn resolve_target(st: &Store, t: &str) -> Res<NodeRef> {
         }
     }
     Err(trf("Nothing found for {target}", &[("target", t.into())]))
+}
+
+/// A short argument (an id, a kind): bounded, no control characters.
+fn short(s: &str) -> Res<&str> {
+    if s.is_empty() || s.len() > 128 || s.chars().any(char::is_control) {
+        return Err(tr("Nothing found").into());
+    }
+    Ok(s)
+}
+
+/// The filters of a search as typed.
+struct RawFilters<'a> {
+    kind: &'a [String],
+    status: &'a [String],
+    source: &'a [String],
+    since: &'a Option<String>,
+    until: &'a Option<String>,
+    scope: &'a [String],
+}
+
+const MAX_FILTER_VALUES: usize = 32;
+
+fn values<'a>(v: &'a [String], what: &str) -> Res<Vec<&'a str>> {
+    if v.len() > MAX_FILTER_VALUES {
+        return Err(trf("Too many values for {what}", &[("what", what.into())]));
+    }
+    v.iter()
+        .map(|x| {
+            short(x.trim()).map_err(|_| trf("Not a valid value for {what}", &[("what", what.into())]))
+        })
+        .collect()
+}
+
+/// Validates what the person typed and turns it into the store's query; unknown values are errors, never a
+/// silently empty filter.
+fn build_query(text: &str, limit: usize, offset: usize, raw: &RawFilters<'_>) -> Res<SearchQuery> {
+    let day = |d: &Option<String>| -> Res<Option<i64>> {
+        d.as_deref()
+            .map(|d| {
+                know_core::time::parse_date_ns(d.trim()).ok_or_else(|| {
+                    trf("Not a date (YYYY-MM-DD): {value}", &[("value", d.chars().take(40).collect())])
+                })
+            })
+            .transpose()
+    };
+    let mut states = Vec::new();
+    for s in values(raw.status, "--status")? {
+        states.push(know_core::Status::parse(s).ok_or_else(|| {
+            trf("Unknown state: {value}", &[("value", s.to_owned())])
+        })?);
+    }
+    let mut sources = Vec::new();
+    for s in values(raw.source, "--source")? {
+        let p: know_core::Provenance = s
+            .parse()
+            .map_err(|()| trf("Unknown source: {value}", &[("value", s.to_owned())]))?;
+        sources.push(p.to_string());
+    }
+    let mut scopes = Vec::new();
+    for s in values(raw.scope, "--scope")? {
+        let sc = s
+            .parse::<Scope>()
+            .or_else(|()| {
+                // a bare name is a space; anything with a prefix of its own must already be a valid scope
+                if s.contains(':') {
+                    Err(())
+                } else {
+                    format!("espaco:{s}").parse::<Scope>()
+                }
+            })
+            .map_err(|()| trf("Unknown scope: {value}", &[("value", s.to_owned())]))?;
+        scopes.push(sc);
+    }
+    Ok(SearchQuery {
+        text: text.chars().take(2_000).collect(),
+        kinds: values(raw.kind, "--kind")?.into_iter().map(str::to_owned).collect(),
+        states,
+        sources,
+        since_ns: day(raw.since)?,
+        until_ns: day(raw.until)?.map(|n| n.saturating_add(know_core::time::DAY)),
+        scopes,
+        offset,
+        limit,
+    })
+}
+
+fn review_json(
+    st: &Store,
+    r: &know_store::view::ReviewFull,
+    full: bool,
+    filter: &know_core::ScopeFilter,
+) -> serde_json::Value {
+    let detail: serde_json::Value = serde_json::from_str(&r.detail_json).unwrap_or_default();
+    let taint = st
+        .assertion(&r.reference)
+        .map(|a| a.taint.names())
+        .unwrap_or_default();
+    let mut j = serde_json::json!({
+        "id": r.id, "tipo": r.kind, "estado": r.state, "referencia": r.reference,
+        "motivo": detail["motivo"],
+        "criado_em": crate::views::rfc3339(r.created_ns),
+        "decidido_em": r.decided_ns.map(crate::views::rfc3339),
+        "decisao": r.decision,
+        "tem_token": r.has_token,
+        "taint": taint,
+        "pode_confirmar": crate::views::confirmable(st, &r.kind, &r.state, &r.detail_json, &r.reference),
+        // never: nothing here approves in bulk, and taint never leaves the person's own hands
+        "pode_aprovar_em_lote": false,
+    });
+    if full {
+        // the text of a quarantined excerpt is only ever shown by `quarantine list`
+        j["detalhe"] = if r.kind == "quarentena" {
+            serde_json::json!({ "motivo": detail["motivo"], "itens": detail["itens"] })
+        } else {
+            detail
+        };
+        if r.reference.starts_with("asr-") {
+            if let Ok(a) = crate::views::assertion_json(st, &r.reference, filter) {
+                j["item"] = a;
+            }
+        }
+    }
+    j
+}
+
+/// The person says an excerpt is not an order. It becomes an ordinary text excerpt of her own scope, still marked
+/// as external content (`paste`), outside the facts and never confirmed; the quarantine copy is forgotten.
+fn release_quarantined(st: &mut Store, q: &know_store::view::QuarantineFull) -> Res<i64> {
+    use know_core::{ExternalKind, Provenance, Sensitivity, Taint};
+    let origin = match q.document_id {
+        Some(d) => st.document_origin(d).map_err(err)?,
+        None => None,
+    };
+    let (scope, level) = origin
+        .as_ref()
+        .map(|(_, _, sc, lv)| (sc.parse::<Scope>().unwrap_or(Scope::Personal), *lv))
+        .unwrap_or((Scope::Personal, 0));
+    let doc_taint = origin.map_or(Taint::NONE, |o| o.1);
+    let taint = doc_taint.union(Taint::of(ExternalKind::Paste));
+    let sensitivity = know_core::privacy::detect(&q.excerpt)
+        .sensitivity
+        .raise(Sensitivity::from_level(level).unwrap_or(Sensitivity::Sensitive));
+    let unit = know_store::NewUnit {
+        block_ref: None,
+        title: "Trecho liberado da quarentena".into(),
+        body: q.excerpt.clone(),
+        sensitivity,
+        span: None,
+        taint: Taint::NONE,
+        foreign: false,
+    };
+    let id = st
+        .tx(|tx| {
+            let id = tx.insert_unit(&unit, &scope, Provenance::External(ExternalKind::Paste), taint)?;
+            tx.keep_unit_out_of_facts(id)?;
+            Ok(id)
+        })
+        .map_err(err)?;
+    if let Err(e) = know_vault::forget::forget(st, &NodeRef::Quarantine(q.id.clone())) {
+        let _ = st.tx(|tx| tx.delete_unit(id));
+        return Err(err(e));
+    }
+    Ok(id)
 }
 
 fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
@@ -378,19 +607,38 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 }
             }
         }
-        Cmd::Search { query, limit } => {
+        Cmd::Search {
+            query,
+            limit,
+            kind,
+            status,
+            source,
+            since,
+            until,
+            scope,
+            offset,
+        } => {
             let st = &mut *store;
             let f = person_filter(st)?;
-            let hits = st.search(query, &f, *limit).map_err(err)?;
-            let ents = st.search_entities(query, &f, *limit).map_err(err)?;
+            let raw = RawFilters {
+                kind,
+                status,
+                source,
+                since,
+                until,
+                scope,
+            };
+            let q = build_query(query, *limit, *offset, &raw)?;
+            let page = st.search_page(&q, &f).map_err(err)?;
+            let (hits, ents) = (&page.hits, &page.entities);
             let mut text = String::new();
             if hits.is_empty() && ents.is_empty() {
                 text.push_str(tr("Nothing found"));
             }
-            for e in &ents {
+            for e in ents {
                 text.push_str(&format!("● {} ({}) {}\n", e.name, e.kind, e.entity_id));
             }
-            for h in &hits {
+            for h in hits {
                 let mark = if h.taint.is_empty() {
                     String::new()
                 } else {
@@ -408,15 +656,270 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             }
             print(
                 cli,
-                serde_json::json!({ "entidades": ents, "trechos": hits }),
+                serde_json::json!({
+                    "api": crate::views::API,
+                    "consulta": query,
+                    "total": page.total_entities + page.total_hits,
+                    "total_entidades": page.total_entities,
+                    "total_trechos": page.total_hits,
+                    "total_aproximado": page.total_capped,
+                    "offset": q.offset.min(know_store::view::MAX_OFFSET),
+                    "limit": q.limit.min(know_store::view::MAX_LIMIT),
+                    "filtros": {
+                        "tipo": q.kinds,
+                        "estado": q.states.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+                        "fonte": q.sources,
+                        "desde": since,
+                        "ate": until,
+                        "escopo": q.scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                    },
+                    "entidades": page.entities,
+                    "trechos": page.hits,
+                }),
                 text.trim_end().to_owned(),
             );
         }
         Cmd::Show { target } => {
             let st = &mut *store;
+            let f = person_filter(st)?;
             let node = resolve_target(st, target)?;
-            let (json, text) = show(st, &node)?;
+            let json = show(st, &node, &f)?;
+            let text = crate::views::show_text(&json);
             print(cli, json, text);
+        }
+        Cmd::Vaults => {
+            require_person(ctx)?;
+            let st = &mut *store;
+            let rows = st.vault_overview().map_err(err)?;
+            let mut text = String::new();
+            let mut items = Vec::new();
+            for v in &rows {
+                let present = Path::new(&v.root).is_dir();
+                let state = if !present {
+                    "ausente"
+                } else if v.last_scan_ns.is_none() {
+                    "sem_escaneamento"
+                } else if v.quarantine > 0 || v.reviews_pending > 0 {
+                    "atencao"
+                } else {
+                    "ok"
+                };
+                text.push_str(&trf(
+                    "{root} ({mode}): {documents} notes, {units} excerpts, {quarantine} in quarantine, {reviews} reviews pending",
+                    &[
+                        ("root", v.root.clone()),
+                        ("mode", v.mode.clone()),
+                        ("documents", v.documents.to_string()),
+                        ("units", v.units.to_string()),
+                        ("quarantine", v.quarantine.to_string()),
+                        ("reviews", v.reviews_pending.to_string()),
+                    ],
+                ));
+                text.push('\n');
+                items.push(serde_json::json!({
+                    "id": v.id, "raiz": v.root, "modo": v.mode, "instancia": v.instance_id,
+                    "ultimo_escaneamento": v.last_scan_ns.map(crate::views::rfc3339),
+                    "estado": state, "presente": present,
+                    "vigiado": ctx.served && present,
+                    "contagens": {
+                        "notas": v.documents, "trechos": v.units, "notas_com_taint": v.tainted_documents,
+                        "quarentena": v.quarantine, "revisoes_pendentes": v.reviews_pending,
+                    },
+                }));
+            }
+            if rows.is_empty() {
+                text.push_str(tr("No items"));
+            }
+            print(
+                cli,
+                serde_json::json!({ "api": crate::views::API, "cofres": items }),
+                text.trim_end().to_owned(),
+            );
+        }
+        Cmd::Reviews {
+            kind,
+            state,
+            limit,
+            offset,
+        } => {
+            require_person(ctx)?;
+            let st = &mut *store;
+            let pf = person_filter(st)?;
+            let (rows, total) = st
+                .review_list(
+                    kind.as_deref().map(short).transpose()?,
+                    state.as_deref().map(short).transpose()?,
+                    *limit,
+                    *offset,
+                )
+                .map_err(err)?;
+            let mut items = Vec::new();
+            let mut text = String::new();
+            for r in &rows {
+                text.push_str(&trf(
+                    "{id} · {kind} · {state} · {reference}",
+                    &[
+                        ("id", r.id.clone()),
+                        ("kind", r.kind.clone()),
+                        ("state", r.state.clone()),
+                        ("reference", r.reference.clone()),
+                    ],
+                ));
+                text.push('\n');
+                items.push(review_json(st, r, false, &pf));
+            }
+            if rows.is_empty() {
+                text.push_str(tr("No items"));
+            }
+            print(
+                cli,
+                serde_json::json!({
+                    "api": crate::views::API, "total": total,
+                    "offset": (*offset).min(know_store::view::MAX_OFFSET),
+                    "limit": (*limit).min(know_store::view::MAX_LIMIT),
+                    "revisoes": items,
+                }),
+                text.trim_end().to_owned(),
+            );
+        }
+        Cmd::Review { id } => {
+            require_person(ctx)?;
+            let st = &mut *store;
+            let r = st
+                .review_full(short(id)?)
+                .map_err(err)?
+                .ok_or_else(|| tr("Nothing found").to_owned())?;
+            let j = review_json(st, &r, true, &person_filter(st)?);
+            let text = trf(
+                "{id} · {kind} · {state} · {reference}",
+                &[
+                    ("id", r.id.clone()),
+                    ("kind", r.kind.clone()),
+                    ("state", r.state.clone()),
+                    ("reference", r.reference.clone()),
+                ],
+            );
+            print(cli, serde_json::json!({ "api": crate::views::API, "revisao": j }), text);
+        }
+        Cmd::Reject { id } => {
+            require_person(ctx)?;
+            let st = &mut *store;
+            let id = short(id)?;
+            let r = st
+                .tx(|tx| tx.reject_review(id, know_core::time::now_ns()))
+                .map_err(err)?;
+            if let Ok((fd, _)) = crate::confirm::confirm_dir() {
+                crate::confirm::burn(&fd, id);
+            }
+            print(
+                cli,
+                serde_json::json!({
+                    "api": crate::views::API, "revisao": r.id, "decisao": "rejeitado", "confirmado": false,
+                }),
+                trf("Rejected: {id} (nothing was confirmed)", &[("id", r.id.clone())]),
+            );
+        }
+        Cmd::Reissue { review } => {
+            require_person(ctx)?;
+            let st = &mut *store;
+            let review = short(review)?;
+            let row = st
+                .review_full(review)
+                .map_err(err)?
+                .ok_or_else(|| tr("Nothing found").to_owned())?;
+            // the same rule that lets `confirmar` work: only a pending request the person typed, not tainted
+            if !crate::views::confirmable(st, &row.kind, &row.state, &row.detail_json, &row.reference) {
+                return Err(tr("This item cannot be confirmed with a token, so none is issued").into());
+            }
+            let (fd, path) = crate::confirm::confirm_dir().map_err(err)?;
+            crate::confirm::burn(&fd, review);
+            let fresh = match crate::confirm::issue(&fd, review) {
+                Ok(t) => t,
+                Err(e) => {
+                    // no file and no recorded hash: nothing can confirm until the person asks again
+                    st.tx(|tx| tx.set_review_token(review, None)).map_err(err)?;
+                    return Err(err(e));
+                }
+            };
+            st.tx(|tx| tx.set_review_token(review, Some(&crate::confirm::token_sha(&fresh))))
+                .map_err(err)?;
+            let file = path.join(format!("{review}.token"));
+            print(
+                cli,
+                serde_json::json!({
+                    "api": crate::views::API, "revisao": review, "confirmado": false, "token": file,
+                }),
+                trf(
+                    "A new token was written to {path} (it is not shown here)",
+                    &[("path", file.display().to_string())],
+                ),
+            );
+        }
+        Cmd::Quarantine { cmd } => {
+            require_person(ctx)?;
+            let st = &mut *store;
+            match cmd {
+                QuarantineCmd::List { limit, offset } => {
+                    let (rows, total) = st.quarantine_page(*limit, *offset).map_err(err)?;
+                    let items: Vec<_> = rows
+                        .iter()
+                        .map(|q| {
+                            serde_json::json!({
+                                "id": q.id, "origem": q.source_ref, "motivo": q.reason,
+                                "trecho": q.excerpt, "sha256": q.excerpt_sha256,
+                                "criado_em": crate::views::rfc3339(q.created_ns),
+                            })
+                        })
+                        .collect();
+                    let text = rows
+                        .iter()
+                        .map(|q| format!("{} · {} · {}\n    {}", q.id, q.reason, q.source_ref, q.excerpt.replace('\n', " ")))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    print(
+                        cli,
+                        serde_json::json!({
+                            "api": crate::views::API, "total": total,
+                            "offset": (*offset).min(know_store::view::MAX_OFFSET),
+                            "limit": (*limit).min(know_store::view::MAX_LIMIT),
+                            "itens": items,
+                        }),
+                        if rows.is_empty() { tr("No items").to_owned() } else { text },
+                    );
+                }
+                QuarantineCmd::Drop { id } => {
+                    let id = short(id)?;
+                    let row = st
+                        .quarantine_full(id)
+                        .map_err(err)?
+                        .ok_or_else(|| tr("Nothing found").to_owned())?;
+                    know_vault::forget::forget(st, &NodeRef::Quarantine(row.id.clone())).map_err(err)?;
+                    print(
+                        cli,
+                        serde_json::json!({ "api": crate::views::API, "id": row.id, "esquecido": true }),
+                        trf("Dropped from the quarantine and forgotten: {id}", &[("id", row.id)]),
+                    );
+                }
+                QuarantineCmd::Release { id } => {
+                    let id = short(id)?;
+                    let row = st
+                        .quarantine_full(id)
+                        .map_err(err)?
+                        .ok_or_else(|| tr("Nothing found").to_owned())?;
+                    let unit = release_quarantined(st, &row)?;
+                    print(
+                        cli,
+                        serde_json::json!({
+                            "api": crate::views::API, "id": row.id, "unit_id": unit,
+                            "taint": "preservado", "em_fatos": false, "confirmado": false,
+                        }),
+                        trf(
+                            "Released to your notes, still marked as external content: {id}",
+                            &[("id", row.id)],
+                        ),
+                    );
+                }
+            }
         }
         Cmd::Forget {
             target,
@@ -618,23 +1121,15 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             );
         }
         Cmd::Confirmar { review, token } => {
+            require_person(ctx)?;
             let st = &mut *store;
             let token = token.clone().unwrap_or_default();
             let row = st.review(review).map_err(err)?;
             // only a pending remember request the person typed (not pasted, not tainted), and only with the token
             // whose hash the service recorded when it issued it
-            let eligible = match &row {
-                Some(r) if r.kind == "fato" && r.state == "pendente" => {
-                    let detail: serde_json::Value =
-                        serde_json::from_str(&r.detail_json).unwrap_or_default();
-                    let clean = st
-                        .assertion(&r.reference)
-                        .map(|a| a.taint.is_empty() && a.status == know_core::Status::Fact)
-                        .unwrap_or(false);
-                    detail["motivo"] == "lembrar" && clean
-                }
-                _ => false,
-            };
+            let eligible = row.as_ref().is_some_and(|r| {
+                crate::views::confirmable(st, &r.kind, &r.state, &r.detail_json, &r.reference)
+            });
             let recorded = st.review_token_sha(review).map_err(err)?;
             let Some(row) =
                 row.filter(|_| eligible && crate::confirm::matches(recorded.as_deref(), &token))
@@ -667,87 +1162,12 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
     Ok(())
 }
 
-fn show(st: &Store, node: &NodeRef) -> Res<(serde_json::Value, String)> {
-    let line_for = |aid: &str| -> Res<(serde_json::Value, String)> {
-        let a = st.assertion(aid).map_err(err)?;
-        let state = match a.status {
-            know_core::Status::Confirmed => trf(
-                "confirmed by {who}",
-                &[("who", a.confirmed_by.clone().unwrap_or_default())],
-            ),
-            know_core::Status::Fact => tr("fact").to_owned(),
-            know_core::Status::Hypothesis => {
-                trf("hypothesis {c}", &[("c", format!("{:.2}", a.confidence))])
-            }
-            know_core::Status::Record => tr("record").to_owned(),
-        };
-        let ext = if a.taint.is_empty() {
-            String::new()
-        } else {
-            format!(" [{}]", tr("external, not verified"))
-        };
-        let ev: Vec<String> = a
-            .evidence
-            .iter()
-            .map(|e| format!("      ← {} ({})", e.source_ref, e.provenance))
-            .collect();
-        Ok((
-            serde_json::json!({
-                "id": a.id, "texto": a.text, "estado": a.status.as_str(), "confianca": a.confidence,
-                "taint": a.taint.names(), "evidencias": a.evidence.iter().map(|e| e.source_ref.clone()).collect::<Vec<_>>(),
-            }),
-            format!(
-                "  {} — {state} · {:.2}{ext}\n{}",
-                a.text,
-                a.confidence,
-                ev.join("\n")
-            ),
-        ))
-    };
+fn show(st: &Store, node: &NodeRef, f: &know_core::ScopeFilter) -> Res<serde_json::Value> {
     match node {
-        NodeRef::Document(id) => {
-            let d = st.document(*id).map_err(err)?.ok_or("document")?;
-            let mut text = format!(
-                "{} ({}, {}, {})\n",
-                d.path,
-                d.kind,
-                d.provenance,
-                if d.flags.is_empty() {
-                    "-".to_owned()
-                } else {
-                    d.flags.join(", ")
-                }
-            );
-            let mut asr = Vec::new();
-            if let Some(e) = &d.entity_id {
-                for aid in st.assertions_about(e).map_err(err)? {
-                    let (j, t) = line_for(&aid)?;
-                    text.push_str(&t);
-                    text.push('\n');
-                    asr.push(j);
-                }
-            }
-            Ok((
-                serde_json::json!({ "caminho": d.path, "tipo": d.kind, "procedencia": d.provenance, "taint": d.taint.names(), "marcas": d.flags, "entidade": d.entity_id, "afirmacoes": asr }),
-                text.trim_end().to_owned(),
-            ))
-        }
-        NodeRef::Entity(id) => {
-            let e = st.entity(id).map_err(err)?.ok_or("entity")?;
-            let mut text = format!("{} ({}) {}\n", e.name, e.kind, e.id);
-            let mut asr = Vec::new();
-            for aid in st.assertions_about(id).map_err(err)? {
-                let (j, t) = line_for(&aid)?;
-                text.push_str(&t);
-                text.push('\n');
-                asr.push(j);
-            }
-            Ok((
-                serde_json::json!({ "id": e.id, "nome": e.name, "tipo": e.kind, "aliases": e.aliases, "afirmacoes": asr }),
-                text.trim_end().to_owned(),
-            ))
-        }
-        NodeRef::Assertion(id) => line_for(id),
+        NodeRef::Document(id) => crate::views::document_json(st, *id, f),
+        NodeRef::Entity(id) => crate::views::entity_json(st, id, f),
+        NodeRef::Assertion(id) => crate::views::assertion_json(st, id, f),
+        NodeRef::Unit(id) => crate::views::unit_json(st, *id, f),
         _ => Err(tr("Nothing found").into()),
     }
 }
@@ -793,6 +1213,41 @@ fn preview_items(p: &std::collections::BTreeSet<NodeRef>) -> Vec<String> {
 pub struct Ctx {
     /// The command runs inside `kalango-knowd`.
     pub served: bool,
+    /// The caller is the person: the service checked `SO_PEERCRED` and that the caller lives outside the agents'
+    /// slice; run directly, the process checks its own cgroup. Commands that read the review queue or the
+    /// quarantine, or decide on them, refuse a context where this is false.
+    pub person: bool,
+}
+
+impl Ctx {
+    /// Inside the service, after the peer check of the connection.
+    pub fn served_person() -> Self {
+        Self {
+            served: true,
+            person: true,
+        }
+    }
+
+    /// In the CLI process itself: the person unless this process runs inside the agents' slice (fails closed when
+    /// the cgroup cannot be read).
+    pub fn direct() -> Self {
+        let slice = crate::peer::agents_slice();
+        let person = std::fs::read_to_string("/proc/self/cgroup")
+            .map(|cg| !crate::peer::in_slice(&cg, &slice))
+            .unwrap_or(false);
+        Self {
+            served: false,
+            person,
+        }
+    }
+}
+
+fn require_person(ctx: &Ctx) -> Res<()> {
+    if ctx.person {
+        Ok(())
+    } else {
+        Err(tr("Only you can do this: agents reach knowledge through kalangod's tools").into())
+    }
 }
 
 /// The result of one command: what to print and whether it succeeded.
