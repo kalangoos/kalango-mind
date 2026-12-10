@@ -186,6 +186,9 @@ X1. **[falta]** `context list [--agent A] --json` → `[{"id","agente","pergunta
 X2. **[falta]** `context show <id> --json` → `orcamento {fixo, tarefa, livre, limite}`, `bloco_fixo[]`, `bloco_tarefa[]` (citação,
     pontuação, estado, taint), `cortados[]` (motivo), `resposta {texto, citacoes_usadas[]}`, `motor {estado, ms,
     vetores, reordenacao}`. Hoje o bloco "Motor" da tela mostra só o que o app sabe: ligado/parado, sem vetores.
+X3. **[falta]** O que um agente recebeu enquanto o motor estava parado (uma entrada do `context_log` com
+    `motor {estado: "parado"}`). Sem isso o aviso do motor parado não pode dizer, como o desenho, que os agentes "dizem
+    isso no inspetor de contexto": hoje diz só "Os agentes seguem sem ele. Nada foi perdido."
 
 ## Novos pedidos (vistos ao ligar as telas)
 

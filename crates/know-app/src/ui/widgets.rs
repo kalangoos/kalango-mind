@@ -156,6 +156,11 @@ pub fn button(text: &str, kind: Kind) -> gtk::Button {
         Kind::Danger => "danger",
     });
     b.set_valign(gtk::Align::Center);
+    // the design's rule for every button wider than its label ("Começar" and the decision bars at 480 px, "Exportar…",
+    // "Confirmar" in the detail): the label stays at the start, 16 px in, never centred
+    if let Some(l) = b.child().and_downcast::<gtk::Label>() {
+        l.set_xalign(0.0);
+    }
     b
 }
 

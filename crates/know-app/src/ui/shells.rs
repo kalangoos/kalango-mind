@@ -472,6 +472,19 @@ impl ShellPage {
         if let Some(f) = &self.agent_field {
             f.set_visible(!left);
         }
+        // alone in the page (as at 480 px), every block under the title keeps the design's edge, 3 px in from the
+        // column (13 px from the window), clear of the scrollbar; beside the list the field and the budget keep 4 px
+        let mut next = self.main.first_child().and_then(|head| head.next_sibling());
+        while let Some(w) = next {
+            let inset = match (left, w.widget_name().as_str()) {
+                (false, _) => 3,
+                (true, "agent-pick" | "ctx-budget") => 4,
+                (true, _) => 0,
+            };
+            w.set_margin_start(inset);
+            w.set_margin_end(inset);
+            next = w.next_sibling();
+        }
     }
 
     fn render(&self) {

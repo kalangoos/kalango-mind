@@ -259,6 +259,8 @@ struct Shell {
     toast_box: gtk::Box,
     toast_label: gtk::Label,
     toast_serial: Cell<u64>,
+    /// The window's overlay: the toast is placed in its coordinates.
+    over: gtk::Overlay,
 }
 
 /// The engine banner above every page (docs/TELAS.md §5.2): icon, words, "Ligar o motor" and "Ver o registro"
@@ -647,28 +649,20 @@ pub fn build(
     }
     // the engine banner sits above every page (none of them draws its own); hidden, it takes no room
     let banner = EngineBannerUi::new();
-    // the toasts float at the top of the page, under the header and the banner, so they never cover a page's bottom
-    // bar (decision bars, notes, "Mostrar mais"); clicks go through them
+    // the toasts sit in the toolbar's empty middle when they fit there on one line, covering nothing; otherwise they
+    // float at the bottom of the window (Shell::place_toast); clicks go through them
     let toast_box = hbox(8);
     toast_box.add_css_class("toast");
     toast_box.set_widget_name("toast");
-    toast_box.set_halign(gtk::Align::Center);
-    toast_box.set_valign(gtk::Align::Start);
-    toast_box.set_margin_top(8);
-    toast_box.set_margin_start(12);
-    toast_box.set_margin_end(12);
     toast_box.set_can_target(false);
     toast_box.set_visible(false);
     let toast_label = widgets::wrapping("", &["t12"]);
     toast_label.set_max_width_chars(60);
     toast_box.append(&toast_label);
-    let page_over = gtk::Overlay::new();
-    page_over.set_child(Some(&stack));
-    page_over.add_overlay(&toast_box);
     let content = vbox(10);
     content.add_css_class("content");
     content.append(&banner.root);
-    content.append(&page_over);
+    content.append(&stack);
 
     let main = vbox(0);
     main.set_hexpand(true);
@@ -688,6 +682,8 @@ pub fn build(
     watcher.set_vexpand(true);
     over.add_overlay(&watcher);
     over.set_measure_overlay(&watcher, false);
+    over.add_overlay(&toast_box);
+    over.set_measure_overlay(&toast_box, false);
     // the content starts inside the window's 1 px border but is as wide as the window: take the border back on the far sides
     over.set_margin_end(0);
     over.set_margin_bottom(0);
@@ -718,6 +714,7 @@ pub fn build(
         start: RefCell::new(StartAttempt::Idle),
         toast_box,
         toast_label,
+        over: over.clone(),
         toast_serial: Cell::new(0),
     });
     shell.build_menus();
@@ -1275,6 +1272,44 @@ impl Shell {
         }
     }
 
+    /// In the toolbar's empty middle (between the breadcrumb and the search) when the toast fits there on one line,
+    /// so it covers neither a page's title nor its bottom bar; otherwise at the bottom of the window, centred.
+    fn place_toast(&self) {
+        let b = &self.toast_box;
+        self.toast_label.set_max_width_chars(200);
+        // a measure counts the widget's own margins: the last toast's spot must not make this one look wider
+        b.set_margin_start(0);
+        b.set_margin_end(0);
+        b.set_margin_top(0);
+        b.set_margin_bottom(0);
+        let (_, w, _, _) = b.measure(gtk::Orientation::Horizontal, -1);
+        let (_, h, _, _) = b.measure(gtk::Orientation::Vertical, w);
+        let gap = self.toolbar_gap.compute_bounds(&self.over);
+        let bar = self.toolbar.compute_bounds(&self.over);
+        let spot = match (gap, bar) {
+            (Some(g), Some(t)) if self.toolbar_gap.is_drawable() => {
+                vm::toast_spot((g.x(), g.width()), (t.y(), t.height()), (w, h))
+            }
+            _ => None,
+        };
+        match spot {
+            Some((x, y)) => {
+                b.set_halign(gtk::Align::Start);
+                b.set_valign(gtk::Align::Start);
+                b.set_margin_start(x);
+                b.set_margin_top(y);
+            }
+            None => {
+                self.toast_label.set_max_width_chars(60);
+                b.set_halign(gtk::Align::Center);
+                b.set_valign(gtk::Align::End);
+                b.set_margin_start(12);
+                b.set_margin_end(12);
+                b.set_margin_bottom(12);
+            }
+        }
+    }
+
     fn show_toast(self: &Rc<Self>, text: &str, tone: Tone) {
         self.toast_label.set_text(text);
         for c in ["ok", "warn", "error", "info", "accent"] {
@@ -1282,6 +1317,7 @@ impl Shell {
         }
         self.toast_box.add_css_class(tone.class());
         self.toast_box.set_visible(true);
+        self.place_toast();
         let serial = self.toast_serial.get() + 1;
         self.toast_serial.set(serial);
         let s = Rc::downgrade(self);

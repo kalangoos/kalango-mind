@@ -273,6 +273,10 @@ scrolledwindow undershoot, scrolledwindow overshoot { background: none; }
 window.mind scrollbar, window.mind-dialog scrollbar { background: transparent; background-image: none; border: none; box-shadow: none; padding: 0; }
 window.mind scrollbar trough, window.mind-dialog scrollbar trough { background: transparent; background-image: none; border: none; box-shadow: none; }
 window.mind scrollbar slider, window.mind-dialog scrollbar slider { min-width: 4px; min-height: 4px; margin: 2px; border: none; border-radius: 99px; background: alpha(@k_dim, 0.5); background-image: none; box-shadow: none; }
+/* resting, the slider is a 3 px strip on the very edge of its scroller, clear of the 3 px gutter the design keeps between
+   the cards and the window at 480 px; it widens only under the pointer */
+window.mind scrollbar.vertical slider, window.mind-dialog scrollbar.vertical slider { min-width: 3px; margin: 2px 0; }
+window.mind scrollbar.horizontal slider, window.mind-dialog scrollbar.horizontal slider { min-height: 3px; margin: 0 2px; }
 window.mind scrollbar.hovering slider, window.mind-dialog scrollbar.hovering slider { min-width: 6px; min-height: 6px; }
 window.mind scrollbar slider:hover, window.mind-dialog scrollbar slider:hover { background: @k_dim; }
 window.mind scrollbar.dragging slider, window.mind-dialog scrollbar.dragging slider, window.mind scrollbar slider:active, window.mind-dialog scrollbar slider:active { background: @k_muted; }
@@ -296,17 +300,27 @@ pub fn css(light: bool) -> String {
     )
 }
 
-/// Light when asked (`KALANGO_MIND_TEMA=claro`) or when the system says so; dark otherwise (the KalangoOS default).
+/// The app is dark (the KalangoOS look, the one compared with the design). The light tokens answer only an explicit
+/// `KALANGO_MIND_TEMA=claro`, kept for the comparison with the design's light frames, which is still to be done
+/// (docs/TELAS.md §11): a light desktop theme never switches the app to a palette nobody has checked.
 pub fn wants_light() -> bool {
-    match std::env::var("KALANGO_MIND_TEMA").ok().as_deref() {
-        Some("claro" | "light") => return true,
-        Some("escuro" | "dark") => return false,
-        _ => {}
+    light_asked(std::env::var("KALANGO_MIND_TEMA").ok().as_deref())
+}
+
+fn light_asked(value: Option<&str>) -> bool {
+    matches!(value, Some("claro" | "light"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_explicit_request_turns_the_app_light() {
+        assert!(light_asked(Some("claro")));
+        assert!(light_asked(Some("light")));
+        assert!(!light_asked(Some("escuro")));
+        assert!(!light_asked(Some("Adwaita-light")));
+        assert!(!light_asked(None));
     }
-    gtk::Settings::default().is_some_and(|s| {
-        use gtk::prelude::ObjectExt;
-        let prefer_dark: bool = s.property("gtk-application-prefer-dark-theme");
-        let theme: Option<String> = s.property("gtk-theme-name");
-        !prefer_dark && theme.is_some_and(|t| t.to_ascii_lowercase().contains("light"))
-    })
 }

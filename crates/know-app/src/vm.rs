@@ -250,8 +250,7 @@ pub fn engine_banner(s: &EngineState, start: &StartAttempt) -> Option<EngineBann
         tone: Tone::Warn,
         icon: "alert",
         title: tr("The knowledge engine is stopped").into(),
-        text: tr("Agents go on without it and say so in the context inspector. Nothing was lost.")
-            .into(),
+        text: tr("Agents go on without it. Nothing was lost.").into(),
         failure: match start {
             StartAttempt::Failed(why) => Some(trf(
                 "It did not start: {reason}",
@@ -290,9 +289,42 @@ pub fn lower_first(s: &str) -> String {
     }
 }
 
+/// Where a toast of `size` (width, height) sits in the toolbar: centred in its empty middle (`gap`: left edge and
+/// width) and in its height (`bar`: top and height), when it fits there on one line with 8 px to spare on each side
+/// and 4 px above and below; `None` sends it to the bottom of the window.
+pub fn toast_spot(gap: (f32, f32), bar: (f32, f32), size: (i32, i32)) -> Option<(i32, i32)> {
+    let (gx, gw) = gap;
+    let (by, bh) = bar;
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    if w <= 0.0 || h <= 0.0 || w + 16.0 > gw || h + 8.0 > bh {
+        return None;
+    }
+    Some((
+        (gx + (gw - w) / 2.0).round() as i32,
+        (by + (bh - h) / 2.0).round() as i32,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_toast_sits_in_the_toolbar_only_when_it_fits_there_on_one_line() {
+        // 1640 px: the gap between the breadcrumb and the search is 800 px wide; the toolbar is 48 px tall
+        assert_eq!(
+            toast_spot((330.0, 800.0), (0.0, 48.0), (560, 34)),
+            Some((450, 7))
+        );
+        // a toast wider than the gap (or with less than 8 px on a side) goes to the bottom
+        assert_eq!(toast_spot((330.0, 800.0), (0.0, 48.0), (790, 34)), None);
+        // two lines do not fit in the toolbar's height
+        assert_eq!(toast_spot((330.0, 800.0), (0.0, 48.0), (400, 50)), None);
+        // a narrow window: the gap between the name and the page selector is too short
+        assert_eq!(toast_spot((140.0, 150.0), (0.0, 48.0), (300, 34)), None);
+        // not measured yet: nowhere in the toolbar
+        assert_eq!(toast_spot((330.0, 800.0), (0.0, 48.0), (0, 0)), None);
+    }
 
     #[test]
     fn a_sentence_after_a_colon_starts_in_lower_case() {

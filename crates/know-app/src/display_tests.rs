@@ -16,8 +16,9 @@
 //!   app leaves to the compositor, so a node held to the left or top edge is 1 px further in on the golden, and one
 //!   held to the right or bottom edge 1 px further out.
 //!
-//! The pixel difference against the golden is written down for the eye (TELAS §8.3 item 5), not judged: the
-//! screens show the corpus's data, not the design's.
+//! The pixel difference against the golden is written down with its map for the eye, and judged only as a regression
+//! guard: the screens show the corpus's data, not the design's, so `tests/pixel.toml` freezes each golden's measured
+//! numbers plus a small margin. What says "as the design" is the frame above (TELAS §11).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -430,7 +431,6 @@ fn geometry_problems(
     out
 }
 
-/// The pixel numbers of a capture against its golden, written next to the capture with the difference map.
 /// The pixel numbers of a capture against its golden, written next to the capture with the difference map, and
 /// what is wrong with them against the limits of `tests/pixel.toml`.
 fn note_pixels(name: &str, shot: &Shot, golden: &str, limits: &Limits) -> (String, Option<String>) {

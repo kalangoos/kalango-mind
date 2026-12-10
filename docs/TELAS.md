@@ -436,10 +436,22 @@ código, saiu daqui):
   testes de tela de `know-app/src/display_tests.rs`, que pedem um Xvfb e por isso ficam `#[ignore]` (§8.3).
 - A captura rápida (`WidgetPaintable` → textura → PNG) funciona no Xvfb; a captura fiel pela sessão aninhada do
   niri **não** foi feita para este app.
-- As telas foram comparadas com todos os ouros escuros, a olho e pelo teste (moldura a ±1 px, pixel com os limites
-  congelados em `know-app/tests/pixel.toml`). Os ouros claros não foram comparados: o app só tem o tema escuro.
-- O pixel não chega aos 1,5 % do plano porque os dados do corpus de teste não são os do desenho (nomes, textos,
-  contagens); os limites congelados por tela dizem isso, e o olhar fica com as comparações de `docs/capturas/`.
+- As telas foram comparadas com todos os ouros escuros de dois jeitos: pelo teste da moldura (as âncoras de cada tela
+  a ±1 px do ouro, as colunas, a janela que não cresce e nada fora dela, em 8 larguras) e a olho, nas comparações
+  ouro | app de `docs/capturas/`.
+- O pixel **não** compara com o desenho: os dados do corpus de teste não são os do desenho (nomes, textos, contagens,
+  uma versão em vez de quatro), e a diferença passa dos 1,5 % do plano em toda tela. Os limites de
+  `know-app/tests/pixel.toml` estão congelados no medido mais uma folga; o pixel só pega uma tela que mudar de
+  repente (regressão). Quem diz "igual ao desenho" é a moldura, mais o olhar.
+- O app é escuro. Os tokens claros respondem só a `KALANGO_MIND_TEMA=claro` (um tema claro do sistema não liga o app
+  no claro) e **não** foram comparados com os ouros claros.
+- **Clique protegido** (decisão da memória das telas): o app lê a chave de uso único só no clique, da pasta 0700 da
+  sessão; recusa aprovar quando roda no slice dos agentes; agente nenhum recebe a chave; a cópia em memória é zerada
+  depois do envio. Tudo isso tem teste contra o serviço (`service_tests.rs`). **Não** há atraso nem segundo gesto:
+  contra um injetor de entrada (`kalango-tela`) clicando em "Aprovar", o risco R2 continua aberto e a escolha é do
+  KalangoOS (§10, item 6: regra no portão do niri ou gesto extra).
+- O aviso do motor parado diz "Os agentes seguem sem ele. Nada foi perdido." e não repete o "dizem isso no inspetor
+  de contexto" do desenho: o inspetor ainda não mostra o estado dos agentes (V9, `context_log`).
 - Os orçamentos de desempenho (8.4) não foram medidos para o app.
 - Nada foi testado no KalangoOS de verdade (diálogos do sistema, portal, Editor): o §5.4 diz o que a sessão faz, lido
   dos arquivos do KalangoOS.
