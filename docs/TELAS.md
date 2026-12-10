@@ -90,11 +90,11 @@ Os nove quadros de "Fluxo 1/2/3" são protótipos (Por quê, Aprovar, Esquecer):
 | Capacidade | Situação | O que falta, concretamente |
 |---|---|---|
 | Resultado tipado (não texto) | PARCIAL | `--json` existe, mas o contrato é "a saída da CLI". Falta um conjunto de respostas JSON versionadas (`api: 1`) com os campos das telas |
-| Busca com filtros e paginação | PARCIAL | filtros de tipo, estado, fonte, tempo e escopo; `offset`/cursor; contagem total ("8 de 14"); busca vetorial/híbrida e "pedir" = P2 |
+| Busca com filtros e paginação | TEM (parcial) | `search --kind --status --source --since --until --scope --offset` e `total`: a barra de filtros e o "Mostrar mais" usam; faltam filtro de taint, validade no mundo e `facets` (pedido 2); busca vetorial/híbrida e "pedir" = P2 |
 | Vizinhança / grafo | FALTA | comando `neighbors <nó> --depth ≤2 --max 50` (consulta SQL sobre `assertions.subject_id/object_id`, `links` e `derivations`; o crate `know-graph` não existe). Meta do PLANO P6 (2 mil nós visíveis) exige o grafo em memória (P6) |
 | Caminho / "por quê" | PARCIAL | `show` traz as evidências, a conta da confiança (`conta`) e as relações `deriva_de` (a tela "Por quê" usa isso); falta `why <afirmação>` (árvore de derivação, W1) e `path <a> <b>` (P6) |
 | Linha do tempo de um fato | PARCIAL | `show` traz `versoes[]` e `validade` (mundo e registro); falta o tempo do mundo por versão e quem mudou (T1, T2) |
-| Fila de revisão | TEM (parcial) | `reviews --state --limit --offset`, `review <id>`, `rejeitar <id>`, `confirmar --token -- <id>` (token só pelo soquete, lido no clique); faltam `approve --edited`, `keep-hypothesis` e o lote (R3). Itens com taint nunca são confirmados |
+| Fila de revisão | TEM (parcial) | `reviews --kind --state --limit --offset` (cada aba carrega e conta pelo serviço), `review <id>`, `rejeitar <id>`, `confirmar --token -- <id>` (token só pelo soquete, lido no clique); faltam `approve --edited`, `keep-hypothesis` e o lote (R3). Itens com taint nunca são confirmados |
 | Reemitir token | TEM | `reissue <revisão>`: o token some no reinício (tmpfs) e a tela oferece "Pedir uma chave nova" (seção 6) |
 | Quarentena | TEM | `quarantine list --limit --offset` e `quarantine drop`; o app não oferece `release` (o desenho não tem "liberar para o agente"); falta `block-source` |
 | Cofres e sincronização | PARCIAL | `vaults` (lista, modo, último escaneamento, estado, contagens), progresso de `import/sync`, lista de conflitos |
