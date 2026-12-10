@@ -1,0 +1,384 @@
+{
+ "figcraft_sha256": "435300bb17058d4d4a4a910f2e8020840da6b1b1b50b8f2f06ca72491d44574d",
+ "scale": 1,
+ "variants": {
+  "ajustes-claro-largo": {
+   "frame": "Mind · Ajustes · claro · largo",
+   "frame_id": 594239,
+   "window_id": 594340,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "ajustes-estreito-480": {
+   "frame": "Mind · Ajustes · estreito (480 px)",
+   "frame_id": 569488,
+   "window_id": 569488,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "ajustes-largo": {
+   "frame": "Mind · Ajustes · largo",
+   "frame_id": 569174,
+   "window_id": 569275,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "detalhe-do-fato-claro-estreito-480": {
+   "frame": "Mind · Detalhe do fato · claro · estreito (480 px)",
+   "frame_id": 597525,
+   "window_id": 597525,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "detalhe-do-fato-claro-largo": {
+   "frame": "Mind · Detalhe do fato · claro · largo",
+   "frame_id": 592063,
+   "window_id": 592164,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "detalhe-do-fato-estreito-480": {
+   "frame": "Mind · Detalhe do fato · estreito (480 px)",
+   "frame_id": 584640,
+   "window_id": 584640,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "detalhe-do-fato-largo": {
+   "frame": "Mind · Detalhe do fato · largo",
+   "frame_id": 584190,
+   "window_id": 584291,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "esquecer-e-exportar-claro-largo": {
+   "frame": "Mind · Esquecer e exportar · claro · largo",
+   "frame_id": 593955,
+   "window_id": 594056,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "esquecer-e-exportar-largo": {
+   "frame": "Mind · Esquecer e exportar · largo",
+   "frame_id": 568788,
+   "window_id": 568889,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "esquecer-estreito-480": {
+   "frame": "Mind · Esquecer · estreito (480 px)",
+   "frame_id": 569081,
+   "window_id": 569081,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "estado-erro-claro-estreito-480": {
+   "frame": "Mind · Estado · erro · claro · estreito (480 px)",
+   "frame_id": 597324,
+   "window_id": 597324,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "estado-erro-claro-largo": {
+   "frame": "Mind · Estado · erro · claro · largo",
+   "frame_id": 596050,
+   "window_id": 596151,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "estado-erro-estreito-480": {
+   "frame": "Mind · Estado · erro · estreito (480 px)",
+   "frame_id": 572244,
+   "window_id": 572244,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "estado-erro-largo": {
+   "frame": "Mind · Estado · erro · largo",
+   "frame_id": 571448,
+   "window_id": 571549,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "estado-motor-desligado-claro-estreito-480": {
+   "frame": "Mind · Estado · motor desligado · claro · estreito (480 px)",
+   "frame_id": 597288,
+   "window_id": 597288,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "estado-motor-desligado-claro-largo": {
+   "frame": "Mind · Estado · motor desligado · claro · largo",
+   "frame_id": 595877,
+   "window_id": 595978,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "estado-motor-desligado-estreito-480": {
+   "frame": "Mind · Estado · motor desligado · estreito (480 px)",
+   "frame_id": 572208,
+   "window_id": 572208,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "estado-motor-desligado-largo": {
+   "frame": "Mind · Estado · motor desligado · largo",
+   "frame_id": 571266,
+   "window_id": 571367,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "estado-vazio-claro-estreito-480": {
+   "frame": "Mind · Estado · vazio · claro · estreito (480 px)",
+   "frame_id": 597090,
+   "window_id": 597090,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "estado-vazio-claro-largo": {
+   "frame": "Mind · Estado · vazio · claro · largo",
+   "frame_id": 595177,
+   "window_id": 595278,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "estado-vazio-estreito-480": {
+   "frame": "Mind · Estado · vazio · estreito (480 px)",
+   "frame_id": 572178,
+   "window_id": 572178,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "estado-vazio-largo": {
+   "frame": "Mind · Estado · vazio · largo",
+   "frame_id": 570536,
+   "window_id": 570637,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "explorador-claro-estreito-480": {
+   "frame": "Mind · Explorador · claro · estreito (480 px)",
+   "frame_id": 596750,
+   "window_id": 596750,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "explorador-claro-largo": {
+   "frame": "Mind · Explorador · claro · largo",
+   "frame_id": 591469,
+   "window_id": 591570,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "explorador-estreito-480": {
+   "frame": "Mind · Explorador · estreito (480 px)",
+   "frame_id": 583275,
+   "window_id": 583275,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "explorador-largo": {
+   "frame": "Mind · Explorador · largo",
+   "frame_id": 582672,
+   "window_id": 582773,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "explorador-no-com-taint-estreito-480": {
+   "frame": "Mind · Explorador · nó com taint · estreito (480 px)",
+   "frame_id": 584022,
+   "window_id": 584022,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "explorador-no-com-taint-largo": {
+   "frame": "Mind · Explorador · nó com taint · largo",
+   "frame_id": 583453,
+   "window_id": 583554,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "fila-de-revisao-claro-estreito-480": {
+   "frame": "Mind · Fila de revisão · claro · estreito (480 px)",
+   "frame_id": 597850,
+   "window_id": 597850,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "fila-de-revisao-claro-largo": {
+   "frame": "Mind · Fila de revisão · claro · largo",
+   "frame_id": 592867,
+   "window_id": 592968,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "fila-de-revisao-estreito-480": {
+   "frame": "Mind · Fila de revisão · estreito (480 px)",
+   "frame_id": 565896,
+   "window_id": 565896,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "fila-de-revisao-largo": {
+   "frame": "Mind · Fila de revisão · largo",
+   "frame_id": 566098,
+   "window_id": 566199,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "inspetor-de-contexto-claro-estreito-480": {
+   "frame": "Mind · Inspetor de contexto · claro · estreito (480 px)",
+   "frame_id": 596928,
+   "window_id": 596928,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "inspetor-de-contexto-claro-largo": {
+   "frame": "Mind · Inspetor de contexto · claro · largo",
+   "frame_id": 594544,
+   "window_id": 594645,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "inspetor-de-contexto-estreito-480": {
+   "frame": "Mind · Inspetor de contexto · estreito (480 px)",
+   "frame_id": 568320,
+   "window_id": 568320,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "inspetor-de-contexto-largo": {
+   "frame": "Mind · Inspetor de contexto · largo",
+   "frame_id": 567975,
+   "window_id": 568076,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "linha-do-tempo-de-um-fato-claro-largo": {
+   "frame": "Mind · Linha do tempo de um fato · claro · largo",
+   "frame_id": 593333,
+   "window_id": 593434,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "linha-do-tempo-de-um-fato-estreito-480": {
+   "frame": "Mind · Linha do tempo de um fato · estreito (480 px)",
+   "frame_id": 585648,
+   "window_id": 585648,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "linha-do-tempo-de-um-fato-largo": {
+   "frame": "Mind · Linha do tempo de um fato · largo",
+   "frame_id": 585337,
+   "window_id": 585438,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "permissoes-por-agente-claro-estreito-480": {
+   "frame": "Mind · Permissões por agente · claro · estreito (480 px)",
+   "frame_id": 597016,
+   "window_id": 597016,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "permissoes-por-agente-claro-largo": {
+   "frame": "Mind · Permissões por agente · claro · largo",
+   "frame_id": 594880,
+   "window_id": 594981,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "permissoes-por-agente-estreito-480": {
+   "frame": "Mind · Permissões por agente · estreito (480 px)",
+   "frame_id": 570419,
+   "window_id": 570419,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "permissoes-por-agente-largo": {
+   "frame": "Mind · Permissões por agente · largo",
+   "frame_id": 570113,
+   "window_id": 570214,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "por-que-passo-2-de-3-claro-estreito-480": {
+   "frame": "Mind · Por quê · passo 2 de 3 · claro · estreito (480 px)",
+   "frame_id": 597728,
+   "window_id": 597728,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "por-que-passo-2-de-3-estreito-480": {
+   "frame": "Mind · Por quê · passo 2 de 3 · estreito (480 px)",
+   "frame_id": 585215,
+   "window_id": 585215,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "por-que-voce-acredita-nisso-claro-largo": {
+   "frame": "Mind · Por que você acredita nisso? · claro · largo",
+   "frame_id": 592504,
+   "window_id": 592605,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "por-que-voce-acredita-nisso-largo": {
+   "frame": "Mind · Por que você acredita nisso? · largo",
+   "frame_id": 584843,
+   "window_id": 584944,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "primeiro-uso-estreito-480": {
+   "frame": "Mind · Primeiro uso · estreito (480 px)",
+   "frame_id": 572526,
+   "window_id": 572526,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "primeiro-uso-largo": {
+   "frame": "Mind · Primeiro uso · largo",
+   "frame_id": 572277,
+   "window_id": 572378,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "quarentena-estreito-480": {
+   "frame": "Mind · Quarentena · estreito (480 px)",
+   "frame_id": 587202,
+   "window_id": 587202,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "quarentena-largo": {
+   "frame": "Mind · Quarentena · largo",
+   "frame_id": 565641,
+   "window_id": 565742,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "sincronizacao-do-cofre-claro-largo": {
+   "frame": "Mind · Sincronização do cofre · claro · largo",
+   "frame_id": 593635,
+   "window_id": 593736,
+   "w": 1640.0,
+   "h": 930.0
+  },
+  "sincronizacao-do-cofre-estreito-480": {
+   "frame": "Mind · Sincronização do cofre · estreito (480 px)",
+   "frame_id": 567852,
+   "window_id": 567852,
+   "w": 480.0,
+   "h": 860.0
+  },
+  "sincronizacao-do-cofre-largo": {
+   "frame": "Mind · Sincronização do cofre · largo",
+   "frame_id": 567523,
+   "window_id": 567624,
+   "w": 1640.0,
+   "h": 930.0
+  }
+ }
+}

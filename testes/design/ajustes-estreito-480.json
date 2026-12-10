@@ -1,0 +1,822 @@
+{
+"variant": "Mind · Ajustes · estreito (480 px)",
+"window_id": 569488,
+"w": 480.0,
+"h": 860.0,
+"nodes": [
+{
+"name": "Mind · Ajustes · estreito (480 px)",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 480.0,
+"h": 860.0,
+"fill": "#16171B"
+},
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 858.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 48.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 47.0,
+"y": 17.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 144.0,
+"y": 24.5,
+"w": 167.0,
+"h": 1.0
+},
+{
+"name": "página",
+"type": "frame",
+"x": 321.0,
+"y": 10.0,
+"w": 74.0,
+"h": 30.0,
+"fill": "#22232B"
+},
+{
+"name": "Ajustes",
+"type": "text",
+"x": 331.0,
+"y": 17.5,
+"w": 44.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Ajustes"
+},
+{
+"name": "ícone/down",
+"type": "vector",
+"x": 381.0,
+"y": 23.5,
+"w": 6.0,
+"h": 3.0
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 405.0,
+"y": 17.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 405.0,
+"y": 21.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 409.0,
+"y": 25.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 429.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 433.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 453.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 457.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 1.0,
+"y": 49.0,
+"w": 478.0,
+"h": 810.0,
+"fill": "#16171B"
+},
+{
+"name": "rolagem",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 800.0
+},
+{
+"name": "cabeçalho da página",
+"type": "frame",
+"x": 13.0,
+"y": 53.0,
+"w": 454.0,
+"h": 56.0
+},
+{
+"name": "título da página",
+"type": "frame",
+"x": 17.0,
+"y": 57.0,
+"w": 446.0,
+"h": 44.0
+},
+{
+"name": "Ajustes",
+"type": "text",
+"x": 17.0,
+"y": 57.0,
+"w": 81.0,
+"h": 27.0,
+"fill": "#E2E2E6",
+"text": "Ajustes"
+},
+{
+"name": "Tudo local",
+"type": "text",
+"x": 17.0,
+"y": 86.0,
+"w": 446.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Tudo local"
+},
+{
+"name": "cede",
+"type": "frame",
+"x": 13.0,
+"y": 121.0,
+"w": 454.0,
+"h": 267.0,
+"fill": "#1C1D23"
+},
+{
+"name": "título · Indexação que cede a",
+"type": "frame",
+"x": 26.0,
+"y": 134.0,
+"w": 428.0,
+"h": 12.0
+},
+{
+"name": "INDEXAÇÃO QUE CEDE A VOC",
+"type": "text",
+"x": 26.0,
+"y": 134.0,
+"w": 153.0,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "INDEXAÇÃO QUE CEDE A VOCÊ"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 185.0,
+"y": 139.5,
+"w": 269.0,
+"h": 1.0
+},
+{
+"name": "aviso · Pausado: você está usand",
+"type": "frame",
+"x": 26.0,
+"y": 156.0,
+"w": 428.0,
+"h": 55.0,
+"fill": "#1C1D23"
+},
+{
+"name": "ícone",
+"type": "frame",
+"x": 39.0,
+"y": 167.5,
+"w": 32.0,
+"h": 32.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/info",
+"type": "vector",
+"x": 49.75,
+"y": 178.25,
+"w": 10.5,
+"h": 10.5
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 83.0,
+"y": 167.0,
+"w": 358.0,
+"h": 33.0
+},
+{
+"name": "Pausado: você está usand",
+"type": "text",
+"x": 83.0,
+"y": 167.0,
+"w": 241.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Pausado: você está usando a máquina"
+},
+{
+"name": "Retoma 60 s depois da úl",
+"type": "text",
+"x": 83.0,
+"y": 185.0,
+"w": 358.0,
+"h": 15.0,
+"fill": "#B9BAC4",
+"text": "Retoma 60 s depois da última tecla, do ponto onde parou."
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 26.0,
+"y": 221.0,
+"w": 428.0,
+"h": 22.0
+},
+{
+"name": "Só sem entrada há 60 s",
+"type": "text",
+"x": 26.0,
+"y": 224.5,
+"w": 380.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Só sem entrada há 60 s"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 414.0,
+"y": 221.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 434.0,
+"y": 223.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#DCD3D3"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 26.0,
+"y": 253.0,
+"w": 428.0,
+"h": 22.0
+},
+{
+"name": "Pausar com tela cheia (j",
+"type": "text",
+"x": 26.0,
+"y": 256.5,
+"w": 380.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Pausar com tela cheia (jogo, vídeo)"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 414.0,
+"y": 253.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 434.0,
+"y": 255.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#DCD3D3"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 26.0,
+"y": 285.0,
+"w": 428.0,
+"h": 22.0
+},
+{
+"name": "Na bateria: só ler o cof",
+"type": "text",
+"x": 26.0,
+"y": 288.5,
+"w": 380.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Na bateria: só ler o cofre e o texto"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 414.0,
+"y": 285.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 434.0,
+"y": 287.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#DCD3D3"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 26.0,
+"y": 317.0,
+"w": 428.0,
+"h": 22.0
+},
+{
+"name": "Esperar se a GPU estiver",
+"type": "text",
+"x": 26.0,
+"y": 320.5,
+"w": 380.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Esperar se a GPU estiver ocupada (Cast, Train, jogo)"
+},
+{
+"name": "switch",
+"type": "instance",
+"x": 414.0,
+"y": 317.0,
+"w": 40.0,
+"h": 22.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "botão",
+"type": "frame",
+"x": 434.0,
+"y": 319.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#DCD3D3"
+},
+{
+"name": "Limites: MemoryHigh 512 ",
+"type": "text",
+"x": 26.0,
+"y": 349.0,
+"w": 428.0,
+"h": 26.0,
+"fill": "#8E8F99",
+"text": "Limites: MemoryHigh 512 MB · CPUWeight 20 · o oomd mata a indexação antes do seu terminal."
+},
+{
+"name": "modelos",
+"type": "frame",
+"x": 13.0,
+"y": 400.0,
+"w": 454.0,
+"h": 324.0,
+"fill": "#1C1D23"
+},
+{
+"name": "título · Modelos (GPU primeir",
+"type": "frame",
+"x": 26.0,
+"y": 413.0,
+"w": 428.0,
+"h": 12.0
+},
+{
+"name": "MODELOS (GPU PRIMEIRO)",
+"type": "text",
+"x": 26.0,
+"y": 413.0,
+"w": 132.0,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "MODELOS (GPU PRIMEIRO)"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 164.0,
+"y": 418.5,
+"w": 290.0,
+"h": 1.0
+},
+{
+"name": "modelo · Vetores",
+"type": "frame",
+"x": 26.0,
+"y": 429.0,
+"w": 428.0,
+"h": 73.0
+},
+{
+"name": "chip",
+"type": "frame",
+"x": 36.0,
+"y": 449.5,
+"w": 32.0,
+"h": 32.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/cpu",
+"type": "vector",
+"x": 46.38,
+"y": 459.88,
+"w": 11.24,
+"h": 11.24
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 76.0,
+"y": 437.0,
+"w": 291.0,
+"h": 57.0
+},
+{
+"name": "Vetores",
+"type": "text",
+"x": 76.0,
+"y": 437.0,
+"w": 40.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Vetores"
+},
+{
+"name": "LFM2.5-Embedding-350M · ",
+"type": "text",
+"x": 76.0,
+"y": 451.0,
+"w": 291.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "LFM2.5-Embedding-350M · Q8_0"
+},
+{
+"name": "llama-server --embedding",
+"type": "text",
+"x": 76.0,
+"y": 468.0,
+"w": 291.0,
+"h": 26.0,
+"fill": "#8E8F99",
+"text": "llama-server --embeddings · ~0,7 GB de VRAM · sob demanda"
+},
+{
+"name": "selo · carregado",
+"type": "instance",
+"x": 375.0,
+"y": 456.0,
+"w": 69.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 382.0,
+"y": 459.0,
+"w": 55.0,
+"h": 13.0,
+"fill": "#8ED2C3",
+"text": "carregado"
+},
+{
+"name": "modelo · Reordenação (opcional)",
+"type": "frame",
+"x": 26.0,
+"y": 506.0,
+"w": 428.0,
+"h": 60.0
+},
+{
+"name": "chip",
+"type": "frame",
+"x": 36.0,
+"y": 520.0,
+"w": 32.0,
+"h": 32.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/cpu",
+"type": "vector",
+"x": 46.38,
+"y": 530.38,
+"w": 11.24,
+"h": 11.24
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 76.0,
+"y": 514.0,
+"w": 294.0,
+"h": 44.0
+},
+{
+"name": "Reordenação (opcional)",
+"type": "text",
+"x": 76.0,
+"y": 514.0,
+"w": 125.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Reordenação (opcional)"
+},
+{
+"name": "LFM2.5-ColBERT-350M",
+"type": "text",
+"x": 76.0,
+"y": 528.0,
+"w": 294.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "LFM2.5-ColBERT-350M"
+},
+{
+"name": "liga quando a busca prec",
+"type": "text",
+"x": 76.0,
+"y": 545.0,
+"w": 294.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "liga quando a busca precisar"
+},
+{
+"name": "selo · desligado",
+"type": "instance",
+"x": 378.0,
+"y": 526.5,
+"w": 66.0,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 385.0,
+"y": 529.5,
+"w": 52.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "desligado"
+},
+{
+"name": "modelo · Extração e reflexão",
+"type": "frame",
+"x": 26.0,
+"y": 570.0,
+"w": 428.0,
+"h": 60.0
+},
+{
+"name": "chip",
+"type": "frame",
+"x": 36.0,
+"y": 584.0,
+"w": 32.0,
+"h": 32.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/cpu",
+"type": "vector",
+"x": 46.38,
+"y": 594.38,
+"w": 11.24,
+"h": 11.24
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 76.0,
+"y": 578.0,
+"w": 289.0,
+"h": 44.0
+},
+{
+"name": "Extração e reflexão",
+"type": "text",
+"x": 76.0,
+"y": 578.0,
+"w": 101.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Extração e reflexão"
+},
+{
+"name": "LFM3 (o mesmo do agente)",
+"type": "text",
+"x": 76.0,
+"y": 592.0,
+"w": 289.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "LFM3 (o mesmo do agente)"
+},
+{
+"name": "slot de prioridade baixa",
+"type": "text",
+"x": 76.0,
+"y": 609.0,
+"w": 289.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "slot de prioridade baixa · só sem turno ativo"
+},
+{
+"name": "selo · esperando",
+"type": "instance",
+"x": 373.0,
+"y": 590.5,
+"w": 71.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 380.0,
+"y": 593.5,
+"w": 57.0,
+"h": 13.0,
+"fill": "#E5C98C",
+"text": "esperando"
+},
+{
+"name": "modelo · Decisões fechadas",
+"type": "frame",
+"x": 26.0,
+"y": 634.0,
+"w": 428.0,
+"h": 60.0
+},
+{
+"name": "chip",
+"type": "frame",
+"x": 36.0,
+"y": 648.0,
+"w": 32.0,
+"h": 32.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/cpu",
+"type": "vector",
+"x": 46.38,
+"y": 658.38,
+"w": 11.24,
+"h": 11.24
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 76.0,
+"y": 642.0,
+"w": 311.0,
+"h": 44.0
+},
+{
+"name": "Decisões fechadas",
+"type": "text",
+"x": 76.0,
+"y": 642.0,
+"w": 99.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Decisões fechadas"
+},
+{
+"name": "d1 · /v1/systemone",
+"type": "text",
+"x": 76.0,
+"y": 656.0,
+"w": 311.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "d1 · /v1/systemone"
+},
+{
+"name": "mesma entidade? contradi",
+"type": "text",
+"x": 76.0,
+"y": 673.0,
+"w": 311.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "mesma entidade? contradiz?"
+},
+{
+"name": "selo · pronto",
+"type": "instance",
+"x": 395.0,
+"y": 654.5,
+"w": 49.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 402.0,
+"y": 657.5,
+"w": 35.0,
+"h": 13.0,
+"fill": "#8ED2C3",
+"text": "pronto"
+},
+{
+"name": "Nunca dois modelos grand",
+"type": "text",
+"x": 26.0,
+"y": 698.0,
+"w": 428.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Nunca dois modelos grandes a mais na VRAM ao mesmo tempo."
+}
+]
+}

@@ -1,0 +1,1252 @@
+{
+"variant": "Mind · Linha do tempo de um fato · estreito (480 px)",
+"window_id": 585648,
+"w": 480.0,
+"h": 860.0,
+"nodes": [
+{
+"name": "Mind · Linha do tempo de um fato · estreito (480 px)",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 480.0,
+"h": 860.0,
+"fill": "#16171B"
+},
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 858.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 48.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 47.0,
+"y": 17.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 144.0,
+"y": 24.5,
+"w": 121.0,
+"h": 1.0
+},
+{
+"name": "página",
+"type": "frame",
+"x": 275.0,
+"y": 10.0,
+"w": 120.0,
+"h": 30.0,
+"fill": "#22232B"
+},
+{
+"name": "Linha do tempo",
+"type": "text",
+"x": 285.0,
+"y": 17.5,
+"w": 90.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Linha do tempo"
+},
+{
+"name": "ícone/down",
+"type": "vector",
+"x": 381.0,
+"y": 23.5,
+"w": 6.0,
+"h": 3.0
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 405.0,
+"y": 17.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 405.0,
+"y": 21.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 409.0,
+"y": 25.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 429.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 433.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 453.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 457.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 1.0,
+"y": 49.0,
+"w": 478.0,
+"h": 810.0,
+"fill": "#16171B"
+},
+{
+"name": "rolagem",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 800.0
+},
+{
+"name": "cabeçalho da página",
+"type": "frame",
+"x": 13.0,
+"y": 55.0,
+"w": 454.0,
+"h": 56.0
+},
+{
+"name": "título da página",
+"type": "frame",
+"x": 17.0,
+"y": 59.0,
+"w": 446.0,
+"h": 44.0
+},
+{
+"name": "Linha do tempo",
+"type": "text",
+"x": 17.0,
+"y": 59.0,
+"w": 164.0,
+"h": 27.0,
+"fill": "#E2E2E6",
+"text": "Linha do tempo"
+},
+{
+"name": "Marina Duarte · onde tra",
+"type": "text",
+"x": 17.0,
+"y": 88.0,
+"w": 446.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Marina Duarte · onde trabalha · 4 versões"
+},
+{
+"name": "cartão",
+"type": "frame",
+"x": 13.0,
+"y": 123.0,
+"w": 454.0,
+"h": 230.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha do tempo bitemporal",
+"type": "frame",
+"x": 24.0,
+"y": 134.0,
+"w": 432.0,
+"h": 208.0
+},
+{
+"name": "marca",
+"type": "frame",
+"x": 24.0,
+"y": 152.0,
+"w": 1.03,
+"h": 186.0,
+"fill": "#26272F"
+},
+{
+"name": "2019",
+"type": "text",
+"x": 28.11,
+"y": 134.0,
+"w": 24.69,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "2019"
+},
+{
+"name": "marca",
+"type": "frame",
+"x": 77.49,
+"y": 152.0,
+"w": 1.03,
+"h": 186.0,
+"fill": "#26272F"
+},
+{
+"name": "marca",
+"type": "frame",
+"x": 132.0,
+"y": 152.0,
+"w": 1.03,
+"h": 186.0,
+"fill": "#26272F"
+},
+{
+"name": "2021",
+"type": "text",
+"x": 136.11,
+"y": 134.0,
+"w": 23.66,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "2021"
+},
+{
+"name": "marca",
+"type": "frame",
+"x": 186.51,
+"y": 152.0,
+"w": 1.03,
+"h": 186.0,
+"fill": "#26272F"
+},
+{
+"name": "marca",
+"type": "frame",
+"x": 240.0,
+"y": 152.0,
+"w": 1.03,
+"h": 186.0,
+"fill": "#26272F"
+},
+{
+"name": "2023",
+"type": "text",
+"x": 244.11,
+"y": 134.0,
+"w": 26.74,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "2023"
+},
+{
+"name": "marca",
+"type": "frame",
+"x": 293.49,
+"y": 152.0,
+"w": 1.03,
+"h": 186.0,
+"fill": "#26272F"
+},
+{
+"name": "marca",
+"type": "frame",
+"x": 348.0,
+"y": 152.0,
+"w": 1.03,
+"h": 186.0,
+"fill": "#26272F"
+},
+{
+"name": "2025",
+"type": "text",
+"x": 352.11,
+"y": 134.0,
+"w": 25.71,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "2025"
+},
+{
+"name": "marca",
+"type": "frame",
+"x": 402.51,
+"y": 152.0,
+"w": 1.03,
+"h": 186.0,
+"fill": "#26272F"
+},
+{
+"name": "marca",
+"type": "frame",
+"x": 456.0,
+"y": 152.0,
+"w": 1.03,
+"h": 186.0,
+"fill": "#26272F"
+},
+{
+"name": "2027",
+"type": "text",
+"x": 460.11,
+"y": 134.0,
+"w": 25.71,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "2027"
+},
+{
+"name": "mundo",
+"type": "text",
+"x": 24.0,
+"y": 168.0,
+"w": 226.0,
+"h": 12.0,
+"fill": "#B9BAC4",
+"text": "TEMPO DO MUNDO · onde a Marina trabalhava"
+},
+{
+"name": "v1 · Pixel Norte",
+"type": "frame",
+"x": 35.31,
+"y": 186.0,
+"w": 267.43,
+"h": 26.0,
+"fill": "#24252D"
+},
+{
+"name": "Pixel Norte",
+"type": "text",
+"x": 43.31,
+"y": 192.5,
+"w": 58.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "Pixel Norte"
+},
+{
+"name": "v2 · Orla",
+"type": "frame",
+"x": 304.8,
+"y": 186.0,
+"w": 151.2,
+"h": 26.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "Orla",
+"type": "text",
+"x": 312.8,
+"y": 192.5,
+"w": 22.0,
+"h": 13.0,
+"fill": "#1C1D24",
+"text": "Orla"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 334.8,
+"y": 198.5,
+"w": 106.24,
+"h": 1.0
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 441.04,
+"y": 196.25,
+"w": 2.76,
+"h": 5.5
+},
+{
+"name": "hipótese · freela?",
+"type": "frame",
+"x": 304.8,
+"y": 218.0,
+"w": 59.66,
+"h": 22.0
+},
+{
+"name": "freela?",
+"type": "text",
+"x": 313.8,
+"y": 222.5,
+"w": 36.0,
+"h": 13.0,
+"fill": "#E5C98C",
+"text": "freela?"
+},
+{
+"name": "registro",
+"type": "text",
+"x": 24.0,
+"y": 254.0,
+"w": 219.0,
+"h": 12.0,
+"fill": "#B9BAC4",
+"text": "TEMPO DO REGISTRO · o que o motor achava"
+},
+{
+"name": "r1 · Pixel",
+"type": "frame",
+"x": 364.46,
+"y": 272.0,
+"w": 29.83,
+"h": 26.0
+},
+{
+"name": "Pixel",
+"type": "text",
+"x": 373.46,
+"y": 278.5,
+"w": 25.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Pixel"
+},
+{
+"name": "r2 · Orla",
+"type": "frame",
+"x": 396.34,
+"y": 272.0,
+"w": 54.51,
+"h": 26.0,
+"fill": "#8ED2C3"
+},
+{
+"name": "Orla",
+"type": "text",
+"x": 404.34,
+"y": 278.5,
+"w": 22.0,
+"h": 13.0,
+"fill": "#1C1D24",
+"text": "Orla"
+},
+{
+"name": "consulta",
+"type": "frame",
+"x": 361.37,
+"y": 148.0,
+"w": 2.06,
+"h": 192.0,
+"fill": "#E5C98C"
+},
+{
+"name": "rótulo",
+"type": "frame",
+"x": 330.51,
+"y": 316.0,
+"w": 74.06,
+"h": 14.0,
+"fill": "#E5C98C"
+},
+{
+"name": "em 03/2025",
+"type": "text",
+"x": 336.51,
+"y": 317.0,
+"w": 60.0,
+"h": 12.0,
+"fill": "#1C1D24",
+"text": "em 03/2025"
+},
+{
+"name": "hoje",
+"type": "frame",
+"x": 450.86,
+"y": 148.0,
+"w": 2.06,
+"h": 192.0,
+"fill": "#A6A2E3"
+},
+{
+"name": "duas perguntas",
+"type": "frame",
+"x": 13.0,
+"y": 365.0,
+"w": 454.0,
+"h": 172.0
+},
+{
+"name": "consulta mundo",
+"type": "frame",
+"x": 13.0,
+"y": 365.0,
+"w": 454.0,
+"h": 81.0,
+"fill": "#1C1D23"
+},
+{
+"name": "título · O que era verdade em",
+"type": "frame",
+"x": 26.0,
+"y": 378.0,
+"w": 428.0,
+"h": 12.0
+},
+{
+"name": "O QUE ERA VERDADE EM 03/",
+"type": "text",
+"x": 26.0,
+"y": 378.0,
+"w": 172.0,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "O QUE ERA VERDADE EM 03/2025?"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 204.0,
+"y": 383.5,
+"w": 250.0,
+"h": 1.0
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 26.0,
+"y": 396.0,
+"w": 428.0,
+"h": 18.0
+},
+{
+"name": "tipo · Projeto",
+"type": "frame",
+"x": 26.0,
+"y": 396.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "ícone/box",
+"type": "vector",
+"x": 31.25,
+"y": 401.04,
+"w": 7.5,
+"h": 7.92
+},
+{
+"name": "Marina trabalhava em Orl",
+"type": "text",
+"x": 50.0,
+"y": 397.0,
+"w": 166.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Marina trabalhava em Orla"
+},
+{
+"name": "Pela versão atual: desde",
+"type": "text",
+"x": 26.0,
+"y": 420.0,
+"w": 428.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Pela versão atual: desde 03/2024. Tempo do mundo."
+},
+{
+"name": "consulta registro",
+"type": "frame",
+"x": 13.0,
+"y": 456.0,
+"w": 454.0,
+"h": 81.0,
+"fill": "#1C1D23"
+},
+{
+"name": "título · O que o sistema acha",
+"type": "frame",
+"x": 26.0,
+"y": 469.0,
+"w": 428.0,
+"h": 12.0
+},
+{
+"name": "O QUE O SISTEMA ACHAVA E",
+"type": "text",
+"x": 26.0,
+"y": 469.0,
+"w": 202.0,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "O QUE O SISTEMA ACHAVA EM 03/2025?"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 234.0,
+"y": 474.5,
+"w": 220.0,
+"h": 1.0
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 26.0,
+"y": 487.0,
+"w": 428.0,
+"h": 18.0
+},
+{
+"name": "tipo · Lugar, org., dispositivo",
+"type": "frame",
+"x": 26.0,
+"y": 487.0,
+"w": 18.0,
+"h": 18.0,
+"fill": "#B9BAC4"
+},
+{
+"name": "ícone/pin",
+"type": "vector",
+"x": 32.08,
+"y": 492.25,
+"w": 5.84,
+"h": 7.5
+},
+{
+"name": "Marina trabalhava na Pix",
+"type": "text",
+"x": 50.0,
+"y": 488.0,
+"w": 204.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Marina trabalhava na Pixel Norte"
+},
+{
+"name": "Era o que estava registr",
+"type": "text",
+"x": 26.0,
+"y": 511.0,
+"w": 428.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Era o que estava registrado então. Tempo do registro."
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 13.0,
+"y": 549.0,
+"w": 454.0,
+"h": 432.0
+},
+{
+"name": "cartão",
+"type": "frame",
+"x": 13.0,
+"y": 549.0,
+"w": 454.0,
+"h": 102.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 560.0,
+"w": 432.0,
+"h": 19.0
+},
+{
+"name": "selo · v3",
+"type": "instance",
+"x": 24.0,
+"y": 560.0,
+"w": 28.0,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 31.0,
+"y": 563.0,
+"w": 14.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "v3"
+},
+{
+"name": "trabalha em Orla",
+"type": "text",
+"x": 58.0,
+"y": 562.0,
+"w": 303.66,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "trabalha em Orla"
+},
+{
+"name": "selo · Confirmado",
+"type": "instance",
+"x": 367.66,
+"y": 560.0,
+"w": 88.34,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/check",
+"type": "vector",
+"x": 374.66,
+"y": 566.75,
+"w": 7.34,
+"h": 5.5
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 386.0,
+"y": 563.0,
+"w": 63.0,
+"h": 13.0,
+"fill": "#8ED2C3",
+"text": "Confirmado"
+},
+{
+"name": "kv · Mundo",
+"type": "frame",
+"x": 24.0,
+"y": 585.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "Mundo",
+"type": "text",
+"x": 24.0,
+"y": 585.0,
+"w": 110.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Mundo"
+},
+{
+"name": "desde 03/2024",
+"type": "text",
+"x": 142.0,
+"y": 585.0,
+"w": 314.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "desde 03/2024"
+},
+{
+"name": "kv · Registro",
+"type": "frame",
+"x": 24.0,
+"y": 606.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "Registro",
+"type": "text",
+"x": 24.0,
+"y": 606.0,
+"w": 110.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Registro"
+},
+{
+"name": "desde 03/11/2026",
+"type": "text",
+"x": 142.0,
+"y": 606.0,
+"w": 314.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "desde 03/11/2026"
+},
+{
+"name": "Você aprovou na fila",
+"type": "text",
+"x": 24.0,
+"y": 627.0,
+"w": 432.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Você aprovou na fila"
+},
+{
+"name": "cartão",
+"type": "frame",
+"x": 13.0,
+"y": 659.0,
+"w": 454.0,
+"h": 102.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 670.0,
+"w": 432.0,
+"h": 19.0
+},
+{
+"name": "selo · v2",
+"type": "instance",
+"x": 24.0,
+"y": 670.0,
+"w": 28.0,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 31.0,
+"y": 673.0,
+"w": 14.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "v2"
+},
+{
+"name": "trabalha em Orla",
+"type": "text",
+"x": 58.0,
+"y": 672.0,
+"w": 286.76,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "trabalha em Orla"
+},
+{
+"name": "selo · Fato com fonte",
+"type": "instance",
+"x": 350.76,
+"y": 670.0,
+"w": 105.24,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "ícone/info",
+"type": "vector",
+"x": 357.76,
+"y": 675.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 370.0,
+"y": 673.0,
+"w": 79.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "Fato com fonte"
+},
+{
+"name": "kv · Mundo",
+"type": "frame",
+"x": 24.0,
+"y": 695.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "Mundo",
+"type": "text",
+"x": 24.0,
+"y": 695.0,
+"w": 110.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Mundo"
+},
+{
+"name": "desde 03/2024",
+"type": "text",
+"x": 142.0,
+"y": 695.0,
+"w": 314.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "desde 03/2024"
+},
+{
+"name": "kv · Registro",
+"type": "frame",
+"x": 24.0,
+"y": 716.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "Registro",
+"type": "text",
+"x": 24.0,
+"y": 716.0,
+"w": 110.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Registro"
+},
+{
+"name": "28/11/2025 → 03/11/2026",
+"type": "text",
+"x": 142.0,
+"y": 716.0,
+"w": 314.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "28/11/2025 → 03/11/2026"
+},
+{
+"name": "Nota “Equipe Orla” criad",
+"type": "text",
+"x": 24.0,
+"y": 737.0,
+"w": 432.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Nota “Equipe Orla” criada no cofre"
+},
+{
+"name": "cartão",
+"type": "frame",
+"x": 13.0,
+"y": 769.0,
+"w": 454.0,
+"h": 102.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 780.0,
+"w": 432.0,
+"h": 19.0
+},
+{
+"name": "selo · v1",
+"type": "instance",
+"x": 24.0,
+"y": 780.0,
+"w": 25.0,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 31.0,
+"y": 783.0,
+"w": 11.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "v1"
+},
+{
+"name": "trabalha na Pixel Norte",
+"type": "text",
+"x": 55.0,
+"y": 782.0,
+"w": 289.76,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "trabalha na Pixel Norte"
+},
+{
+"name": "selo · Fato com fonte",
+"type": "instance",
+"x": 350.76,
+"y": 780.0,
+"w": 105.24,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "ícone/info",
+"type": "vector",
+"x": 357.76,
+"y": 785.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 370.0,
+"y": 783.0,
+"w": 79.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "Fato com fonte"
+},
+{
+"name": "kv · Mundo",
+"type": "frame",
+"x": 24.0,
+"y": 805.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "Mundo",
+"type": "text",
+"x": 24.0,
+"y": 805.0,
+"w": 110.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Mundo"
+},
+{
+"name": "2019 → 03/2024",
+"type": "text",
+"x": 142.0,
+"y": 805.0,
+"w": 314.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "2019 → 03/2024"
+},
+{
+"name": "kv · Registro",
+"type": "frame",
+"x": 24.0,
+"y": 826.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "Registro",
+"type": "text",
+"x": 24.0,
+"y": 826.0,
+"w": 110.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Registro"
+},
+{
+"name": "04/2025 → 28/11/2025",
+"type": "text",
+"x": 142.0,
+"y": 826.0,
+"w": 314.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "04/2025 → 28/11/2025"
+},
+{
+"name": "Importado da Memória ant",
+"type": "text",
+"x": 24.0,
+"y": 847.0,
+"w": 432.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Importado da Memória antiga; fato novo mostrou a troca"
+},
+{
+"name": "cartão",
+"type": "frame",
+"x": 13.0,
+"y": 879.0,
+"w": 454.0,
+"h": 102.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 890.0,
+"w": 432.0,
+"h": 19.0
+},
+{
+"name": "selo · h1",
+"type": "instance",
+"x": 24.0,
+"y": 890.0,
+"w": 25.0,
+"h": 19.0,
+"fill": "#24252D"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 31.0,
+"y": 893.0,
+"w": 11.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "h1"
+},
+{
+"name": "faz freela em paralelo",
+"type": "text",
+"x": 55.0,
+"y": 892.0,
+"w": 321.76,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "faz freela em paralelo"
+},
+{
+"name": "selo · Hipótese",
+"type": "instance",
+"x": 382.76,
+"y": 890.0,
+"w": 73.24,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/spark",
+"type": "vector",
+"x": 389.76,
+"y": 895.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 402.0,
+"y": 893.0,
+"w": 47.0,
+"h": 13.0,
+"fill": "#E5C98C",
+"text": "Hipótese"
+},
+{
+"name": "kv · Mundo",
+"type": "frame",
+"x": 24.0,
+"y": 915.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "Mundo",
+"type": "text",
+"x": 24.0,
+"y": 915.0,
+"w": 110.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Mundo"
+},
+{
+"name": "2024 (?)",
+"type": "text",
+"x": 142.0,
+"y": 915.0,
+"w": 314.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "2024 (?)"
+},
+{
+"name": "kv · Registro",
+"type": "frame",
+"x": 24.0,
+"y": 936.0,
+"w": 432.0,
+"h": 15.0
+},
+{
+"name": "Registro",
+"type": "text",
+"x": 24.0,
+"y": 936.0,
+"w": 110.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "Registro"
+},
+{
+"name": "desde 12/10/2026",
+"type": "text",
+"x": 142.0,
+"y": 936.0,
+"w": 314.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "desde 12/10/2026"
+},
+{
+"name": "Deduzido de um e-mail · ",
+"type": "text",
+"x": 24.0,
+"y": 957.0,
+"w": 432.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Deduzido de um e-mail · expira em 60 dias"
+}
+]
+}
