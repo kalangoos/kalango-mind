@@ -1,0 +1,323 @@
+{
+"variant": "Mind · Estado · motor desligado · estreito (480 px)",
+"window_id": 572208,
+"w": 480.0,
+"h": 860.0,
+"nodes": [
+{
+"name": "Mind · Estado · motor desligado · estreito (480 px)",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 480.0,
+"h": 860.0,
+"fill": "#16171B"
+},
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 858.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 48.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 47.0,
+"y": 17.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 144.0,
+"y": 24.5,
+"w": 147.0,
+"h": 1.0
+},
+{
+"name": "página",
+"type": "frame",
+"x": 301.0,
+"y": 10.0,
+"w": 94.0,
+"h": 30.0,
+"fill": "#22232B"
+},
+{
+"name": "Explorador",
+"type": "text",
+"x": 311.0,
+"y": 17.5,
+"w": 64.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Explorador"
+},
+{
+"name": "ícone/down",
+"type": "vector",
+"x": 381.0,
+"y": 23.5,
+"w": 6.0,
+"h": 3.0
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 405.0,
+"y": 17.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 405.0,
+"y": 21.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 409.0,
+"y": 25.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 429.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 433.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 453.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 457.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 1.0,
+"y": 49.0,
+"w": 478.0,
+"h": 810.0,
+"fill": "#16171B"
+},
+{
+"name": "Centro",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 800.0
+},
+{
+"name": "aviso · O motor de conhecimento ",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 116.0,
+"fill": "#1C1D23"
+},
+{
+"name": "ícone",
+"type": "frame",
+"x": 24.0,
+"y": 68.0,
+"w": 32.0,
+"h": 32.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/alert",
+"type": "vector",
+"x": 34.75,
+"y": 79.33,
+"w": 10.5,
+"h": 9.34
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 68.0,
+"y": 60.0,
+"w": 388.0,
+"h": 48.0
+},
+{
+"name": "O motor de conhecimento ",
+"type": "text",
+"x": 68.0,
+"y": 60.0,
+"w": 241.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "O motor de conhecimento está parado"
+},
+{
+"name": "Os agentes seguem sem el",
+"type": "text",
+"x": 68.0,
+"y": 78.0,
+"w": 388.0,
+"h": 30.0,
+"fill": "#B9BAC4",
+"text": "Os agentes seguem sem ele e dizem isso no inspetor de contexto. Nada foi perdido."
+},
+{
+"name": "ações",
+"type": "frame",
+"x": 24.0,
+"y": 118.0,
+"w": 241.0,
+"h": 36.0
+},
+{
+"name": "botão · Ligar o motor",
+"type": "instance",
+"x": 24.0,
+"y": 118.0,
+"w": 116.0,
+"h": 36.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 40.0,
+"y": 128.0,
+"w": 84.0,
+"h": 16.0,
+"fill": "#1C1D24",
+"text": "Ligar o motor"
+},
+{
+"name": "botão · Ver o registro",
+"type": "instance",
+"x": 148.0,
+"y": 118.0,
+"w": 117.0,
+"h": 36.0
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 164.0,
+"y": 128.0,
+"w": 85.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Ver o registro"
+},
+{
+"name": "área do estado",
+"type": "frame",
+"x": 11.0,
+"y": 175.0,
+"w": 458.0,
+"h": 674.0,
+"fill": "#18191E"
+},
+{
+"name": "estado",
+"type": "frame",
+"x": 50.0,
+"y": 440.0,
+"w": 380.0,
+"h": 144.0
+},
+{
+"name": "ícone",
+"type": "frame",
+"x": 208.0,
+"y": 440.0,
+"w": 64.0,
+"h": 64.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/bolt",
+"type": "vector",
+"x": 231.83,
+"y": 461.5,
+"w": 16.34,
+"h": 21.0
+},
+{
+"name": "Sem o motor, o grafo não",
+"type": "text",
+"x": 50.0,
+"y": 516.0,
+"w": 380.0,
+"h": 24.0,
+"fill": "#E2E2E6",
+"text": "Sem o motor, o grafo não carrega"
+},
+{
+"name": "O serviço kalango-know é",
+"type": "text",
+"x": 50.0,
+"y": 552.0,
+"w": 380.0,
+"h": 32.0,
+"fill": "#B9BAC4",
+"text": "O serviço kalango-know é ativado pelo socket e sai depois de 10 minutos sem uso. Desta vez ele não respondeu em 5 s."
+}
+]
+}

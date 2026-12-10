@@ -228,7 +228,12 @@ fn every_user_string_is_in_the_catalog() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut ids = std::collections::BTreeSet::new();
     for c in std::fs::read_dir(&root).unwrap() {
-        let src = c.unwrap().path().join("src");
+        let crate_dir = c.unwrap().path();
+        // the window (know-app) has its own pt-BR catalog, checked by its own i18n_tests.rs
+        if crate_dir.ends_with("know-app") {
+            continue;
+        }
+        let src = crate_dir.join("src");
         let mut files = Vec::new();
         for dir in [src.clone(), src.join("bin")] {
             if let Ok(rd) = std::fs::read_dir(&dir) {

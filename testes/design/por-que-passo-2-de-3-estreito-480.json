@@ -1,0 +1,1084 @@
+{
+"variant": "Mind · Por quê · passo 2 de 3 · estreito (480 px)",
+"window_id": 585215,
+"w": 480.0,
+"h": 860.0,
+"nodes": [
+{
+"name": "Mind · Por quê · passo 2 de 3 · estreito (480 px)",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 480.0,
+"h": 860.0,
+"fill": "#16171B"
+},
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 858.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 48.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 47.0,
+"y": 17.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 144.0,
+"y": 24.5,
+"w": 147.0,
+"h": 1.0
+},
+{
+"name": "página",
+"type": "frame",
+"x": 301.0,
+"y": 10.0,
+"w": 94.0,
+"h": 30.0,
+"fill": "#22232B"
+},
+{
+"name": "Explorador",
+"type": "text",
+"x": 311.0,
+"y": 17.5,
+"w": 64.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Explorador"
+},
+{
+"name": "ícone/down",
+"type": "vector",
+"x": 381.0,
+"y": 23.5,
+"w": 6.0,
+"h": 3.0
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 405.0,
+"y": 17.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 405.0,
+"y": 21.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 409.0,
+"y": 25.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 429.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 433.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 453.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 457.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 1.0,
+"y": 49.0,
+"w": 478.0,
+"h": 810.0,
+"fill": "#16171B"
+},
+{
+"name": "pergunta e resposta",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 140.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 62.0,
+"w": 432.0,
+"h": 85.0
+},
+{
+"name": "ic",
+"type": "frame",
+"x": 24.0,
+"y": 62.0,
+"w": 32.0,
+"h": 32.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/question",
+"type": "vector",
+"x": 37.84,
+"y": 73.6,
+"w": 4.33,
+"h": 8.8
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 66.0,
+"y": 62.0,
+"w": 390.0,
+"h": 85.0
+},
+{
+"name": "Por que você acredita qu",
+"type": "text",
+"x": 66.0,
+"y": 62.0,
+"w": 390.0,
+"h": 36.0,
+"fill": "#E2E2E6",
+"text": "Por que você acredita que o relatório da Orla deve sair em PDF?"
+},
+{
+"name": "Porque a Marina cuida da",
+"type": "text",
+"x": 66.0,
+"y": 102.0,
+"w": 390.0,
+"h": 45.0,
+"fill": "#B9BAC4",
+"text": "Porque a Marina cuida da Orla, você disse que ela prefere PDF, e em 14/11 você desfez um DOCX e pediu PDF. É uma lição ainda não aprovada."
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 24.0,
+"y": 157.0,
+"w": 432.0,
+"h": 19.0
+},
+{
+"name": "selo · Hipótese",
+"type": "instance",
+"x": 24.0,
+"y": 157.0,
+"w": 73.24,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/spark",
+"type": "vector",
+"x": 31.0,
+"y": 162.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 43.24,
+"y": 160.0,
+"w": 47.0,
+"h": 13.0,
+"fill": "#E5C98C",
+"text": "Hipótese"
+},
+{
+"name": "0,62",
+"type": "text",
+"x": 103.24,
+"y": 158.5,
+"w": 29.0,
+"h": 16.0,
+"fill": "#E5C98C",
+"text": "0,62"
+},
+{
+"name": "· 3 passos · 2 episódios",
+"type": "text",
+"x": 138.24,
+"y": 160.0,
+"w": 123.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "· 3 passos · 2 episódios"
+},
+{
+"name": "Grafo",
+"type": "frame",
+"x": 11.0,
+"y": 199.0,
+"w": 458.0,
+"h": 489.0
+},
+{
+"name": "Grafo · caminho do porquê",
+"type": "frame",
+"x": 11.0,
+"y": 199.0,
+"w": 458.0,
+"h": 489.0,
+"fill": "#18191E"
+},
+{
+"name": "aresta",
+"type": "vector",
+"x": 240.0,
+"y": 546.73,
+"w": 87.62,
+"h": 78.24
+},
+{
+"name": "aresta",
+"type": "vector",
+"x": 130.48,
+"y": 242.47,
+"w": 248.91,
+"h": 19.56
+},
+{
+"name": "aresta",
+"type": "vector",
+"x": 87.6,
+"y": 253.33,
+"w": 42.89,
+"h": 375.99
+},
+{
+"name": "caminho 1",
+"type": "vector",
+"x": 130.48,
+"y": 253.33,
+"w": 179.22,
+"h": 108.67
+},
+{
+"name": "caminho 2",
+"type": "vector",
+"x": 140.43,
+"y": 362.0,
+"w": 169.26,
+"h": 108.67
+},
+{
+"name": "caminho 3",
+"type": "vector",
+"x": 140.43,
+"y": 470.67,
+"w": 99.57,
+"h": 76.07
+},
+{
+"name": "posição · evidência",
+"type": "frame",
+"x": 253.94,
+"y": 571.73,
+"w": 66.71,
+"h": 19.56
+},
+{
+"name": "rótulo da aresta · evidência",
+"type": "frame",
+"x": 255.94,
+"y": 571.73,
+"w": 63.0,
+"h": 18.0,
+"fill": "#121317"
+},
+{
+"name": "evidência",
+"type": "text",
+"x": 263.94,
+"y": 574.73,
+"w": 47.0,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "evidência"
+},
+{
+"name": "posição · passo 1",
+"type": "frame",
+"x": 161.34,
+"y": 304.41,
+"w": 107.53,
+"h": 26.08
+},
+{
+"name": "passo no grafo · trabalha em",
+"type": "frame",
+"x": 164.34,
+"y": 303.41,
+"w": 102.0,
+"h": 26.0,
+"fill": "#121317"
+},
+{
+"name": "passo 1",
+"type": "frame",
+"x": 169.34,
+"y": 307.41,
+"w": 18.0,
+"h": 18.0,
+"fill": "#8ED2C3"
+},
+{
+"name": "1",
+"type": "text",
+"x": 175.84,
+"y": 310.41,
+"w": 5.0,
+"h": 12.0,
+"fill": "#1C1D24",
+"text": "1"
+},
+{
+"name": "trabalha em",
+"type": "text",
+"x": 193.34,
+"y": 309.91,
+"w": 63.0,
+"h": 13.0,
+"fill": "#E2E2E6",
+"text": "trabalha em"
+},
+{
+"name": "posição · passo 2",
+"type": "frame",
+"x": 178.27,
+"y": 394.6,
+"w": 82.64,
+"h": 26.08
+},
+{
+"name": "passo no grafo · prefere",
+"type": "frame",
+"x": 180.27,
+"y": 393.1,
+"w": 79.0,
+"h": 27.0,
+"fill": "#121317"
+},
+{
+"name": "passo 2",
+"type": "frame",
+"x": 185.77,
+"y": 397.6,
+"w": 18.0,
+"h": 18.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "2",
+"type": "text",
+"x": 191.27,
+"y": 400.6,
+"w": 7.0,
+"h": 12.0,
+"fill": "#1C1D24",
+"text": "2"
+},
+{
+"name": "prefere",
+"type": "text",
+"x": 209.77,
+"y": 400.1,
+"w": 39.0,
+"h": 13.0,
+"fill": "#E2E2E6",
+"text": "prefere"
+},
+{
+"name": "posição · passo 3",
+"type": "frame",
+"x": 117.53,
+"y": 501.09,
+"w": 138.4,
+"h": 26.08
+},
+{
+"name": "passo no grafo · usada pela lição",
+"type": "frame",
+"x": 125.03,
+"y": 500.09,
+"w": 124.0,
+"h": 26.0,
+"fill": "#121317"
+},
+{
+"name": "passo 3",
+"type": "frame",
+"x": 130.03,
+"y": 504.09,
+"w": 18.0,
+"h": 18.0,
+"fill": "#7A7B88"
+},
+{
+"name": "3",
+"type": "text",
+"x": 135.53,
+"y": 507.09,
+"w": 7.0,
+"h": 12.0,
+"fill": "#1C1D24",
+"text": "3"
+},
+{
+"name": "usada pela lição",
+"type": "text",
+"x": 154.03,
+"y": 506.59,
+"w": 85.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "usada pela lição"
+},
+{
+"name": "posição · Orla",
+"type": "frame",
+"x": 86.67,
+"y": 237.03,
+"w": 87.62,
+"h": 32.6
+},
+{
+"name": "nó · Orla",
+"type": "frame",
+"x": 86.67,
+"y": 235.03,
+"w": 88.0,
+"h": 34.0,
+"fill": "#1C1D23"
+},
+{
+"name": "tipo · Projeto",
+"type": "frame",
+"x": 94.67,
+"y": 242.03,
+"w": 20.0,
+"h": 20.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "ícone/box",
+"type": "vector",
+"x": 100.55,
+"y": 247.68,
+"w": 8.24,
+"h": 8.7
+},
+{
+"name": "Orla",
+"type": "text",
+"x": 121.67,
+"y": 244.53,
+"w": 24.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Orla"
+},
+{
+"name": "ícone/check",
+"type": "vector",
+"x": 152.67,
+"y": 249.03,
+"w": 8.0,
+"h": 6.0
+},
+{
+"name": "posição · Marina Duarte",
+"type": "frame",
+"x": 236.02,
+"y": 345.7,
+"w": 147.36,
+"h": 32.6
+},
+{
+"name": "nó · Marina Duarte",
+"type": "frame",
+"x": 237.02,
+"y": 343.7,
+"w": 146.0,
+"h": 34.0,
+"fill": "#1C1D23"
+},
+{
+"name": "tipo · Pessoa",
+"type": "frame",
+"x": 245.02,
+"y": 350.7,
+"w": 20.0,
+"h": 20.0,
+"fill": "#7CC3DF"
+},
+{
+"name": "ícone/user",
+"type": "vector",
+"x": 251.58,
+"y": 357.03,
+"w": 6.88,
+"h": 7.34
+},
+{
+"name": "Marina Duarte",
+"type": "text",
+"x": 272.02,
+"y": 353.2,
+"w": 82.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Marina Duarte"
+},
+{
+"name": "ícone/check",
+"type": "vector",
+"x": 361.02,
+"y": 357.7,
+"w": 8.0,
+"h": 6.0
+},
+{
+"name": "posição · Relatório em PDF",
+"type": "frame",
+"x": 56.8,
+"y": 454.37,
+"w": 167.27,
+"h": 32.6
+},
+{
+"name": "nó · Relatório em PDF",
+"type": "frame",
+"x": 59.3,
+"y": 452.37,
+"w": 163.0,
+"h": 34.0,
+"fill": "#1C1D23"
+},
+{
+"name": "tipo · Conceito",
+"type": "frame",
+"x": 67.3,
+"y": 459.37,
+"w": 20.0,
+"h": 20.0,
+"fill": "#C7A7DC"
+},
+{
+"name": "ícone/spark",
+"type": "vector",
+"x": 73.18,
+"y": 465.25,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Relatório em PDF",
+"type": "text",
+"x": 94.3,
+"y": 461.87,
+"w": 99.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Relatório em PDF"
+},
+{
+"name": "ícone/check",
+"type": "vector",
+"x": 200.3,
+"y": 466.37,
+"w": 8.0,
+"h": 6.0
+},
+{
+"name": "posição · Lição: relatório da Orla em PDF",
+"type": "frame",
+"x": 83.68,
+"y": 525.0,
+"w": 311.64,
+"h": 43.47
+},
+{
+"name": "nó selecionado · Lição: relatório da Orla em PDF",
+"type": "frame",
+"x": 94.18,
+"y": 521.0,
+"w": 292.0,
+"h": 48.0
+},
+{
+"name": "nó · Lição: relatório da Orla em PDF",
+"type": "frame",
+"x": 99.68,
+"y": 526.5,
+"w": 281.0,
+"h": 37.0,
+"fill": "#1C1D23"
+},
+{
+"name": "tipo · Conceito",
+"type": "frame",
+"x": 108.18,
+"y": 534.0,
+"w": 22.0,
+"h": 22.0,
+"fill": "#C7A7DC"
+},
+{
+"name": "ícone/spark",
+"type": "vector",
+"x": 114.68,
+"y": 540.5,
+"w": 9.0,
+"h": 9.0
+},
+{
+"name": "Lição: relatório da Orla",
+"type": "text",
+"x": 137.18,
+"y": 537.0,
+"w": 194.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Lição: relatório da Orla em PDF"
+},
+{
+"name": "0,62",
+"type": "text",
+"x": 338.18,
+"y": 537.5,
+"w": 27.0,
+"h": 15.0,
+"fill": "#E5C98C",
+"text": "0,62"
+},
+{
+"name": "posição · Episódio 14/11 · exportar relatório",
+"type": "frame",
+"x": 189.22,
+"y": 608.67,
+"w": 276.79,
+"h": 32.6
+},
+{
+"name": "nó · Episódio 14/11 · exportar relatório",
+"type": "frame",
+"x": 210.22,
+"y": 607.67,
+"w": 236.0,
+"h": 32.0,
+"fill": "#1C1D23"
+},
+{
+"name": "tipo · Episódio",
+"type": "frame",
+"x": 217.22,
+"y": 613.67,
+"w": 20.0,
+"h": 20.0,
+"fill": "#7A7B88"
+},
+{
+"name": "ícone/clock",
+"type": "vector",
+"x": 223.1,
+"y": 619.55,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Episódio 14/11 · exporta",
+"type": "text",
+"x": 244.22,
+"y": 616.17,
+"w": 189.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Episódio 14/11 · exportar relatório"
+},
+{
+"name": "posição · Maré Alta",
+"type": "frame",
+"x": 326.62,
+"y": 226.17,
+"w": 105.54,
+"h": 32.6
+},
+{
+"name": "nó · Maré Alta",
+"type": "frame",
+"x": 327.62,
+"y": 224.67,
+"w": 104.0,
+"h": 33.0,
+"fill": "#1C1D23"
+},
+{
+"name": "tipo · Lugar, org., dispositivo",
+"type": "frame",
+"x": 335.12,
+"y": 231.17,
+"w": 20.0,
+"h": 20.0,
+"fill": "#B9BAC4"
+},
+{
+"name": "ícone/pin",
+"type": "vector",
+"x": 341.91,
+"y": 237.05,
+"w": 6.42,
+"h": 8.24
+},
+{
+"name": "Maré Alta",
+"type": "text",
+"x": 362.12,
+"y": 233.67,
+"w": 56.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Maré Alta"
+},
+{
+"name": "posição · Entrega em 12/12",
+"type": "frame",
+"x": 14.98,
+"y": 613.02,
+"w": 152.33,
+"h": 32.6
+},
+{
+"name": "nó · Entrega em 12/12",
+"type": "frame",
+"x": 18.48,
+"y": 611.52,
+"w": 146.0,
+"h": 33.0,
+"fill": "#1C1D23"
+},
+{
+"name": "tipo · Conceito",
+"type": "frame",
+"x": 25.98,
+"y": 618.02,
+"w": 20.0,
+"h": 20.0,
+"fill": "#C7A7DC"
+},
+{
+"name": "ícone/spark",
+"type": "vector",
+"x": 31.86,
+"y": 623.9,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Entrega em 12/12",
+"type": "text",
+"x": 52.98,
+"y": 620.52,
+"w": 98.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Entrega em 12/12"
+},
+{
+"name": "passo 2 · evidência",
+"type": "frame",
+"x": 11.0,
+"y": 698.0,
+"w": 458.0,
+"h": 111.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 22.0,
+"y": 709.0,
+"w": 436.0,
+"h": 29.0
+},
+{
+"name": "passo 2",
+"type": "frame",
+"x": 22.0,
+"y": 709.0,
+"w": 20.0,
+"h": 20.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "2",
+"type": "text",
+"x": 28.5,
+"y": 713.0,
+"w": 7.0,
+"h": 12.0,
+"fill": "#1C1D24",
+"text": "2"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 50.0,
+"y": 709.0,
+"w": 311.66,
+"h": 29.0
+},
+{
+"name": "Marina Duarte → Relatóri",
+"type": "text",
+"x": 50.0,
+"y": 709.0,
+"w": 311.66,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Marina Duarte → Relatório em PDF"
+},
+{
+"name": "prefere · Confirmado por",
+"type": "text",
+"x": 50.0,
+"y": 725.0,
+"w": 311.66,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "prefere · Confirmado por você em 03/11"
+},
+{
+"name": "selo · Confirmado",
+"type": "instance",
+"x": 369.66,
+"y": 709.0,
+"w": 88.34,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/check",
+"type": "vector",
+"x": 376.66,
+"y": 715.75,
+"w": 7.34,
+"h": 5.5
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 388.0,
+"y": 712.0,
+"w": 63.0,
+"h": 13.0,
+"fill": "#8ED2C3",
+"text": "Confirmado"
+},
+{
+"name": "trecho",
+"type": "frame",
+"x": 22.0,
+"y": 746.0,
+"w": 436.0,
+"h": 25.0,
+"fill": "#18191E"
+},
+{
+"name": "“Pra Marina manda sempre",
+"type": "text",
+"x": 32.0,
+"y": 752.0,
+"w": 418.0,
+"h": 13.0,
+"fill": "#B9BAC4",
+"text": "“Pra Marina manda sempre em PDF, ela não abre DOCX.”"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 22.0,
+"y": 779.0,
+"w": 436.0,
+"h": 19.0
+},
+{
+"name": "procedência · Editado",
+"type": "instance",
+"x": 22.0,
+"y": 779.0,
+"w": 65.34,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/edit",
+"type": "vector",
+"x": 29.0,
+"y": 784.83,
+"w": 7.34,
+"h": 7.34
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 40.34,
+"y": 782.0,
+"w": 40.0,
+"h": 13.0,
+"fill": "#A6A2E3",
+"text": "Editado"
+},
+{
+"name": "Você disse no chat",
+"type": "text",
+"x": 93.34,
+"y": 782.0,
+"w": 364.66,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "Você disse no chat"
+},
+{
+"name": "navegação dos passos",
+"type": "frame",
+"x": 11.0,
+"y": 819.0,
+"w": 458.0,
+"h": 30.0
+},
+{
+"name": "botão de ícone",
+"type": "frame",
+"x": 11.0,
+"y": 819.0,
+"w": 30.0,
+"h": 30.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/left",
+"type": "vector",
+"x": 24.5,
+"y": 831.0,
+"w": 3.0,
+"h": 6.0
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 49.0,
+"y": 819.5,
+"w": 382.0,
+"h": 29.0
+},
+{
+"name": "Passo 2 de 3",
+"type": "text",
+"x": 203.0,
+"y": 819.5,
+"w": 74.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Passo 2 de 3"
+},
+{
+"name": "toque no grafo ou desliz",
+"type": "text",
+"x": 173.5,
+"y": 835.5,
+"w": 133.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "toque no grafo ou deslize"
+},
+{
+"name": "botão de ícone",
+"type": "frame",
+"x": 439.0,
+"y": 819.0,
+"w": 30.0,
+"h": 30.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/right",
+"type": "vector",
+"x": 452.5,
+"y": 831.0,
+"w": 3.0,
+"h": 6.0
+}
+]
+}
