@@ -68,7 +68,7 @@ conhecimento ou pedir… Ctrl K", controles da janela.
 | 1 | **Explorador** | Busca, abas Grafo/Lista, filtros (Tipo, Estado, Fonte, Tempo, Escopo), lista de resultados à esquerda, grafo no centro (foco "Em Orla · vizinhança de 1 salto · 8 de 1 284 nós", zoom, minimapa, legenda), inspetor do nó à direita (resumo, afirmações, validade, procedência, ações "Por que você acredita nisso?", "Abrir detalhe", "Esquecer…"); chave "Com taint" | larga, estreita, clara larga, clara estreita, **nó com taint** (larga, estreita) | vazio, carregando, sem resultado, nó selecionado, nó com taint, foco ligado | `search` **PARCIAL** (só texto e limite; sem filtros de tipo/estado/fonte/tempo/escopo, sem paginação, sem vetores nem "pedir" = P2); `show` **PARCIAL**; grafo **FALTA** (3.2, fatia V6) |
 | 2 | **Detalhe do fato** | Estado epistêmico (Registro › Hipótese › Fato › Confirmado) com cor e rótulo, medidor de confiança com a conta, validade no tempo, evidências como cartões (fonte, trecho, SHA-256 conferido, procedência, taint), ações Confirmar / Está errado / Esquecer | larga, estreita, clara larga, clara estreita | fato com fonte, hipótese, confirmado, com taint (sem Confirmar) | `show` **PARCIAL**: estado, confiança, taint e referências existem; faltam no JSON o trecho, a procedência por evidência, a validade, escopo, sensibilidade e a **conta da confiança** (a função pura existe em `know-core/confidence.rs`, sem comando); Confirmar **PARCIAL** (seção 6); "Está errado" **FALTA** (não há comando que rejeite/retrate) |
 | 3 | **Por que você acredita nisso?** | Caminho destacado no grafo, passo a passo (passo 1 a 3 no protótipo), cartão de evidência por aresta, o que pesou na confiança | larga, clara larga, passo 2 de 3 estreita e clara | passo N de M | derivação (`derivations` + `evidence`) **FALTA** o comando `why`; conta da confiança **PARCIAL** (função existe) |
-| 4 | **Fila de revisão** | Abas Tudo/Lições/Fatos/Fusões/Conflitos/Cofre, lista com tipo, origem, confiança; painel central com "De onde veio (a fonte primeiro)", texto editável (Quando/Fazer/Porque, escopo, "vale para"), aviso "Onde entra se você aprovar"; ações Aprovar na memória, Editar e aprovar, Manter como hipótese, Rejeitar; "Aprovar em lote…" só com filtro e amostra; itens com taint com cadeado e **nunca em lote**; faixa da quarentena ao lado | larga, estreita, clara larga, clara estreita; "revisar lição" (estreita, clara); "aprovado na memória" (larga, estreita) | vazia, item selecionado, aprovado (voa para a memória), próximo item, lote com amostra | listar revisões **FALTA** (só `Stats.reviews_pending`); aprovar **PARCIAL** (só `lembrar` limpo); editar e aprovar, manter como hipótese, rejeitar, lote, fusões e conflitos **FALTA** (P1.x/P3) |
+| 4 | **Fila de revisão** | Abas Tudo/Lições/Fatos/Fusões/Conflitos/Cofre, lista com tipo, origem, confiança; painel central com "De onde veio (a fonte primeiro)", texto editável (Quando/Fazer/Porque, escopo, "vale para"), aviso "Onde entra se você aprovar"; ações Aprovar na memória, Editar e aprovar, Manter como hipótese, Rejeitar; "Aprovar em lote…" só com filtro e amostra; itens com taint com cadeado e **nunca em lote**; faixa da quarentena ao lado | larga, estreita, clara larga, clara estreita; "revisar lição" (estreita, clara); "aprovado na memória" (larga, estreita) | vazia, item selecionado, aprovado (voa para a memória), próximo item, lote com amostra | listar e contar por aba (`reviews --kind --state`), `review <id>`, aprovar com a chave (`confirmar --token`, `reissue`) e `reject` **TEM**; conflitos do cofre entram como itens; editar e aprovar, manter como hipótese, lote e fusões **FALTA** (R3, P3) |
 | 5 | **Linha do tempo de um fato** | Tempo do mundo e tempo do registro, versões, quem mudou e por quê; marcador "hoje" | larga, clara larga, estreita | com uma versão, com várias, retratado | `show` traz `versoes[]` e `validade` (**PARCIAL**); falta o tempo do mundo por versão e "quem mudou e por quê" (T1, T2) |
 | 6 | **Sincronização do cofre** | Pasta, estado (lendo, em dia, pausado), notas novas/alteradas, conflitos com diff, o que o motor escreveu | larga, clara larga, estreita | em dia, lendo, pausado, com conflito | `vault import/sync/export` **TEM** (resultado só no fim, sem progresso); listar cofres e estado **FALTA** (`Store::vaults()` existe, sem comando); conflitos com diff **FALTA** (fusão em três vias existe em `know-vault/merge.rs`, sem lista); "o que o motor escreveu" **PARCIAL** (`vault_writes`, sem comando) |
 | 7 | **Inspetor de contexto** | Tarefas dos agentes à esquerda; orçamento de tokens (fixo, da tarefa, livre), bloco fixo, bloco da tarefa com citações e pontuações, cortado por orçamento, resposta do agente com citações usadas, estado do motor; "Abrir no Train" | larga, clara larga, estreita, clara estreita | com tarefa, sem registro | **FALTA tudo (P5)**: só há a tabela `context_log`; quem a escreve é o `know-context` (não existe). Tela sem dado real até lá |
@@ -190,9 +190,11 @@ leem esse estado e mostram a faixa do design; nenhuma tela inventa o seu.
 ### 5.4 Como o app abre
 
 - **Aplicativo único** (`GApplication` sem `NON_UNIQUE`, ao contrário do Train, que abre uma janela por execução): uma
-  segunda chamada só traz a janela à frente e muda de seção. Ações: `--section explorer|review|timeline|vault|context|
-  permissions|quarantine|forget|settings`, `--node <id>`, `--why <id da afirmação>`, `--review <id>`, e o esquema
-  `kalango-mind://node/<id>` pelo `.desktop` (`MimeType=x-scheme-handler/kalango-mind`).
+  segunda chamada só traz a janela à frente. Argumentos que existem hoje, lidos na primeira abertura:
+  `--section explorer|review|timeline|why|vault|context|permissions|quarantine|forget|settings`, `--fact <id da
+  afirmação>` (abre o detalhe, ou a linha do tempo / o "por quê" com `--section`) e `--search <texto>`.
+  **Ainda não**: a segunda chamada mudar de seção (precisa de `HANDLES_COMMAND_LINE`), `--node`, `--why`, `--review` e o
+  esquema `kalango-mind://node/<id>`; eles só servem aos abridores do KalangoOS abaixo, que também são futuros.
 - **Abridores**: Configurações › Agentes › Memória (botão); lançador/dock (ícone `kalango-mind` já em `icones/`);
   atalho **Ctrl K** dentro do app (campo de busca); "Abrir no Kalango Mind" no Train (um rastro → `--node` ou, a partir
   da P4, a lista de episódios); chip "por quê?" na conversa do shell (`--why`); aviso "Lembrado" (`--review`); ilha de
@@ -270,7 +272,7 @@ precisam sobe para `widgets.rs` pelo integrador, não por quem o inventou.
 |---|---|---|---|
 | 1 | **V1 Primeiro uso + Estados** (vazio, motor desligado, erro; "indexando" e "modelo ausente" só a casca) — **V2 Esquecer e exportar** | `init`, `vault import`, `memoria importar`, `status`, `stats`, `forget --preview/--yes`, `vault export` (**TEM**) | F0 |
 | 2 | **V3 Cofre** (pasta, importar, sincronizar, exportar; estado e conflitos só quando a trilha S entregar `vaults`) — **V4 Explorador: busca, lista e inspetor + Detalhe do fato** (sem grafo) | `search`, `show` (**PARCIAL**), `vault sync`; S1: `search` com filtros/offset, `show` completo, `vaults` | F0; S1 |
-| 3 | **V5 Fila de revisão + Quarentena + confirmar** — **V6 Grafo** (widget + foco por vizinhança, filtros, minimapa) | S2: `reviews`, `reject`, `reissue`, `quarantine`; S3: `neighbors` | V4 (inspetor); S2; S3 |
+| 3 | **V5 Fila de revisão + Quarentena + confirmar** — **V6 Grafo** (widget + foco por vizinhança, filtros, minimapa; **adiado**: fica para quando o serviço der a vizinhança, pedido N7) | S2: `reviews`, `reject`, `reissue`, `quarantine`; S3: `neighbors` | V4 (inspetor); S2; S3 |
 | 4 | **V7 Por quê + Linha do tempo** — **V8 Permissões + Ajustes** | S4: `why`, `timeline`, `grants`; retenção | V4, V6; S4 |
 | 5 | **V9 Inspetor de contexto** (P5) — **V10 Integração com o sistema** (patches no KalangoOS: botão, chip, aviso, ilha; app único e esquemas) | `context_log` (P5); PR no KalangoOS | P5; V5 |
 
@@ -423,18 +425,17 @@ Orçamentos a medir e escrever em `docs/DESEMPENHO.md` (antes e depois, números
 
 ## 11. Não verificado (leia antes de confiar)
 
-- Nada foi compilado, executado nem medido nesta rodada. As afirmações sobre o P1 vêm da leitura de `commands.rs`,
-  `confirm.rs`, `lib.rs`, `server.rs`, das migrações e de `DESEMPENHO.md` em `main` (`bebc738`); os campos exatos
-  do JSON de `show`/`search` foram lidos, não rodados, e o P1 ainda muda enquanto os críticos reprovam rodadas.
-- Os PNGs foram vistos reduzidos (Explorador, Fila, Inspetor, Permissões, Componentes, e estreitas de Explorador,
-  Fila, Estado erro/motor desligado/modelo ausente, Detalhe); **não vi** em imagem a Linha do tempo, o Cofre, a
-  Quarentena, Esquecer, Ajustes e Primeiro uso, nem os claros: as linhas deles na seção 3.1 vêm do plano e dos
-  nomes dos arquivos. As dimensões da janela (≈ 1400 px) e a lista de destinos da barra são estimativas dos PNGs.
-- Não abri o `.figcraft`: a exportação em 1x do nó da janela e o JSON de geometria (8.2) são o plano, não um fato.
-- Tolerâncias de pixel (8.3) e orçamentos de desempenho (8.4) são propostas a calibrar; nenhum número do app existe.
-- O comportamento de `niri screenshot-window`, `WidgetPaintable` e do renderizador GSK no Xvfb foi tirado do que o
-  Train faz e do que o plano diz, não testado aqui. Se o GSK GL não existir no Xvfb, a captura rápida usa o
-  renderizador Cairo.
-- Se o controle de tela do agente consegue de fato clicar numa janela do app (R2) e como o portão do niri trata
-  isso, não foi verificado.
-- O que "quem mudou e por quê" pode mostrar na linha do tempo (a partir de `approval_json`) não foi conferido.
+Estado em dezembro de 2026, depois das rodadas de crítica do app (o texto do plano original, de antes de existir
+código, saiu daqui):
+
+- O app compila e é testado: `cargo test --workspace` (os testes de serviço rodam contra o `kalango-knowd` real) e os
+  testes de tela de `know-app/src/display_tests.rs`, que pedem um Xvfb e por isso ficam `#[ignore]` (§8.3).
+- A captura rápida (`WidgetPaintable` → textura → PNG) funciona no Xvfb; a captura fiel pela sessão aninhada do
+  niri **não** foi feita para este app.
+- As telas foram comparadas com todos os ouros escuros, a olho e pelo teste (moldura a ±1 px, pixel com os limites
+  congelados em `know-app/tests/pixel.toml`). Os ouros claros não foram comparados: o app só tem o tema escuro.
+- O pixel não chega aos 1,5 % do plano porque os dados do corpus de teste não são os do desenho (nomes, textos,
+  contagens); os limites congelados por tela dizem isso, e o olhar fica com as comparações de `docs/capturas/`.
+- Os orçamentos de desempenho (8.4) não foram medidos para o app.
+- Nada foi testado no KalangoOS de verdade (diálogos do sistema, portal, Editor): o §5.4 diz o que a sessão faz, lido
+  dos arquivos do KalangoOS.

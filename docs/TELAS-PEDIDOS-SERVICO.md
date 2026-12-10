@@ -14,8 +14,8 @@ Formato lido hoje (cada comando tem teste contra o serviço real em `crates/know
 - `show <alvo> --json` → nota, entidade (com `resumo`, `resumo_origem`, `procedencia`, `taint`) ou afirmação (`texto,
   estado, confianca, taint, evidencias_detalhe[] {ref, tipo_fonte, trecho, sha256_curto, procedencia, peso, taint,
   capturado_em}, validade {mundo_de, mundo_ate, registro_de, registro_ate}, versoes[] {id, texto, de, ate, motivo},
-  conta {fontes[], independentes, contradicao, valor, confere, formula}, relacoes[] {tipo, alvo, texto, estado,
-  confianca, taint}, escopo, sensibilidade, confirmado_por, confirmado_em, revisao, pode_confirmar`).
+  conta {fontes[], independentes, contradicao, valor, confere, formula}, relacoes[] ({tipo, id} para sujeito e
+  objeto, {tipo, no} para documento ou trecho; sem o texto do alvo, ver o item 11), escopo, sensibilidade, confirmado_por, confirmado_em, revisao, pode_confirmar`).
 - `vaults --json` → `{"cofres":[{raiz, modo, estado, ultimo_escaneamento, presente, vigiado, contagens {notas,
   trechos, notas_com_taint, quarentena, revisoes_pendentes}}]}`.
 - `reviews --state pendente --limit --offset --json` → `{"revisoes":[{id, tipo, estado, referencia, motivo, criado_em,
@@ -102,10 +102,10 @@ C3. **[falta]** **Progresso e leituras do dia.** Hoje só há o resumo final (co
     (a lista do design "Hoje · 17 mudanças", com o arquivo de cada uma).
 C4. **[falta]** **Pausar e retomar a leitura.** `vault pause <cofre>` / `vault resume <cofre>`; hoje o vigia só se liga ou desliga
     por `KALANGO_KNOWD_WATCH` ao iniciar o serviço. O botão "Pausar leitura" fica desligado com a explicação.
-C5. **[falta]** **Configuração de cada cofre.** Os três interruptores ("Notas suas: só leitura", "Escrever em Kalango/",
-    "Propriedades kalango-* nas suas notas") ficam apagados porque o serviço não diz o que cada cofre tem.
-    Pedido: `vaults --json` com `"politica": {"notas_so_leitura": true, "escreve_kalango": true, "propriedades": false}`
-    e `vault set <cofre> --propriedades on|off`.
+C5. **[parcial]** **Configuração de cada cofre.** Os três interruptores ("Notas suas: só leitura", "Escrever em
+    Kalango/", "Propriedades kalango-* nas suas notas") seguem o `modo` que `vaults` traz (N11): `leitura`,
+    `pasta_kalango` ou `notas_da_pessoa`; com um modo que o app não conhece mostram "—". Falta mudar pela tela.
+    Pedido: `vault set <cofre> --propriedades on|off` (ou o `vault mode` do N11), só a pessoa.
 C6. **[falta]** **Notas do motor.** O número "Do motor · em Kalango/" precisa de `vaults` com `"geradas": 42`.
 
 ## Ajustes (V11)
@@ -136,7 +136,7 @@ A6. **Gravar ajustes.** Só a pessoa grava; o serviço valida e devolve o valor 
 
 Fila de revisão, Quarentena, Linha do tempo e "Por quê" já leem o serviço (marcas abaixo). Permissões e Inspetor de
 contexto continuam **cascas honestas**: o desenho, o estado do motor, cada lista vazia de verdade e cada botão desligado
-com o motivo; o cartão "O que falta no serviço" lista os pedidos G e X.
+com o motivo. Os pedidos G e X ficam só neste documento: a tela não lista comandos nem pedidos.
 
 **Fila de revisão** (R)
 R1. **[parcial]** `reviews --kind K` chegou: cada aba carrega a sua página e o seu número do serviço (uma chamada

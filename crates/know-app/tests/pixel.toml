@@ -1,0 +1,13 @@
+# Pixel limits of the display test (docs/TELAS.md §8.3; read by src/display_tests.rs).
+#
+# [default] is the plan's: a screen fails when more than 1.5 % of its pixels differ from the golden (3 % narrow) or
+# when any 64 × 64 block (32 × 32 at half size) has more than 8 % of them.
+#
+# [frozen] holds, per golden, the numbers measured when its screen was approved by eye, with a small margin:
+# "golden" = [share of different pixels, worst block]. Raising one needs a note in the commit saying why.
+[default]
+different = 0.015
+different_narrow = 0.03
+block = 0.08
+
+[frozen]

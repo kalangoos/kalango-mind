@@ -258,6 +258,7 @@ fn shoot(w: &World, name: &str, width: u32, height: u32, args: &[String]) -> Sho
         .env("NO_AT_BRIDGE", "1")
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .env("GTK_A11Y", "none")
+        .env("FONTCONFIG_FILE", fonts())
         .env("KALANGO_MIND_NON_UNIQUE", "1")
         .env("KALANGO_MIND_TAMANHO", format!("{width}x{height}"))
         .env("KALANGO_MIND_TEMA", "escuro")
@@ -416,11 +417,13 @@ fn geometry_problems(
 }
 
 /// The pixel numbers of a capture against its golden, written next to the capture with the difference map.
-fn note_pixels(name: &str, shot: &Shot, golden: &str) -> String {
+/// The pixel numbers of a capture against its golden, written next to the capture with the difference map, and
+/// what is wrong with them against the limits of `tests/pixel.toml`.
+fn note_pixels(name: &str, shot: &Shot, golden: &str, limits: &Limits) -> (String, Option<String>) {
     let g = Image::load(&golden_dir().join(format!("{golden}.png"))).unwrap();
     let (d, map) = pixel::compare(&shot.image, &g);
     let _ = map.save(&out_dir().join(format!("{name}-diferenca.png")));
-    format!(
+    let note = format!(
         "{name} vs {golden}: {:.2} % different, worst block {:.2} %, mean {:.4}{}",
         d.different * 100.0,
         d.worst_block * 100.0,
@@ -430,7 +433,130 @@ fn note_pixels(name: &str, shot: &Shot, golden: &str) -> String {
         } else {
             ""
         }
-    )
+    );
+    let (most, block) = limits.of(golden, shot.image.width);
+    let problem = if d.size_mismatch.is_some() {
+        Some(format!(
+            "{golden}: the capture and the golden differ in size"
+        ))
+    } else if d.different > most || d.worst_block > block {
+        Some(format!(
+            "{golden}: {:.2} % of the pixels differ (limit {:.2} %), worst block {:.2} % (limit {:.2} %)",
+            d.different * 100.0,
+            most * 100.0,
+            d.worst_block * 100.0,
+            block * 100.0
+        ))
+    } else {
+        None
+    };
+    (note, problem)
+}
+
+/// The pixel limits of TELAS §8.3, frozen in `tests/pixel.toml`: the plan's default (1.5 % of the pixels, 3 %
+/// narrow, 8 % in the worst block) and, per golden, the numbers measured when its screen was approved, each with
+/// its reason. Raising one needs a note in the commit.
+struct Limits {
+    different: f64,
+    different_narrow: f64,
+    block: f64,
+    frozen: std::collections::HashMap<String, (f64, f64)>,
+}
+
+impl Limits {
+    fn load() -> Limits {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pixel.toml");
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        Limits::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    }
+
+    /// The small part of TOML the file uses: `[default]` with `key = number`, and `[frozen]` with
+    /// `"golden" = [different, block]`; `#` starts a comment.
+    fn parse(text: &str) -> Result<Limits, String> {
+        let mut l = Limits {
+            different: f64::NAN,
+            different_narrow: f64::NAN,
+            block: f64::NAN,
+            frozen: Default::default(),
+        };
+        let mut section = String::new();
+        for (i, raw) in text.lines().enumerate() {
+            let line = raw.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(name) = line.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+                section = name.trim().to_owned();
+                continue;
+            }
+            let (key, value) = line
+                .split_once('=')
+                .ok_or_else(|| format!("line {}: no “=”", i + 1))?;
+            let (key, value) = (key.trim().trim_matches('"'), value.trim());
+            let number = |v: &str| {
+                v.trim()
+                    .parse::<f64>()
+                    .map_err(|_| format!("line {}: “{v}” is not a number", i + 1))
+            };
+            match section.as_str() {
+                "default" => match key {
+                    "different" => l.different = number(value)?,
+                    "different_narrow" => l.different_narrow = number(value)?,
+                    "block" => l.block = number(value)?,
+                    other => return Err(format!("line {}: unknown key {other}", i + 1)),
+                },
+                "frozen" => {
+                    let pair = value
+                        .strip_prefix('[')
+                        .and_then(|r| r.strip_suffix(']'))
+                        .and_then(|r| r.split_once(','))
+                        .ok_or_else(|| format!("line {}: expected [different, block]", i + 1))?;
+                    l.frozen
+                        .insert(key.to_owned(), (number(pair.0)?, number(pair.1)?));
+                }
+                other => return Err(format!("line {}: unknown section {other}", i + 1)),
+            }
+        }
+        if l.different.is_nan() || l.different_narrow.is_nan() || l.block.is_nan() {
+            return Err("[default] needs different, different_narrow and block".into());
+        }
+        Ok(l)
+    }
+
+    /// `(share of different pixels, worst block)` allowed for a golden `width` px wide.
+    fn of(&self, golden: &str, width: usize) -> (f64, f64) {
+        self.frozen
+            .get(golden)
+            .copied()
+            .unwrap_or(if width < pixel::NARROW_BELOW {
+                (self.different_narrow, self.block)
+            } else {
+                (self.different, self.block)
+            })
+    }
+}
+
+/// The fontconfig file the app draws with: it must find Inter, the design's font, or every capture would be
+/// measured in a fallback font of another width (the lab's is `~/.cache/mind-app/fontes/fonts.conf`).
+fn fonts() -> PathBuf {
+    let conf = std::env::var_os("FONTCONFIG_FILE").map(PathBuf::from).unwrap_or_else(|| {
+        panic!("set FONTCONFIG_FILE to a fontconfig file that finds Inter (the lab's: ~/.cache/mind-app/fontes/fonts.conf)")
+    });
+    let out = Command::new("fc-match")
+        .args(["-f", "%{family}", "Inter"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("FONTCONFIG_FILE", &conf)
+        .output()
+        .expect("fc-match runs");
+    let family = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        family.split(',').any(|f| f.trim() == "Inter"),
+        "{} does not find Inter (fc-match gives “{family}”)",
+        conf.display()
+    );
+    conf
 }
 
 #[test]
@@ -457,6 +583,7 @@ fn display_every_screen_keeps_its_window_at_every_width() {
 #[test]
 #[ignore = "needs a virtual display and the app built: see the module's note"]
 fn display_the_frame_of_every_screen_matches_its_golden_within_one_pixel() {
+    let limits = Limits::load();
     let w = imported_world();
     let fact = a_fact(&w);
     let mut problems = Vec::new();
@@ -471,7 +598,9 @@ fn display_the_frame_of_every_screen_matches_its_golden_within_one_pixel() {
                     .into_iter()
                     .map(|p| format!("{name}: {p}")),
             );
-            notes.push(note_pixels(&name, &shot, golden));
+            let (note, problem) = note_pixels(&name, &shot, golden, &limits);
+            notes.push(note);
+            problems.extend(problem.map(|p| format!("{name}: {p}")));
         }
     }
     let _ = std::fs::write(out_dir().join("pixels.txt"), notes.join("\n") + "\n");
@@ -484,9 +613,11 @@ fn display_the_first_use_fits_and_matches_its_frame() {
     if !wanted("first-use") {
         return;
     }
+    let limits = Limits::load();
     let mut w = World::new();
     w.start();
     let mut problems = Vec::new();
+    let mut notes = Vec::new();
     for width in WIDTHS {
         let height = if width < 700 { 860 } else { 930 };
         let name = format!("first-use-{width}");
@@ -509,7 +640,14 @@ fn display_the_first_use_fits_and_matches_its_frame() {
                 .into_iter()
                 .map(|p| format!("{name}: {p}")),
         );
+        let (note, problem) = note_pixels(&name, &shot, golden, &limits);
+        notes.push(note);
+        problems.extend(problem.map(|p| format!("{name}: {p}")));
     }
+    let _ = std::fs::write(
+        out_dir().join("pixels-primeiro-uso.txt"),
+        notes.join("\n") + "\n",
+    );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -585,4 +723,32 @@ fn every_screen_has_both_goldens_and_every_anchor_is_in_the_wide_frames() {
             }
         }
     }
+}
+
+#[test]
+fn the_pixel_limits_file_parses_and_names_only_known_goldens() {
+    let l = Limits::load();
+    assert_eq!(
+        (l.different, l.different_narrow, l.block),
+        (0.015, 0.03, 0.08)
+    );
+    let known: Vec<&str> = screens("asr-x")
+        .iter()
+        .flat_map(|s| [s.wide, s.narrow])
+        .chain(["primeiro-uso-largo", "primeiro-uso-estreito-480"])
+        .collect();
+    for g in l.frozen.keys() {
+        assert!(
+            known.contains(&g.as_str()),
+            "{g} is not a golden of the test"
+        );
+    }
+    assert_eq!(l.of("not-frozen-largo", 1640), (0.015, 0.08));
+    assert_eq!(l.of("not-frozen-estreito-480", 480), (0.03, 0.08));
+    let parsed = Limits::parse(
+        "[default]\ndifferent = 0.015 # plan\ndifferent_narrow = 0.03\nblock = 0.08\n[frozen]\n\"x\" = [0.1, 0.5]\n",
+    )
+    .unwrap();
+    assert_eq!(parsed.of("x", 1640), (0.1, 0.5));
+    assert!(Limits::parse("[default]\ndifferent = 0.015\n").is_err());
 }

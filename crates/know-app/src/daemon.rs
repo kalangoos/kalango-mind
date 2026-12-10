@@ -192,20 +192,66 @@ pub fn find_binary() -> Option<PathBuf> {
 /// Starts `kalango-knowd` as the person's own process, detached from the window (its own process group: closing
 /// the window does not stop the engine). Returns once the socket answers, or the reason it did not. Never as root.
 pub fn start() -> Result<(), String> {
-    if rustix::process::geteuid().is_root() {
+    start_with(&Launch::from_env())
+}
+
+/// What [`start`] takes from this process, kept apart so a test can start a real engine in folders of its own.
+pub struct Launch {
+    /// This process runs as root (the window never starts the engine then).
+    pub root: bool,
+    /// `$XDG_RUNTIME_DIR`: the socket is `<runtime>/kalango/know.sock`.
+    pub runtime: Option<PathBuf>,
+    /// `$XDG_DATA_HOME`, handed to the engine as it is (unset: the engine's own default).
+    pub data: Option<std::ffi::OsString>,
+    /// The `kalango-knowd` to run ([`find_binary`]).
+    pub bin: Option<PathBuf>,
+    /// Where the engine's errors go ([`log_path`]); `None` drops them.
+    pub log: Option<PathBuf>,
+}
+
+impl Launch {
+    pub fn from_env() -> Launch {
+        Launch {
+            root: rustix::process::geteuid().is_root(),
+            runtime: std::env::var_os("XDG_RUNTIME_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+            data: std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()),
+            bin: find_binary(),
+            log: log_path(),
+        }
+    }
+}
+
+/// [`start`] with what it needs given.
+pub fn start_with(l: &Launch) -> Result<(), String> {
+    if l.root {
         return Err(
             tr("The window does not start the engine as root: open it as your own user.").into(),
         );
     }
-    let sock = socket_path()
+    let runtime = l
+        .runtime
+        .as_deref()
         .ok_or_else(|| tr("There is no runtime folder (XDG_RUNTIME_DIR).").to_string())?;
-    let bin = find_binary().ok_or_else(|| {
+    let sock = runtime.join("kalango").join("know.sock");
+    let bin = l.bin.as_deref().ok_or_else(|| {
         tr("kalango-knowd was not found next to this program nor in PATH.").to_string()
     })?;
-    let mut child = Command::new(&bin)
+    let mut cmd = Command::new(bin);
+    cmd.env("XDG_RUNTIME_DIR", runtime);
+    if let Some(d) = &l.data {
+        cmd.env("XDG_DATA_HOME", d);
+    }
+    let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(log_file().map_or_else(Stdio::null, Stdio::from))
+        .stderr(
+            l.log
+                .as_deref()
+                .and_then(log_file)
+                .map_or_else(Stdio::null, Stdio::from),
+        )
         .process_group(0)
         .spawn()
         .map_err(|e| format!("{}: {e}", bin.display()))?;
@@ -241,8 +287,7 @@ pub fn log_path() -> Option<PathBuf> {
     Some(base.join("kalango/mind-app/knowd.log"))
 }
 
-fn log_file() -> Option<std::fs::File> {
-    let p = log_path()?;
+fn log_file(p: &Path) -> Option<std::fs::File> {
     std::fs::create_dir_all(p.parent()?).ok()?;
     std::fs::OpenOptions::new()
         .create(true)

@@ -1399,3 +1399,66 @@ fn the_vault_counts_and_lists_its_conflict_copies_and_merge_markers_from_the_que
     assert_eq!(vault_view::tiles(&m)[2].value, "2");
     assert!(vault_view::short_line(&m).ends_with("2 conflicts"));
 }
+
+// ---- "Ligar o motor": the window starts the real engine
+
+fn launch(w: &World, bin: Option<PathBuf>) -> daemon::Launch {
+    daemon::Launch {
+        root: false,
+        runtime: Some(w.run.clone()),
+        data: Some(w.data.clone().into_os_string()),
+        bin,
+        log: Some(w.run.join("knowd.log")),
+    }
+}
+
+/// Stops an engine this test started, by its own pid (it runs detached from the test), and waits, at most 5 s,
+/// until its socket no longer answers.
+fn stop_engine(sock: &Path, pid: u32) {
+    let pid = rustix::process::Pid::from_raw(pid as i32).expect("a real pid");
+    let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+    for _ in 0..50 {
+        if api::status(sock).is_err() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("the engine did not stop");
+}
+
+#[test]
+fn starting_the_engine_runs_the_real_service_until_its_socket_answers() {
+    let w = World::new();
+    assert!(api::status(&w.sock).is_err(), "nothing listens before");
+    daemon::start_with(&launch(&w, Some(bin("kalango-knowd")))).unwrap();
+    // it answers at once, and it is another process of this user, not this test
+    let st = api::status(&w.sock).unwrap();
+    assert_ne!(st.pid, std::process::id());
+    assert!(probe(&w.sock).is_ok());
+    stop_engine(&w.sock, st.pid);
+}
+
+#[test]
+fn the_engine_is_not_started_as_root_without_a_runtime_folder_or_without_its_program() {
+    let w = World::new();
+    let as_root = daemon::Launch {
+        root: true,
+        ..launch(&w, Some(bin("kalango-knowd")))
+    };
+    assert!(daemon::start_with(&as_root).unwrap_err().contains("root"));
+    let no_runtime = daemon::Launch {
+        runtime: None,
+        ..launch(&w, Some(bin("kalango-knowd")))
+    };
+    assert!(daemon::start_with(&no_runtime)
+        .unwrap_err()
+        .contains("XDG_RUNTIME_DIR"));
+    assert!(daemon::start_with(&launch(&w, None))
+        .unwrap_err()
+        .contains("not found"));
+    // a program that exits at once is said so, not waited for
+    let e = daemon::start_with(&launch(&w, Some(PathBuf::from("/bin/false")))).unwrap_err();
+    assert!(e.contains("exited right away"), "{e}");
+    // none of these left anything listening
+    assert!(api::status(&w.sock).is_err());
+}
