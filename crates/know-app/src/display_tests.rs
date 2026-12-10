@@ -74,10 +74,12 @@ const NARROW_ANCHORS: [(&str, &str, Edge, Edge); 3] = [
 
 /// Columns whose width the design fixes, per wide golden: `(golden, widget name, golden node name)`. Only the width
 /// is held (the column's place follows the rail and the page's margins, already held above).
-const COLUMNS: [(&str, &str, &str); 7] = [
+/// The Explorer's results column ("Resultados", 272 px) is not here: the golden draws it beside the graph, which
+/// comes later (pedido N7), and the app opens on the List tab, where that column steps aside so the list is not shown
+/// twice.
+const COLUMNS: [(&str, &str, &str); 6] = [
     ("fila-de-revisao-largo", "review-list", "Fila"),
     ("quarentena-largo", "quarantine-list", "Quarentena"),
-    ("explorador-largo", "results-panel", "Resultados"),
     ("explorador-largo", "inspector-panel", "Inspetor do nó"),
     ("permissoes-por-agente-largo", "agents-list", "Agentes"),
     ("inspetor-de-contexto-largo", "tasks-list", "Tarefas"),
