@@ -721,7 +721,11 @@ mod tests {
             0.5,
         ));
         assert_eq!(row_title(&r), "Marina prefere PDF");
-        assert_eq!(reason_text("algo_novo"), "algo_novo");
+        // a reason the app does not know is said in words, never as the service's id
+        assert_eq!(
+            reason_text("algo_novo"),
+            "a reason this app does not describe yet"
+        );
     }
 
     #[test]

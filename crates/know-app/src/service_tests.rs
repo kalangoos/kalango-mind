@@ -410,6 +410,93 @@ fn the_search_finds_an_entity_and_notes_and_the_rows_are_openable() {
 }
 
 #[test]
+fn the_filters_narrow_the_search_for_real_and_the_offset_pages() {
+    use crate::explore::{Facet, Filters, Recorded};
+    let w = imported_world();
+    let today = crate::explore::today();
+    let find = |q: &str, f: &Filters| api::search_with(&w.sock, q, 50, 0, &f.args(today)).unwrap();
+    // every word the menus offer is one the service takes (it answers an unknown word with an error)
+    for facet in Facet::ALL {
+        let all = vec![facet.switch().to_owned(), facet.words().join(",")];
+        let a = api::search_with(&w.sock, "Farol", 5, 0, &all);
+        assert!(a.is_ok(), "{facet:?}: {a:?}");
+    }
+    let plain = find("Farol", &Filters::default());
+    assert!(plain.total.unwrap_or(0) >= 3, "{plain:?}");
+    assert_eq!(
+        plain.total,
+        Some(plain.total_entities.unwrap() + plain.total_snippets.unwrap())
+    );
+    // only outside content: the person's own notes about Farol are gone, the web clipping is found
+    let mut web = Filters::default();
+    for s in Facet::Source.words() {
+        if *s != "external:web" {
+            assert!(web.set(Facet::Source, s, false));
+        }
+    }
+    assert_eq!(find("Farol", &web).total, Some(0));
+    let clip = find("atalhos", &web);
+    assert_eq!(clip.total, Some(1));
+    assert!(clip.snippets.iter().all(|s| s.provenance == "external:web"));
+    // a state nobody reached narrows everything out; the state the corpus has keeps it all
+    let mut confirmed = Filters::default();
+    for s in ["record", "hypothesis", "fact"] {
+        confirmed.set(Facet::State, s, false);
+    }
+    assert_eq!(find("Farol", &confirmed).total, Some(0));
+    let mut facts = Filters::default();
+    for s in ["record", "hypothesis", "confirmed"] {
+        facts.set(Facet::State, s, false);
+    }
+    assert_eq!(find("Farol", &facts).total, plain.total);
+    // a kind the corpus has no notes of
+    let mut generated = Filters::default();
+    for k in Facet::Kind.words() {
+        if *k != "gerada" {
+            generated.set(Facet::Kind, k, false);
+        }
+    }
+    assert!(find("Farol", &generated).total < plain.total);
+    // everything was indexed now: the last 7 days keep it, "over 12 months ago" has nothing
+    let mut recent = Filters::default();
+    recent.set_recorded(Recorded::Days7);
+    assert_eq!(find("Farol", &recent).total, plain.total);
+    recent.set_recorded(Recorded::Older);
+    assert_eq!(find("Farol", &recent).total, Some(0));
+
+    // paging: two at a time, every page new, until the totals are reached
+    let first = api::search_with(&w.sock, "projeto", 2, 0, &[]).unwrap();
+    let total = first.total.unwrap() as usize;
+    assert!(total > 4, "{first:?}");
+    assert!(first.has_more());
+    let mut all = first.clone();
+    let mut pages = 1;
+    while all.has_more() {
+        let page = api::search_with(&w.sock, "projeto", 2, all.next_offset(), &[]).unwrap();
+        assert_eq!(page.offset, all.next_offset());
+        for s in &page.snippets {
+            assert!(
+                !first.snippets.iter().any(|f| f.unit_id == s.unit_id),
+                "page at {} repeats unit {}",
+                page.offset,
+                s.unit_id
+            );
+        }
+        all.append(page);
+        pages += 1;
+        assert!(pages < 50, "the pages never end");
+    }
+    assert_eq!(all.loaded(), total);
+    let rows = crate::explore::rows(&all);
+    let phase = crate::explore::SearchPhase::from_answer("projeto", Ok(all));
+    assert!(matches!(
+        phase,
+        crate::explore::SearchPhase::Done { more: false, .. }
+    ));
+    assert!(!rows.is_empty());
+}
+
+#[test]
 fn an_empty_search_and_a_word_nobody_has_are_empty_not_errors() {
     let w = imported_world();
     assert!(crate::explore::rows(&api::search(&w.sock, "", 20).unwrap()).is_empty());

@@ -114,11 +114,41 @@ pub fn export(sock: &Path, options: &ExportOptions) -> Result<ExportDone, ApiErr
     call_args(sock, &options.args(), daemon::LONG)
 }
 
-/// `search <text> --limit N`: entities by name and text excerpts. `--` keeps a text that starts with `-` from being
-/// read as a switch.
+/// `search <text> --limit N`: entities by name and text excerpts, the first page, no filter (the tests' shorthand).
+#[cfg(test)]
 pub fn search(sock: &Path, text: &str, limit: usize) -> Result<SearchAnswer, ApiError> {
-    let limit = limit.to_string();
-    call(sock, &["search", "--limit", &limit, "--", text])
+    search_with(sock, text, limit, 0, &[])
+}
+
+/// The service's arguments of one page of a search: the filters are `explore::Filters::args`. `--` keeps a text that
+/// starts with `-` from being read as a switch.
+pub fn search_args(text: &str, limit: usize, offset: usize, filters: &[String]) -> Vec<String> {
+    let mut a: Vec<String> = ["--json", "search", "--limit"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    a.push(limit.to_string());
+    a.push("--offset".to_owned());
+    a.push(offset.to_string());
+    a.extend(filters.iter().cloned());
+    a.push("--".to_owned());
+    a.push(text.to_owned());
+    a
+}
+
+/// `search <text> --limit N --offset M [filters]`: one page of entities by name and text excerpts, with the totals.
+pub fn search_with(
+    sock: &Path,
+    text: &str,
+    limit: usize,
+    offset: usize,
+    filters: &[String],
+) -> Result<SearchAnswer, ApiError> {
+    call_args(
+        sock,
+        &search_args(text, limit, offset, filters),
+        daemon::timeout(),
+    )
 }
 
 /// `show <target>`: a note, an entity or an assertion with its assertions.
@@ -146,6 +176,15 @@ mod tests {
         assert_eq!(s.assertions, 0);
         assert!(!s.is_empty());
         assert!(Stats::default().is_empty());
+    }
+
+    #[test]
+    fn a_search_page_puts_the_filters_before_the_text() {
+        let f = vec!["--kind".to_owned(), "nota".to_owned()];
+        assert_eq!(
+            search_args("-x", 20, 40, &f),
+            ["--json", "search", "--limit", "20", "--offset", "40", "--kind", "nota", "--", "-x"]
+        );
     }
 
     #[test]
