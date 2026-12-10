@@ -52,7 +52,6 @@
  "newer version": "versão mais nova",
  "believes: {text}": "acredita: {text}",
  "believed: {text}": "acreditava: {text}",
- "{evidence} pieces of evidence · {derived} derivation steps": "{evidence} evidências · {derived} passos de derivação",
  "You confirmed it: a person's action is the premise, not a sum of sources.": "Você confirmou: a premissa é a ação de uma pessoa, não uma soma de fontes.",
  "A hypothesis: the model inferred it, it has no direct evidence and it loses confidence without new evidence.": "Uma hipótese: o modelo inferiu, não tem evidência direta e perde confiança sem evidência nova.",
  "A fact with a source: what the evidence below says, weighed by where each piece came from.": "Um fato com fonte: o que dizem as evidências abaixo, pesadas pela origem de cada uma.",
@@ -205,5 +204,7 @@
  "‹ Queue": "‹ Fila",
  "{n} in the quarantine · never go to agents": "{n} na quarentena · nunca vão a agentes",
  "‹ Quarantine": "‹ Quarentena",
- "World": "Mundo"
+ "World": "Mundo",
+ "vault note no. {n}": "nota nº {n} do cofre",
+ "evidence: {evidence} · derivation steps: {derived}": "evidências: {evidence} · passos de derivação: {derived}"
 }

@@ -264,11 +264,19 @@ pub fn at(a: &AssertionView, t: i64) -> (Option<String>, Option<String>) {
     (world, believed)
 }
 
+/// A node a relation points to, in words: `document:N` (which `show` does not open yet) is "vault note no. N".
+pub fn node_name(target: &str) -> String {
+    match target.strip_prefix("document:") {
+        Some(n) => trf("vault note no. {n}", &[("n", n.to_owned())]),
+        None => target.to_owned(),
+    }
+}
+
 /// The "Why" header's line: how many pieces of evidence and steps the engine has for this belief.
 pub fn why_line(a: &AssertionView) -> String {
     let derived = a.relations.iter().filter(|r| r.kind == "deriva_de").count();
     trf(
-        "{evidence} pieces of evidence · {derived} derivation steps",
+        "evidence: {evidence} · derivation steps: {derived}",
         &[
             ("evidence", a.evidence_detail.len().to_string()),
             ("derived", derived.to_string()),
@@ -370,5 +378,7 @@ mod tests {
             "since 18/11/2026 · no known end"
         );
         assert_eq!(relation_label("deriva_de"), "Derives from");
+        assert_eq!(node_name("document:8"), "vault note no. 8");
+        assert_eq!(node_name("ent-1"), "ent-1");
     }
 }

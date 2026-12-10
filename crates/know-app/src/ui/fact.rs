@@ -598,7 +598,10 @@ impl FactPage {
             num.set_xalign(0.5);
             top.append(&num);
             top.append(&widgets::wrapping(
-                &trf("derives from {node}", &[("node", r.target.clone())]),
+                &trf(
+                    "derives from {node}",
+                    &[("node", view::node_name(&r.target))],
+                ),
                 &["t12", "semibold"],
             ));
             card.append(&top);

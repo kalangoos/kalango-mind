@@ -176,3 +176,6 @@ N1. **[falta]** **"Está errado" fora da fila.** Hoje só se rejeita o que esper
     grava lápide sem conteúdo para não propor de novo) e `correct <afirmação> --text …` para "Corrigir…".
 N2. **[falta]** **Fato confirmado sem número.** `show` manda `confianca: 0` num fato confirmado; o app mostra "—" (a
     premissa é a ação da pessoa, como no desenho). Pedido: `confianca: null` quando `estado = confirmado`.
+N3. **[falta]** **Relação com uma nota.** `relacoes[]` traz `{"no":"document:8","tipo":"deriva_de"}`, mas `show
+    document:8` não abre. A linha mostra "nota nº 8 do cofre" sem clique. Pedido: o caminho da nota no lugar do id
+    (`show` já abre caminhos) ou `show document:<id>`.

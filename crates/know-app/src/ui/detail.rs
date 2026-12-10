@@ -45,6 +45,9 @@ pub struct Detail {
     wrong: Rc<Act>,
     /// What was asked last (to show it again after a decision).
     current: RefCell<Option<String>>,
+    /// The relation rows that show an id, waiting for the node's name (asked with `show`).
+    names: RefCell<Vec<(String, gtk::Label)>>,
+    name_generation: Cell<u64>,
 }
 
 impl Detail {
@@ -88,7 +91,29 @@ impl Detail {
             approve,
             wrong,
             current: RefCell::new(None),
+            names: RefCell::new(Vec::new()),
+            name_generation: Cell::new(0),
         });
+        let w = Rc::downgrade(&d);
+        d.ctx.on_answer(
+            "detail-names",
+            Rc::new(move |generation, payload| {
+                let Some(d) = w.upgrade() else { return };
+                if generation != d.name_generation.get() {
+                    return;
+                }
+                if let Some(Ok(found)) = crate::ui::extra::take::<Vec<(String, String)>>(payload) {
+                    for (target, name) in found {
+                        for (t, l) in d.names.borrow().iter() {
+                            if *t == target {
+                                l.set_text(&name);
+                                l.set_tooltip_text(Some(&target));
+                            }
+                        }
+                    }
+                }
+            }),
+        );
         let w = Rc::downgrade(&d);
         d.approve.on_confirmed(move |_| {
             if let Some(d) = w.upgrade() {
@@ -256,6 +281,7 @@ impl Detail {
             main.append(&top);
             main.append(&self.evidence_section(a));
             main.append(&self.relations_card(a));
+            self.ask_names();
             side.append(&account_card(a));
             side.append(&readers_card());
         } else {
@@ -390,7 +416,34 @@ impl Detail {
     }
 
     /// "Relações": subject, what it replaced, what replaced it, what it derives from and what it gave rise to.
+    /// Asks the names of the nodes the relations point to (entities and assertions `show` opens); the rows keep
+    /// the id until the answer comes, and as the tooltip after.
+    fn ask_names(&self) {
+        let targets: Vec<String> = self
+            .names
+            .borrow()
+            .iter()
+            .map(|(t, _)| t.clone())
+            .filter(|t| t.starts_with("ent-") || t.starts_with("asr-"))
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let g = self.name_generation.get() + 1;
+        self.name_generation.set(g);
+        crate::ui::extra::submit(&self.ctx, "detail-names", g, move |sock| {
+            let mut found = Vec::new();
+            for t in targets {
+                if let Ok(n) = crate::api::show(sock, &t) {
+                    found.push((t, n.title));
+                }
+            }
+            Ok(found)
+        });
+    }
+
     fn relations_card(self: &Rc<Self>, a: &explore::AssertionView) -> gtk::Box {
+        self.names.borrow_mut().clear();
         let (card, body) = Self::card(&trf(
             "Relations · {n}",
             &[("n", a.relations.len().to_string())],
@@ -416,10 +469,17 @@ impl Detail {
             row.append(&k);
             let col = vbox(4);
             col.set_hexpand(true);
-            col.append(&widgets::wrapping(
-                r.text.as_deref().unwrap_or(&r.target),
-                &["t12", "medium"],
-            ));
+            let shown = r
+                .text
+                .clone()
+                .unwrap_or_else(|| crate::fact_view::node_name(&r.target));
+            let name = widgets::wrapping(&shown, &["t12", "medium"]);
+            if r.text.is_none() {
+                self.names
+                    .borrow_mut()
+                    .push((r.target.clone(), name.clone()));
+            }
+            col.append(&name);
             let meta = hbox(6);
             if let Some(s) = &r.status {
                 meta.append(&widgets::chip(&crate::vm::Chip::new(s.label(), s.tone())));
@@ -437,13 +497,18 @@ impl Detail {
                 col.append(&meta);
             }
             row.append(&col);
-            row.append(&icon("right", 12, &["muted"]));
-            b.set_child(Some(&row));
             let target = r.target.clone();
             let openable = target.starts_with("asr-")
                 || target.starts_with("ent-")
                 || target.starts_with("unit:");
-            b.set_sensitive(openable);
+            if openable {
+                row.append(&icon("right", 12, &["muted"]));
+            } else {
+                // `document:N` does not open with `show` yet (request N3): readable, not clickable
+                b.set_can_target(false);
+                b.set_focusable(false);
+            }
+            b.set_child(Some(&row));
             let me = Rc::downgrade(self);
             let trail = trail.clone();
             b.connect_clicked(move |_| {
