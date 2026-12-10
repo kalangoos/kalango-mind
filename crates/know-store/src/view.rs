@@ -255,7 +255,11 @@ impl Store {
 
     /// Entity facts the screens aggregate: summary, its origin, and the union of taint and provenance over what
     /// the caller may see about it.
-    pub fn entity_overview(&self, id: &str, filter: &ScopeFilter) -> Result<Option<EntityOverview>> {
+    pub fn entity_overview(
+        &self,
+        id: &str,
+        filter: &ScopeFilter,
+    ) -> Result<Option<EntityOverview>> {
         if !self.node_visible(&NodeRef::Entity(id.to_owned()), filter)? {
             return Ok(None);
         }
@@ -289,9 +293,9 @@ impl Store {
         let mut p = vec![Value::Text(id.to_owned()), Value::Text(id.to_owned())];
         p.extend(texts(&scopes));
         p.push(Value::Integer(filter.max_sensitivity().level()));
-        for t in sql_taint
-            .query_map(rusqlite::params_from_iter(p.clone()), |r| r.get::<_, i64>(0))?
-        {
+        for t in sql_taint.query_map(rusqlite::params_from_iter(p.clone()), |r| {
+            r.get::<_, i64>(0)
+        })? {
             taint |= t?;
         }
         let mut prov = self.conn().prepare_cached(&format!(
@@ -316,24 +320,24 @@ impl Store {
 
     /// The ids of the assertions an assertion replaces, is replaced by, and the nodes it derives from or that
     /// derive from it, limited to what the caller may see.
-    pub fn assertion_links(
-        &self,
-        id: &str,
-        filter: &ScopeFilter,
-    ) -> Result<AssertionLinks> {
+    pub fn assertion_links(&self, id: &str, filter: &ScopeFilter) -> Result<AssertionLinks> {
         let visible = |a: &str| self.node_visible(&NodeRef::Assertion(a.to_owned()), filter);
         let mut out = AssertionLinks::default();
         let sup: Option<String> = self
             .conn()
-            .query_row("SELECT superseded_by FROM assertions WHERE id = ?1", [id], |r| r.get(0))
+            .query_row(
+                "SELECT superseded_by FROM assertions WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
             .optional()?
             .flatten();
         if let Some(s) = sup.filter(|s| visible(s).unwrap_or(false)) {
             out.superseded_by = Some(s);
         }
-        let mut st = self
-            .conn()
-            .prepare_cached("SELECT id FROM assertions WHERE superseded_by = ?1 ORDER BY recorded_ns, id")?;
+        let mut st = self.conn().prepare_cached(
+            "SELECT id FROM assertions WHERE superseded_by = ?1 ORDER BY recorded_ns, id",
+        )?;
         for r in st.query_map([id], |r| r.get::<_, String>(0))? {
             let r = r?;
             if visible(&r)? {
@@ -344,7 +348,9 @@ impl Store {
             "SELECT parent_kind, parent_id FROM derivations WHERE child_kind = 'assertion' AND child_id = ?1
              ORDER BY parent_kind, parent_id",
         )?;
-        for r in st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        for r in st.query_map([id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
             let (k, i) = r?;
             if let Some(n) = NodeRef::from_parts(&k, &i) {
                 if self.node_visible(&n, filter)? {
@@ -356,7 +362,9 @@ impl Store {
             "SELECT child_kind, child_id FROM derivations WHERE parent_kind = 'assertion' AND parent_id = ?1
              ORDER BY child_kind, child_id",
         )?;
-        for r in st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        for r in st.query_map([id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
             let (k, i) = r?;
             if let Some(n) = NodeRef::from_parts(&k, &i) {
                 if self.node_visible(&n, filter)? {
@@ -466,7 +474,11 @@ impl Store {
     }
 
     /// The quarantine (person only), oldest first, with the total.
-    pub fn quarantine_page(&self, limit: usize, offset: usize) -> Result<(Vec<QuarantineFull>, i64)> {
+    pub fn quarantine_page(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<QuarantineFull>, i64)> {
         let total: i64 = self
             .conn()
             .query_row("SELECT count(*) FROM quarantine", [], |r| r.get(0))?;
@@ -496,7 +508,10 @@ impl Store {
     }
 
     /// Provenance, taint, scope and sensitivity of the note a quarantined excerpt came from.
-    pub fn document_origin(&self, doc: i64) -> Result<Option<(String, know_core::Taint, String, i64)>> {
+    pub fn document_origin(
+        &self,
+        doc: i64,
+    ) -> Result<Option<(String, know_core::Taint, String, i64)>> {
         Ok(self
             .conn()
             .query_row(
@@ -662,7 +677,11 @@ pub struct VaultOverview {
 
 /// SQL for the excerpts: `u` is the unit and `d` its note (maybe null). The filter's scope and sensitivity come
 /// first; the optional filters narrow further.
-fn unit_conditions(q: &SearchQuery, filter: &ScopeFilter, scopes: &[String]) -> (String, Vec<Value>) {
+fn unit_conditions(
+    q: &SearchQuery,
+    filter: &ScopeFilter,
+    scopes: &[String],
+) -> (String, Vec<Value>) {
     let level = filter.max_sensitivity().level();
     let mut c = vec![
         "u.sensitivity <= ?".to_owned(),
@@ -705,7 +724,11 @@ fn unit_conditions(q: &SearchQuery, filter: &ScopeFilter, scopes: &[String]) -> 
 }
 
 /// SQL for the names: `e` is the entity.
-fn entity_conditions(q: &SearchQuery, filter: &ScopeFilter, scopes: &[String]) -> (String, Vec<Value>) {
+fn entity_conditions(
+    q: &SearchQuery,
+    filter: &ScopeFilter,
+    scopes: &[String],
+) -> (String, Vec<Value>) {
     let level = filter.max_sensitivity().level();
     let mut c = vec![
         "e.sensitivity <= ?".to_owned(),

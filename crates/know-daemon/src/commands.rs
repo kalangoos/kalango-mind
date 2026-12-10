@@ -305,9 +305,12 @@ fn resolve_target(st: &Store, t: &str) -> Res<NodeRef> {
         return Ok(NodeRef::Entity(t.into()));
     }
     if let Some(n) = t.strip_prefix("unit:") {
-        let n: i64 = n
-            .parse()
-            .map_err(|_| trf("Nothing found for {target}", &[("target", t.chars().take(80).collect())]))?;
+        let n: i64 = n.parse().map_err(|_| {
+            trf(
+                "Nothing found for {target}",
+                &[("target", t.chars().take(80).collect())],
+            )
+        })?;
         let there = st
             .conn()
             .query_row("SELECT 1 FROM units WHERE id = ?1", [n], |_| Ok(()))
@@ -360,7 +363,8 @@ fn values<'a>(v: &'a [String], what: &str) -> Res<Vec<&'a str>> {
     }
     v.iter()
         .map(|x| {
-            short(x.trim()).map_err(|_| trf("Not a valid value for {what}", &[("what", what.into())]))
+            short(x.trim())
+                .map_err(|_| trf("Not a valid value for {what}", &[("what", what.into())]))
         })
         .collect()
 }
@@ -372,16 +376,20 @@ fn build_query(text: &str, limit: usize, offset: usize, raw: &RawFilters<'_>) ->
         d.as_deref()
             .map(|d| {
                 know_core::time::parse_date_ns(d.trim()).ok_or_else(|| {
-                    trf("Not a date (YYYY-MM-DD): {value}", &[("value", d.chars().take(40).collect())])
+                    trf(
+                        "Not a date (YYYY-MM-DD): {value}",
+                        &[("value", d.chars().take(40).collect())],
+                    )
                 })
             })
             .transpose()
     };
     let mut states = Vec::new();
     for s in values(raw.status, "--status")? {
-        states.push(know_core::Status::parse(s).ok_or_else(|| {
-            trf("Unknown state: {value}", &[("value", s.to_owned())])
-        })?);
+        states.push(
+            know_core::Status::parse(s)
+                .ok_or_else(|| trf("Unknown state: {value}", &[("value", s.to_owned())]))?,
+        );
     }
     let mut sources = Vec::new();
     for s in values(raw.source, "--source")? {
@@ -407,7 +415,10 @@ fn build_query(text: &str, limit: usize, offset: usize, raw: &RawFilters<'_>) ->
     }
     Ok(SearchQuery {
         text: text.chars().take(2_000).collect(),
-        kinds: values(raw.kind, "--kind")?.into_iter().map(str::to_owned).collect(),
+        kinds: values(raw.kind, "--kind")?
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         states,
         sources,
         since_ns: day(raw.since)?,
@@ -485,7 +496,12 @@ fn release_quarantined(st: &mut Store, q: &know_store::view::QuarantineFull) -> 
     };
     let id = st
         .tx(|tx| {
-            let id = tx.insert_unit(&unit, &scope, Provenance::External(ExternalKind::Paste), taint)?;
+            let id = tx.insert_unit(
+                &unit,
+                &scope,
+                Provenance::External(ExternalKind::Paste),
+                taint,
+            )?;
             tx.keep_unit_out_of_facts(id)?;
             Ok(id)
         })
@@ -799,7 +815,11 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                     ("reference", r.reference.clone()),
                 ],
             );
-            print(cli, serde_json::json!({ "api": crate::views::API, "revisao": j }), text);
+            print(
+                cli,
+                serde_json::json!({ "api": crate::views::API, "revisao": j }),
+                text,
+            );
         }
         Cmd::Reject { id } => {
             require_person(ctx)?;
@@ -816,7 +836,10 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 serde_json::json!({
                     "api": crate::views::API, "revisao": r.id, "decisao": "rejeitado", "confirmado": false,
                 }),
-                trf("Rejected: {id} (nothing was confirmed)", &[("id", r.id.clone())]),
+                trf(
+                    "Rejected: {id} (nothing was confirmed)",
+                    &[("id", r.id.clone())],
+                ),
             );
         }
         Cmd::Reissue { review } => {
@@ -828,8 +851,16 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 .map_err(err)?
                 .ok_or_else(|| tr("Nothing found").to_owned())?;
             // the same rule that lets `confirmar` work: only a pending request the person typed, not tainted
-            if !crate::views::confirmable(st, &row.kind, &row.state, &row.detail_json, &row.reference) {
-                return Err(tr("This item cannot be confirmed with a token, so none is issued").into());
+            if !crate::views::confirmable(
+                st,
+                &row.kind,
+                &row.state,
+                &row.detail_json,
+                &row.reference,
+            ) {
+                return Err(
+                    tr("This item cannot be confirmed with a token, so none is issued").into(),
+                );
             }
             let (fd, path) = crate::confirm::confirm_dir().map_err(err)?;
             crate::confirm::burn(&fd, review);
@@ -873,7 +904,15 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                         .collect();
                     let text = rows
                         .iter()
-                        .map(|q| format!("{} · {} · {}\n    {}", q.id, q.reason, q.source_ref, q.excerpt.replace('\n', " ")))
+                        .map(|q| {
+                            format!(
+                                "{} · {} · {}\n    {}",
+                                q.id,
+                                q.reason,
+                                q.source_ref,
+                                q.excerpt.replace('\n', " ")
+                            )
+                        })
                         .collect::<Vec<_>>()
                         .join("\n");
                     print(
@@ -884,7 +923,11 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                             "limit": (*limit).min(know_store::view::MAX_LIMIT),
                             "itens": items,
                         }),
-                        if rows.is_empty() { tr("No items").to_owned() } else { text },
+                        if rows.is_empty() {
+                            tr("No items").to_owned()
+                        } else {
+                            text
+                        },
                     );
                 }
                 QuarantineCmd::Drop { id } => {
@@ -893,11 +936,15 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                         .quarantine_full(id)
                         .map_err(err)?
                         .ok_or_else(|| tr("Nothing found").to_owned())?;
-                    know_vault::forget::forget(st, &NodeRef::Quarantine(row.id.clone())).map_err(err)?;
+                    know_vault::forget::forget(st, &NodeRef::Quarantine(row.id.clone()))
+                        .map_err(err)?;
                     print(
                         cli,
                         serde_json::json!({ "api": crate::views::API, "id": row.id, "esquecido": true }),
-                        trf("Dropped from the quarantine and forgotten: {id}", &[("id", row.id)]),
+                        trf(
+                            "Dropped from the quarantine and forgotten: {id}",
+                            &[("id", row.id)],
+                        ),
                     );
                 }
                 QuarantineCmd::Release { id } => {

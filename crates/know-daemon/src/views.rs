@@ -55,7 +55,13 @@ fn clip(s: &str, max: usize) -> (String, bool) {
 /// The confirmation a pending "remember" request still waits for: only an untainted fact the person typed
 /// (never pasted, never external) can be confirmed with the token. The single rule `confirmar` and every
 /// `pode_confirmar` follow.
-pub fn confirmable(st: &Store, kind: &str, state: &str, detail_json: &str, reference: &str) -> bool {
+pub fn confirmable(
+    st: &Store,
+    kind: &str,
+    state: &str,
+    detail_json: &str,
+    reference: &str,
+) -> bool {
     if kind != "fato" || state != "pendente" {
         return false;
     }
@@ -331,14 +337,16 @@ pub fn show_text(j: &Value) -> String {
     let s = |v: &Value| v.as_str().unwrap_or("").to_owned();
     let asr_line = |a: &Value| -> String {
         let state = match a["estado"].as_str() {
-            Some("confirmed") => know_core::i18n::trf(
-                "confirmed by {who}",
-                &[("who", s(&a["confirmado_por"]))],
-            ),
+            Some("confirmed") => {
+                know_core::i18n::trf("confirmed by {who}", &[("who", s(&a["confirmado_por"]))])
+            }
             Some("fact") => tr("fact").to_owned(),
             Some("hypothesis") => know_core::i18n::trf(
                 "hypothesis {c}",
-                &[("c", format!("{:.2}", a["confianca"].as_f64().unwrap_or(0.0)))],
+                &[(
+                    "c",
+                    format!("{:.2}", a["confianca"].as_f64().unwrap_or(0.0)),
+                )],
             ),
             _ => tr("record").to_owned(),
         };
@@ -378,7 +386,11 @@ pub fn show_text(j: &Value) -> String {
             s(&j["caminho"]),
             s(&j["tipo"]),
             s(&j["procedencia"]),
-            if flags.is_empty() { "-".to_owned() } else { flags.join(", ") },
+            if flags.is_empty() {
+                "-".to_owned()
+            } else {
+                flags.join(", ")
+            },
             list(j)
         )
         .trim_end()
@@ -386,9 +398,15 @@ pub fn show_text(j: &Value) -> String {
     } else if j.get("unit_id").is_some() {
         format!("{}\n{}", s(&j["caminho"]), s(&j["trecho"]))
     } else if j.get("nome").is_some() {
-        format!("{} ({}) {}\n{}", s(&j["nome"]), s(&j["tipo"]), s(&j["id"]), list(j))
-            .trim_end()
-            .to_owned()
+        format!(
+            "{} ({}) {}\n{}",
+            s(&j["nome"]),
+            s(&j["tipo"]),
+            s(&j["id"]),
+            list(j)
+        )
+        .trim_end()
+        .to_owned()
     } else {
         asr_line(j)
     }
