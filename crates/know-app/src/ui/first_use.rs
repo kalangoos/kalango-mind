@@ -204,8 +204,8 @@ impl FirstUse {
                 (
                     tr("Give the machine and the GPU back when you use them"),
                     Some((
-                        tr("arrives with P2"),
-                        tr("The engine does not watch how you use the machine yet: this arrives with P2."),
+                        tr("in a later version"),
+                        tr("The engine does not watch how you use the machine yet."),
                     )),
                 ),
                 (tr("Forget for real when you ask"), None),

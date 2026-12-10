@@ -1,31 +1,60 @@
-//! View model of "Ajustes": what is real (the engine's state, the database's size and counts from `stats`) and what the
-//! plan puts in later phases (models P2, indexing rules P2, learning P4, context budget P5, retention). Pure
-//! functions, tested without GTK. A setting the service cannot read or change shows "—" (never on or off), with the
-//! phase that brings it; nothing here pretends a value (docs/TELAS-PEDIDOS-SERVICO.md, section "Ajustes").
+//! View model of "Ajustes": what is real (the engine's state, the database's size and counts from `stats`) and what
+//! the engine does not have yet (models, indexing rules, learning, context budget, retention). Pure functions, tested
+//! without GTK. A setting the service cannot read or change shows "—" (never on or off), with a marker in people words
+//! and what is missing in its tooltip; nothing here pretends a value (docs/TELAS-PEDIDOS-SERVICO.md, "Ajustes").
 
 use crate::api::Status;
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::service::StatsFull;
 use crate::vault_view::group;
 use crate::vm::{EngineState, Tone};
 
-/// The phase that brings a setting, as the marker says it.
+/// The blocks of "Ajustes" whose controls the engine does not back yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Phase {
-    P2,
-    P4,
-    P5,
-    /// No phase is planned yet: a request to the service.
-    Request,
+pub enum Locked {
+    Models,
+    Budget,
+    Indexing,
+    Learning,
+    /// Only the retention lines of the storage card: the size and the counts above them are real.
+    Retention,
 }
 
-impl Phase {
-    pub fn text(self) -> &'static str {
+impl Locked {
+    #[cfg(test)]
+    pub const ALL: [Locked; 5] = [
+        Locked::Models,
+        Locked::Budget,
+        Locked::Indexing,
+        Locked::Learning,
+        Locked::Retention,
+    ];
+
+    /// The marker's words and what the engine is missing (its tooltip). Planned work says "in a later version";
+    /// retention, which no plan brings yet, says "not available yet". Never the plan's phase names.
+    pub fn marker(self) -> (&'static str, &'static str) {
+        let later = tr("in a later version");
         match self {
-            Phase::P2 => tr("arrives with P2"),
-            Phase::P4 => tr("arrives with P4"),
-            Phase::P5 => tr("arrives with P5"),
-            Phase::Request => tr("not available yet"),
+            Locked::Models => (
+                later,
+                tr("No model is loaded in this version: the search is text only."),
+            ),
+            Locked::Budget => (
+                later,
+                tr("The engine does not build the context the agents receive yet."),
+            ),
+            Locked::Indexing => (
+                later,
+                tr("The background indexing and its rules come with the vector models."),
+            ),
+            Locked::Learning => (
+                later,
+                tr("The engine does not learn from conversations and episodes yet."),
+            ),
+            Locked::Retention => (
+                tr("not available yet"),
+                tr("The service does not have retention settings yet."),
+            ),
         }
     }
 }
@@ -54,7 +83,7 @@ pub fn model_rows() -> [ModelRow; 4] {
         ModelRow {
             role: tr("Extraction and reflection").to_owned(),
             name: "LFM3",
-            detail: tr("low-priority slot · only when no agent turn is active").to_owned(),
+            detail: tr("low priority · only with no agent active").to_owned(),
         },
         ModelRow {
             role: tr("Closed decisions").to_owned(),
@@ -92,7 +121,7 @@ pub fn learning_rows() -> [SettingRow; 4] {
         unknown(tr("From conversations (becomes a review item)")),
         unknown(tr("From Kalango Train episodes")),
         unknown(tr("Nightly reflection (lessons)")),
-        unknown(tr("From e-mail and web (always with taint)")),
+        unknown(tr("From e-mail and web (always as outside content)")),
     ]
 }
 
@@ -108,7 +137,8 @@ pub fn retention_rows() -> [SettingRow; 1] {
     [unknown(tr("Own backup (expires and rewrites)"))]
 }
 
-/// The box at the top of the indexing card: what the engine is doing, from the state the shell already knows.
+/// The box at the top of the indexing card: what the engine is doing, from the state the shell already knows. In
+/// people words: never the process's name nor its pid.
 pub fn engine_notice(
     state: &EngineState,
     status: Option<&Status>,
@@ -117,17 +147,14 @@ pub fn engine_notice(
         EngineState::Ready { .. } => {
             let (title, text) = match status {
                 Some(s) if s.via == "kalango-knowd" => (
-                    tr("The engine is running").to_owned(),
-                    trf(
-                        "Answering through kalango-knowd (pid {pid}). It exits by itself after 10 minutes without use; closing this window stops nothing.",
-                        &[("pid", s.pid.to_string())],
-                    ),
+                    tr("The engine is on").to_owned(),
+                    tr("It is answering, and stops by itself after 10 minutes without use; closing this window stops nothing.").to_owned(),
                 ),
                 Some(_) => (
                     tr("The engine answered directly").to_owned(),
                     tr("The command line opened the database itself: the service is not running.").to_owned(),
                 ),
-                None => (tr("The engine is running").to_owned(), String::new()),
+                None => (tr("The engine is on").to_owned(), String::new()),
             };
             (Tone::Ok, "check", title, text)
         }
@@ -135,7 +162,7 @@ pub fn engine_notice(
             Tone::Warn,
             "alert",
             tr("The engine is stopped").to_owned(),
-            tr("The service starts by the socket when something asks; the “Start the engine” banner on every page starts it.").to_owned(),
+            tr("It starts by itself when something asks for it; the “Start the engine” banner on every page starts it too.").to_owned(),
         ),
         EngineState::Error { detail, .. } => {
             (Tone::Error, "alert", tr("The engine answered with an error").to_owned(), detail.clone())
@@ -182,10 +209,10 @@ pub fn storage_rows(s: &StatsFull) -> Vec<(String, String)> {
         (tr("Tags").to_owned(), group(s.tags)),
         (tr("Episode records").to_owned(), group(s.records)),
         (
-            tr("Excerpts with outside content (taint)").to_owned(),
+            tr("Excerpts with outside content").to_owned(),
             group(s.tainted_units),
         ),
-        (tr("Forgotten (tombstones)").to_owned(), group(s.tombstones)),
+        (tr("Forgotten items").to_owned(), group(s.tombstones)),
         (
             tr("Secrets discarded before saving").to_owned(),
             group(s.secrets_discarded),
@@ -215,8 +242,13 @@ mod tests {
             db: "/x/mind.db".into(),
         };
         let (tone, _, title, text) = engine_notice(&EngineState::Ready { empty: false }, Some(&st));
-        assert_eq!((tone, title.as_str()), (Tone::Ok, "The engine is running"));
-        assert!(text.contains("pid 42"), "{text}");
+        assert_eq!((tone, title.as_str()), (Tone::Ok, "The engine is on"));
+        assert!(text.contains("10 minutes"), "{text}");
+        // people words: neither the process's name nor its pid
+        assert!(
+            !text.contains("kalango") && !text.contains("pid") && !text.contains("42"),
+            "{text}"
+        );
         let (tone, _, _, _) = engine_notice(&EngineState::Off { timed_out: false }, None);
         assert_eq!(tone, Tone::Warn);
         let direct = Status {
@@ -237,7 +269,7 @@ mod tests {
         };
         let rows = storage_rows(&s);
         assert_eq!(rows[0], ("Notes".to_owned(), "1\u{202f}284".to_owned()));
-        assert!(rows.iter().any(|(k, v)| k.contains("taint") && v == "1"));
+        assert!(rows.iter().any(|(k, v)| k.contains("outside") && v == "1"));
         assert_eq!(rows.len(), 11);
     }
 
@@ -262,6 +294,60 @@ mod tests {
             m.map(|r| r.name),
             ["LFM2.5-Embedding-350M", "LFM2.5-ColBERT-350M", "LFM3", "d1"]
         );
-        assert_eq!(Phase::P2.text(), "arrives with P2");
+    }
+
+    /// A plan phase written as people read it on screen ("P2", "a P4"): a `P` and digits standing alone.
+    fn names_a_phase(text: &str) -> bool {
+        text.split(|c: char| !c.is_alphanumeric()).any(|w| {
+            w.len() > 1 && w.starts_with('P') && w[1..].chars().all(|c| c.is_ascii_digit())
+        })
+    }
+
+    /// Process, command or query-language names people do not know.
+    fn names_a_program(text: &str) -> bool {
+        let words: Vec<&str> = text
+            .split(|c: char| !c.is_alphanumeric() && c != '-')
+            .collect();
+        ["kalangod", "knowd", "SQL", "--json"]
+            .iter()
+            .any(|n| text.contains(n))
+            || words.contains(&"pid")
+    }
+
+    #[test]
+    fn the_markers_say_what_is_missing_without_the_plan_s_phases() {
+        for l in Locked::ALL {
+            let (text, reason) = l.marker();
+            assert!(!text.is_empty() && !reason.is_empty(), "{l:?}");
+            assert!(!names_a_phase(text) && !names_a_phase(reason), "{l:?}");
+        }
+        assert_eq!(Locked::Models.marker().0, "in a later version");
+        assert_eq!(Locked::Retention.marker().0, "not available yet");
+        assert!(names_a_phase("arrives with P2") && names_a_phase("chega com a P4"));
+        assert!(!names_a_phase("LFM2.5-Embedding-350M · GPU"));
+    }
+
+    /// The catalogs of these screens (settings, permissions and context, vault, first use) speak in people words:
+    /// no process or command name, no plan phase, in the English key or in its translation.
+    #[test]
+    fn the_screens_catalogs_have_no_program_names_nor_phases() {
+        for (file, text) in [
+            ("settings", include_str!("../locales/pt_BR/settings.json")),
+            ("shells", include_str!("../locales/pt_BR/shells.json")),
+            ("vault", include_str!("../locales/pt_BR/vault.json")),
+            ("first_use", include_str!("../locales/pt_BR/first_use.json")),
+        ] {
+            let map: std::collections::BTreeMap<String, String> =
+                serde_json::from_str(text).expect(file);
+            for (k, v) in &map {
+                for s in [k, v] {
+                    assert!(!names_a_program(s) && !names_a_phase(s), "{file}: {s}");
+                }
+            }
+        }
+        assert!(names_a_program("Respondendo pelo kalango-knowd (pid 7)"));
+        assert!(!names_a_program(
+            "O motor está ligado e respondendo; rápido"
+        ));
     }
 }
