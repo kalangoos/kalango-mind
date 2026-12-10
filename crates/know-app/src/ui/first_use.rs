@@ -577,7 +577,7 @@ impl FirstUse {
                 let i = &report.import;
                 self.ctx.toast(
                     &trf(
-                        "The vault is ready: {notes} notes read, {reviews} waiting for you, {quarantined} in quarantine.",
+                        "The vault is ready: {notes} notes read, {reviews} new in the review queue, {quarantined} held in quarantine.",
                         &[
                             ("notes", (i.added + i.changed + i.unchanged).to_string()),
                             ("reviews", i.reviews.to_string()),
