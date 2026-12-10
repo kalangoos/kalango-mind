@@ -1,13 +1,14 @@
 //! The client against the real `kalango-knowd` (a subprocess in a private temporary folder: `XDG_RUNTIME_DIR` and
 //! `XDG_DATA_HOME` are process-wide, so the service gets its own process and the tests never touch the real home).
 //! The vault is the invented corpus of `testes/corpus-cofre`. Build the binaries first:
-//! `scripts/cargo-limitado.sh build -p know-daemon -p know-cli` (the tests look next to their own executable).
+//! `scripts/cargo-limitado.sh build -p know-daemon -p know-cli` (the tests look next to their own executable, and
+//! fail when a binary is missing, was built from another tree, or is older than a source file it is built from).
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::api::{self, ApiError};
 use crate::daemon::{self, Failure};
@@ -20,14 +21,212 @@ fn target_dir() -> PathBuf {
     exe.parent().unwrap().parent().unwrap().to_path_buf()
 }
 
-fn bin(name: &str) -> PathBuf {
+/// The service's binaries and the crate each one is built from.
+const BINS: [(&str, &str); 2] = [
+    ("kalango-knowd", "know-daemon"),
+    ("kalango-mind", "know-cli"),
+];
+
+/// How to get binaries the tests can trust.
+const BUILD_THEM: &str = "build them from this tree first: `scripts/cargo-limitado.sh build -p know-daemon -p know-cli` \
+     (or `cargo build -p know-daemon -p know-cli`; `cargo test --workspace` builds them too)";
+
+fn workspace() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+/// `name` from the target folder, only if it is this tree's current build: it exists, its dep-info
+/// (`<name>.d`, written by cargo next to it) names files of every crate it is built from in this tree, and none
+/// of those files is newer than the binary. Anything else fails the test, loudly, with how to build them.
+pub(crate) fn bin(name: &str) -> PathBuf {
+    let krate = BINS
+        .iter()
+        .find(|(b, _)| *b == name)
+        .unwrap_or_else(|| panic!("{name} is not one of the service's binaries"))
+        .1;
     let p = target_dir().join(name);
-    assert!(
-        p.is_file(),
-        "{} not built: run `scripts/cargo-limitado.sh build -p know-daemon -p know-cli` first",
-        p.display()
-    );
+    let built = std::fs::metadata(&p)
+        .and_then(|m| m.modified())
+        .unwrap_or_else(|_| panic!("{} is not built: {BUILD_THEM}", p.display()));
+    let d = target_dir().join(format!("{name}.d"));
+    let info = std::fs::read_to_string(&d).unwrap_or_else(|_| {
+        panic!(
+            "{} has no dep-info ({}), so what it was built from is unknown: {BUILD_THEM}",
+            p.display(),
+            d.display()
+        )
+    });
+    let ws = workspace();
+    let crates = path_crates(&ws, krate);
+    let listed: Vec<(PathBuf, Option<SystemTime>)> = dep_info_files(&info)
+        .into_iter()
+        .map(|f| {
+            let f = if f.is_relative() { ws.join(f) } else { f };
+            let f = f.canonicalize().unwrap_or(f);
+            let t = std::fs::metadata(&f).and_then(|m| m.modified()).ok();
+            (f, t)
+        })
+        .collect();
+    if let Some(why) = stale_reason(built, &listed, &crates) {
+        panic!("{} cannot be trusted: {why}; {BUILD_THEM}", p.display());
+    }
     p
+}
+
+/// Why a binary built at `built` is not this tree's current build, or `None`. `listed` are the files its dep-info
+/// names, with their modification time (`None`: gone); `crates` the folders of the crates it is built from.
+fn stale_reason(
+    built: SystemTime,
+    listed: &[(PathBuf, Option<SystemTime>)],
+    crates: &[PathBuf],
+) -> Option<String> {
+    if let Some(c) = crates
+        .iter()
+        .find(|c| !listed.iter().any(|(f, _)| f.starts_with(c)))
+    {
+        return Some(format!(
+            "it was not built from {} (another work tree, or a build older than that crate)",
+            c.display()
+        ));
+    }
+    let ours = listed
+        .iter()
+        .filter(|(f, _)| crates.iter().any(|c| f.starts_with(c)));
+    if let Some((f, _)) = ours.clone().find(|(_, t)| t.is_none()) {
+        return Some(format!("{} is gone since it was built", f.display()));
+    }
+    let (newest, t) = ours.max_by_key(|(_, t)| *t)?;
+    (t.is_some_and(|t| t > built)).then(|| format!("it is older than {}", newest.display()))
+}
+
+/// The files a cargo dep-info file names: `<target>: <file> <file> …`, with spaces in names escaped as `\ `.
+fn dep_info_files(text: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let Some((_, deps)) = line.split_once(": ") else {
+            continue;
+        };
+        let mut cur = String::new();
+        let mut chars = deps.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' if chars.peek() == Some(&' ') => {
+                    cur.push(' ');
+                    chars.next();
+                }
+                ' ' => {
+                    if !cur.is_empty() {
+                        out.push(PathBuf::from(std::mem::take(&mut cur)));
+                    }
+                }
+                _ => cur.push(c),
+            }
+        }
+        if !cur.is_empty() {
+            out.push(PathBuf::from(cur));
+        }
+    }
+    out
+}
+
+/// The folders of `krate` (under `<workspace>/crates`) and of every crate it depends on by path, read from the
+/// Cargo.tomls: `[dependencies]` and `[build-dependencies]` (dev-dependencies are not in a binary) that carry a
+/// `path` or name one of the workspace's own crates (`[workspace.dependencies]` with a `path`).
+fn path_crates(workspace: &Path, krate: &str) -> Vec<PathBuf> {
+    let read =
+        |p: &Path| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let own: Vec<(String, PathBuf)> = manifest_deps(
+        &read(&workspace.join("Cargo.toml")),
+        "workspace.dependencies",
+    )
+    .into_iter()
+    .filter_map(|(name, path)| Some((name, workspace.join(path?))))
+    .collect();
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut todo = vec![workspace.join("crates").join(krate)];
+    while let Some(dir) = todo.pop() {
+        let dir = dir
+            .canonicalize()
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        if out.contains(&dir) {
+            continue;
+        }
+        let toml = read(&dir.join("Cargo.toml"));
+        for section in ["dependencies", "build-dependencies"] {
+            for (name, path) in manifest_deps(&toml, section) {
+                match path {
+                    Some(p) => todo.push(dir.join(p)),
+                    None => {
+                        if let Some((_, p)) = own.iter().find(|(n, _)| *n == name) {
+                            todo.push(p.clone());
+                        }
+                    }
+                }
+            }
+        }
+        out.push(dir);
+    }
+    out
+}
+
+/// The entries of the TOML table `section` (and of its `[section.<name>]` sub-tables) as (name, `path` if any),
+/// in the forms Cargo.toml uses: `name.workspace = true`, `name = { path = "…", … }`, `name = "1"`.
+fn manifest_deps(toml: &str, section: &str) -> Vec<(String, Option<String>)> {
+    let quoted_path = |s: &str| -> Option<String> {
+        let rest = &s[s.find("path")? + 4..];
+        let rest = rest
+            .trim_start()
+            .strip_prefix('=')?
+            .trim_start()
+            .strip_prefix('"')?;
+        Some(rest[..rest.find('"')?].to_owned())
+    };
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    let mut current: Option<String> = None;
+    let mut sub: Option<String> = None;
+    for line in toml.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if let Some(h) = line.strip_prefix('[') {
+            let h = h.trim_end_matches(']').trim();
+            current = Some(h.to_owned());
+            sub = h
+                .strip_prefix(section)
+                .and_then(|r| r.strip_prefix('.'))
+                .map(|n| n.trim_matches('"').to_owned());
+            if let Some(n) = &sub {
+                out.push((n.clone(), None));
+            }
+            continue;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(n) = &sub {
+            // `[dependencies.name]` then `path = "…"`
+            if line.starts_with("path") {
+                if let Some(p) = quoted_path(line) {
+                    if let Some(e) = out.iter_mut().rev().find(|(m, _)| m == n) {
+                        e.1 = Some(p);
+                    }
+                }
+            }
+            continue;
+        }
+        if current.as_deref() != Some(section) {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let name = key.trim().split('.').next().unwrap_or("").trim_matches('"');
+        if !name.is_empty() {
+            out.push((name.to_owned(), quoted_path(value)));
+        }
+    }
+    out
 }
 
 /// A private temporary world: runtime folder, data folder, and (optionally) a running service.
@@ -125,6 +324,131 @@ fn probe(sock: &Path) -> Result<Probe, ApiError> {
 
 fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testes/corpus-cofre")
+}
+
+// ---- the binaries the tests run
+
+#[test]
+fn the_service_binaries_here_are_this_trees_current_build() {
+    for (b, _) in BINS {
+        assert!(bin(b).is_file());
+    }
+}
+
+#[test]
+fn the_service_binaries_are_built_from_these_crates() {
+    let ws = workspace();
+    let names = |k: &str| -> Vec<String> {
+        path_crates(&ws, k)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    };
+    let knowd = names("know-daemon");
+    for c in ["know-daemon", "know-core", "know-store", "know-vault"] {
+        assert!(knowd.iter().any(|k| k == c), "{knowd:?}");
+    }
+    assert!(
+        !knowd.iter().any(|k| k == "know-app" || k == "know-cli"),
+        "{knowd:?}"
+    );
+    let cli = names("know-cli");
+    assert!(
+        cli.iter().any(|k| k == "know-cli") && knowd.iter().all(|c| cli.contains(c)),
+        "{cli:?}"
+    );
+}
+
+#[test]
+fn the_manifest_reader_follows_the_forms_cargo_uses() {
+    let toml = r#"
+[package]
+name = "x"
+path = "nope"
+
+[dependencies]
+a.workspace = true
+b = { workspace = true, features = ["path-like"] }
+c = { version = "1", path = "../c" } # local
+serde = "1"
+
+[dev-dependencies]
+d = { path = "../d" }
+
+[dependencies.e]
+path = "../e"
+
+[build-dependencies]
+f = { path = "../f" }
+"#;
+    let s = |x: &str| x.to_owned();
+    assert_eq!(
+        manifest_deps(toml, "dependencies"),
+        [
+            (s("a"), None),
+            (s("b"), None),
+            (s("c"), Some(s("../c"))),
+            (s("serde"), None),
+            (s("e"), Some(s("../e"))),
+        ]
+    );
+    assert_eq!(
+        manifest_deps(toml, "build-dependencies"),
+        [(s("f"), Some(s("../f")))]
+    );
+}
+
+#[test]
+fn dep_info_names_every_file_with_escaped_spaces() {
+    let d = "/t/debug/kalango-knowd: /w/crates/a/src/lib.rs /w/crates/a/my\\ notes.rs /w/crates/b/locales/pt.json\n";
+    assert_eq!(
+        dep_info_files(d),
+        [
+            PathBuf::from("/w/crates/a/src/lib.rs"),
+            PathBuf::from("/w/crates/a/my notes.rs"),
+            PathBuf::from("/w/crates/b/locales/pt.json"),
+        ]
+    );
+}
+
+#[test]
+fn a_binary_from_another_tree_or_older_than_a_source_is_refused() {
+    let t = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+    let f = |p: &str, s: u64| (PathBuf::from(p), Some(t(s)));
+    let crates = [
+        PathBuf::from("/w/crates/know-daemon"),
+        PathBuf::from("/w/crates/know-core"),
+    ];
+    let listed = [
+        f("/w/crates/know-daemon/src/lib.rs", 10),
+        f("/w/crates/know-core/src/lib.rs", 20),
+        f("/elsewhere/not-ours.rs", 99),
+    ];
+    assert_eq!(stale_reason(t(30), &listed, &crates), None);
+    // a source changed after the build
+    assert!(stale_reason(t(15), &listed, &crates)
+        .unwrap()
+        .contains("older than /w/crates/know-core/src/lib.rs"));
+    // built from another work tree: its dep-info names none of this tree's crates
+    let other = [
+        f("/v/crates/know-daemon/src/lib.rs", 1),
+        f("/v/crates/know-core/src/lib.rs", 1),
+    ];
+    assert!(stale_reason(t(30), &other, &crates)
+        .unwrap()
+        .contains("not built from /w/crates/know-daemon"));
+    // a crate it depends on now that the build did not have
+    assert!(stale_reason(t(30), &listed[..1], &crates)
+        .unwrap()
+        .contains("not built from /w/crates/know-core"));
+    // a source gone since the build
+    let gone = [
+        listed[0].clone(),
+        (PathBuf::from("/w/crates/know-core/src/old.rs"), None),
+    ];
+    assert!(stale_reason(t(30), &gone, &crates)
+        .unwrap()
+        .contains("gone"));
 }
 
 #[test]
@@ -619,16 +943,18 @@ fn a_lost_key_is_issued_again_and_only_then_the_click_confirms() {
 
 #[test]
 fn a_window_among_the_agents_never_approves_even_with_the_key_there() {
-    use crate::confirm::Refusal;
+    use crate::confirm::{GateFacts, Refusal};
     let w = fresh();
     let review = remember(&w, "Tiago Ramos conhece Marina Duarte", false);
+    let facts = GateFacts::of(&crate::queue::review(&w.sock, &review).unwrap());
+    assert!(facts.service_allows && facts.taint.is_empty(), "{facts:?}");
     let agent = "0::/user.slice/user-1000.slice/user@1000.service/kalango.slice/kalango-agentes.slice/run-a1.scope\n";
     assert_eq!(
-        crate::confirm::approve_as(&w.sock, &review, Some(agent)),
+        crate::confirm::approve_as(&w.sock, &review, &facts, Some(agent)),
         Err(Refusal::AgentSlice)
     );
     assert_eq!(
-        crate::confirm::approve_as(&w.sock, &review, None),
+        crate::confirm::approve_as(&w.sock, &review, &facts, None),
         Err(Refusal::AgentSlice),
         "unreadable: closed"
     );
@@ -660,25 +986,56 @@ fn a_pasted_fact_has_no_key_is_never_confirmed_and_can_be_rejected() {
         "pasted text is outside content: {:?}",
         row.item
     );
-    assert!(crate::queue::decisions(&row.item).approve.is_err());
+    let refused = crate::queue::decisions(&row.item).approve.unwrap_err();
     assert_eq!(
         crate::confirm::approve(&w.sock, &review),
-        Err(Refusal::NoToken)
+        Err(Refusal::Gate(refused.clone())),
+        "the window refuses it by the item's own facts"
     );
-    // a key planted in the folder confirms nothing: the service checks the hash it recorded (none here)
+    // a key planted in the folder is never read nor sent: the window asks the service about the item (through a
+    // stand-in that writes down every line and passes it on), and stops there
+    let key = "f".repeat(64);
     let dir = w.run.join("kalango").join("mind-confirm");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    std::fs::write(token_file(&w, &review), "f".repeat(64)).unwrap();
+    std::fs::write(token_file(&w, &review), &key).unwrap();
     std::fs::set_permissions(
         token_file(&w, &review),
         std::fs::Permissions::from_mode(0o600),
     )
     .unwrap();
-    assert!(matches!(
-        crate::confirm::approve(&w.sock, &review),
-        Err(Refusal::Service(_))
-    ));
+    let relay = w.run.join("kalango").join("relay.sock");
+    let heard =
+        crate::confirm::witness::recorder(&relay, crate::confirm::witness::forward(w.sock.clone()));
+    let watch = crate::confirm::witness::Watch::new(&dir);
+    assert_eq!(
+        crate::confirm::approve(&relay, &review),
+        Err(Refusal::Gate(refused))
+    );
+    assert!(!watch.touched(), "the key was not read");
+    {
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.len(), 1, "{heard:?}");
+        assert!(heard[0].contains("\"review\""), "{heard:?}");
+        assert!(
+            !heard
+                .iter()
+                .any(|l| l.contains("confirmar") || l.contains(&key)),
+            "the service never saw a confirmation: {heard:?}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(token_file(&w, &review)).unwrap(),
+        key
+    );
+    // and the service, asked directly with that key, confirms nothing: it checks the hash it recorded (none here)
+    let direct = daemon::request(
+        &w.sock,
+        &daemon::json_args(&["confirmar", "--token", &key, "--", &review]),
+        daemon::timeout(),
+    )
+    .unwrap();
+    assert!(!direct.ok, "{direct:?}");
     let asr = row.fact.as_ref().expect("the fact rides along").id.clone();
     crate::queue::reject(&w.sock, &review).unwrap();
     assert!(queued(&w, &review).is_none());

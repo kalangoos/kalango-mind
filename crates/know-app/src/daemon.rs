@@ -53,8 +53,45 @@ pub enum Failure {
     Off,
     /// Connected, but no answer within the time: the engine is stuck or busy.
     TimedOut,
+    /// What listens on the socket is not the person's own engine outside the agents (another user, a process in
+    /// the agents' slice, or credentials that could not be read): nothing was written to it.
+    Untrusted,
     /// Anything else (a broken line, an unreadable answer).
     Broken(String),
+}
+
+/// What the window says when it refuses the program on the socket ([`Failure::Untrusted`]).
+pub fn untrusted_text() -> &'static str {
+    tr("What answers at the engine's address is not your own engine (it belongs to another user or runs among the agents), so the window sent it nothing.")
+}
+
+/// Whether the window refuses to write to the program on the other end of the socket: another (effective) uid, or
+/// a cgroup inside the agents' slice. The cgroup rule is the one the window applies to itself
+/// ([`crate::confirm::refused_by_cgroup`]), so a cgroup that could not be read (or says nothing) is a refusal too.
+pub fn peer_refused(peer_uid: u32, own_uid: u32, peer_cgroup: Option<&str>) -> bool {
+    peer_uid != own_uid
+        || crate::confirm::refused_by_cgroup(peer_cgroup.filter(|c| !c.trim().is_empty()))
+}
+
+/// `/proc/<pid>/cgroup`, or `None` when it cannot be read.
+fn proc_cgroup(pid: i32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()
+}
+
+/// Judges the program on the other end of `s` by its `SO_PEERCRED` (uid and pid) with [`peer_refused`];
+/// `cgroup_of` reads a pid's cgroup (the tests play a peer among the agents). Fails closed.
+fn check_peer(s: &UnixStream, cgroup_of: fn(i32) -> Option<String>) -> Result<(), Failure> {
+    let cred = rustix::net::sockopt::socket_peercred(s).map_err(|_| Failure::Untrusted)?;
+    let cgroup = cgroup_of(cred.pid.as_raw_nonzero().get());
+    if peer_refused(
+        cred.uid.as_raw(),
+        rustix::process::geteuid().as_raw(),
+        cgroup.as_deref(),
+    ) {
+        Err(Failure::Untrusted)
+    } else {
+        Ok(())
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -80,10 +117,24 @@ pub fn request(sock: &Path, args: &[String], timeout: Duration) -> Result<Answer
 /// Sends one request line already built (ending in `\n`) and reads the answer. The confirmation builds its own line
 /// so it can wipe the token from it afterwards (`confirm.rs`).
 pub fn exchange(sock: &Path, line: &[u8], timeout: Duration) -> Result<Answer, Failure> {
+    exchange_with(sock, line, timeout, proc_cgroup)
+}
+
+/// [`exchange`] with the reader of the peer's cgroup given.
+fn exchange_with(
+    sock: &Path,
+    line: &[u8],
+    timeout: Duration,
+    cgroup_of: fn(i32) -> Option<String>,
+) -> Result<Answer, Failure> {
     let mut s = UnixStream::connect(sock).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => Failure::Off,
         _ => Failure::Broken(e.to_string()),
     })?;
+    // before a single byte goes out (the confirmation's line carries the one-time key, the others the person's
+    // questions): the listener must be this person's own process outside the agents. Every call pays for it; it is
+    // one getsockopt and one small read of /proc.
+    check_peer(&s, cgroup_of)?;
     s.set_read_timeout(Some(timeout))
         .and_then(|()| s.set_write_timeout(Some(Duration::from_secs(10))))
         .map_err(|e| Failure::Broken(e.to_string()))?;
@@ -228,6 +279,85 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let r = request(&dir.path().join("no.sock"), &json_args(&["status"]), QUICK);
         assert_eq!(r, Err(Failure::Off));
+    }
+
+    const AGENT: &str = "0::/user.slice/user-1000.slice/user@1000.service/kalango.slice/kalango-agentes.slice/run-u7.scope\n";
+    const PERSON: &str =
+        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-os.kalango.Mind.scope\n";
+
+    #[test]
+    fn only_the_persons_own_process_outside_the_agents_is_written_to() {
+        assert!(!peer_refused(1000, 1000, Some(PERSON)));
+        assert!(peer_refused(1001, 1000, Some(PERSON)), "another user");
+        assert!(
+            peer_refused(0, 1000, Some(PERSON)),
+            "root is another user too"
+        );
+        assert!(peer_refused(1000, 1000, Some(AGENT)), "among the agents");
+        assert!(peer_refused(1000, 1000, None), "unreadable: closed");
+        assert!(peer_refused(1000, 1000, Some("")), "says nothing: closed");
+        assert!(
+            peer_refused(1000, 1000, Some(" \n")),
+            "says nothing: closed"
+        );
+        // a name that only contains the slice's is not inside it (the window's own rule)
+        assert!(!peer_refused(
+            1000,
+            1000,
+            Some("0::/user.slice/x-kalango-agentes.slice.bak/y\n")
+        ));
+    }
+
+    #[test]
+    fn a_socketpair_peer_is_this_process_and_passes() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        assert_eq!(check_peer(&a, proc_cgroup), Ok(()));
+        // the same peer whose cgroup reads as the agents', or cannot be read: refused
+        assert_eq!(
+            check_peer(&a, |_| Some(AGENT.to_owned())),
+            Err(Failure::Untrusted)
+        );
+        assert_eq!(check_peer(&a, |_| None), Err(Failure::Untrusted));
+    }
+
+    #[test]
+    fn a_refused_listener_never_receives_the_line() {
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("know.sock");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let mut line = String::new();
+                let _ = BufReader::new(&s).read_line(&mut line);
+                log.lock().unwrap().push(line);
+                let _ = (&s).write_all(b"{\"ok\":true,\"out\":\"{}\"}\n");
+            }
+        });
+        let line =
+            b"{\"args\":[\"--json\",\"confirmar\",\"--token\",\"segredo\",\"--\",\"rev-1\"]}\n";
+        // a UnixListener in this process: same uid, same cgroup, so it hears the line
+        assert!(exchange(&sock, line, QUICK).unwrap().ok);
+        // the same listener seen among the agents: the connection closes with nothing written
+        assert_eq!(
+            exchange_with(&sock, line, QUICK, |_| Some(AGENT.to_owned())),
+            Err(Failure::Untrusted)
+        );
+        assert_eq!(
+            exchange_with(&sock, line, QUICK, |_| None),
+            Err(Failure::Untrusted)
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while seen.lock().unwrap().len() < 3 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert!(seen[0].contains("segredo"));
+        assert_eq!(seen[1], "", "nothing reached the refused peer");
+        assert_eq!(seen[2], "", "nothing reached the refused peer");
     }
 
     #[test]

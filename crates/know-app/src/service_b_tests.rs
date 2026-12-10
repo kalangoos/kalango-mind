@@ -10,11 +10,9 @@ use crate::api::ApiError;
 use crate::daemon;
 use crate::service;
 
+/// The service's binaries, only when they are this tree's current build (`service_tests::bin`).
 fn bin(name: &str) -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let p = exe.parent().unwrap().parent().unwrap().join(name);
-    assert!(p.is_file(), "{} not built", p.display());
-    p
+    crate::service_tests::bin(name)
 }
 
 struct World {

@@ -314,18 +314,25 @@ pub fn fact_approval(a: &AssertionView) -> Result<(), String> {
     })
 }
 
-/// What the person may do with a pending item. `Err` carries the reason a control stays off. Editing, keeping as
-/// a hypothesis and batches wait for the service.
-pub fn decisions(item: &ReviewItem) -> Decisions {
-    let pending = item.state == "pendente";
-    let approve = approval(Gate {
-        pending,
+/// The facts of a review item that [`approval`] looks at (the queue's buttons and the protected click's own check,
+/// `confirm.rs`).
+pub fn item_gate(item: &ReviewItem) -> Gate<'_> {
+    Gate {
+        pending: item.state == "pendente",
         confirmed: false,
         taint: &item.taint,
         pasted: item.reason == "colado",
         is_fact: item.kind == "fato",
         service_allows: item.can_confirm,
-    });
+    }
+}
+
+/// What the person may do with a pending item. `Err` carries the reason a control stays off. Editing, keeping as
+/// a hypothesis and batches wait for the service.
+pub fn decisions(item: &ReviewItem) -> Decisions {
+    let gate = item_gate(item);
+    let pending = gate.pending;
+    let approve = approval(gate);
     let reject = if pending {
         Ok(())
     } else {
@@ -721,7 +728,11 @@ mod tests {
             0.5,
         ));
         assert_eq!(row_title(&r), "Marina prefere PDF");
-        assert_eq!(reason_text("algo_novo"), "algo_novo");
+        // a word the app does not know is never shown as the service wrote it
+        assert_eq!(
+            reason_text("algo_novo"),
+            "a reason this app does not describe yet"
+        );
     }
 
     #[test]
