@@ -1,8 +1,9 @@
 //! The decision controls the queue, the detail and "Why" share.
 //!
-//! - [`Approve`]: "Aprovar na memória" runs the protected click of `confirm.rs` on the worker (the token is read
-//!   at the click, sent through the socket and wiped); when the key is gone it offers "Pedir nova chave"
-//!   (`reissue`), and the person clicks again.
+//! - [`Approve`]: "Aprovar na memória" runs the protected click of `confirm.rs` on the worker (the item's facts are
+//!   asked of the service and checked by the rule before the token is read; the token is read at the click, sent
+//!   through the socket and wiped); when the key is gone it offers "Pedir nova chave" (`reissue`), and the person
+//!   clicks again.
 //! - [`Act`]: a one-target action of the service (reject a review, erase a held excerpt) that asks for a second
 //!   click before it runs, and says what happened.
 
@@ -255,6 +256,11 @@ impl Approve {
                 };
                 self.say(Some(&r.text()), Some(tone));
                 self.renew.set_visible(r == Refusal::NoToken);
+                // the item's facts, asked at the click, say no (they changed since the screen loaded): the button
+                // stays off with that reason until the screen binds the item again
+                if let Refusal::Gate(why) = r {
+                    *self.allowed.borrow_mut() = Err(why);
+                }
             }
             Outcome::Renewed(Ok(())) => {
                 self.renew.set_visible(false);

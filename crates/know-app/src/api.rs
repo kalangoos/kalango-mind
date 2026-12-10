@@ -25,6 +25,7 @@ impl From<Failure> for ApiError {
         match f {
             Failure::Off => ApiError::Off,
             Failure::TimedOut => ApiError::TimedOut,
+            Failure::Untrusted => ApiError::Service(daemon::untrusted_text().to_owned()),
             Failure::Broken(m) => ApiError::Broken(m),
         }
     }

@@ -267,6 +267,7 @@ fn apply(steps: &[Vec<String>]) -> Result<Option<crate::service::SyncReport>, St
             Err(daemon::Failure::TimedOut) => {
                 return Err(tr("The engine took too long to answer.").to_owned())
             }
+            Err(daemon::Failure::Untrusted) => return Err(daemon::untrusted_text().to_owned()),
             Err(daemon::Failure::Broken(_)) => return Err(crate::explore::broken_text().to_owned()),
         }
     }
