@@ -326,9 +326,11 @@ pub fn kind_chip(kind: &str) -> Chip {
 
 /// Whether the list shows an item's batch box or the lock of what never goes in a batch (the design: the lock marks
 /// outside content). Outside content is what the service marks with taint, or what its own reason says came from
-/// outside (pasted text, a web clipping) even when the review carries no taint.
+/// outside (pasted text, a web clipping) even when the review carries no taint, and anything held in quarantine.
 pub fn batchable(item: &ReviewItem) -> bool {
-    item.taint.is_empty() && !matches!(item.reason.as_str(), "colado" | "recorte_da_web")
+    item.taint.is_empty()
+        && item.kind != "quarentena"
+        && !matches!(item.reason.as_str(), "colado" | "recorte_da_web")
 }
 
 /// What turning an item down does, by kind. Only a new fact or an expired hypothesis is retracted
@@ -965,6 +967,13 @@ mod tests {
             };
             assert!(!batchable(&outside), "{reason}");
         }
+        // a review of what the quarantine holds (a hidden order) never goes in a batch either
+        let held = ReviewItem {
+            kind: "quarentena".into(),
+            reason: "ordem_escondida".into(),
+            ..Default::default()
+        };
+        assert!(!batchable(&held));
         // anything with taint never goes in a batch
         let tainted = ReviewItem {
             taint: vec!["web".into()],

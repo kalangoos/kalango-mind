@@ -283,7 +283,13 @@ pub fn apply_on(
                     report = serde_json::from_str(&ans.out).ok();
                 }
             }
-            Ok(ans) => return Err(if ans.err.is_empty() { ans.out } else { ans.err }),
+            Ok(ans) => {
+                return Err(crate::api::said(if ans.err.is_empty() {
+                    ans.out
+                } else {
+                    ans.err
+                }))
+            }
             Err(daemon::Failure::Off) => return Err(tr("The engine is stopped.").to_owned()),
             Err(daemon::Failure::TimedOut) => {
                 return Err(tr("The engine took too long to answer.").to_owned())

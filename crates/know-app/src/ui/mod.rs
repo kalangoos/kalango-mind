@@ -649,8 +649,8 @@ pub fn build(
     }
     // the engine banner sits above every page (none of them draws its own); hidden, it takes no room
     let banner = EngineBannerUi::new();
-    // the toasts sit in the toolbar's empty middle when they fit there on one line, covering nothing; otherwise they
-    // float at the bottom of the window (Shell::place_toast); clicks go through them
+    // the toasts sit in the toolbar's empty middle when they fit there on one line, covering nothing; otherwise just
+    // under the toolbar (Shell::place_toast); clicks go through them
     let toast_box = hbox(8);
     toast_box.add_css_class("toast");
     toast_box.set_widget_name("toast");
@@ -1273,7 +1273,8 @@ impl Shell {
     }
 
     /// In the toolbar's empty middle (between the breadcrumb and the search) when the toast fits there on one line,
-    /// so it covers neither a page's title nor its bottom bar; otherwise at the bottom of the window, centred.
+    /// covering nothing; otherwise (a narrow window) just under the toolbar, over the page's title for its 4 s, and
+    /// never over the bar of buttons at the foot (decision bars, "Confirmar").
     fn place_toast(&self) {
         let b = &self.toast_box;
         self.toast_label.set_max_width_chars(200);
@@ -1300,12 +1301,13 @@ impl Shell {
                 b.set_margin_top(y);
             }
             None => {
+                // under the toolbar, over the page's title: never over the bar of buttons the person acts on next
                 self.toast_label.set_max_width_chars(60);
                 b.set_halign(gtk::Align::Center);
-                b.set_valign(gtk::Align::End);
+                b.set_valign(gtk::Align::Start);
                 b.set_margin_start(12);
                 b.set_margin_end(12);
-                b.set_margin_bottom(12);
+                b.set_margin_top(bar.map_or(56, |t| (t.y() + t.height()) as i32 + 8));
             }
         }
     }

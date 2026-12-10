@@ -291,7 +291,7 @@ pub fn lower_first(s: &str) -> String {
 
 /// Where a toast of `size` (width, height) sits in the toolbar: centred in its empty middle (`gap`: left edge and
 /// width) and in its height (`bar`: top and height), when it fits there on one line with 8 px to spare on each side
-/// and 4 px above and below; `None` sends it to the bottom of the window.
+/// and 4 px above and below; `None` puts it just under the toolbar.
 pub fn toast_spot(gap: (f32, f32), bar: (f32, f32), size: (i32, i32)) -> Option<(i32, i32)> {
     let (gx, gw) = gap;
     let (by, bh) = bar;
@@ -316,7 +316,7 @@ mod tests {
             toast_spot((330.0, 800.0), (0.0, 48.0), (560, 34)),
             Some((450, 7))
         );
-        // a toast wider than the gap (or with less than 8 px on a side) goes to the bottom
+        // a toast wider than the gap (or with less than 8 px on a side) goes under the toolbar
         assert_eq!(toast_spot((330.0, 800.0), (0.0, 48.0), (790, 34)), None);
         // two lines do not fit in the toolbar's height
         assert_eq!(toast_spot((330.0, 800.0), (0.0, 48.0), (400, 50)), None);

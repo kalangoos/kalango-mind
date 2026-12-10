@@ -354,7 +354,7 @@ fn dash() -> String {
     "—".to_owned()
 }
 
-/// Files read (real, from `stats`: notes and attachments), new and changed in this session's last read, the conflicts (from the review
+/// Notes read (real, from `stats`), new and changed in this session's last read, the conflicts (from the review
 /// queue) and the engine's own notes ("not available yet": the service does not count them).
 pub fn tiles(m: &Model) -> [TileData; 4] {
     let notes = m.stats.as_ref().map(|s| group(s.documents));
@@ -382,11 +382,10 @@ pub fn tiles(m: &Model) -> [TileData; 4] {
     [
         TileData {
             name: "tile-notes",
-            // the service counts every file it read (notes, canvases, attachments) and does not tell the notes
-            // apart (TELAS-PEDIDOS-SERVICO N16): the tile says files, as the first use's sentence does
-            title: tr("Files").to_owned(),
+            // the service's documents are the notes it read (Markdown and canvases; attachments are ignored)
+            title: tr("Notes").to_owned(),
             value: notes.unwrap_or_else(dash),
-            note: tr("notes and attachments read").to_owned(),
+            note: tr("read").to_owned(),
             tone: Tone::Neutral,
         },
         TileData {

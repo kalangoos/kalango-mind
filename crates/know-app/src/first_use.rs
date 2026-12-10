@@ -48,8 +48,14 @@ pub const COUNT_CAP: u32 = 5000;
 /// Folders looked at while counting notes of one candidate.
 const WALK_CAP: u32 = 4000;
 
-fn is_markdown(p: &Path) -> bool {
-    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
+/// A note as the service reads it (`know-vault`): Markdown (`.md`, `.markdown`) and Obsidian canvases, so the first
+/// use and the import count the same notes.
+fn is_note(p: &Path) -> bool {
+    p.extension().is_some_and(|e| {
+        ["md", "markdown", "canvas"]
+            .iter()
+            .any(|n| e.eq_ignore_ascii_case(n))
+    })
 }
 
 /// Markdown notes under `dir` (hidden folders skipped, bounded).
@@ -73,7 +79,7 @@ pub fn count_notes(dir: &Path) -> u32 {
             let Ok(t) = e.file_type() else { continue };
             if t.is_dir() {
                 stack.push(e.path());
-            } else if t.is_file() && is_markdown(&e.path()) {
+            } else if t.is_file() && is_note(&e.path()) {
                 notes += 1;
                 if notes >= COUNT_CAP {
                     return COUNT_CAP;
@@ -89,7 +95,7 @@ fn direct_notes(dir: &Path) -> u32 {
     std::fs::read_dir(dir)
         .map(|rd| {
             rd.flatten()
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_markdown(&e.path()))
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_note(&e.path()))
                 .count() as u32
         })
         .unwrap_or(0)
@@ -226,16 +232,15 @@ pub fn plan(vault: &Path, memory: Option<&MemoryInfo>) -> Vec<Vec<String>> {
     steps
 }
 
-/// What the first import did, in one sentence, each count in its own singular or plural ("1 file read",
-/// "3 files read"). The service counts every file it read (notes, canvases, attachments), not only the Markdown
-/// notes the first use counted: the sentence says files, so the two numbers never contradict each other.
-pub fn ready_text(files: u64, reviews: u64, quarantined: u64) -> String {
+/// What the first import did, in one sentence, each count in its own singular or plural ("1 note read",
+/// "3 notes read"): the notes the service read, the same ones the first use counted (Markdown and canvases).
+pub fn ready_text(notes: u64, reviews: u64, quarantined: u64) -> String {
     use crate::i18n::{tr, trf};
     let n = |v: u64| [("n", v.to_string())];
-    let notes = if files == 1 {
-        tr("1 file read").to_owned()
+    let notes = if notes == 1 {
+        tr("1 note read").to_owned()
     } else {
-        trf("{n} files read", &n(files))
+        trf("{n} notes read", &n(notes))
     };
     let reviews = if reviews == 1 {
         tr("1 new in the review queue").to_owned()
@@ -263,12 +268,12 @@ mod tests {
     fn the_ready_sentence_says_one_or_many() {
         let one = super::ready_text(1, 1, 1);
         assert!(
-            one.contains("1 file read") && one.contains("1 held"),
+            one.contains("1 note read") && one.contains("1 held"),
             "{one}"
         );
         let many = super::ready_text(0, 2, 3);
         assert!(
-            many.contains("0 files read") && many.contains("3 held"),
+            many.contains("0 notes read") && many.contains("3 held"),
             "{many}"
         );
     }
@@ -378,5 +383,18 @@ mod tests {
         note(&d.path().join(".obsidian"), "x.md");
         note(d.path(), "a.md");
         assert_eq!(count_notes(d.path()), 1);
+    }
+
+    #[test]
+    fn the_first_use_counts_the_notes_the_service_reads() {
+        // know-vault reads Markdown and canvases as notes and ignores attachments: the two numbers must agree
+        let d = tempfile::tempdir().unwrap();
+        for name in ["a.md", "b.markdown", "Quadro.canvas", "C.MD"] {
+            note(d.path(), name);
+        }
+        for name in ["relatório.pdf", "foto.png", "dados.json"] {
+            note(d.path(), name);
+        }
+        assert_eq!(count_notes(d.path()), 4);
     }
 }
