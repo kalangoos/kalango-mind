@@ -177,7 +177,8 @@ pub fn reason_text(reason: &str) -> String {
         "ordem_escondida" => tr("hidden order").into(),
         "editada_pela_pessoa" => tr("you edited a note the engine wrote").into(),
         "" => tr("no reason given").into(),
-        other => explore::shown(other),
+        // a reason this app does not know yet: never the service's word
+        _ => tr("a reason this app does not describe yet").into(),
     }
 }
 
@@ -344,7 +345,13 @@ pub fn detail_chips(d: &ReviewDetail) -> Vec<Chip> {
         }
     }
     for k in &d.item.taint {
-        let mut c = Chip::new(trf("taint: {kind}", &[("kind", k.clone())]), Tone::Error);
+        let mut c = Chip::new(
+            trf(
+                "taint: {kind}",
+                &[("kind", crate::explore::taint_kind_label(k))],
+            ),
+            Tone::Error,
+        );
         c.icon = Some("alert");
         out.push(c);
     }

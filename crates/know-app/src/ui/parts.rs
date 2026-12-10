@@ -154,7 +154,10 @@ pub fn evidence_detail_card(i: usize, e: &EvidenceView) -> gtk::Box {
         let t = hbox(6);
         for k in &e.taint {
             let mut c = Chip::new(
-                crate::i18n::trf("taint: {kind}", &[("kind", k.clone())]),
+                crate::i18n::trf(
+                    "taint: {kind}",
+                    &[("kind", crate::explore::taint_kind_label(k))],
+                ),
                 Tone::Error,
             );
             c.icon = Some("alert");
@@ -200,7 +203,10 @@ pub fn assertion_row(i: usize, a: &AssertionView, on_open: Rc<dyn Fn(String)>) -
     let mut chips = vec![Chip::new(a.status.label(), a.status.tone())];
     for k in &a.taint {
         chips.push(Chip::new(
-            crate::i18n::trf("taint: {kind}", &[("kind", k.clone())]),
+            crate::i18n::trf(
+                "taint: {kind}",
+                &[("kind", crate::explore::taint_kind_label(k))],
+            ),
             Tone::Error,
         ));
     }

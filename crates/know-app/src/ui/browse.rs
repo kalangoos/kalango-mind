@@ -599,7 +599,10 @@ impl Browse {
         head.append(&widgets::ellipsized(&r.title, &["card-title"]));
         for k in &r.taint {
             head.append(&chip(&Chip::new(
-                crate::i18n::trf("taint: {kind}", &[("kind", k.clone())]),
+                crate::i18n::trf(
+                    "taint: {kind}",
+                    &[("kind", crate::explore::taint_kind_label(k))],
+                ),
                 Tone::Error,
             )));
         }

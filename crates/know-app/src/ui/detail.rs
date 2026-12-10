@@ -503,7 +503,10 @@ impl Detail {
             }
             for k in &r.taint {
                 meta.append(&widgets::chip(&crate::vm::Chip::new(
-                    trf("taint: {kind}", &[("kind", k.clone())]),
+                    trf(
+                        "taint: {kind}",
+                        &[("kind", crate::explore::taint_kind_label(k))],
+                    ),
                     Tone::Error,
                 )));
             }
@@ -538,6 +541,7 @@ impl Detail {
     fn about_card(&self, n: &NodeView) -> gtk::Box {
         let (card, body) = Self::card(match n.kind {
             NodeKind::Note => tr("The note"),
+            NodeKind::Excerpt => tr("The excerpt"),
             _ => tr("The entity"),
         });
         card.set_widget_name("about-card");
@@ -556,7 +560,10 @@ impl Detail {
             body.append(&parts::kv(tr("Provenance"), &explore::provenance_label(p)));
         }
         if !n.type_word.is_empty() {
-            body.append(&parts::kv(tr("Type"), &n.type_word));
+            body.append(&parts::kv(
+                tr("Type"),
+                &crate::explore::kind_label(&n.type_word),
+            ));
         }
         if !n.aliases.is_empty() {
             body.append(&parts::kv(tr("Also called"), &n.aliases.join(" · ")));

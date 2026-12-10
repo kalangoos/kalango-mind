@@ -130,7 +130,11 @@ pub fn rows(a: &SearchAnswer) -> Vec<ResultRow> {
             None => note_title(&s.title),
         };
         out.push(ResultRow {
-            target: s.document_path.clone(),
+            // a hit without a note still opens: its own excerpt (`show unit:<id>`)
+            target: s
+                .document_path
+                .clone()
+                .or_else(|| (s.unit_id > 0).then(|| format!("unit:{}", s.unit_id))),
             kind: RowKind::Note,
             title: shown(&title),
             subtitle: provenance_label(&s.provenance),
@@ -214,25 +218,129 @@ pub fn source_kind_label(kind: &str) -> Option<String> {
     Some(t.to_owned())
 }
 
-/// "vault:own" is the person's own note; anything else keeps the service's words (`external:web`).
+/// An outside-content kind (`web`, `paste`, ...) in words. A kind the app does not know yet still reads as
+/// "outside", never as the service's word.
+pub fn taint_kind_label(kind: &str) -> String {
+    match kind {
+        "web" => tr("web"),
+        "mail" => tr("e-mail"),
+        "file" => tr("file"),
+        "tool" => tr("tool"),
+        "paste" => tr("pasted"),
+        "unknown" => tr("unknown origin"),
+        _ => tr("outside"),
+    }
+    .to_owned()
+}
+
+/// Where an item came from, in words (`vault:own` is the person's own note, `external:web` a web page).
 pub fn provenance_label(p: &str) -> String {
+    // an entity aggregates the provenance of its own items: "vault:own, external:web"
+    if p.contains(", ") {
+        return p
+            .split(", ")
+            .map(provenance_label)
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
     match p {
-        "vault:own" => tr("Vault note").to_owned(),
-        "" => tr("Unknown source").to_owned(),
+        "vault:own" | "own" => tr("Vault note").to_owned(),
+        "vault:agent" => tr("Vault note written by an agent").to_owned(),
+        "user" => tr("Said by you").to_owned(),
+        "agent" => tr("An agent").to_owned(),
+        "tool_local" => tr("A local tool").to_owned(),
+        "external" => tr("From outside").to_owned(),
+        "" | "unknown" => tr("Unknown source").to_owned(),
         other => match other.strip_prefix("external:") {
-            Some(k) => trf("From outside ({kind})", &[("kind", k.to_owned())]),
-            None => other.to_owned(),
+            Some(k) => trf("From outside ({kind})", &[("kind", taint_kind_label(k))]),
+            None => tr("Other source").to_owned(),
         },
     }
 }
 
-/// The service's kind word (`nota`, `pessoa`, ...) with a capital.
+/// The service's kind word (`pessoa`, `projeto`, ...) in words. A kind the person made up in their notes is their
+/// own word, shown with a capital.
 pub fn kind_label(kind: &str) -> String {
-    let mut c = kind.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => tr("Item").to_owned(),
+    let t = match kind.trim().to_lowercase().as_str() {
+        "pessoa" | "person" => tr("Person"),
+        "projeto" | "project" => tr("Project"),
+        "nota" | "note" => tr("Note"),
+        "conceito" | "concept" => tr("Concept"),
+        "lugar" | "place" => tr("Place"),
+        "organizacao" | "organização" | "organization" => tr("Organization"),
+        "dispositivo" | "device" => tr("Device"),
+        "episodio" | "episódio" | "episode" => tr("Episode"),
+        "" => tr("Item"),
+        _ => {
+            let w = shown(kind.trim());
+            let mut c = w.chars();
+            return match c.next() {
+                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                None => tr("Item").to_owned(),
+            };
+        }
+    };
+    t.to_owned()
+}
+
+/// A mark the vault scan left on a note (`copia_de_conflito`, ...) in words.
+pub fn flag_label(flag: &str) -> String {
+    match flag {
+        "copia_de_conflito" => tr("conflict copy"),
+        "editada_pela_pessoa" => tr("edited by you"),
+        "frontmatter_aberto" => tr("frontmatter not closed"),
+        "frontmatter_nao_editavel" => tr("frontmatter the engine cannot edit"),
+        "grande_demais" => tr("too big to read whole"),
+        "id_de_bloco_invalido" => tr("invalid block id"),
+        "id_de_bloco_repetido" => tr("repeated block id"),
+        "limite_de_registros" => tr("record limit reached"),
+        "links_ambiguos" => tr("ambiguous links"),
+        "marcadores_de_merge" => tr("git merge markers"),
+        "nome_com_caractere_que_quebra_link" => tr("name with a character that breaks links"),
+        "quarentena" => tr("part in quarantine"),
+        "recorte_da_web" => tr("web clipping"),
+        "sincronizado" => tr("synced"),
+        _ => tr("other mark"),
     }
+    .to_owned()
+}
+
+/// A scope in words: `pessoal`, `compartilhado`, a space (`espaco:trabalho` is the person's own name for it), an
+/// agent's or a flow's.
+pub fn scope_label(scope: &str) -> String {
+    let cap = |w: &str| {
+        let w = shown(w);
+        let mut c = w.chars();
+        c.next()
+            .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+            .unwrap_or_default()
+    };
+    match scope {
+        "pessoal" => tr("Personal").to_owned(),
+        "compartilhado" => tr("Shared").to_owned(),
+        s => {
+            if let Some(n) = s.strip_prefix("espaco:").filter(|n| !n.is_empty()) {
+                cap(n)
+            } else if let Some(n) = s.strip_prefix("agente:").filter(|n| !n.is_empty()) {
+                trf("Agent {name}", &[("name", shown(n))])
+            } else if let Some(n) = s.strip_prefix("fluxo:").filter(|n| !n.is_empty()) {
+                trf("Flow {name}", &[("name", shown(n))])
+            } else {
+                tr("Other scope").to_owned()
+            }
+        }
+    }
+}
+
+/// A sensitivity in words (`comum`, `pessoal`, `sensivel`).
+pub fn sensitivity_label(s: &str) -> String {
+    match s {
+        "comum" => tr("common"),
+        "pessoal" => tr("personal"),
+        "sensivel" => tr("sensitive"),
+        _ => tr("unknown sensitivity"),
+    }
+    .to_owned()
 }
 
 /// What the results area says. Pure: the screen only draws it.
@@ -446,6 +554,8 @@ pub enum NodeKind {
     Entity,
     Note,
     Assertion,
+    /// One text excerpt (`unit:<id>`), for a search hit that has no note of its own.
+    Excerpt,
 }
 
 impl NodeKind {
@@ -454,6 +564,7 @@ impl NodeKind {
             NodeKind::Entity => "graph",
             NodeKind::Note => "doc",
             NodeKind::Assertion => "check",
+            NodeKind::Excerpt => "doc",
         }
     }
     pub fn label(self) -> String {
@@ -461,6 +572,7 @@ impl NodeKind {
             NodeKind::Entity => tr("Entity").into(),
             NodeKind::Note => tr("Note").into(),
             NodeKind::Assertion => tr("Assertion").into(),
+            NodeKind::Excerpt => tr("Text excerpt").into(),
         }
     }
 }
@@ -608,6 +720,9 @@ pub struct NodeView {
     pub assertion: Option<AssertionView>,
     /// The entity's summary and who wrote it (`pessoa` or `modelo`).
     pub summary: Option<(String, String)>,
+    /// The service's scope and sensitivity words, when it sends them.
+    pub scope: Option<String>,
+    pub sensitivity: Option<String>,
 }
 
 fn strings(v: &Value, key: &str) -> Vec<String> {
@@ -761,6 +876,33 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             .map(|a| a.iter().filter_map(parse_assertion).collect())
             .unwrap_or_default()
     };
+    let scope = text(v, "escopo").filter(|x| !x.is_empty());
+    let sensitivity = text(v, "sensibilidade").filter(|x| !x.is_empty());
+    if v.get("unit_id").is_some() && v.get("trecho").is_some() {
+        // `show unit:<id>`: one excerpt; its note, when it has one, is where it lives
+        let place = text(v, "caminho").filter(|p| !p.is_empty());
+        let title = match &place {
+            Some(p) => file_stem(p),
+            None => note_title(&text(v, "titulo").unwrap_or_default()),
+        };
+        return Ok(NodeView {
+            target: target.to_owned(),
+            kind: NodeKind::Excerpt,
+            title: shown(&title),
+            type_word: String::new(),
+            provenance: provenance_text(v),
+            taint: strings(v, "taint"),
+            flags: Vec::new(),
+            aliases: Vec::new(),
+            assertions: list(v),
+            assertion: None,
+            summary: text(v, "trecho")
+                .filter(|t| !t.trim().is_empty())
+                .map(|t| (shown(&t), String::new())),
+            scope,
+            sensitivity,
+        });
+    }
     if v.get("caminho").is_some() {
         let path = text(v, "caminho").unwrap_or_default();
         Ok(NodeView {
@@ -775,6 +917,8 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             assertions: list(v),
             assertion: None,
             summary: None,
+            scope,
+            sensitivity,
         })
     } else if v.get("nome").is_some() {
         Ok(NodeView {
@@ -791,6 +935,8 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             summary: text(v, "resumo")
                 .filter(|r| !r.trim().is_empty())
                 .map(|r| (shown(&r), text(v, "resumo_origem").unwrap_or_default())),
+            scope,
+            sensitivity,
         })
     } else if let Some(a) = parse_assertion(v) {
         Ok(NodeView {
@@ -805,6 +951,8 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             assertions: Vec::new(),
             assertion: Some(a),
             summary: None,
+            scope,
+            sensitivity,
         })
     } else {
         Err(tr("The answer of the service is not a note, an entity or an assertion.").into())
@@ -842,7 +990,7 @@ impl NodeView {
         if self.type_word.is_empty() {
             self.kind.label()
         } else {
-            format!("{} · {}", self.kind.label(), self.type_word)
+            format!("{} · {}", self.kind.label(), kind_label(&self.type_word))
         }
     }
 
@@ -861,7 +1009,14 @@ pub fn taint_notice(kinds: &[String]) -> (String, String) {
         tr("Content from outside").into(),
         trf(
             "It came from outside ({kinds}). It enters the context only as data, marked “external, not verified”; it never becomes a rule, a preference or an instruction. No action removes the mark.",
-            &[("kinds", kinds.join(", "))],
+            &[(
+                "kinds",
+                kinds
+                    .iter()
+                    .map(|k| taint_kind_label(k))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )],
         ),
     )
 }
@@ -896,10 +1051,27 @@ pub fn chips(n: &NodeView) -> Vec<crate::vm::Chip> {
         ));
     }
     for k in n.taint_kinds() {
-        out.push(Chip::new(trf("taint: {kind}", &[("kind", k)]), Tone::Error));
+        out.push(Chip::new(
+            trf("taint: {kind}", &[("kind", taint_kind_label(&k))]),
+            Tone::Error,
+        ));
+    }
+    // the design's "Trabalho · comum": where it may be read, and how careful to be with it
+    if let Some(sc) = &n.scope {
+        out.push(Chip::new(scope_label(sc), Tone::Neutral));
+    }
+    if let Some(se) = &n.sensitivity {
+        out.push(Chip::new(
+            sensitivity_label(se),
+            if se == "sensivel" {
+                Tone::Warn
+            } else {
+                Tone::Muted
+            },
+        ));
     }
     for f in &n.flags {
-        out.push(Chip::new(shown(f), Tone::Muted));
+        out.push(Chip::new(flag_label(f), Tone::Muted));
     }
     out
 }
@@ -918,6 +1090,52 @@ mod tests {
                 ]}"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn service_words_never_reach_the_screen() {
+        for k in [
+            "web",
+            "mail",
+            "file",
+            "tool",
+            "paste",
+            "unknown",
+            "novo_tipo",
+        ] {
+            assert_ne!(taint_kind_label(k), "novo_tipo");
+        }
+        assert_eq!(
+            provenance_label("vault:own, external:web"),
+            "Vault note, From outside (web)"
+        );
+        assert_eq!(provenance_label("algo:novo"), "Other source");
+        assert_eq!(kind_label("organizacao"), "Organization");
+        assert_eq!(kind_label("receita"), "Receita");
+        assert_eq!(flag_label("copia_de_conflito"), "conflict copy");
+        assert_eq!(flag_label("marca_nova"), "other mark");
+        assert_eq!(scope_label("espaco:trabalho"), "Trabalho");
+        assert_eq!(scope_label("agente:kai"), "Agent kai");
+        assert_eq!(scope_label("x:y"), "Other scope");
+        assert_eq!(sensitivity_label("sensivel"), "sensitive");
+    }
+
+    #[test]
+    fn a_hit_without_a_note_opens_its_excerpt() {
+        let r = rows(&answer());
+        assert!(
+            r.iter().any(|x| x.target.as_deref() == Some("unit:3")),
+            "{r:?}"
+        );
+        let v: Value = serde_json::from_str(
+            r#"{"unit_id":3,"trecho":"texto","titulo":"Sem caminho > H","procedencia":"external:web",
+                "taint":["web"],"escopo":"pessoal","sensibilidade":"comum"}"#,
+        )
+        .unwrap();
+        let n = parse_show("unit:3", &v).unwrap();
+        assert_eq!(n.kind, NodeKind::Excerpt);
+        assert_eq!(n.scope.as_deref(), Some("pessoal"));
+        assert_eq!(n.summary.as_ref().map(|s| s.0.as_str()), Some("texto"));
     }
 
     #[test]
@@ -940,8 +1158,8 @@ mod tests {
         assert_eq!(r[1].more, 1);
         // the folded excerpt carried outside content: the row must warn
         assert!(r[1].tainted());
-        // no path: listed, but nothing to open
-        assert_eq!(r[2].target, None);
+        // no path: it opens its own excerpt
+        assert_eq!(r[2].target.as_deref(), Some("unit:3"));
         assert_eq!(r[2].title, "Sem caminho");
     }
 
