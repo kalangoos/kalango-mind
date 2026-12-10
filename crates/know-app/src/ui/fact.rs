@@ -416,20 +416,25 @@ impl FactPage {
         let grid = gtk::Grid::new();
         grid.set_widget_name("versions-table");
         grid.set_hexpand(true);
+        // the design's widths; the value takes the rest, never less than VALUE_FLOOR
         const COLUMNS: [i32; 6] = [64, -1, 170, 190, 120, 200];
+        const VALUE_FLOOR: i32 = 120;
         let cell = |w: &gtk::Widget, col: i32, row: i32, classes: &[&str]| {
             let c = hbox(0);
             c.add_css_class("tl-cell");
             for k in classes {
                 c.add_css_class(k);
             }
-            c.set_hexpand(COLUMNS[col as usize] < 0);
-            if COLUMNS[col as usize] > 0 {
-                c.set_size_request(COLUMNS[col as usize], -1);
-            }
+            let width = COLUMNS[col as usize];
+            c.set_hexpand(width < 0);
+            c.set_size_request(if width > 0 { width } else { VALUE_FLOOR }, -1);
             c.append(w);
             grid.attach(&c, col, row, 1, 1);
         };
+        // the card of one version (the design's 480 px screen), also what a wide window shows when the card is too
+        // narrow for the table
+        let cards = vbox(0);
+        cards.set_widget_name("versions-cards");
         for (col, t) in [
             tr("Version"),
             tr("Value"),
@@ -448,9 +453,6 @@ impl FactPage {
                 &[],
             );
         }
-        if !narrow {
-            vb.append(&grid);
-        }
         let n = a.versions.len();
         let mut shown = 0;
         for (i, v) in a.versions.iter().enumerate() {
@@ -467,8 +469,8 @@ impl FactPage {
                 }
                 _ => "—".to_owned(),
             };
-            if narrow {
-                // one card per version (the design's 480 px screen): value and state, then the two times
+            {
+                // one card per version: value and state, then the two times
                 let c = vbox(6);
                 c.add_css_class("tl-row");
                 if view::version_state(v) == view::VersionState::Current {
@@ -493,7 +495,9 @@ impl FactPage {
                     &view::span(Some(&v.from), v.to.as_deref()),
                 ));
                 c.append(&widgets::wrapping(&view_reason(v), &["xnote"]));
-                vb.append(&c);
+                cards.append(&c);
+            }
+            if narrow {
                 continue;
             }
             let row = shown;
@@ -533,6 +537,12 @@ impl FactPage {
             st.set_halign(gtk::Align::Start);
             cell(&st.upcast(), 4, row, cur);
             cell(&text(&view_reason(v), &["t12", "muted"]), 5, row, cur);
+        }
+        if narrow {
+            vb.append(&cards);
+        } else {
+            // the table when the card has room for its columns, the cards when it has not
+            vb.append(&parts::first_that_fits(&[grid.upcast(), cards.upcast()]));
         }
         if shown == 0 {
             vb.append(&kit::empty_block(
@@ -610,20 +620,22 @@ impl FactPage {
         let line = widgets::wrapping(&view::why_line(a), &["xnote"]);
         chips.append(&line);
         col.append(&chips);
-        head.append(&col);
         let back = button(tr("Back to the Explorer"), Btn::Flat);
         back.set_widget_name("btn-back");
         back.set_valign(gtk::Align::End);
+        back.set_halign(gtk::Align::Start);
         let c = self.ctx.clone();
         back.connect_clicked(move |_| c.go(Section::Explorer));
         if narrow {
-            back.set_halign(gtk::Align::Start);
             col.append(&back);
+            head.append(&col);
         } else {
-            head.append(&back);
+            // beside the words when the head has room, under them when it has not
+            let text = parts::side_by_side(&col, &back, -1, 0, 12);
+            text.set_hexpand(true);
+            head.append(&text);
         }
 
-        let columns = if narrow { vbox(12) } else { hbox(12) };
         let main = vbox(12);
         main.set_hexpand(true);
         main.append(&head);
@@ -757,7 +769,6 @@ impl FactPage {
 
         // the side: what weighed, what would change, the decisions
         let side = vbox(12);
-        side.set_size_request(if narrow { -1 } else { 360 }, -1);
         side.set_hexpand(narrow);
         let (wc, wb) = kit::section_card("why-weighed", tr("What weighed on the confidence"), None);
         match &a.account {
@@ -868,17 +879,24 @@ impl FactPage {
         ab.append(&queue);
         side.append(&ac);
 
-        columns.append(&main);
-        if narrow {
-            columns.append(&side);
+        // wide: the side at the design's 360 px (its wrapping lines never take the width of the path), narrower when
+        // the page is short of room, and under the path when even that does not fit
+        let columns = if narrow {
+            let c = vbox(12);
+            c.append(&main);
+            c.append(&side);
+            c
         } else {
-            // at most 360 px: the wrapping lines of the side must not take the width of the path
-            columns.append(&super::clamp::Clamp::new(360, &side));
-        }
+            parts::side_by_side(&main, &side, SIDE_WIDTH, SIDE_FLOOR, 12)
+        };
         self.body.append(&columns);
         self.ctx.anims.fade_in(&self.body);
     }
 }
+
+/// The side column of "Por quê" in the wide design, and how far it narrows before it goes under the path.
+const SIDE_WIDTH: i32 = 360;
+const SIDE_FLOOR: i32 = 300;
 
 fn view_reason(v: &explore::VersionView) -> String {
     match view::version_state(v) {

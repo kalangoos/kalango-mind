@@ -248,6 +248,9 @@ impl Detail {
             self.crumbs.append(&label("›", &["muted", "t11"]));
             let b = gtk::Button::with_label(&clip(title));
             b.add_css_class("link");
+            if let Some(l) = b.child().and_then(|c| c.downcast::<gtk::Label>().ok()) {
+                l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            }
             b.set_widget_name(&format!("btn-crumb-{i}"));
             let me = Rc::downgrade(self);
             let target = target.clone();
@@ -286,7 +289,7 @@ impl Detail {
             .and_then(|a| a.relations.iter().find(|r| r.kind == "sujeito"));
         match (subject, n.assertion.as_ref()) {
             (Some(subj), Some(a)) => {
-                let sl = label(
+                let sl = shrinking(
                     &crate::fact_view::node_name(&subj.target),
                     &["t12", "semibold"],
                 );
@@ -296,7 +299,7 @@ impl Detail {
                 if let Some(p) = &a.predicate {
                     // the arrow only when there is something for it to point at
                     let words = crate::fact_view::predicate_label(p);
-                    sub.append(&label(
+                    sub.append(&shrinking(
                         &if object.is_some() {
                             format!("— {words} →")
                         } else {
@@ -306,7 +309,7 @@ impl Detail {
                     ));
                 }
                 if let Some(obj) = object {
-                    let ol = label(
+                    let ol = shrinking(
                         &crate::fact_view::node_name(&obj.target),
                         &["t12", "semibold"],
                     );
@@ -314,7 +317,7 @@ impl Detail {
                     sub.append(&ol);
                 }
             }
-            _ => sub.append(&label(&n.subtitle(), &["t12", "muted"])),
+            _ => sub.append(&shrinking(&n.subtitle(), &["t12", "muted"])),
         }
         head.append(&sub);
         let chips = explore::chips(n);
@@ -328,7 +331,6 @@ impl Detail {
             head.append(&b);
         }
 
-        let columns = if narrow { vbox(12) } else { hbox(12) };
         let main = vbox(12);
         widgets::clear(&self.foot);
         self.foot_bar.set_visible(narrow && n.assertion.is_some());
@@ -340,7 +342,6 @@ impl Detail {
             main.append(&head);
         }
         let side = vbox(12);
-        side.set_size_request(if narrow { -1 } else { 360 }, -1);
         side.set_hexpand(narrow);
         side.append(&self.actions_card(n));
         if let Some(a) = &n.assertion {
@@ -362,8 +363,16 @@ impl Detail {
             main.append(&self.about_card(n));
             main.append(&self.assertions_section(n));
         }
-        columns.append(&main);
-        columns.append(&side);
+        // wide: "Ações" beside the facts at the design's 360 px, narrower when the page is short of room, and under
+        // them when even that does not fit
+        let columns = if narrow {
+            let c = vbox(12);
+            c.append(&main);
+            c.append(&side);
+            c
+        } else {
+            parts::side_by_side(&main, &side, SIDE_WIDTH, SIDE_FLOOR, 12)
+        };
         self.content.append(&columns);
         self.ctx.anims.fade_in(&columns);
     }
@@ -866,6 +875,18 @@ fn readers_card() -> gtk::Box {
     );
     body.append(&widgets::wrapping(tr("Which agents read this fact appears here when the service says it. Change it in Permissions."), &["t11", "muted"]));
     card
+}
+
+/// The side column's width in the wide design, and how far it narrows before it goes under the main one.
+const SIDE_WIDTH: i32 = 360;
+const SIDE_FLOOR: i32 = 300;
+
+/// A one-line label that ellipsizes instead of widening its row (its natural width is still the whole text).
+fn shrinking(text: &str, classes: &[&str]) -> gtk::Label {
+    let l = label(text, classes);
+    l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    l.set_tooltip_text(Some(text));
+    l
 }
 
 /// A long title in a breadcrumb.

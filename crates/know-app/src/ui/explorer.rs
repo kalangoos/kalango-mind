@@ -53,6 +53,8 @@ impl Explorer {
         let stack = gtk::Stack::new();
         stack.set_hexpand(true);
         stack.set_vexpand(true);
+        // only the page on screen counts for the width (a detail page opened once never holds the results wider)
+        stack.set_hhomogeneous(false);
         stack.add_named(&area, Some("state"));
         // the pages with data call back into the explorer through a weak slot (no reference cycle)
         let me_slot: Rc<RefCell<std::rc::Weak<Explorer>>> =

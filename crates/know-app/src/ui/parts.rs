@@ -247,3 +247,436 @@ pub fn kv(key: &str, value: &str) -> gtk::Box {
     r.append(&v);
     r
 }
+
+// ---- columns that give way: the design's widths when there is room, never a wider window when there is not
+
+/// The children of a container that take part in its layout.
+pub fn laid_out(w: &gtk::Widget) -> Vec<gtk::Widget> {
+    let mut out = Vec::new();
+    let mut c = w.first_child();
+    while let Some(ch) = c {
+        if ch.should_layout() {
+            out.push(ch.clone());
+        }
+        c = ch.next_sibling();
+    }
+    out
+}
+
+/// A holder whose natural width is the design's `natural` px (what the column gets when there is room) and whose
+/// minimum is its child's own, at least `floor`: in between, the column gives way instead of widening the window.
+/// `natural` < 0 is the child's own natural width.
+pub fn give_way(child: &impl IsA<gtk::Widget>, floor: i32, natural: i32) -> gtk::Box {
+    let b = hbox(0);
+    b.set_layout_manager(Some(layouts::GiveWay::new(floor, natural)));
+    b.append(child);
+    b
+}
+
+/// Changes the floor and the natural width of a [`give_way`] holder (a layout change).
+pub fn set_give_way(holder: &gtk::Box, floor: i32, natural: i32) {
+    if let Some(l) = holder
+        .layout_manager()
+        .and_then(|l| l.downcast::<layouts::GiveWay>().ok())
+    {
+        l.set(floor, natural);
+    }
+}
+
+/// A main column and a side column of the design's `side` px (`side` < 0: the side's natural width), `gap` apart.
+/// Short of room, the side narrows down to its own minimum (at least `floor`); when even that does not fit, it goes
+/// under the main column and both take the whole width, as on a narrow window.
+pub fn side_by_side(
+    main: &impl IsA<gtk::Widget>,
+    side: &impl IsA<gtk::Widget>,
+    side_px: i32,
+    floor: i32,
+    gap: i32,
+) -> gtk::Box {
+    let b = hbox(0);
+    b.set_layout_manager(Some(layouts::SideBySide::new(side_px, floor, gap)));
+    b.append(main);
+    b.append(side);
+    b
+}
+
+/// Shows the first of `options` whose minimum width fits the width it gets (a table, then its cards), the last one
+/// when none does; the others are kept, out of sight. Asks for the smallest minimum and the first one's natural width.
+pub fn first_that_fits(options: &[gtk::Widget]) -> gtk::Box {
+    let b = hbox(0);
+    b.set_layout_manager(Some(layouts::FirstThatFits::new()));
+    for o in options {
+        b.append(o);
+    }
+    b
+}
+
+/// Which of the options of [`first_that_fits`] (their minimum widths, in order) shows in `width`.
+fn fitting(mins: &[i32], width: i32) -> usize {
+    mins.iter()
+        .position(|m| *m <= width)
+        .unwrap_or(mins.len().saturating_sub(1))
+}
+
+/// Where [`side_by_side`] puts its columns in `width`: `Some((main, side))` widths side by side, `None` stacked.
+/// The arguments are the main column's minimum width, the side's minimum and natural widths, and the layout's.
+fn split(
+    width: i32,
+    main_min: i32,
+    side: (i32, i32),
+    side_px: i32,
+    floor: i32,
+    gap: i32,
+) -> Option<(i32, i32)> {
+    let (side_min, side_nat) = side;
+    let wanted = if side_px < 0 { side_nat } else { side_px }.max(side_min);
+    let least = side_min.max(floor.min(wanted));
+    if width < main_min + gap + least {
+        return None;
+    }
+    let s = (width - gap - main_min).clamp(least, wanted);
+    Some((width - gap - s, s))
+}
+
+mod layouts {
+    use gtk::glib;
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+
+    mod imp {
+        use super::*;
+        use std::cell::Cell;
+
+        fn widths(w: &gtk::Widget) -> (i32, i32) {
+            let (min, nat, _, _) = w.measure(gtk::Orientation::Horizontal, -1);
+            (min, nat)
+        }
+
+        fn heights(w: &gtk::Widget, width: i32) -> (i32, i32) {
+            let (min, nat, _, _) = w.measure(gtk::Orientation::Vertical, width);
+            (min, nat)
+        }
+
+        #[derive(Default)]
+        pub struct GiveWay {
+            pub floor: Cell<i32>,
+            pub natural: Cell<i32>,
+        }
+
+        impl GiveWay {
+            fn range(&self, child: &gtk::Widget) -> (i32, i32) {
+                let (cmin, cnat) = widths(child);
+                let min = cmin.max(self.floor.get());
+                let nat = if self.natural.get() < 0 {
+                    cnat
+                } else {
+                    self.natural.get()
+                };
+                (min, nat.max(min))
+            }
+        }
+
+        #[glib::object_subclass]
+        impl ObjectSubclass for GiveWay {
+            const NAME: &'static str = "MindGiveWay";
+            type Type = super::GiveWay;
+            type ParentType = gtk::LayoutManager;
+        }
+
+        impl ObjectImpl for GiveWay {}
+
+        impl LayoutManagerImpl for GiveWay {
+            fn request_mode(&self, _widget: &gtk::Widget) -> gtk::SizeRequestMode {
+                gtk::SizeRequestMode::HeightForWidth
+            }
+
+            fn measure(
+                &self,
+                widget: &gtk::Widget,
+                orientation: gtk::Orientation,
+                for_size: i32,
+            ) -> (i32, i32, i32, i32) {
+                let Some(child) = super::super::laid_out(widget).into_iter().next() else {
+                    return (0, 0, -1, -1);
+                };
+                let (min, nat) = self.range(&child);
+                let (a, b) = if orientation == gtk::Orientation::Horizontal {
+                    (min, nat)
+                } else {
+                    heights(&child, if for_size < 0 { nat } else { for_size.max(min) })
+                };
+                (a, b, -1, -1)
+            }
+
+            fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, baseline: i32) {
+                if let Some(child) = super::super::laid_out(widget).into_iter().next() {
+                    child.allocate(width, height, baseline, None);
+                }
+            }
+        }
+
+        #[derive(Default)]
+        pub struct FirstThatFits;
+
+        impl FirstThatFits {
+            /// The option for `width` among `kids`.
+            fn pick(kids: &[gtk::Widget], width: i32) -> Option<gtk::Widget> {
+                let mins: Vec<i32> = kids.iter().map(|k| widths(k).0).collect();
+                kids.get(super::super::fitting(&mins, width)).cloned()
+            }
+        }
+
+        #[glib::object_subclass]
+        impl ObjectSubclass for FirstThatFits {
+            const NAME: &'static str = "MindFirstThatFits";
+            type Type = super::FirstThatFits;
+            type ParentType = gtk::LayoutManager;
+        }
+
+        impl ObjectImpl for FirstThatFits {}
+
+        impl LayoutManagerImpl for FirstThatFits {
+            fn request_mode(&self, _widget: &gtk::Widget) -> gtk::SizeRequestMode {
+                gtk::SizeRequestMode::HeightForWidth
+            }
+
+            fn measure(
+                &self,
+                widget: &gtk::Widget,
+                orientation: gtk::Orientation,
+                for_size: i32,
+            ) -> (i32, i32, i32, i32) {
+                let kids = super::super::laid_out(widget);
+                let Some(first) = kids.first() else {
+                    return (0, 0, -1, -1);
+                };
+                let min = kids.iter().map(|k| widths(k).0).min().unwrap_or(0);
+                let nat = widths(first).1.max(min);
+                if orientation == gtk::Orientation::Horizontal {
+                    return (min, nat, -1, -1);
+                }
+                let width = if for_size < 0 { nat } else { for_size };
+                match Self::pick(&kids, width) {
+                    Some(k) => {
+                        let (a, b) = heights(&k, width.max(widths(&k).0));
+                        (a, b, -1, -1)
+                    }
+                    None => (0, 0, -1, -1),
+                }
+            }
+
+            fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, baseline: i32) {
+                let kids = super::super::laid_out(widget);
+                let on = Self::pick(&kids, width);
+                for k in &kids {
+                    let shown = on.as_ref() == Some(k);
+                    k.set_child_visible(shown);
+                    if shown {
+                        k.allocate(width, height, baseline, None);
+                    }
+                }
+            }
+        }
+
+        #[derive(Default)]
+        pub struct SideBySide {
+            pub side: Cell<i32>,
+            pub floor: Cell<i32>,
+            pub gap: Cell<i32>,
+        }
+
+        impl SideBySide {
+            fn split(
+                &self,
+                main: &gtk::Widget,
+                side: &gtk::Widget,
+                width: i32,
+            ) -> Option<(i32, i32)> {
+                super::super::split(
+                    width,
+                    widths(main).0,
+                    widths(side),
+                    self.side.get(),
+                    self.floor.get(),
+                    self.gap.get(),
+                )
+            }
+
+            /// The natural width: both columns at theirs, side by side.
+            fn natural(&self, main: &gtk::Widget, side: &gtk::Widget) -> i32 {
+                let (smin, snat) = widths(side);
+                let s = if self.side.get() < 0 {
+                    snat
+                } else {
+                    self.side.get()
+                };
+                widths(main).1 + self.gap.get() + s.max(smin)
+            }
+        }
+
+        #[glib::object_subclass]
+        impl ObjectSubclass for SideBySide {
+            const NAME: &'static str = "MindSideBySide";
+            type Type = super::SideBySide;
+            type ParentType = gtk::LayoutManager;
+        }
+
+        impl ObjectImpl for SideBySide {}
+
+        impl LayoutManagerImpl for SideBySide {
+            fn request_mode(&self, _widget: &gtk::Widget) -> gtk::SizeRequestMode {
+                gtk::SizeRequestMode::HeightForWidth
+            }
+
+            fn measure(
+                &self,
+                widget: &gtk::Widget,
+                orientation: gtk::Orientation,
+                for_size: i32,
+            ) -> (i32, i32, i32, i32) {
+                let kids = super::super::laid_out(widget);
+                let gap = self.gap.get();
+                let (a, b) = match kids.as_slice() {
+                    [] => (0, 0),
+                    [only] => {
+                        let (min, nat, _, _) = only.measure(orientation, for_size);
+                        (min, nat)
+                    }
+                    [main, side, ..] => {
+                        if orientation == gtk::Orientation::Horizontal {
+                            // stacked, each column only needs its own minimum
+                            (widths(main).0.max(widths(side).0), self.natural(main, side))
+                        } else {
+                            let width = if for_size < 0 {
+                                self.natural(main, side)
+                            } else {
+                                for_size
+                            };
+                            match self.split(main, side, width) {
+                                Some((mw, sw)) => {
+                                    let (m, s) = (heights(main, mw), heights(side, sw));
+                                    (m.0.max(s.0), m.1.max(s.1))
+                                }
+                                None => {
+                                    let w = width.max(widths(main).0).max(widths(side).0);
+                                    let (m, s) = (heights(main, w), heights(side, w));
+                                    (m.0 + gap + s.0, m.1 + gap + s.1)
+                                }
+                            }
+                        }
+                    }
+                };
+                (a, b, -1, -1)
+            }
+
+            fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, _baseline: i32) {
+                let kids = super::super::laid_out(widget);
+                let gap = self.gap.get();
+                match kids.as_slice() {
+                    [] => {}
+                    [only] => only.allocate(width, height, -1, None),
+                    [main, side, ..] => match self.split(main, side, width) {
+                        Some((mw, sw)) => {
+                            main.size_allocate(&gtk::Allocation::new(0, 0, mw, height), -1);
+                            side.size_allocate(&gtk::Allocation::new(mw + gap, 0, sw, height), -1);
+                        }
+                        None => {
+                            let (mmin, mnat) = heights(main, width);
+                            let (smin, _) = heights(side, width);
+                            let mh = (height - gap - smin).min(mnat).max(mmin);
+                            main.size_allocate(&gtk::Allocation::new(0, 0, width, mh), -1);
+                            side.size_allocate(
+                                &gtk::Allocation::new(
+                                    0,
+                                    mh + gap,
+                                    width,
+                                    (height - mh - gap).max(smin),
+                                ),
+                                -1,
+                            );
+                        }
+                    },
+                }
+            }
+        }
+    }
+
+    glib::wrapper! {
+        pub struct GiveWay(ObjectSubclass<imp::GiveWay>) @extends gtk::LayoutManager;
+    }
+
+    glib::wrapper! {
+        pub struct FirstThatFits(ObjectSubclass<imp::FirstThatFits>) @extends gtk::LayoutManager;
+    }
+
+    impl FirstThatFits {
+        pub fn new() -> Self {
+            glib::Object::new()
+        }
+    }
+
+    impl GiveWay {
+        pub fn new(floor: i32, natural: i32) -> Self {
+            let l: GiveWay = glib::Object::new();
+            l.set(floor, natural);
+            l
+        }
+
+        pub fn set(&self, floor: i32, natural: i32) {
+            let i = self.imp();
+            if i.floor.replace(floor) != floor || i.natural.replace(natural) != natural {
+                self.layout_changed();
+            }
+        }
+    }
+
+    glib::wrapper! {
+        pub struct SideBySide(ObjectSubclass<imp::SideBySide>) @extends gtk::LayoutManager;
+    }
+
+    impl SideBySide {
+        pub fn new(side: i32, floor: i32, gap: i32) -> Self {
+            let l: SideBySide = glib::Object::new();
+            let i = l.imp();
+            i.side.set(side);
+            i.floor.set(floor);
+            i.gap.set(gap);
+            l
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split;
+
+    #[test]
+    fn the_side_keeps_its_width_then_narrows_then_goes_under() {
+        // room for both: the side at the design's 360, the main column takes the rest
+        assert_eq!(
+            split(1500, 400, (250, 300), 360, 300, 12),
+            Some((1128, 360))
+        );
+        // short of room: the side narrows, never under its floor
+        assert_eq!(split(740, 400, (250, 300), 360, 300, 12), Some((400, 328)));
+        assert_eq!(split(712, 400, (250, 300), 360, 300, 12), Some((400, 300)));
+        // not even the floor fits: stacked
+        assert_eq!(split(711, 400, (250, 300), 360, 300, 12), None);
+        // a side whose own minimum is over the floor keeps it
+        assert_eq!(split(800, 400, (380, 380), 360, 300, 12), Some((408, 380)));
+        // a side of its natural width (a button beside a text)
+        assert_eq!(split(600, 200, (160, 165), -1, 0, 12), Some((423, 165)));
+        assert_eq!(split(370, 200, (160, 165), -1, 0, 12), None);
+    }
+
+    #[test]
+    fn the_first_option_that_fits_shows_and_the_last_when_none_does() {
+        use super::fitting;
+        // a table of 900 px, then its cards of 260
+        assert_eq!(fitting(&[900, 260], 1200), 0);
+        assert_eq!(fitting(&[900, 260], 900), 0);
+        assert_eq!(fitting(&[900, 260], 899), 1);
+        assert_eq!(fitting(&[900, 260], 100), 1);
+        assert_eq!(fitting(&[], 100), 0);
+    }
+}

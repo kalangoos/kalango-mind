@@ -40,6 +40,10 @@ pub type Trail = Vec<(String, String)>;
 /// Opens the detail page of a target.
 pub type OpenDetail = Rc<dyn Fn(String, Trail)>;
 
+/// The inspector's width in the wide design, and how far it narrows when the middle is short of room.
+const INSPECTOR_WIDTH: i32 = 360;
+const INSPECTOR_FLOOR: i32 = 280;
+
 /// Below this window width the list column gives way (the cards of the middle tab carry the same rows).
 const COMPACT_BELOW: i32 = 1000;
 
@@ -114,6 +118,8 @@ pub struct Browse {
     footer: gtk::Label,
     filter_ui: Vec<FilterUi>,
     inspector_col: gtk::Box,
+    /// The inspector's holder: the design's 360 px when there is room, down to [`INSPECTOR_FLOOR`] when there is not.
+    inspector_holder: gtk::Box,
     inspector: gtk::Box,
     /// The actions stay under the scroll (the design's "rodapé"), so they are always in reach.
     inspector_foot: gtk::Box,
@@ -181,18 +187,7 @@ fn badge(c: &Chip) -> gtk::Box {
     b
 }
 
-/// The children of a container that take part in its layout.
-fn laid_out(w: &gtk::Widget) -> Vec<gtk::Widget> {
-    let mut out = Vec::new();
-    let mut c = w.first_child();
-    while let Some(ch) = c {
-        if ch.should_layout() {
-            out.push(ch.clone());
-        }
-        c = ch.next_sibling();
-    }
-    out
-}
+use parts::laid_out;
 
 /// The lines `kids` take in `width`: each child at its natural width (never under its minimum), a new line when the
 /// next one does not fit.
@@ -505,8 +500,8 @@ impl Browse {
         let inspector_col = vbox(0);
         inspector_col.add_css_class("panel");
         inspector_col.set_widget_name("inspector-panel");
-        inspector_col.set_size_request(360, -1);
         inspector_col.set_hexpand(false);
+        let inspector_holder = parts::give_way(&inspector_col, INSPECTOR_FLOOR, INSPECTOR_WIDTH);
         let inspector = vbox(12);
         inspector.add_css_class("panel-body");
         inspector.set_widget_name("inspector");
@@ -523,7 +518,7 @@ impl Browse {
 
         root.append(&list_col);
         root.append(&center);
-        root.append(&inspector_col);
+        root.append(&inspector_holder);
 
         let me = Rc::new(Browse {
             root,
@@ -542,6 +537,7 @@ impl Browse {
             footer,
             filter_ui,
             inspector_col,
+            inspector_holder,
             inspector,
             inspector_foot,
             foot: RefCell::new(Vec::new()),
@@ -593,10 +589,15 @@ impl Browse {
             self.graph_tab(),
         ));
         self.inspector_col.set_hexpand(narrow);
+        self.inspector_holder.set_hexpand(narrow);
+        self.inspector_holder.set_vexpand(narrow);
         self.list_col.set_hexpand(false);
         self.inspector_col.set_vexpand(narrow);
-        self.inspector_col
-            .set_size_request(if narrow { -1 } else { 360 }, -1);
+        if narrow {
+            parts::set_give_way(&self.inspector_holder, 0, -1);
+        } else {
+            parts::set_give_way(&self.inspector_holder, INSPECTOR_FLOOR, INSPECTOR_WIDTH);
+        }
         self.center.set_vexpand(true);
         // narrow: the cards keep some room under the filters, the inspector takes the rest
         self.stack

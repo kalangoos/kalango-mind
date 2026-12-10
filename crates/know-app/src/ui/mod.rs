@@ -41,6 +41,9 @@ use widgets::{button, hbox, icon, label, vbox, Kind};
 type Callback<A> = Rc<dyn Fn(A)>;
 type ToastFn = Rc<dyn Fn(&str, Tone)>;
 
+/// The search field's width in the wide toolbar when there is room (the design's 380 px).
+const SEARCH_WIDTH: i32 = 380;
+
 /// The name of the first-use page in the stack (it is not a destination of the rail).
 const FIRST_USE_PAGE: &str = "first-use";
 
@@ -234,6 +237,8 @@ struct Shell {
     small_icon: gtk::Image,
     crumb: gtk::Label,
     search: gtk::Box,
+    /// The search field's holder, the widget that moves between the toolbar and the narrow search row.
+    search_holder: gtk::Box,
     toolbar: gtk::Box,
     toolbar_gap: gtk::Box,
     search_row: gtk::Box,
@@ -528,7 +533,9 @@ pub fn build(
     let brand = label(tr("Kalango Mind"), &["app-title"]);
     brand.set_widget_name("brand");
     toolbar.append(&brand);
+    // the breadcrumb is the first to give way when the toolbar is short of room
     let crumb = label("", &["muted", "t13"]);
+    crumb.set_ellipsize(gtk::pango::EllipsizeMode::End);
     toolbar.append(&crumb);
     let toolbar_gap = widgets::spacer();
     toolbar.append(&toolbar_gap);
@@ -541,17 +548,21 @@ pub fn build(
     search_row.set_margin_end(10);
     search_row.set_margin_bottom(8);
     search_row.set_visible(false);
-    search.set_size_request(380, 32);
+    search.set_size_request(-1, 32);
     search.set_hexpand(false);
     search.set_valign(gtk::Align::Center);
     search.append(&icon("spark", 13, &["accent-fg"]));
     let entry = gtk::Entry::new();
     entry.set_placeholder_text(Some(tr("Search knowledge or ask…")));
     entry.set_hexpand(true);
+    // a few characters at least: the field takes the toolbar's room, it never asks for it
+    entry.set_width_chars(6);
     entry.set_widget_name("search-entry");
     search.append(&entry);
     search.append(&label("Ctrl K", &["kbd"]));
-    toolbar.append(&search);
+    // the design's 380 px when the toolbar has room; down to the field's own minimum when it has not
+    let search_holder = parts::give_way(&search, 0, SEARCH_WIDTH);
+    toolbar.append(&search_holder);
     let page_label = label("", &[]);
     let page_inner = hbox(6);
     page_inner.append(&page_label);
@@ -687,6 +698,7 @@ pub fn build(
         small_icon,
         crumb,
         search,
+        search_holder,
         toolbar,
         toolbar_gap,
         search_row,
@@ -1026,29 +1038,27 @@ impl Shell {
 
     /// The search field sits in the toolbar when wide and in its own row under it when narrow (as in the design).
     fn place_search(&self, wide: bool) {
+        let holder = &self.search_holder;
         let want: gtk::Box = if wide {
             self.toolbar.clone()
         } else {
             self.search_row.clone()
         };
-        if self.search.parent().as_ref() != Some(want.upcast_ref()) {
-            if let Some(p) = self
-                .search
-                .parent()
-                .and_then(|p| p.downcast::<gtk::Box>().ok())
-            {
-                p.remove(&self.search);
+        if holder.parent().as_ref() != Some(want.upcast_ref()) {
+            if let Some(p) = holder.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+                p.remove(holder);
             }
             if wide {
                 self.toolbar
-                    .insert_child_after(&self.search, Some(&self.toolbar_gap));
+                    .insert_child_after(holder, Some(&self.toolbar_gap));
             } else {
-                self.search_row.append(&self.search);
+                self.search_row.append(holder);
             }
         }
+        // wide: the design's width when there is room (the gap before it takes the rest); narrow: the whole row
         self.search.set_hexpand(!wide);
-        self.search
-            .set_size_request(if wide { 380 } else { -1 }, 32);
+        holder.set_hexpand(!wide);
+        parts::set_give_way(holder, 0, if wide { SEARCH_WIDTH } else { -1 });
         // the design's narrow state pages have no search row; the Explorador with data does
         let has_data = matches!(
             &*self.ctx.state.borrow(),
