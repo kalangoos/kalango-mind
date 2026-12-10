@@ -1,7 +1,7 @@
 //! View model of "Ajustes": what is real (the engine's state, the database's size and counts from `stats`) and what the
 //! plan puts in later phases (models P2, indexing rules P2, learning P4, context budget P5, retention). Pure
-//! functions, tested without GTK. A setting the service cannot read or change is shown locked, with the phase that
-//! brings it; nothing here pretends a value (docs/TELAS-PEDIDOS-SERVICO.md, section "Ajustes").
+//! functions, tested without GTK. A setting the service cannot read or change shows "—" (never on or off), with the
+//! phase that brings it; nothing here pretends a value (docs/TELAS-PEDIDOS-SERVICO.md, section "Ajustes").
 
 use crate::api::Status;
 use crate::i18n::{tr, trf};
@@ -64,23 +64,48 @@ pub fn model_rows() -> [ModelRow; 4] {
     ]
 }
 
-/// The three phases' switches (indexing and learning): the label and whether the design has it on.
-pub fn indexing_switches() -> [(&'static str, bool); 4] {
+/// One on/off setting: its label and its value as the service gives it. `None`: the service does not have the setting
+/// yet, so the screen shows "—" in the switch's place, never on or off (docs/TELAS-PEDIDOS-SERVICO.md A2–A5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettingRow {
+    pub label: &'static str,
+    pub value: Option<bool>,
+}
+
+fn unknown(label: &'static str) -> SettingRow {
+    SettingRow { label, value: None }
+}
+
+/// "Indexação que cede a você" (A2): the service has no indexing rules yet.
+pub fn indexing_rows() -> [SettingRow; 4] {
     [
-        (tr("Only with no input for 60 s"), true),
-        (tr("Pause with a full screen (game, video)"), true),
-        (tr("On battery: read only the vault and the text"), true),
-        (tr("Wait if the GPU is busy (Cast, Train, game)"), true),
+        unknown(tr("Only with no input for 60 s")),
+        unknown(tr("Pause with a full screen (game, video)")),
+        unknown(tr("On battery: read only the vault and the text")),
+        unknown(tr("Wait if the GPU is busy (Cast, Train, game)")),
     ]
 }
 
-pub fn learning_switches() -> [(&'static str, bool); 4] {
+/// "Aprender" (A5): the service learns from none of these yet.
+pub fn learning_rows() -> [SettingRow; 4] {
     [
-        (tr("From conversations (becomes a review item)"), true),
-        (tr("From Kalango Train episodes"), true),
-        (tr("Nightly reflection (lessons)"), true),
-        (tr("From e-mail and web (always with taint)"), false),
+        unknown(tr("From conversations (becomes a review item)")),
+        unknown(tr("From Kalango Train episodes")),
+        unknown(tr("Nightly reflection (lessons)")),
+        unknown(tr("From e-mail and web (always with taint)")),
     ]
+}
+
+/// The switch of "Orçamento de contexto" (A3).
+pub fn budget_rows() -> [SettingRow; 1] {
+    [unknown(tr(
+        "Hypotheses come in as “maybe” when there is room",
+    ))]
+}
+
+/// The switch of "Armazenamento e retenção" (A4).
+pub fn retention_rows() -> [SettingRow; 1] {
+    [unknown(tr("Own backup (expires and rewrites)"))]
 }
 
 /// The box at the top of the indexing card: what the engine is doing, from the state the shell already knows.
@@ -214,6 +239,20 @@ mod tests {
         assert_eq!(rows[0], ("Notes".to_owned(), "1\u{202f}284".to_owned()));
         assert!(rows.iter().any(|(k, v)| k.contains("taint") && v == "1"));
         assert_eq!(rows.len(), 11);
+    }
+
+    #[test]
+    fn no_setting_the_service_lacks_is_shown_on_or_off() {
+        let all: Vec<SettingRow> = indexing_rows()
+            .into_iter()
+            .chain(learning_rows())
+            .chain(budget_rows())
+            .chain(retention_rows())
+            .collect();
+        assert_eq!(all.len(), 10);
+        // the service has no `settings` command yet: every value is unknown, none copied from the design
+        assert!(all.iter().all(|r| r.value.is_none()), "{all:?}");
+        assert!(all.iter().all(|r| !r.label.is_empty()));
     }
 
     #[test]

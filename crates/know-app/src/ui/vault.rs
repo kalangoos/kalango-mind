@@ -1,8 +1,9 @@
 //! "Sincronização do cofre" (design: page "39 · Kalango Mind", frames "Sincronização do cofre"). Left card: the folder,
 //! the state, the four numbers, how the engine uses the vault and the actions; right column: the conflicts and the
-//! last read. Everything shown is what the service answered (`stats`, `vault sync`); what it does not offer yet
-//! (the folder, the state, the conflicts, which files changed, progress) is said as "not available yet" and is a
-//! request in docs/TELAS-PEDIDOS-SERVICO.md. The calls go through the worker with a generation.
+//! last read. Everything shown is what the service answered (`stats`, `vaults`, `vault sync`, and `reviews` for the
+//! conflicts the import put in the review queue); what it does not offer yet (the two versions of a conflict side by
+//! side, which files changed, progress, pausing) is said as "not available yet" and is a request in
+//! docs/TELAS-PEDIDOS-SERVICO.md. The calls go through the worker with a generation.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -17,9 +18,10 @@ use super::widgets::{self, button, chip, hbox, icon, label, line_height, vbox, K
 use super::{Ctx, Layout};
 use crate::api::ApiError;
 use crate::i18n::{tr, trf};
+use crate::queue::Tab;
 use crate::service::{self, StatsFull, SyncReport, VaultInfo};
-use crate::vault_view::{self as view, Last, Model};
-use crate::vm::EngineState;
+use crate::vault_view::{self as view, Conflicts, Last, Model};
+use crate::vm::{EngineState, Tone};
 
 pub const KEY: &str = "vault";
 
@@ -29,11 +31,22 @@ pub const CSS: &str = r#"
 .vault-row { padding: 0; }
 .vault-change { padding: 7px 8px; }
 .vault-change-tag { min-width: 0; }
+.vault-conflict { padding: 7px 8px; border-radius: 6px; }
 "#;
+
+/// The conflicts the card lists; the rest wait in the review queue ("N more in the review queue").
+const CONFLICTS_SHOWN: usize = 5;
+
+/// What one refresh reads: the counts, the vaults (`None`: an older service) and the conflicts.
+type Refreshed = (
+    StatsFull,
+    Option<Vec<VaultInfo>>,
+    Result<Conflicts, ApiError>,
+);
 
 /// What a worker call brings back.
 enum Answer {
-    Refreshed(Result<(StatsFull, Option<Vec<VaultInfo>>), ApiError>),
+    Refreshed(Result<Refreshed, ApiError>),
     Synced(Result<SyncReport, ApiError>),
 }
 
@@ -45,6 +58,8 @@ pub struct VaultPage {
     sync_gen: Cell<u64>,
     wide: Cell<bool>,
     ready: Cell<bool>,
+    /// The capture aid ran (see `test_aid`).
+    aid_done: Cell<bool>,
     // the pieces that change
     columns: gtk::Box,
     left: gtk::Box,
@@ -53,15 +68,25 @@ pub struct VaultPage {
     folder_sub: gtk::Label,
     state_row: gtk::Box,
     tiles: gtk::FlowBox,
-    /// "Como o motor usa o cofre": the three switches (read only, they follow the vault's mode) and the line that
-    /// says when the mode is not known.
-    policy: Vec<gtk::Switch>,
+    /// "Como o motor usa o cofre": the three switches (read only, they follow the vault's mode), each with the "—"
+    /// that takes its place when the mode is not known, and the line that says why.
+    policy: Vec<(gtk::Switch, gtk::Label)>,
     policy_note: gtk::Label,
     sync: gtk::Button,
     title: gtk::Label,
     subtitle: gtk::Label,
     changes: gtk::Box,
     empty: gtk::Box,
+    // the conflicts card
+    conflicts_title: gtk::Label,
+    conflict_list: gtk::Box,
+    conflict_more: gtk::Box,
+    conflict_more_text: gtk::Label,
+    /// The queue's tab "N more" opens.
+    more_tab: Cell<Tab>,
+    /// Reading, none, or the error (rebuilt on each render).
+    conflict_state: gtk::Box,
+    diff: gtk::Box,
 }
 
 impl VaultPage {
@@ -130,8 +155,12 @@ impl VaultPage {
             r.set_tooltip_text(Some(tr(
                 "Follows the vault's mode; the app cannot change the mode yet.",
             )));
+            // with no mode from the service the switch gives way to "—": never a made-up on or off
+            let unknown = kit::unknown_mark(tr("The service did not say this vault's mode."));
+            unknown.set_visible(false);
+            r.append(&unknown);
             rows.append(&r);
-            policy.push(sw);
+            policy.push((sw, unknown));
         }
         usage.append(&rows);
         let policy_note = widgets::wrapping("", &["xnote"]);
@@ -184,25 +213,40 @@ impl VaultPage {
         head_row.append(&head_chip);
         right.append(&head_row);
 
+        // the conflicts the import put in the review queue: conflict copies and git merge markers
         let conflicts = vbox(10);
         conflicts.add_css_class("xcard");
         conflicts.set_widget_name("vault-conflicts");
         let ct = hbox(8);
-        ct.append(&kit::caps(tr("Conflicts")));
-        ct.append(&kit::soon_chip(tr(
-            "The service does not list conflicts yet",
-        )));
+        let conflicts_title = kit::caps(tr("Conflicts"));
+        conflicts_title.set_widget_name("conflicts-title");
+        ct.append(&conflicts_title);
+        let never = widgets::ellipsized(tr("we never write <<<<<<< in your notes"), &["xnote"]);
+        never.set_xalign(1.0);
+        ct.append(&never);
         conflicts.append(&ct);
-        conflicts.append(&widgets::wrapping(
-            tr("we never write <<<<<<< in your notes"),
-            &["xnote"],
-        ));
-        conflicts.append(&kit::empty_block(
-            "conflicts-empty",
+        let conflict_list = vbox(2);
+        conflict_list.set_widget_name("conflict-list");
+        conflicts.append(&conflict_list);
+        let conflict_more = hbox(8);
+        conflict_more.set_widget_name("conflict-more");
+        let conflict_more_text = widgets::ellipsized("", &["xnote"]);
+        conflict_more.append(&conflict_more_text);
+        let open_queue = button(tr("Open the review queue"), Kind::Flat);
+        open_queue.set_widget_name("btn-conflicts-queue");
+        conflict_more.append(&open_queue);
+        conflicts.append(&conflict_more);
+        let conflict_state = vbox(0);
+        conflict_state.set_widget_name("conflict-state");
+        conflicts.append(&conflict_state);
+        // the two versions side by side and "keep yours / take the engine's" need the service (C2)
+        let diff = kit::empty_block(
+            "conflicts-diff",
             "info",
-            tr("The service does not list conflicts yet"),
-            tr("When it does, each one shows here with your version and the engine's side by side. Until then your notes are never touched: yours always wins."),
-        ));
+            tr("Side by side not available yet"),
+            tr("The service does not give your version and the engine's side by side yet, nor a way to keep one of them. Open a conflict in the review queue to see it; your note is never touched."),
+        );
+        conflicts.append(&diff);
         right.append(&conflicts);
 
         let last = vbox(6);
@@ -240,6 +284,7 @@ impl VaultPage {
             sync_gen: Cell::new(0),
             wide: Cell::new(true),
             ready: Cell::new(false),
+            aid_done: Cell::new(false),
             columns,
             left,
             right,
@@ -254,6 +299,13 @@ impl VaultPage {
             subtitle,
             changes,
             empty,
+            conflicts_title,
+            conflict_list,
+            conflict_more,
+            conflict_more_text,
+            more_tab: Cell::new(Tab::Conflicts),
+            conflict_state,
+            diff,
         });
         // keep the count label reachable from `render`
         total.set_widget_name("vault-total");
@@ -262,6 +314,12 @@ impl VaultPage {
             sync.connect_clicked(move |_| {
                 if let Some(p) = w.upgrade() {
                     p.sync_now();
+                }
+            });
+            let w = Rc::downgrade(&page);
+            open_queue.connect_clicked(move |_| {
+                if let Some(p) = w.upgrade() {
+                    p.ctx.open_review(p.more_tab.get(), None);
                 }
             });
             let w = Rc::downgrade(&page);
@@ -281,7 +339,7 @@ impl VaultPage {
         extra::submit(&self.ctx, KEY, g, |sock| {
             Ok(Answer::Refreshed(service::stats(sock).map(|stats| {
                 // `vaults` is a request to the service (docs/TELAS-PEDIDOS-SERVICO.md): any error means "not available"
-                (stats, service::vaults(sock).ok())
+                (stats, service::vaults(sock).ok(), view::conflicts(sock))
             })))
         });
     }
@@ -323,16 +381,12 @@ impl VaultPage {
         // one vault: its folder is the title (the design's "~/Notas") and how the engine uses it below
         let home = std::env::var("HOME").ok();
         let list = m.vaults.clone().unwrap_or_default();
-        // the switches show the first vault's mode; with no vault, or a mode the app does not know, they stay off
-        // and the line says why (never a made-up setting)
+        // the switches show the first vault's mode; with no vault, or a mode the app does not know, each gives way to
+        // "—" and the line says why (never a made-up setting)
         let modes: Vec<&str> = list.iter().map(|v| v.mode.as_str()).collect();
         let known_policy = modes.first().and_then(|m| view::policy(m));
-        for (sw, on) in self.policy.iter().zip(known_policy.unwrap_or([false; 3])) {
-            sw.set_active(on);
-            sw.set_opacity(if known_policy.is_some() { 1.0 } else { 0.4 });
-        }
         let note = match (known_policy, modes.len()) {
-            (_, 0) => tr("No vault yet: nothing is read or written.").to_owned(),
+            (_, 0) if n == 0 => tr("No vault yet: nothing is read or written.").to_owned(),
             (None, _) => tr("The service did not say this vault's mode.").to_owned(),
             (Some(_), 1) => String::new(),
             (Some(_), _) => {
@@ -341,6 +395,12 @@ impl VaultPage {
         };
         self.policy_note.set_visible(!note.is_empty());
         self.policy_note.set_text(&note);
+        for ((sw, unknown), on) in self.policy.iter().zip(known_policy.unwrap_or([false; 3])) {
+            sw.set_active(on);
+            sw.set_visible(known_policy.is_some());
+            unknown.set_visible(known_policy.is_none());
+            unknown.set_tooltip_text(Some(&note));
+        }
         let (title, sub, tip) = match (n, list.as_slice()) {
             (0, _) => (tr("No vault yet").to_owned(), "—".to_owned(), None),
             (1, [v]) if !v.root.is_empty() => (
@@ -400,6 +460,8 @@ impl VaultPage {
             );
         }
 
+        self.render_conflicts(&m);
+
         // what the last read did
         widgets::clear(&self.changes);
         match &m.last {
@@ -441,13 +503,128 @@ impl VaultPage {
         }
     }
 
-    fn on_refreshed(&self, r: Result<(StatsFull, Option<Vec<VaultInfo>>), ApiError>) {
+    /// The "Conflitos" card: the count in the title, a row per conflict (it opens the item in the review queue), how
+    /// many more the queue has, and the side-by-side block that waits for the service.
+    fn render_conflicts(&self, m: &Model) {
+        widgets::clear(&self.conflict_list);
+        widgets::clear(&self.conflict_state);
+        let state_block = |name: &str, ic: &'static str, title: &str, text: &str| {
+            self.conflict_state
+                .append(&kit::empty_block(name, ic, title, text));
+            self.conflict_state.set_visible(true);
+        };
+        self.conflict_state.set_visible(false);
+        self.conflict_more.set_visible(false);
+        self.diff.set_visible(false);
+        self.conflict_list.set_visible(false);
+        match &m.conflicts {
+            None => {
+                self.conflicts_title
+                    .set_text(&tr("Conflicts").to_uppercase());
+                if let (false, Some(f)) = (self.ready.get(), &m.failure) {
+                    state_block(
+                        "conflicts-error",
+                        "alert",
+                        tr("Could not read the conflicts"),
+                        f,
+                    );
+                } else {
+                    self.conflict_state
+                        .append(&widgets::wrapping(tr("Reading…"), &["xnote"]));
+                    self.conflict_state.set_visible(true);
+                }
+            }
+            Some(Err(why)) => {
+                self.conflicts_title
+                    .set_text(&tr("Conflicts").to_uppercase());
+                state_block(
+                    "conflicts-error",
+                    "alert",
+                    tr("Could not read the conflicts"),
+                    why,
+                );
+            }
+            Some(Ok(c)) => {
+                self.conflicts_title.set_text(
+                    &trf("Conflicts · {n}", &[("n", view::conflicts_count(c))]).to_uppercase(),
+                );
+                if c.total == 0 {
+                    state_block(
+                        "conflicts-none",
+                        "check",
+                        tr("No conflicts"),
+                        tr("No conflict copy and no note with git merge markers is waiting in the review queue."),
+                    );
+                    return;
+                }
+                let all = view::conflict_rows(c, usize::MAX);
+                for r in all.iter().take(CONFLICTS_SHOWN) {
+                    self.conflict_list.append(&self.conflict_row(r));
+                }
+                self.conflict_list
+                    .set_visible(self.conflict_list.first_child().is_some());
+                let shown = all.len().min(CONFLICTS_SHOWN);
+                if let Some(more) = view::more_conflicts(c, shown) {
+                    self.conflict_more_text.set_text(&more);
+                    self.more_tab
+                        .set(all.get(shown).map_or(Tab::Conflicts, |r| r.tab));
+                    self.conflict_more.set_visible(true);
+                }
+                self.diff.set_visible(true);
+            }
+        }
+    }
+
+    /// One conflict: the warning (gold for a conflict copy, coral for merge markers), the note's path, the reason and
+    /// the day; a click opens it in the review queue.
+    fn conflict_row(&self, r: &view::ConflictRow) -> gtk::Button {
+        let b = gtk::Button::new();
+        b.add_css_class("flat");
+        b.add_css_class("vault-conflict");
+        b.set_widget_name(&format!("conflict-{}", r.id));
+        b.set_tooltip_text(Some(tr("Open in the review queue")));
+        let row = hbox(8);
+        let warn = icon(
+            "alert",
+            14,
+            &[if r.tone == Tone::Warn {
+                "warn-fg"
+            } else {
+                "error-fg"
+            }],
+        );
+        warn.set_valign(gtk::Align::Start);
+        warn.set_margin_top(1);
+        row.append(&warn);
+        let col = vbox(2);
+        col.set_hexpand(true);
+        let t = widgets::wrapping(&r.title, &["xmono"]);
+        t.set_max_width_chars(1);
+        line_height(&t, 16);
+        col.append(&t);
+        let d = widgets::ellipsized(&r.detail, &["xnote"]);
+        line_height(&d, 13);
+        col.append(&d);
+        row.append(&col);
+        let chev = icon("right", 12, &["muted-fg"]);
+        chev.set_valign(gtk::Align::Start);
+        chev.set_margin_top(2);
+        row.append(&chev);
+        b.set_child(Some(&row));
+        let ctx = self.ctx.clone();
+        let (tab, id) = (r.tab, r.id.clone());
+        b.connect_clicked(move |_| ctx.open_review(tab, Some(&id)));
+        b
+    }
+
+    fn on_refreshed(&self, r: Result<Refreshed, ApiError>) {
         {
             let mut m = self.model.borrow_mut();
             match r {
-                Ok((stats, vaults)) => {
+                Ok((stats, vaults, conflicts)) => {
                     m.stats = Some(stats);
                     m.vaults = vaults;
+                    m.conflicts = Some(conflicts.map_err(describe));
                     if !m.reading {
                         m.failure = None;
                     }
@@ -456,6 +633,24 @@ impl VaultPage {
             }
         }
         self.render();
+        self.test_aid();
+    }
+
+    /// Test aid for the captures, never set in the real app: `KALANGO_MIND_CONFLITO=1` clicks the first conflict once
+    /// the service answered (the queue opens on it).
+    fn test_aid(&self) {
+        if std::env::var("KALANGO_MIND_CONFLITO").as_deref() != Ok("1")
+            || self.aid_done.replace(true)
+        {
+            return;
+        }
+        if let Some(b) = self
+            .conflict_list
+            .first_child()
+            .and_downcast::<gtk::Button>()
+        {
+            b.emit_clicked();
+        }
     }
 
     fn on_synced(&self, r: Result<SyncReport, ApiError>) {

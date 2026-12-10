@@ -89,6 +89,49 @@ pub fn switch_row(text: &str, on: bool, sensitive: bool) -> (gtk::Box, gtk::Swit
     (row, sw)
 }
 
+/// What stands in a switch's place when the service does not give the value: a dim "—" as wide as a switch, never on
+/// or off. The reason goes in the tooltip.
+pub fn unknown_mark(reason: &str) -> gtk::Label {
+    let l = label("—", &["dim", "t12"]);
+    l.set_widget_name("unknown");
+    l.set_size_request(40, -1);
+    l.set_xalign(0.5);
+    l.set_valign(gtk::Align::Center);
+    l.set_tooltip_text(Some(reason));
+    l
+}
+
+/// A row of a setting the service does not have: the text and [`unknown_mark`], with the reason in the tooltip.
+pub fn unknown_row(text: &str, reason: &str) -> gtk::Box {
+    let row = hbox(8);
+    row.set_size_request(-1, 22);
+    let l = widgets::ellipsized(text, &["t12"]);
+    line_height(&l, 15);
+    row.append(&l);
+    row.append(&unknown_mark(reason));
+    row.set_tooltip_text(Some(reason));
+    row
+}
+
+/// Keeps a block from widening its column: no expansion of its own (a child's `hexpand` stops here) and its wrapping
+/// labels ask for no width (they wrap at whatever the column gives).
+pub fn hold_width(w: &impl IsA<gtk::Widget>) {
+    fn walk(w: &gtk::Widget) {
+        if let Some(l) = w.downcast_ref::<gtk::Label>() {
+            if l.wraps() {
+                l.set_max_width_chars(1);
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(ch) = c {
+            walk(&ch);
+            c = ch.next_sibling();
+        }
+    }
+    w.set_hexpand(false);
+    walk(w.upcast_ref());
+}
+
 /// The honest empty state of a block: dashed box, icon, a title and the sentence that says what is missing.
 pub fn empty_block(name: &str, ic: &'static str, title: &str, text: &str) -> gtk::Box {
     let b = hbox(12);

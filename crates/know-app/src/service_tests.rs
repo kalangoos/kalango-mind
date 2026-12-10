@@ -1297,3 +1297,100 @@ fn each_tab_lists_its_kinds_from_the_service_page_by_page_and_the_counts_match()
         );
     }
 }
+
+// ---- the vault's conflicts: the conflict copies and the git merge markers the import put in the review queue
+
+#[test]
+fn the_vault_counts_and_lists_its_conflict_copies_and_merge_markers_from_the_queue() {
+    use crate::queue::Tab;
+    use crate::vault_view;
+    let mut w = World::new();
+    let vault = w.data.join("conflitos");
+    let write = |rel: &str, text: &str| {
+        let p = vault.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    write("Trabalho/Orla.md", "# Orla\n\nEntrega: 12/12\n");
+    write(
+        "Trabalho/Orla.sync-conflict-20261124-101200-ABCDEFG.md",
+        "# Orla\n\nEntrega: 12/12 (textos até 10/12)\n",
+    );
+    write(
+        "Casa/Mudança.md",
+        "# Mudança\n\n<<<<<<< HEAD\nCaixas: 12\n=======\nCaixas: 14\n>>>>>>> outra\n",
+    );
+    // two notes of one name make an ambiguous link: a vault review that is not a conflict
+    write("A/Feira.md", "# Feira\n");
+    write("B/Feira.md", "# Feira\n");
+    write("Casa/Lista.md", "# Lista\n\nVer [[Feira]].\n");
+    w.cli(&["init", "--vault", w.data.join("cofre").to_str().unwrap()]);
+    w.cli(&["vault", "import", vault.to_str().unwrap()]);
+    w.start();
+
+    // the queue holds a vault review that is not a conflict: the filter by reason is the app's
+    let other: serde_json::Value = crate::service::call_json(
+        &w.sock,
+        &["reviews", "--kind", "cofre", "--state", "pendente"],
+        daemon::timeout(),
+    )
+    .unwrap();
+    let reasons: Vec<&str> = other["revisoes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["motivo"].as_str())
+        .collect();
+    assert!(
+        reasons.contains(&"links_ambiguos") && reasons.contains(&"marcadores_de_merge"),
+        "{reasons:?}"
+    );
+
+    let c = vault_view::conflicts(&w.sock).unwrap();
+    assert!(c.complete);
+    assert_eq!(c.total, 2, "{c:?}");
+    let mut refs: Vec<(&str, &str, &str)> = c
+        .items
+        .iter()
+        .map(|i| (i.kind.as_str(), i.reason.as_str(), i.reference.as_str()))
+        .collect();
+    refs.sort_unstable();
+    assert_eq!(
+        refs,
+        [
+            ("cofre", "marcadores_de_merge", "doc:Casa/Mudança.md"),
+            (
+                "conflito",
+                "copia_de_conflito",
+                "doc:Trabalho/Orla.sync-conflict-20261124-101200-ABCDEFG.md"
+            ),
+        ]
+    );
+    // each row names its note and the queue's tab that lists it, and the queue opens that very item
+    let rows = vault_view::conflict_rows(&c, 10);
+    for r in &rows {
+        let page = crate::queue::tab_page(&w.sock, r.tab, &r.tab.start()).unwrap();
+        assert!(
+            page.rows.iter().any(|x| x.item.id == r.id),
+            "{r:?} is in its tab"
+        );
+        assert_eq!(crate::queue::review(&w.sock, &r.id).unwrap().item.id, r.id);
+    }
+    let copy = rows.iter().find(|r| r.tab == Tab::Conflicts).unwrap();
+    assert_eq!(
+        copy.title,
+        "Trabalho/Orla.sync-conflict-20261124-101200-ABCDEFG.md"
+    );
+    assert!(rows
+        .iter()
+        .any(|r| r.tab == Tab::Vault && r.title == "Casa/Mudança.md"));
+
+    // the screen's numbers are the service's
+    let m = vault_view::Model {
+        stats: Some(crate::service::stats(&w.sock).unwrap()),
+        conflicts: Some(Ok(c)),
+        ..vault_view::Model::default()
+    };
+    assert_eq!(vault_view::tiles(&m)[2].value, "2");
+    assert!(vault_view::short_line(&m).ends_with("2 conflicts"));
+}

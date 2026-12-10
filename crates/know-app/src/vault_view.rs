@@ -1,9 +1,15 @@
 //! View model of "Sincronização do cofre": what the service really answered, turned into text, tones and rows.
-//! Pure functions, tested without GTK. Nothing is invented: what the service does not tell (the vault folder, the
-//! state, the conflicts, which files changed) is `None` or "—" and the screen says so (docs/TELAS-PEDIDOS-SERVICO.md).
+//! Pure functions, tested without GTK, and the one typed call that reads the conflicts ([`conflicts`]). Nothing is
+//! invented: what the service does not tell (the two versions of a conflict side by side, which files changed, the
+//! engine's own notes) is `None` or "—" and the screen says so (docs/TELAS-PEDIDOS-SERVICO.md).
 
+use std::path::Path;
+
+use crate::api::ApiError;
+use crate::daemon;
 use crate::i18n::{tr, trf};
-use crate::service::{StatsFull, SyncReport, VaultInfo};
+use crate::queue::{self, ReviewItem, Tab};
+use crate::service::{call_json, StatsFull, SyncReport, VaultInfo};
 use crate::vm::{Chip, Tone};
 
 /// The outcome of the last `vault sync` the person asked for in this session.
@@ -24,12 +30,168 @@ pub struct Model {
     pub reading: bool,
     /// The message of a failed call (engine stopped, error from the service).
     pub failure: Option<String>,
+    /// The conflicts as the review queue holds them: `None` before the first answer, `Err` with the reason when the
+    /// service could not be read.
+    pub conflicts: Option<Result<Conflicts, String>>,
 }
 
 impl Model {
     pub fn vault_count(&self) -> u64 {
         self.stats.as_ref().map_or(0, |s| s.vaults)
     }
+
+    /// The conflicts, when the service answered.
+    pub fn known_conflicts(&self) -> Option<&Conflicts> {
+        self.conflicts.as_ref().and_then(|c| c.as_ref().ok())
+    }
+}
+
+// ---- conflicts
+
+/// The review reason the vault import gives a note with git merge markers (kind `cofre`).
+pub const MERGE_MARKERS: &str = "marcadores_de_merge";
+/// The review kind of a conflict copy (Syncthing, Dropbox, Obsidian Sync names).
+pub const CONFLICT_COPY: &str = "conflito";
+/// The service's largest page of `reviews` (know_store::view::MAX_LIMIT).
+const PAGE: usize = 500;
+/// The `cofre` pages read at most to find the merge markers (the service has no filter by reason).
+const PAGES_AT_MOST: usize = 10;
+
+/// The conflicts of the vaults: the pending conflict copies (`conflito`) and the pending notes with git merge markers
+/// (`cofre` with the reason `marcadores_de_merge`), as `reviews` lists them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Conflicts {
+    /// Oldest first (at most one page of each kind).
+    pub items: Vec<ReviewItem>,
+    /// How many there are: the service's own total of conflict copies plus the merge markers found.
+    pub total: u64,
+    /// `false` when not every `cofre` page was read: `total` is then the least there are.
+    pub complete: bool,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct ReviewsAnswer {
+    total: u64,
+    revisoes: Vec<ReviewItem>,
+}
+
+fn pending_of(sock: &Path, kind: &str, offset: usize) -> Result<ReviewsAnswer, ApiError> {
+    let args = queue::reviews_args(Some(kind), PAGE, offset);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    call_json(sock, &args, daemon::timeout())
+}
+
+/// Reads the conflicts from the service: one page of conflict copies (their total is the service's) and the `cofre`
+/// reviews page by page, keeping those with merge markers.
+pub fn conflicts(sock: &Path) -> Result<Conflicts, ApiError> {
+    let copies = pending_of(sock, CONFLICT_COPY, 0)?;
+    let mut vault = Vec::new();
+    let mut complete = false;
+    for _ in 0..PAGES_AT_MOST {
+        let a = pending_of(sock, "cofre", vault.len())?;
+        let got = a.revisoes.len();
+        vault.extend(a.revisoes);
+        if got == 0 || vault.len() as u64 >= a.total {
+            complete = true;
+            break;
+        }
+    }
+    Ok(gather(copies.total, copies.revisoes, &vault, complete))
+}
+
+/// The conflicts out of what `reviews` answered: the conflict copies and, of the `cofre` reviews, only the merge
+/// markers; oldest first.
+pub fn gather(
+    copies_total: u64,
+    copies: Vec<ReviewItem>,
+    vault: &[ReviewItem],
+    complete: bool,
+) -> Conflicts {
+    let mut items: Vec<ReviewItem> = copies
+        .into_iter()
+        .filter(|i| i.kind == CONFLICT_COPY)
+        .collect();
+    let markers: Vec<ReviewItem> = vault
+        .iter()
+        .filter(|i| i.kind == "cofre" && i.reason == MERGE_MARKERS)
+        .cloned()
+        .collect();
+    let total = copies_total.max(items.len() as u64) + markers.len() as u64;
+    items.extend(markers);
+    items.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
+    Conflicts {
+        items,
+        total,
+        complete,
+    }
+}
+
+/// The number of conflicts as the screen writes it: `3`, or `5 000+` when not every page was read.
+pub fn conflicts_count(c: &Conflicts) -> String {
+    if c.complete {
+        group(c.total)
+    } else {
+        format!("{}+", group(c.total))
+    }
+}
+
+/// One row of the "Conflitos" card: the note, why it is a conflict and where the review queue holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictRow {
+    /// The review's id (what the queue opens).
+    pub id: String,
+    /// The queue's tab that lists it.
+    pub tab: Tab,
+    /// The note's path in the vault.
+    pub title: String,
+    /// The reason in words and the day it arrived.
+    pub detail: String,
+    /// Gold for a conflict copy, coral for merge markers (the design's warning icons).
+    pub tone: Tone,
+}
+
+/// The rows of the card, oldest first, `at_most` of them.
+pub fn conflict_rows(c: &Conflicts, at_most: usize) -> Vec<ConflictRow> {
+    c.items
+        .iter()
+        .take(at_most)
+        .map(|i| ConflictRow {
+            id: i.id.clone(),
+            tab: Tab::ALL
+                .into_iter()
+                .find(|t| *t != Tab::All && t.holds(&i.kind))
+                .unwrap_or(Tab::All),
+            title: match i.reference.strip_prefix("doc:") {
+                Some(path) => crate::explore::shown(path),
+                None => crate::explore::shown(&i.reference),
+            },
+            detail: queue::row_origin(i),
+            tone: if i.kind == CONFLICT_COPY {
+                Tone::Warn
+            } else {
+                Tone::Error
+            },
+        })
+        .collect()
+}
+
+/// The line under the card's rows when it does not show them all ("2 more in the review queue").
+pub fn more_conflicts(c: &Conflicts, shown: usize) -> Option<String> {
+    let rest = c.total.saturating_sub(shown as u64);
+    if rest == 0 {
+        return None;
+    }
+    let n = if c.complete {
+        group(rest)
+    } else {
+        format!("{}+", group(rest))
+    };
+    Some(if rest == 1 && c.complete {
+        tr("1 more in the review queue").to_owned()
+    } else {
+        trf("{n} more in the review queue", &[("n", n)])
+    })
 }
 
 /// The chip at the page's top right; None when there is no vault yet.
@@ -162,10 +324,20 @@ pub fn short_line(m: &Model) -> String {
         (1, None) => tr("1 vault").to_owned(),
         (n, _) => trf("{n} vaults", &[("n", n.to_string())]),
     };
-    match status_chip(m) {
+    let mut out = match status_chip(m) {
         Some(c) => format!("{head} · {}", c.text.to_lowercase()),
         None => head,
+    };
+    // the design's "· 3 conflitos", only from the service's answer
+    if let Some(c) = m.known_conflicts().filter(|c| c.total > 0) {
+        let words = if c.total == 1 && c.complete {
+            tr("1 conflict").to_owned()
+        } else {
+            trf("{n} conflicts", &[("n", conflicts_count(c))])
+        };
+        out = format!("{out} · {words}");
     }
+    out
 }
 
 /// One of the four numbers of the left card.
@@ -182,16 +354,31 @@ fn dash() -> String {
     "—".to_owned()
 }
 
-/// Notes read (real, from `stats`), new and changed in this session's last read, conflicts and the engine's own
-/// notes (both "not available yet": the service has no command for them).
+/// Notes read (real, from `stats`), new and changed in this session's last read, the conflicts (from the review
+/// queue) and the engine's own notes ("not available yet": the service does not count them).
 pub fn tiles(m: &Model) -> [TileData; 4] {
     let notes = m.stats.as_ref().map(|s| group(s.documents));
     let news = m
         .last
         .as_ref()
         .map(|l| l.report.import.added + l.report.import.changed);
-    // the service lists the vaults but not their conflicts yet (docs/TELAS-PEDIDOS-SERVICO.md C2)
-    let conflicts: Option<u64> = None;
+    let (c_value, c_note, c_tone) = match &m.conflicts {
+        Some(Ok(c)) => (
+            conflicts_count(c),
+            if c.total > 0 {
+                tr("to resolve")
+            } else {
+                tr("none waiting")
+            },
+            if c.total > 0 {
+                Tone::Warn
+            } else {
+                Tone::Neutral
+            },
+        ),
+        Some(Err(_)) => (dash(), tr("could not read"), Tone::Muted),
+        None => (dash(), tr("not read yet"), Tone::Muted),
+    };
     [
         TileData {
             name: "tile-notes",
@@ -215,18 +402,9 @@ pub fn tiles(m: &Model) -> [TileData; 4] {
         TileData {
             name: "tile-conflicts",
             title: tr("Conflicts").to_owned(),
-            value: conflicts.map_or_else(dash, group),
-            note: if conflicts.is_some() {
-                tr("to resolve")
-            } else {
-                tr("not available yet")
-            }
-            .to_owned(),
-            tone: match conflicts {
-                Some(n) if n > 0 => Tone::Warn,
-                Some(_) => Tone::Neutral,
-                None => Tone::Muted,
-            },
+            value: c_value,
+            note: c_note.to_owned(),
+            tone: c_tone,
         },
         TileData {
             name: "tile-engine",
@@ -474,7 +652,7 @@ mod tests {
             status_chip(&m(vault(true, true, 0))).unwrap().text,
             "Up to date"
         );
-        // conflicts are not listed by the service: never a made-up number
+        // before the review queue answers, never a made-up number
         assert_eq!(tiles(&m(vault(true, true, 0)))[2].value, "—");
     }
 
@@ -488,7 +666,7 @@ mod tests {
         assert_eq!(t[0].value, "1\u{202f}284");
         assert_eq!(t[1].value, "—");
         assert_eq!(t[2].value, "—");
-        assert_eq!(t[2].note, "not available yet");
+        assert_eq!(t[2].note, "not read yet");
         assert_eq!(t[3].value, "—");
         let m = Model {
             last: Some(Last {
@@ -528,6 +706,117 @@ mod tests {
         assert_eq!(changes_total(&r), "5 changes");
         assert_eq!(changes_total(&report(1, 0)), "1 change");
         assert!(change_rows(&report(0, 0)).is_empty());
+    }
+
+    fn review(id: &str, kind: &str, reason: &str, at: &str, path: &str) -> ReviewItem {
+        ReviewItem {
+            id: id.into(),
+            kind: kind.into(),
+            state: "pendente".into(),
+            reference: format!("doc:{path}"),
+            reason: reason.into(),
+            created_at: at.into(),
+            ..ReviewItem::default()
+        }
+    }
+
+    #[test]
+    fn conflicts_are_the_conflict_copies_and_the_merge_markers_of_the_queue() {
+        let copy = review(
+            "rev-b",
+            "conflito",
+            "copia_de_conflito",
+            "2026-11-24T10:12:00Z",
+            "Trabalho/Orla.sync-conflict-20261124-101200-ABCDEFG.md",
+        );
+        let vault = [
+            review(
+                "rev-a",
+                "cofre",
+                "marcadores_de_merge",
+                "2026-11-20T09:00:00Z",
+                "Casa/Mudança.md",
+            ),
+            // other vault reviews are not conflicts
+            review(
+                "rev-c",
+                "cofre",
+                "links_ambiguos",
+                "2026-11-19T09:00:00Z",
+                "Casa/Links.md",
+            ),
+            review(
+                "rev-d",
+                "cofre",
+                "afirmacoes_de_outra_instalacao",
+                "2026-11-18T09:00:00Z",
+                "Kalango/Orla.md",
+            ),
+        ];
+        let c = gather(1, vec![copy], &vault, true);
+        assert_eq!(c.total, 2);
+        let ids: Vec<&str> = c.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["rev-a", "rev-b"], "oldest first");
+        let rows = conflict_rows(&c, 10);
+        assert_eq!(rows[0].title, "Casa/Mudança.md");
+        assert_eq!(rows[0].tab, Tab::Vault);
+        assert_eq!(rows[0].tone, Tone::Error);
+        assert!(
+            rows[0].detail.starts_with("git merge markers in the note"),
+            "{}",
+            rows[0].detail
+        );
+        assert_eq!(rows[1].tab, Tab::Conflicts);
+        assert_eq!(rows[1].tone, Tone::Warn);
+        assert!(rows[1].detail.starts_with("conflict copy of a note"));
+        // the card shows some and says how many more the queue has
+        assert_eq!(conflict_rows(&c, 1).len(), 1);
+        assert_eq!(
+            more_conflicts(&c, 1).as_deref(),
+            Some("1 more in the review queue")
+        );
+        assert_eq!(more_conflicts(&c, 2), None);
+        // the service's own total counts copies beyond the page it listed
+        let many = gather(700, vec![], &[], true);
+        assert_eq!(conflicts_count(&many), "700");
+        // the vault pages were not all read: the least there are, never a closed number
+        let partial = gather(0, vec![], &vault, false);
+        assert_eq!(conflicts_count(&partial), "1+");
+        assert_eq!(
+            more_conflicts(&partial, 0).as_deref(),
+            Some("1+ more in the review queue")
+        );
+    }
+
+    #[test]
+    fn the_conflicts_tile_and_the_short_line_come_from_the_service() {
+        let mut m = Model {
+            stats: Some(stats(1, 3)),
+            ..Model::default()
+        };
+        assert_eq!(
+            (tiles(&m)[2].value.as_str(), tiles(&m)[2].tone),
+            ("—", Tone::Muted)
+        );
+        m.conflicts = Some(Err("engine stopped".into()));
+        assert_eq!(tiles(&m)[2].value, "—");
+        assert_eq!(tiles(&m)[2].note, "could not read");
+        m.conflicts = Some(Ok(gather(0, vec![], &[], true)));
+        assert_eq!(tiles(&m)[2].value, "0");
+        assert_eq!(tiles(&m)[2].tone, Tone::Neutral);
+        assert!(!short_line(&m).contains("conflict"));
+        let copy = review("r1", "conflito", "copia_de_conflito", "x", "a.md");
+        m.conflicts = Some(Ok(gather(3, vec![copy], &[], true)));
+        let t = &tiles(&m)[2];
+        assert_eq!(
+            (t.value.as_str(), t.note.as_str(), t.tone),
+            ("3", "to resolve", Tone::Warn)
+        );
+        assert!(
+            short_line(&m).ends_with(" · 3 conflicts"),
+            "{}",
+            short_line(&m)
+        );
     }
 
     #[test]
