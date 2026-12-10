@@ -5,8 +5,8 @@ name: CI
 # waits for. Same actions, pins and toolchain as the KalangoOS CI (kalangoos/kalangoos, .github/workflows).
 #
 # Not here, on purpose: the evaluation suite with the real LFM3 (KALANGO_KNOW_GPU=1, AGENTS.md) needs the local model
-# and a GPU. No apt step yet: main has no GTK code (the Explorador comes in P6); rusqlite (bundled SQLite), zstd and
-# ring only need the C compiler the runner already has.
+# and a GPU. The app (know-app) needs GTK 4.14, which Ubuntu 24.04 has (libgtk-4-dev, one apt call in lint and tests);
+# rusqlite (bundled SQLite), zstd and ring only need the C compiler the runner already has.
 on:
   push:
     branches: [main]
@@ -72,6 +72,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: GTK 4 (apt)
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -q
+          sudo apt-get -o Acquire::Retries=3 install -y -q --no-install-recommends libgtk-4-dev
       - name: Rust ${{ env.RUST_TOOLCHAIN }}
         run: |
           set -euo pipefail
@@ -101,6 +105,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: GTK 4 (apt)
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -q
+          sudo apt-get -o Acquire::Retries=3 install -y -q --no-install-recommends libgtk-4-dev
       - name: Rust ${{ env.RUST_TOOLCHAIN }}
         run: |
           set -euo pipefail
