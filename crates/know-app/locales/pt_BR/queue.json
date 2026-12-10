@@ -260,5 +260,7 @@
  "“Block the source” is not available yet: the service does not block sources.": "“Bloquear a fonte” ainda não está disponível: o serviço não bloqueia fontes.",
  "“Keep hypothesis” is not available yet: the service does not take it.": "“Manter hipótese” ainda não está disponível: o serviço não aceita.",
  "“Pause reading” is not available yet: the service has no pause.": "“Pausar leitura” ainda não está disponível: o serviço não tem pausa.",
- "a reason this app does not describe yet": "um motivo que este app ainda não descreve"
+ "a reason this app does not describe yet": "um motivo que este app ainda não descreve",
+ "Not available yet: the service does not propose lessons for review.": "Ainda não disponível: o serviço ainda não propõe lições para revisão.",
+ "Not available yet: the service does not propose merges for review.": "Ainda não disponível: o serviço ainda não propõe fusões para revisão."
 }

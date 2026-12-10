@@ -781,3 +781,74 @@ fn show_carries_the_validity_the_versions_the_account_and_the_evidence() {
     let l = crate::fact_view::lanes(&a, now);
     assert_eq!(l.record.len(), a.versions.len());
 }
+
+// ---- the queue's tabs: each tab is the service's own list of its kinds (`reviews --kind`), counted by the service
+
+#[test]
+fn each_tab_lists_its_kinds_from_the_service_page_by_page_and_the_counts_match() {
+    use crate::queue::{self, Tab};
+    let w = imported_world();
+    // two typed facts beside the vault's own reviews (conflict copies, links, provenance, quarantine)
+    let typed = [
+        remember(&w, "Marina prefere relatórios em PDF", false),
+        remember(&w, "Tiago revisa os textos da Orla", false),
+    ];
+    let all = queue::pending(&w.sock, 0).unwrap();
+    assert_eq!(all.rows.len() as u64, all.total, "one page holds the world");
+    let kinds: Vec<&str> = all.rows.iter().map(|r| r.item.kind.as_str()).collect();
+    assert!(
+        kinds.contains(&"fato") && kinds.iter().any(|k| Tab::Vault.holds(k)),
+        "two kinds at least: {kinds:?}"
+    );
+    let counts = queue::tab_counts(&w.sock).unwrap();
+    assert_eq!(counts.get(Tab::All), Some(all.total));
+    for t in Tab::ALL {
+        // two at a time, so a tab of several kinds pages across them
+        let mut cursors = t.start();
+        let mut listed: Vec<queue::ReviewItem> = Vec::new();
+        for _ in 0..50 {
+            let p = queue::page_after(&w.sock, t, &cursors, 2).unwrap();
+            assert_eq!((p.tab, p.offset), (t, listed.len()));
+            assert_eq!(Some(p.total), counts.get(t), "{t:?}");
+            assert!(p.rows.len() <= 2);
+            let empty = p.rows.is_empty();
+            listed.extend(p.rows.into_iter().map(|r| r.item));
+            cursors = p.cursors;
+            if empty || cursors.iter().all(queue::Cursor::done) {
+                break;
+            }
+        }
+        let mut got: Vec<&str> = listed.iter().map(|i| i.id.as_str()).collect();
+        let mut expected: Vec<&str> = all
+            .rows
+            .iter()
+            .filter(|r| t.holds(&r.item.kind))
+            .map(|r| r.item.id.as_str())
+            .collect();
+        assert_eq!(counts.get(t), Some(expected.len() as u64), "{t:?}");
+        assert!(listed.iter().all(|i| t.holds(&i.kind)), "{t:?}: {listed:?}");
+        assert!(
+            listed
+                .windows(2)
+                .all(|p| p[0].created_at <= p[1].created_at),
+            "oldest first: {listed:?}"
+        );
+        // the same items "All" has of these kinds, each once (none skipped or repeated across the pages)
+        got.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(got, expected, "{t:?}");
+    }
+    assert_eq!(counts.get(Tab::Facts), Some(2));
+    assert!(counts.get(Tab::Vault).unwrap() >= 2, "{counts:?}");
+    // the facts tab carries each typed fact with its assertion
+    let facts = queue::tab_page(&w.sock, Tab::Facts, &Tab::Facts.start()).unwrap();
+    for id in &typed {
+        assert!(
+            facts
+                .rows
+                .iter()
+                .any(|r| &r.item.id == id && r.fact.is_some()),
+            "{id}: {facts:?}"
+        );
+    }
+}
