@@ -46,12 +46,18 @@ pub fn chain(current: &Status) -> gtk::Box {
     row
 }
 
-/// The confidence meter: bar and number, the service's own number (a confirmed fact has none: full bar, "—").
+/// The confidence meter as the design draws it ("medidor de confiança"): "Confiança" and the service's own number on
+/// one line, the bar under them and the marks 0 · 0,5 · 0,85 · 1 under the bar, spread from edge to edge. A fact a
+/// person confirmed has no number, so no bar and no marks either: only the words that say why. The caller may append
+/// a note under it (5 px apart, as in the design).
 pub fn meter(status: &explore::Status, confidence: f64) -> gtk::Box {
     let (fraction, text) = explore::shown_confidence(status, confidence);
     let tone = status.tone();
-    let row = hbox(10);
-    row.set_widget_name("confidence-meter");
+    let meter = vbox(5);
+    meter.set_widget_name("confidence-meter");
+    let head = hbox(6);
+    head.append(&label(tr("Confidence"), &["t11", "muted"]));
+    meter.append(&head);
     // confirmed by a person: there is no number, so no bar that looks like one (full or empty)
     if *status == explore::Status::Confirmed {
         let l = widgets::wrapping(
@@ -59,18 +65,29 @@ pub fn meter(status: &explore::Status, confidence: f64) -> gtk::Box {
             &["t12", "muted"],
         );
         l.set_widget_name("confidence-none");
-        row.append(&l);
-        return row;
+        meter.append(&l);
+        return meter;
     }
+    head.append(&widgets::spacer());
+    let number = label(&text, &["mono", "t13", &format!("{}-fg", tone.class())]);
+    number.set_widget_name("confidence-number");
+    head.append(&number);
     let bar = gtk::ProgressBar::new();
     bar.add_css_class("meter");
     bar.add_css_class(tone.class());
     bar.set_fraction(fraction);
     bar.set_hexpand(true);
-    bar.set_valign(gtk::Align::Center);
-    row.append(&bar);
-    row.append(&label(&text, &["tnum", "semibold"]));
-    row
+    meter.append(&bar);
+    let ticks = hbox(0);
+    ticks.set_widget_name("confidence-ticks");
+    for (i, v) in explore::METER_TICKS.iter().enumerate() {
+        if i > 0 {
+            ticks.append(&widgets::spacer());
+        }
+        ticks.append(&label(&explore::tick_label(*v), &["mono", "t10", "dim"]));
+    }
+    meter.append(&ticks);
+    meter
 }
 
 /// The design's provenance chip of an evidence: Local (the person's vault), Sistema (traces, summaries), Externo.
@@ -273,6 +290,17 @@ pub fn set_give_way(holder: &gtk::Box, floor: i32, natural: i32) {
     }
 }
 
+/// Gives a [`give_way`] holder a natural height (`None`: its child's own). Its minimum stays the child's, so on a
+/// short window it gives way before the window grows.
+pub fn set_give_way_height(holder: &gtk::Box, height: Option<i32>) {
+    if let Some(l) = holder
+        .layout_manager()
+        .and_then(|l| l.downcast::<layouts::GiveWay>().ok())
+    {
+        l.set_height(height);
+    }
+}
+
 /// A main column and a side column of the design's `side` px (`side` < 0: the side's natural width), `gap` apart.
 /// Short of room, the side narrows down to its own minimum (at least `floor`); when even that does not fit, it goes
 /// under the main column and both take the whole width, as on a narrow window.
@@ -351,6 +379,8 @@ mod layouts {
         pub struct GiveWay {
             pub floor: Cell<i32>,
             pub natural: Cell<i32>,
+            /// The natural height, when the design fixes one (the minimum stays the child's own).
+            pub height: Cell<Option<i32>>,
         }
 
         impl GiveWay {
@@ -393,7 +423,9 @@ mod layouts {
                 let (a, b) = if orientation == gtk::Orientation::Horizontal {
                     (min, nat)
                 } else {
-                    heights(&child, if for_size < 0 { nat } else { for_size.max(min) })
+                    let (a, b) =
+                        heights(&child, if for_size < 0 { nat } else { for_size.max(min) });
+                    (a, self.height.get().map_or(b, |h| h.max(a)))
                 };
                 (a, b, -1, -1)
             }
@@ -615,6 +647,12 @@ mod layouts {
         pub fn set(&self, floor: i32, natural: i32) {
             let i = self.imp();
             if i.floor.replace(floor) != floor || i.natural.replace(natural) != natural {
+                self.layout_changed();
+            }
+        }
+
+        pub fn set_height(&self, height: Option<i32>) {
+            if self.imp().height.replace(height) != height {
                 self.layout_changed();
             }
         }

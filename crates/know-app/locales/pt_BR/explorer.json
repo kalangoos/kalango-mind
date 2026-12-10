@@ -146,5 +146,14 @@
  "Validity": "Validade",
  "The service does not say where this came from.": "O serviço não diz de onde isto veio.",
  "1 excerpt of this note went to the quarantine": "1 trecho desta nota foi para a quarentena",
- "{n} excerpts of this note went to the quarantine": "{n} trechos desta nota foram para a quarentena"
+ "{n} excerpts of this note went to the quarantine": "{n} trechos desta nota foram para a quarentena",
+ "a vault note": "uma nota do cofre",
+ "an entity": "uma entidade",
+ "an assertion": "uma afirmação",
+ "a text excerpt": "um trecho",
+ "a piece of evidence": "uma evidência",
+ "a quarantined excerpt": "um trecho em quarentena",
+ "More": "Mais",
+ "Scope and outside content": "Escopo e conteúdo de fora",
+ "Why do you believe “{fact}”?": "Por que você acredita em “{fact}”?"
 }

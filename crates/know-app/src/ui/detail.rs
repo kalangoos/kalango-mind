@@ -127,7 +127,7 @@ impl Detail {
                         for (t, l) in d.names.borrow().iter() {
                             if *t == target {
                                 l.set_text(&name);
-                                l.set_tooltip_text(Some(&target));
+                                l.set_tooltip_text(Some(&name));
                             }
                         }
                     }
@@ -213,6 +213,14 @@ impl Detail {
 
     fn render(self: &Rc<Self>) {
         self.render_crumbs();
+        // the crumbs head the page; a node's page takes them into its head (the left column when wide)
+        detach(&self.crumbs);
+        self.root.prepend(&self.crumbs);
+        let narrow = self.layout.get() == Layout::Narrow;
+        // the design's page sits 2 px in from the content (4 on the right, with the scrollbar's 2) when narrow; when
+        // wide the left column keeps its own 4 px and the side column meets the content's right edge
+        self.content.set_margin_start(if narrow { 2 } else { 0 });
+        self.content.set_margin_end(if narrow { 4 } else { 2 });
         widgets::clear(&self.content);
         widgets::clear(&self.foot);
         self.foot_bar.set_visible(false);
@@ -274,6 +282,11 @@ impl Detail {
         // the head (title, what it says, chips): in the left column when wide, so "Ações" starts at the top right
         let head = vbox(8);
         head.set_widget_name("detail-head");
+        // the crumbs over the title, as the design draws them (8 px under the header when narrow; 12 when wide, while
+        // "Ações" starts at the top)
+        detach(&self.crumbs);
+        head.append(&self.crumbs);
+        head.set_margin_top(if narrow { 8 } else { 0 });
         let title = widgets::wrapping(&n.title, &["title22"]);
         title.set_widget_name("detail-title");
         title.set_selectable(true);
@@ -290,10 +303,12 @@ impl Detail {
         match (subject, n.assertion.as_ref()) {
             (Some(subj), Some(a)) => {
                 let sl = shrinking(
-                    &crate::fact_view::node_name(&subj.target),
+                    &crate::fact_view::node_name(a, &subj.target),
                     &["t12", "semibold"],
                 );
-                named.push((subj.target.clone(), sl.clone()));
+                if let Some(id) = crate::fact_view::openable(&subj.target) {
+                    named.push((id.to_owned(), sl.clone()));
+                }
                 sub.append(&sl);
                 let object = a.relations.iter().find(|r| r.kind == "objeto");
                 if let Some(p) = &a.predicate {
@@ -310,10 +325,12 @@ impl Detail {
                 }
                 if let Some(obj) = object {
                     let ol = shrinking(
-                        &crate::fact_view::node_name(&obj.target),
+                        &crate::fact_view::node_name(a, &obj.target),
                         &["t12", "semibold"],
                     );
-                    named.push((obj.target.clone(), ol.clone()));
+                    if let Some(id) = crate::fact_view::openable(&obj.target) {
+                        named.push((id.to_owned(), ol.clone()));
+                    }
                     sub.append(&ol);
                 }
             }
@@ -322,7 +339,13 @@ impl Detail {
         head.append(&sub);
         let chips = explore::chips(n);
         if !chips.is_empty() {
-            head.append(&parts::chips_row(&chips));
+            // packed 6 px apart, as the design's "selos" (a FlowBox would spread them over columns)
+            let row = super::browse::wrap_row(6, 6);
+            row.set_widget_name("detail-chips");
+            for c in &chips {
+                row.append(&widgets::chip(c));
+            }
+            head.append(&row);
         }
         if n.tainted() {
             let (t, x) = explore::taint_notice(&n.taint_kinds());
@@ -336,6 +359,10 @@ impl Detail {
         self.foot_bar.set_visible(narrow && n.assertion.is_some());
         self.foot_note.set_visible(false);
         main.set_hexpand(true);
+        if !narrow {
+            main.set_margin_start(4);
+            main.set_margin_top(12);
+        }
         if narrow {
             self.content.append(&head);
         } else {
@@ -345,13 +372,18 @@ impl Detail {
         side.set_hexpand(narrow);
         side.append(&self.actions_card(n));
         if let Some(a) = &n.assertion {
-            let top = widgets::flow(320, 12);
-            // two cards side by side, sharing the width (one under the other when narrow, each its own height)
-            top.set_max_children_per_line(2);
-            top.set_homogeneous(!narrow);
-            widgets::flow_add(&top, &self.state_card(a), 320);
-            widgets::flow_add(&top, &self.validity_card(a), 320);
-            main.append(&top);
+            if narrow {
+                // one under the other, each its own height (a FlowBox measures them at a narrower width)
+                main.append(&self.state_card(a));
+                main.append(&self.validity_card(a));
+            } else {
+                // two cards side by side, sharing the width, 10 px apart as in the design
+                let top = widgets::flow(320, 10);
+                top.set_max_children_per_line(2);
+                widgets::flow_add(&top, &self.state_card(a), 320);
+                widgets::flow_add(&top, &self.validity_card(a), 320);
+                main.append(&top);
+            }
             main.append(&self.evidence_section(a));
             main.append(&self.relations_card(a));
             // after the relations card (it starts the list of names over)
@@ -371,7 +403,7 @@ impl Detail {
             c.append(&side);
             c
         } else {
-            parts::side_by_side(&main, &side, SIDE_WIDTH, SIDE_FLOOR, 12)
+            parts::side_by_side(&main, &side, SIDE_WIDTH, SIDE_FLOOR, 16)
         };
         self.content.append(&columns);
         self.ctx.anims.fade_in(&columns);
@@ -391,29 +423,40 @@ impl Detail {
         let (card, body) = Self::card(tr("Epistemic state"));
         card.set_widget_name("state-card");
         card.set_hexpand(true);
-        let head = vbox(4);
+        // the design's box: the state's icon in a 36 px ring, its name (15 px) and what it means
+        let tone = a.status.tone().class();
+        let head = hbox(10);
         head.add_css_class("state-box");
-        head.add_css_class(a.status.tone().class());
-        let name = hbox(8);
-        name.append(&icon(
-            a.status.icon(),
-            16,
-            &[&format!("{}-fg", a.status.tone().class())],
-        ));
-        let l = label(&a.status.label(), &["t13", "semibold"]);
+        head.add_css_class("state-hero");
+        head.add_css_class(tone);
+        let ring = hbox(0);
+        ring.add_css_class("state-ring");
+        ring.add_css_class(&format!("{tone}-fg"));
+        ring.set_homogeneous(true);
+        ring.set_valign(gtk::Align::Center);
+        ring.append(&widgets::centered(icon(a.status.icon(), 13, &[])));
+        head.append(&ring);
+        let words = vbox(2);
+        words.set_valign(gtk::Align::Center);
+        words.set_hexpand(true);
+        let l = label(&a.status.label(), &["t15", "semibold"]);
         l.set_widget_name("state-label");
-        name.append(&l);
-        head.append(&name);
-        head.append(&widgets::wrapping(
+        words.append(&l);
+        words.append(&widgets::wrapping(
             &a.status.explanation(),
             &["t12", "muted"],
         ));
+        head.append(&words);
         body.append(&head);
         body.append(&parts::chain(&a.status));
-        let cl = hbox(8);
-        cl.append(&label(tr("Confidence"), &["t12", "muted"]));
-        body.append(&cl);
-        body.append(&parts::meter(&a.status, a.confidence));
+        // a line between the ladder and the meter, 10 px from each (the card's 8 and 2 of margin)
+        let line = hbox(0);
+        line.add_css_class("xdivider");
+        line.set_margin_top(2);
+        line.set_margin_bottom(2);
+        body.append(&line);
+        let meter = parts::meter(&a.status, a.confidence);
+        body.append(&meter);
         let note = match (&a.confirmed_by, &a.confirmed_at) {
             (Some(who), Some(at)) => trf(
                 "Confirmed by {who} on {date}.",
@@ -424,7 +467,8 @@ impl Detail {
             )
             .to_owned(),
         };
-        body.append(&widgets::wrapping(&note, &["t11", "muted"]));
+        // the design's meter holds its note: 5 px under the marks
+        meter.append(&widgets::wrapping(&note, &["t11", "muted"]));
         card
     }
 
@@ -473,9 +517,13 @@ impl Detail {
         card
     }
 
+    /// "Evidências": the design's bare section (a title over the evidence cards, no frame of its own).
     fn evidence_section(&self, a: &explore::AssertionView) -> gtk::Box {
         let n = a.evidence_detail.len().max(a.evidence.len());
-        let (card, body) = Self::card(&trf("Evidence · {n}", &[("n", n.to_string())]));
+        let card = vbox(8);
+        card.append(&kit::caps(&trf("Evidence · {n}", &[("n", n.to_string())])));
+        let body = vbox(8);
+        card.append(&body);
         card.set_widget_name("evidence-section");
         if n == 0 {
             body.append(&widgets::wrapping(
@@ -483,14 +531,16 @@ impl Detail {
                 &["t12", "muted"],
             ));
         } else {
-            let flow = widgets::flow(260, 10);
+            // the design's three across at full width, fewer as the page narrows
+            let flow = widgets::flow(EVIDENCE_MIN, 10);
+            flow.set_max_children_per_line(3);
             if a.evidence_detail.is_empty() {
                 for (i, e) in a.evidence.iter().enumerate() {
-                    widgets::flow_add(&flow, &parts::evidence_card(i, e), 260);
+                    widgets::flow_add(&flow, &parts::evidence_card(i, e), EVIDENCE_MIN);
                 }
             } else {
                 for (i, e) in a.evidence_detail.iter().enumerate() {
-                    widgets::flow_add(&flow, &parts::evidence_detail_card(i, e), 260);
+                    widgets::flow_add(&flow, &parts::evidence_detail_card(i, e), EVIDENCE_MIN);
                 }
             }
             body.append(&flow);
@@ -499,8 +549,8 @@ impl Detail {
     }
 
     /// "Relações": subject, what it replaced, what replaced it, what it derives from and what it gave rise to.
-    /// Asks the names of the nodes the relations point to (entities and assertions `show` opens); the rows keep
-    /// the id until the answer comes, and as the tooltip after.
+    /// Asks the names of the nodes the relations point to (entities and assertions `show` opens); until the answer
+    /// comes the rows say what kind of node it is, never its id.
     fn ask_names(&self) {
         let targets: Vec<String> = self
             .names
@@ -557,12 +607,10 @@ impl Detail {
             let shown = r
                 .text
                 .clone()
-                .unwrap_or_else(|| crate::fact_view::node_name(&r.target));
+                .unwrap_or_else(|| crate::fact_view::node_name(a, &r.target));
             let name = widgets::wrapping(&shown, &["t12", "medium"]);
-            if r.text.is_none() {
-                self.names
-                    .borrow_mut()
-                    .push((r.target.clone(), name.clone()));
+            if let (None, Some(id)) = (&r.text, crate::fact_view::openable(&r.target)) {
+                self.names.borrow_mut().push((id.to_owned(), name.clone()));
             }
             col.append(&name);
             let meta = hbox(6);
@@ -585,11 +633,9 @@ impl Detail {
                 col.append(&meta);
             }
             row.append(&col);
-            let target = r.target.clone();
-            let openable = target.starts_with("asr-")
-                || target.starts_with("ent-")
-                || target.starts_with("unit:");
-            if openable {
+            let openable = crate::fact_view::openable(&r.target);
+            let target = openable.unwrap_or(&r.target).to_owned();
+            if openable.is_some() {
                 row.append(&icon("right", 12, &["muted"]));
             } else {
                 // `document:N` does not open with `show` yet (request N3): readable, not clickable
@@ -879,6 +925,8 @@ fn readers_card() -> gtk::Box {
 
 /// The side column's width in the wide design, and how far it narrows before it goes under the main one.
 const SIDE_WIDTH: i32 = 360;
+/// The narrowest evidence card (the design's three across at full width).
+const EVIDENCE_MIN: i32 = 340;
 const SIDE_FLOOR: i32 = 300;
 
 /// A one-line label that ellipsizes instead of widening its row (its natural width is still the whole text).

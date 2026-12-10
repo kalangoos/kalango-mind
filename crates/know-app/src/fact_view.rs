@@ -3,7 +3,7 @@
 //! relations. Pure functions, tested without GTK. What `show` does not carry (who changed a version, the derivation
 //! tree, "what would change the account") is not guessed: the screens say it and the requests are T2, W1, W2.
 
-use crate::explore::{meter, Account, AssertionView, Status, VersionView};
+use crate::explore::{meter, Account, AssertionView, EvidenceView, Status, VersionView};
 use crate::i18n::{tr, trf};
 use crate::vm::Tone;
 
@@ -280,11 +280,64 @@ pub fn at(a: &AssertionView, t: i64) -> (Option<String>, Option<String>) {
     (world, believed)
 }
 
-/// A node a relation points to, in words: `document:N` (which `show` does not open yet) is "vault note no. N".
-pub fn node_name(target: &str) -> String {
-    match target.strip_prefix("document:") {
-        Some(n) => trf("vault note no. {n}", &[("n", n.to_owned())]),
-        None => target.to_owned(),
+/// The vault path of a note an evidence was read from (`Projetos/Orla.md#^prazo` → `Projetos/Orla.md`); `None` for
+/// any other source (a trace, an e-mail, something said).
+fn note_path(e: &EvidenceView) -> Option<&str> {
+    let from_vault = e.source_kind == "vault_block" || e.provenance.starts_with("vault");
+    let path = e.reference.split('#').next().unwrap_or(&e.reference);
+    (from_vault && !path.is_empty()).then_some(path)
+}
+
+/// The note a fact was read from, when `show` makes it certain: one `document:` relation and its evidence from one
+/// vault note (the service numbers the note, `show` names it only through the evidence).
+fn source_note(a: &AssertionView) -> Option<String> {
+    let documents = a
+        .relations
+        .iter()
+        .filter(|r| r.target.starts_with("document:"))
+        .count();
+    let mut notes: Vec<&str> = a.evidence_detail.iter().filter_map(note_path).collect();
+    notes.sort_unstable();
+    notes.dedup();
+    match (documents, notes.as_slice()) {
+        (1, [one]) => Some((*one).to_owned()),
+        _ => None,
+    }
+}
+
+/// The id `show` opens for the other end of a relation: `asr-…`, `ent-…` and `unit:N` as they come, the derivation
+/// links' `assertion:asr-…` and `entity:ent-…` without their kind; `None` for what `show` does not open (a note's
+/// number, an evidence).
+pub fn openable(target: &str) -> Option<&str> {
+    let id = target
+        .strip_prefix("assertion:")
+        .or_else(|| target.strip_prefix("entity:"))
+        .unwrap_or(target);
+    (id.starts_with("asr-") || id.starts_with("ent-") || id.starts_with("unit:")).then_some(id)
+}
+
+/// A node a relation of `a` points to, in words, never the service's number or id: a note by its vault path, an
+/// entity or an assertion by what it is until its name arrives (the pages ask `show` for the names).
+pub fn node_name(a: &AssertionView, target: &str) -> String {
+    if target.starts_with("document:") {
+        return match source_note(a) {
+            Some(path) => trf("note {path}", &[("path", path)]),
+            None => tr("a vault note").to_owned(),
+        };
+    }
+    let id = openable(target).unwrap_or(target);
+    if id.starts_with("ent-") {
+        tr("an entity").to_owned()
+    } else if id.starts_with("asr-") {
+        tr("an assertion").to_owned()
+    } else if id.starts_with("unit:") {
+        tr("a text excerpt").to_owned()
+    } else if id.starts_with("evidence:") {
+        tr("a piece of evidence").to_owned()
+    } else if id.starts_with("quarantine:") {
+        tr("a quarantined excerpt").to_owned()
+    } else {
+        crate::explore::shown(target)
     }
 }
 
@@ -418,7 +471,49 @@ mod tests {
             "since 18/11/2026 · no known end"
         );
         assert_eq!(relation_label("deriva_de"), "Derives from");
-        assert_eq!(node_name("document:8"), "vault note no. 8");
-        assert_eq!(node_name("ent-1"), "ent-1");
+    }
+
+    #[test]
+    fn a_node_is_named_by_its_note_or_its_kind_never_by_the_service_s_number() {
+        let mut a = fact();
+        let rel = |kind: &str, target: &str| crate::explore::RelationView {
+            kind: kind.into(),
+            target: target.into(),
+            ..Default::default()
+        };
+        a.relations = vec![rel("deriva_de", "document:3")];
+        let ev = |reference: &str, kind: &str, provenance: &str| EvidenceView {
+            reference: reference.into(),
+            source_kind: kind.into(),
+            provenance: provenance.into(),
+            ..EvidenceView::default()
+        };
+        a.evidence_detail = vec![
+            ev("Arquivo morto/Velho.md#^b1", "vault_block", "vault:own"),
+            ev("Arquivo morto/Velho.md#^b2", "vault_block", "vault:own"),
+            ev("trace:7f3a", "trace_span", "system"),
+        ];
+        assert_eq!(node_name(&a, "document:3"), "note Arquivo morto/Velho.md");
+        // two notes: which one the number is cannot be told, so no path and no number
+        a.evidence_detail
+            .push(ev("Projetos/Orla.md", "vault_block", "vault:own"));
+        assert_eq!(node_name(&a, "document:3"), "a vault note");
+        a.evidence_detail.clear();
+        assert_eq!(node_name(&a, "document:3"), "a vault note");
+        for (target, words) in [
+            ("ent-1", "an entity"),
+            ("entity:ent-1", "an entity"),
+            ("assertion:asr-9", "an assertion"),
+            ("unit:12", "a text excerpt"),
+            ("evidence:evi-4", "a piece of evidence"),
+        ] {
+            assert_eq!(node_name(&a, target), words, "{target}");
+            assert!(!node_name(&a, target).chars().any(|c| c.is_ascii_digit()));
+        }
+        assert_eq!(openable("assertion:asr-9"), Some("asr-9"));
+        assert_eq!(openable("entity:ent-1"), Some("ent-1"));
+        assert_eq!(openable("unit:12"), Some("unit:12"));
+        assert_eq!(openable("document:3"), None);
+        assert_eq!(openable("evidence:evi-4"), None);
     }
 }
