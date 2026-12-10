@@ -819,15 +819,22 @@ impl FactPage {
             ab.append(&widgets::wrapping(why, &["xnote"]));
         }
         ab.append(&self.approve.status);
+        // the design's row: "Editar e aprovar" and "Manter hipótese", then "Está errado" on its own
         let two = hbox(8);
         two.set_homogeneous(true);
+        let edit = button(tr("Edit and approve"), Btn::Secondary);
+        edit.set_widget_name("btn-edit-approve");
+        edit.set_sensitive(false);
+        edit.set_tooltip_text(Some(tr(
+            "Not available yet: the service does not take an edited text.",
+        )));
+        two.append(&edit);
         let keep = button(tr("Keep hypothesis"), Btn::Secondary);
         keep.set_sensitive(false);
         keep.set_tooltip_text(Some(tr(
             "Not available yet: the service has no “keep as hypothesis”.",
         )));
         two.append(&keep);
-        two.append(&self.wrong.button);
         let wrong_ok = match &a.review {
             Some(_) if a.status != explore::Status::Confirmed => Ok(()),
             _ => Err(
@@ -838,12 +845,19 @@ impl FactPage {
         let wrong_off = wrong_ok.clone().err();
         self.wrong.set_target(a.review.as_deref(), wrong_ok);
         ab.append(&two);
+        self.wrong.button.set_halign(gtk::Align::Start);
+        ab.append(&self.wrong.button);
         // the reasons of the buttons that are off, written (not only in a tooltip)
-        let mut off =
-            tr("“Keep hypothesis” is not available yet: the service does not take it.").to_owned();
+        let mut off = tr(
+            "“Edit and approve” and “Keep hypothesis” are not available yet: the service does not take them.",
+        )
+        .to_owned();
         if let Some(why) = wrong_off {
             off.push(' ');
-            off.push_str(&trf("“It is wrong”: {why}", &[("why", why)]));
+            off.push_str(&trf(
+                "“It is wrong”: {why}",
+                &[("why", crate::vm::lower_first(&why))],
+            ));
         }
         ab.append(&widgets::wrapping(&off, &["xnote"]));
         let queue = button(tr("Open the review queue"), Btn::Flat);
@@ -945,9 +959,17 @@ pub fn lanes_widget(
     // the children, placed when the width is known; later ones are drawn on top: the "today" line first, so the
     // lane names and the bars stay readable over it
     let mut items: Vec<(gtk::Widget, f64, f64, i32, i32)> = Vec::new(); // widget, start, end (fractions), y, h
-    let today = hbox(0);
-    today.add_css_class("tl-today");
-    items.push((today.upcast(), mark, -2.0, 16, line_end - 16));
+                                                                        // the "today" line runs through the bars only: never across the lane names or the "the service does not say"
+                                                                        // placeholder, so no text is cut by it
+    let mut segments = vec![(record_y - 2, line_end - record_y + 2)];
+    if !l.world.is_empty() {
+        segments.insert(0, (world_y - 2, record_label_y - world_y - 4));
+    }
+    for (y, h) in segments {
+        let today = hbox(0);
+        today.add_css_class("tl-today");
+        items.push((today.upcast(), mark, -2.0, y, h));
+    }
     for (f, t) in &l.ticks {
         let tl = label(t, &["tl-tick"]);
         items.push((tl.upcast(), *f, -1.0, 0, 14));

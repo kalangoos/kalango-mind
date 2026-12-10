@@ -62,6 +62,16 @@ pub fn meter(status: &explore::Status, confidence: f64) -> gtk::Box {
     let tone = status.tone();
     let row = hbox(10);
     row.set_widget_name("confidence-meter");
+    // confirmed by a person: there is no number, so no bar that looks like one (full or empty)
+    if *status == explore::Status::Confirmed {
+        let l = widgets::wrapping(
+            tr("No number: your confirmation is the premise, not a sum of sources."),
+            &["t12", "muted"],
+        );
+        l.set_widget_name("confidence-none");
+        row.append(&l);
+        return row;
+    }
     let bar = gtk::ProgressBar::new();
     bar.add_css_class("meter");
     bar.add_css_class(tone.class());

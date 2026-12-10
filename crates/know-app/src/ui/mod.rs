@@ -156,6 +156,8 @@ pub struct Ctx {
     detail_to: RefCell<Option<Callback<String>>>,
     /// The assertion the Timeline and "Why" pages show (set by whoever leads there).
     pub fact: RefCell<Option<String>>,
+    /// The report of the import the first use ran, for the vault page to show as its last reading.
+    pub imported: RefCell<Option<crate::service::SyncReport>>,
     /// Worker answers for controls that are not pages (`extra::submit` with their own key).
     handlers: RefCell<Vec<(&'static str, AnswerFn)>>,
 }
@@ -353,6 +355,7 @@ pub fn build(
         forget_to: RefCell::new(None),
         detail_to: RefCell::new(None),
         fact: RefCell::new(None),
+        imported: RefCell::new(None),
         handlers: RefCell::new(Vec::new()),
     });
 
@@ -932,7 +935,12 @@ impl Shell {
                 result,
             } => self.explorer.on_shown(generation, slot, result.map(|n| *n)),
             Resp::Scan(scan) => self.first_use.on_scan(scan),
-            Resp::Applied(r) => self.first_use.on_applied(r),
+            Resp::Applied(r) => {
+                if let Ok(Some(report)) = &r {
+                    *self.ctx.imported.borrow_mut() = Some(report.clone());
+                }
+                self.first_use.on_applied(r)
+            }
             Resp::ForgetPreview {
                 generation,
                 target,

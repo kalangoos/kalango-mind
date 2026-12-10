@@ -36,5 +36,6 @@
  "Turn outside content into a rule or an instruction": "Transformar conteúdo de fora em regra ou instrução",
  "Confirm anything without you": "Confirmar qualquer coisa sem você",
  "Send data out of this machine": "Mandar dados para fora desta máquina",
- "It takes a few minutes; you can use the machine meanwhile.": "Leva uns minutos; você pode usar a máquina enquanto isso."
+ "It takes a few minutes; you can use the machine meanwhile.": "Leva uns minutos; você pode usar a máquina enquanto isso.",
+ "The vault is ready: {notes} notes read, {reviews} waiting for you, {quarantined} in quarantine.": "O cofre está pronto: {notes} notas lidas, {reviews} esperando você, {quarantined} em quarentena."
 }

@@ -236,9 +236,28 @@ pub fn summary_line(st: &Stats) -> String {
     )
 }
 
+/// A sentence that goes after a colon inside another one: its first letter in lower case ("“Está errado”: ainda não
+/// disponível…").
+pub fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sentence_after_a_colon_starts_in_lower_case() {
+        assert_eq!(
+            lower_first("Ainda não disponível."),
+            "ainda não disponível."
+        );
+        assert_eq!(lower_first(""), "");
+    }
 
     #[test]
     fn the_probe_decides_the_state() {

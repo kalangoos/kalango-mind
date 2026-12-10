@@ -88,7 +88,8 @@ pub enum Resp {
     },
     EngineStarted(Result<(), String>),
     Scan(Scan),
-    Applied(Result<(), String>),
+    /// The first use's steps ran; the vault import's report when one of them was an import.
+    Applied(Result<Option<crate::service::SyncReport>, String>),
     ForgetPreview {
         generation: u64,
         target: String,
@@ -242,9 +243,10 @@ fn handle(r: Req) -> Resp {
 }
 
 /// Runs the plan against the engine (started first when nobody listens). Long calls: an import waits until it ends.
-fn apply(steps: &[Vec<String>]) -> Result<(), String> {
+fn apply(steps: &[Vec<String>]) -> Result<Option<crate::service::SyncReport>, String> {
     let sock = daemon::socket_path()
         .ok_or_else(|| tr("There is no runtime folder (XDG_RUNTIME_DIR).").to_owned())?;
+    let mut report = None;
     for step in steps {
         let mut a = daemon::request(&sock, step, daemon::LONG);
         if matches!(a, Err(daemon::Failure::Off)) {
@@ -252,7 +254,14 @@ fn apply(steps: &[Vec<String>]) -> Result<(), String> {
             a = daemon::request(&sock, step, daemon::LONG);
         }
         match a {
-            Ok(ans) if ans.ok => {}
+            Ok(ans) if ans.ok => {
+                // `vault import` answers with the same report as `vault sync`
+                if step.first().map(String::as_str) == Some("vault")
+                    && step.get(1).map(String::as_str) == Some("import")
+                {
+                    report = serde_json::from_str(&ans.out).ok();
+                }
+            }
             Ok(ans) => return Err(if ans.err.is_empty() { ans.out } else { ans.err }),
             Err(daemon::Failure::Off) => return Err(tr("The engine is stopped.").to_owned()),
             Err(daemon::Failure::TimedOut) => {
@@ -261,5 +270,5 @@ fn apply(steps: &[Vec<String>]) -> Result<(), String> {
             Err(daemon::Failure::Broken(_)) => return Err(crate::explore::broken_text().to_owned()),
         }
     }
-    Ok(())
+    Ok(report)
 }

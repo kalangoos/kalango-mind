@@ -50,6 +50,9 @@ pub struct Detail {
     name_generation: Cell<u64>,
     /// Narrow: the design keeps Confirmar, Está errado and Esquecer in a bar at the foot, out of the scroll.
     foot: gtk::Box,
+    /// The bar that holds `foot`, with the reason of an off "Confirmar" written above the buttons.
+    foot_bar: gtk::Box,
+    foot_note: gtk::Label,
 }
 
 impl Detail {
@@ -70,12 +73,18 @@ impl Detail {
         scroll.set_hexpand(true);
         scroll.set_child(Some(&content));
         root.append(&scroll);
+        let foot_bar = vbox(6);
+        foot_bar.add_css_class("sh-bar");
+        foot_bar.set_widget_name("detail-foot");
+        foot_bar.set_visible(false);
+        let foot_note = widgets::wrapping("", &["t11", "muted"]);
+        foot_note.set_widget_name("detail-foot-note");
+        foot_note.set_visible(false);
+        foot_bar.append(&foot_note);
         let foot = hbox(8);
         foot.set_homogeneous(true);
-        foot.add_css_class("sh-bar");
-        foot.set_widget_name("detail-foot");
-        foot.set_visible(false);
-        root.append(&foot);
+        foot_bar.append(&foot);
+        root.append(&foot_bar);
         let approve = Approve::new(ctx.clone(), "detail-approve", tr("Confirm"));
         let wrong = Act::new(
             ctx.clone(),
@@ -102,6 +111,8 @@ impl Detail {
             names: RefCell::new(Vec::new()),
             name_generation: Cell::new(0),
             foot,
+            foot_bar,
+            foot_note,
         });
         let w = Rc::downgrade(&d);
         d.ctx.on_answer(
@@ -204,7 +215,7 @@ impl Detail {
         self.render_crumbs();
         widgets::clear(&self.content);
         widgets::clear(&self.foot);
-        self.foot.set_visible(false);
+        self.foot_bar.set_visible(false);
         match &*self.loaded.borrow() {
             Loaded::Nothing => {}
             Loaded::Loading => {
@@ -257,30 +268,70 @@ impl Detail {
 
     fn build(self: &Rc<Self>, n: &NodeView) {
         let narrow = self.layout.get() == Layout::Narrow;
+        // the head (title, what it says, chips): in the left column when wide, so "Ações" starts at the top right
+        let head = vbox(8);
+        head.set_widget_name("detail-head");
         let title = widgets::wrapping(&n.title, &["title22"]);
         title.set_widget_name("detail-title");
         title.set_selectable(true);
-        self.content.append(&title);
-        let sub = hbox(8);
+        head.append(&title);
+        let sub = hbox(6);
+        sub.set_widget_name("detail-subtitle");
         sub.append(&icon(n.kind.icon(), 13, &["accent-fg"]));
-        sub.append(&label(&n.subtitle(), &["t12", "muted"]));
-        self.content.append(&sub);
+        // an assertion reads "subject — predicate → object" (names arrive with the relations' names)
+        let mut named: Vec<(String, gtk::Label)> = Vec::new();
+        let subject = n
+            .assertion
+            .as_ref()
+            .and_then(|a| a.relations.iter().find(|r| r.kind == "sujeito"));
+        match (subject, n.assertion.as_ref()) {
+            (Some(subj), Some(a)) => {
+                let sl = label(
+                    &crate::fact_view::node_name(&subj.target),
+                    &["t12", "semibold"],
+                );
+                named.push((subj.target.clone(), sl.clone()));
+                sub.append(&sl);
+                if let Some(p) = &a.predicate {
+                    sub.append(&label(
+                        &format!("— {} →", crate::fact_view::predicate_label(p)),
+                        &["t12", "muted", "mono"],
+                    ));
+                }
+                if let Some(obj) = a.relations.iter().find(|r| r.kind == "objeto") {
+                    let ol = label(
+                        &crate::fact_view::node_name(&obj.target),
+                        &["t12", "semibold"],
+                    );
+                    named.push((obj.target.clone(), ol.clone()));
+                    sub.append(&ol);
+                }
+            }
+            _ => sub.append(&label(&n.subtitle(), &["t12", "muted"])),
+        }
+        head.append(&sub);
         let chips = explore::chips(n);
         if !chips.is_empty() {
-            self.content.append(&parts::chips_row(&chips));
+            head.append(&parts::chips_row(&chips));
         }
         if n.tainted() {
             let (t, x) = explore::taint_notice(&n.taint_kinds());
             let b = banner(Tone::Error, "alert", &t, &x);
             b.set_widget_name("taint-notice");
-            self.content.append(&b);
+            head.append(&b);
         }
 
         let columns = if narrow { vbox(12) } else { hbox(12) };
         let main = vbox(12);
         widgets::clear(&self.foot);
-        self.foot.set_visible(narrow && n.assertion.is_some());
+        self.foot_bar.set_visible(narrow && n.assertion.is_some());
+        self.foot_note.set_visible(false);
         main.set_hexpand(true);
+        if narrow {
+            self.content.append(&head);
+        } else {
+            main.append(&head);
+        }
         let side = vbox(12);
         side.set_size_request(if narrow { -1 } else { 360 }, -1);
         side.set_hexpand(narrow);
@@ -295,6 +346,8 @@ impl Detail {
             main.append(&top);
             main.append(&self.evidence_section(a));
             main.append(&self.relations_card(a));
+            // after the relations card (it starts the list of names over)
+            self.names.borrow_mut().extend(named);
             self.ask_names();
             side.append(&account_card(a));
             side.append(&readers_card());
@@ -439,6 +492,8 @@ impl Detail {
             .iter()
             .map(|(t, _)| t.clone())
             .filter(|t| t.starts_with("ent-") || t.starts_with("asr-"))
+            .collect::<std::collections::BTreeSet<String>>()
+            .into_iter()
             .collect();
         if targets.is_empty() {
             return;
@@ -635,6 +690,13 @@ impl Detail {
                 },
                 &["t11", "muted"],
             ));
+            // narrow: the reason of an off "Confirmar" stays next to it in the bar, not only far down the scroll
+            if narrow {
+                if let Err(why) = &allowed {
+                    self.foot_note.set_text(why);
+                    self.foot_note.set_visible(true);
+                }
+            }
             body.append(&self.approve.status);
             self.approve.set_review(a.review.as_deref(), allowed);
             let two = hbox(8);
@@ -667,7 +729,7 @@ impl Detail {
                     .to_owned();
             off.push(' ');
             off.push_str(&match wrong_off {
-                Some(why) => trf("“It is wrong”: {why}", &[("why", why)]),
+                Some(why) => trf("“It is wrong”: {why}", &[("why", crate::vm::lower_first(&why))]),
                 None => tr("“It is wrong” rejects the pending item: it leaves what holds today and stays in the history.").to_owned(),
             });
             body.append(&widgets::wrapping(&off, &["t11", "muted"]));

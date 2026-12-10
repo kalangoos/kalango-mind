@@ -58,9 +58,7 @@
  "their claims left the database": "as afirmações delas saíram do banco",
  "The service does not keep the history of reads yet, and it lists which notes changed only as counts. Press “Sync now” to read the vault and see what it did.": "O serviço ainda não guarda o histórico das leituras e informa as notas que mudaram só em contagens. Aperte “Sincronizar agora” para ler o cofre e ver o que ele fez.",
  "The service does not list conflicts yet": "O serviço ainda não lista conflitos",
- "The service does not tell each vault's setting yet.": "O serviço ainda não informa a configuração de cada cofre.",
  "The service has no pause yet.": "O serviço ainda não tem pausa.",
- "The vault is a mirror, not the authority: state, confidence and taint live in the database. Settings per vault are not readable yet.": "O cofre é espelho, não autoridade: estado, confiança e taint moram no banco. A configuração de cada cofre ainda não é legível.",
  "to resolve": "a resolver",
  "Up to date": "Em dia",
  "Vault imported": "Cofre importado",
@@ -73,5 +71,10 @@
  "same": "igual",
  "1 note unchanged": "1 nota sem mudança",
  "{n} notes unchanged": "{n} notas sem mudança",
- "already up to date": "já estava em dia"
+ "already up to date": "já estava em dia",
+ "Follows the vault's mode; the app cannot change the mode yet.": "Segue o modo do cofre; o app ainda não muda o modo.",
+ "The vault is a mirror, not the authority: state, confidence and taint live in the database.": "O cofre é espelho, não a autoridade: estado, confiança e taint moram no banco.",
+ "No vault yet: nothing is read or written.": "Ainda não há cofre: nada é lido nem escrito.",
+ "The service did not say this vault's mode.": "O serviço não disse o modo deste cofre.",
+ "These are the first vault's settings; each vault has its own mode.": "Estes são os ajustes do primeiro cofre; cada cofre tem o seu modo."
 }

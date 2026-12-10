@@ -566,13 +566,29 @@ impl FirstUse {
         self.ctx.worker.send(Req::Apply { steps });
     }
 
-    pub fn on_applied(&self, r: Result<(), String>) {
+    pub fn on_applied(&self, r: Result<Option<crate::service::SyncReport>, String>) {
         self.busy.set(false);
         self.start.set_sensitive(true);
         self.later.set_sensitive(true);
         self.start.set_label(tr("Start"));
         match r {
-            Ok(()) => {
+            // the import ran: say what it did, and open the vault page, which shows it as its last reading
+            Ok(Some(report)) => {
+                let i = &report.import;
+                self.ctx.toast(
+                    &trf(
+                        "The vault is ready: {notes} notes read, {reviews} waiting for you, {quarantined} in quarantine.",
+                        &[
+                            ("notes", (i.added + i.changed + i.unchanged).to_string()),
+                            ("reviews", i.reviews.to_string()),
+                            ("quarantined", i.quarantined.to_string()),
+                        ],
+                    ),
+                    Tone::Ok,
+                );
+                self.ctx.go(Section::Vault);
+            }
+            Ok(None) => {
                 self.ctx.toast(tr("The vault is ready."), Tone::Ok);
                 self.ctx.go(Section::Explorer);
             }

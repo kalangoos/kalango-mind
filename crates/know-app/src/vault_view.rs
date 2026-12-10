@@ -135,6 +135,17 @@ pub fn mode_text(mode: &str, watched: bool) -> String {
     }
 }
 
+/// How the engine uses a vault, from its mode (`leitura`, `pasta_kalango`, `notas_da_pessoa`): your notes read only,
+/// writes in `Kalango/`, `kalango-*` properties in your notes. `None` when the mode is not one the app knows.
+pub fn policy(mode: &str) -> Option<[bool; 3]> {
+    match mode {
+        "leitura" => Some([true, false, false]),
+        "pasta_kalango" => Some([true, true, false]),
+        "notas_da_pessoa" => Some([false, true, true]),
+        _ => None,
+    }
+}
+
 /// The narrow window's line under "Cofre": the folder (or how many) and the state in words.
 pub fn short_line(m: &Model) -> String {
     let n = m.vault_count();
@@ -371,6 +382,14 @@ mod tests {
             },
             renamed: vec![],
         }
+    }
+
+    #[test]
+    fn the_policy_switches_follow_the_vault_mode() {
+        assert_eq!(policy("pasta_kalango"), Some([true, true, false]));
+        assert_eq!(policy("leitura"), Some([true, false, false]));
+        assert_eq!(policy("notas_da_pessoa"), Some([false, true, true]));
+        assert_eq!(policy(""), None);
     }
 
     #[test]

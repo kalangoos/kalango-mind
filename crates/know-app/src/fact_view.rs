@@ -288,6 +288,16 @@ pub fn node_name(target: &str) -> String {
     }
 }
 
+/// The relation word of a fact in words: the engine's own links have names; any other predicate is the notes' own
+/// word (`trabalha_em` reads "trabalha em").
+pub fn predicate_label(p: &str) -> String {
+    match p {
+        "liga_a" => tr("links to").to_owned(),
+        "relacionado_a" => tr("related to").to_owned(),
+        other => crate::explore::shown(&other.replace('_', " ")),
+    }
+}
+
 /// The "Why" header's line: how many pieces of evidence and steps the engine has for this belief.
 pub fn why_line(a: &AssertionView) -> String {
     let derived = a.relations.iter().filter(|r| r.kind == "deriva_de").count();

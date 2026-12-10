@@ -53,6 +53,10 @@ pub struct VaultPage {
     folder_sub: gtk::Label,
     state_row: gtk::Box,
     tiles: gtk::FlowBox,
+    /// "Como o motor usa o cofre": the three switches (read only, they follow the vault's mode) and the line that
+    /// says when the mode is not known.
+    policy: Vec<gtk::Switch>,
+    policy_note: gtk::Label,
     sync: gtk::Button,
     title: gtk::Label,
     subtitle: gtk::Label,
@@ -115,20 +119,26 @@ impl VaultPage {
         usage.set_margin_top(12);
         usage.append(&kit::caps(tr("How the engine uses the vault")));
         let rows = vbox(8);
-        for (text, on) in [
-            (tr("Your notes: read only"), true),
-            (tr("Write in Kalango/ (generated notes)"), true),
-            (tr("kalango-* properties in your notes"), false),
+        let mut policy = Vec::new();
+        for text in [
+            tr("Your notes: read only"),
+            tr("Write in Kalango/ (generated notes)"),
+            tr("kalango-* properties in your notes"),
         ] {
-            let (r, _) = kit::switch_row(text, on, false);
+            // the vault's mode decides them; changing the mode is not offered by the service here
+            let (r, sw) = kit::switch_row(text, false, false);
             r.set_tooltip_text(Some(tr(
-                "The service does not tell each vault's setting yet.",
+                "Follows the vault's mode; the app cannot change the mode yet.",
             )));
             rows.append(&r);
+            policy.push(sw);
         }
         usage.append(&rows);
+        let policy_note = widgets::wrapping("", &["xnote"]);
+        policy_note.set_widget_name("vault-policy-note");
+        usage.append(&policy_note);
         let foot = widgets::wrapping(
-            tr("The vault is a mirror, not the authority: state, confidence and taint live in the database. Settings per vault are not readable yet."),
+            tr("The vault is a mirror, not the authority: state, confidence and taint live in the database."),
             &["xnote"],
         );
         usage.append(&foot);
@@ -237,6 +247,8 @@ impl VaultPage {
             folder_sub,
             state_row,
             tiles,
+            policy,
+            policy_note,
             sync: sync.clone(),
             title,
             subtitle,
@@ -311,6 +323,24 @@ impl VaultPage {
         // one vault: its folder is the title (the design's "~/Notas") and how the engine uses it below
         let home = std::env::var("HOME").ok();
         let list = m.vaults.clone().unwrap_or_default();
+        // the switches show the first vault's mode; with no vault, or a mode the app does not know, they stay off
+        // and the line says why (never a made-up setting)
+        let modes: Vec<&str> = list.iter().map(|v| v.mode.as_str()).collect();
+        let known_policy = modes.first().and_then(|m| view::policy(m));
+        for (sw, on) in self.policy.iter().zip(known_policy.unwrap_or([false; 3])) {
+            sw.set_active(on);
+            sw.set_opacity(if known_policy.is_some() { 1.0 } else { 0.4 });
+        }
+        let note = match (known_policy, modes.len()) {
+            (_, 0) => tr("No vault yet: nothing is read or written.").to_owned(),
+            (None, _) => tr("The service did not say this vault's mode.").to_owned(),
+            (Some(_), 1) => String::new(),
+            (Some(_), _) => {
+                tr("These are the first vault's settings; each vault has its own mode.").to_owned()
+            }
+        };
+        self.policy_note.set_visible(!note.is_empty());
+        self.policy_note.set_text(&note);
         let (title, sub, tip) = match (n, list.as_slice()) {
             (0, _) => (tr("No vault yet").to_owned(), "—".to_owned(), None),
             (1, [v]) if !v.root.is_empty() => (
@@ -503,6 +533,16 @@ impl Page for VaultPage {
 
     fn show(&self) {
         self.ctx.anims.fade_in(&self.root);
+        // the first use's import is this session's first reading
+        if let Some(report) = self.ctx.imported.borrow_mut().take() {
+            let at = glib::DateTime::now_local()
+                .ok()
+                .and_then(|d| d.format("%H:%M").ok())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            self.model.borrow_mut().last = Some(Last { report, at });
+            self.render();
+        }
         if self.ready.get() {
             self.refresh();
         }

@@ -18,5 +18,9 @@
  "The engine is running.": "O motor está ligado.",
  "empty answer": "resposta vazia",
  "{docs} notes · {assertions} claims · {entities} entities": "{docs} notas · {assertions} afirmações · {entities} entidades",
- "The excerpt": "O trecho"
+ "The excerpt": "O trecho",
+ "links to": "liga a",
+ "related to": "relacionado a",
+ "“Edit and approve” and “Keep hypothesis” are not available yet: the service does not take them.": "“Editar e aprovar” e “Manter hipótese” ainda não estão disponíveis: o serviço ainda não os aceita.",
+ "No number: your confirmation is the premise, not a sum of sources.": "Sem número: a sua confirmação é a premissa, não uma soma de fontes."
 }

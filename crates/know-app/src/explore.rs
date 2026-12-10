@@ -668,6 +668,8 @@ pub struct AssertionView {
     pub relations: Vec<RelationView>,
     pub scope: Option<String>,
     pub sensitivity: Option<String>,
+    /// The relation word between subject and object (`prazo`, `trabalha_em`, `liga_a`).
+    pub predicate: Option<String>,
     pub confirmed_by: Option<String>,
     pub confirmed_at: Option<String>,
     /// The pending review that waits on this assertion, if any.
@@ -694,6 +696,7 @@ impl AssertionView {
             relations: Vec::new(),
             scope: None,
             sensitivity: None,
+            predicate: None,
             confirmed_by: None,
             confirmed_at: None,
             review: None,
@@ -840,6 +843,7 @@ fn parse_assertion(v: &Value) -> Option<AssertionView> {
         relations: list("relacoes").iter().filter_map(parse_relation).collect(),
         scope: text(v, "escopo"),
         sensitivity: text(v, "sensibilidade"),
+        predicate: text(v, "predicado").filter(|p| !p.trim().is_empty()),
         confirmed_by: text(v, "confirmado_por").filter(|s| !s.is_empty()),
         confirmed_at: text(v, "confirmado_em"),
         review: text(v, "revisao"),
