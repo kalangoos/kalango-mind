@@ -100,7 +100,7 @@ def main():
     a = sys.argv[1:]
     flt = a[0] if a and not a[0].startswith("--") else ""
     display = a[a.index("--display") + 1] if "--display" in a else os.environ.get("DISPLAY", ":99")
-    saida = a[a.index("--saida") + 1] if "--saida" in a else "/tmp/mind-conferir"
+    saida = a[a.index("--saida") + 1] if "--saida" in a else os.path.expanduser("~/.cache/mind-app/evidencias/conferir")
     os.makedirs(saida, exist_ok=True)
     ruim = 0
     for cenario, forma, tema, nome0 in variantes():

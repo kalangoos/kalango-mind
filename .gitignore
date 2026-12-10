@@ -1,1 +1,3 @@
 target/
+# Capturas e evidências ficam fora do repo (~/.cache/mind-app/evidencias/).
+target-evidencias/
