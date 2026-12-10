@@ -7,6 +7,7 @@
 //! - [`Act`]: a one-target action of the service (reject a review, erase a held excerpt) that asks for a second
 //!   click before it runs, and says what happened.
 //! - [`decision_bar`] and [`watch_width`]: the bar under a decision, and the width the decision pages fit to.
+//! - [`wrap_row`]: buttons and chips at their own width, wrapped onto more lines when they do not fit.
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -459,21 +460,162 @@ pub fn two_click(text: &str, again: &str, kind: Kind, fire: impl Fn() + 'static)
 pub fn decision_bar(buttons: &[&gtk::Button], note: &str) -> (gtk::Box, gtk::Label) {
     let bar = vbox(8);
     bar.add_css_class("sh-bar");
+    // the design's bar: 10 px inside its border (`.sh-bar.decision` in the queue's rules)
+    bar.add_css_class("decision");
     bar.set_widget_name("decision-bar");
     let row = hbox(12);
-    let b = super::kit::button_row(buttons);
+    // each button at its own width, as the design, and on a second line when they do not fit
+    let b = wrap_row(8, 8);
+    for x in buttons {
+        b.append(*x);
+    }
     b.set_hexpand(true);
+    b.set_valign(gtk::Align::Center);
     row.append(&b);
     let n = widgets::wrapping(note, &["xnote"]);
     n.set_hexpand(false);
-    // wide enough not to fall into one word per line: the buttons wrap first
+    // wide enough not to fall into one word per line: the buttons wrap first. Beside the buttons it asks for that
+    // width and no more, so the buttons get the same room when the bar is measured as when it is laid out (a label
+    // asked its width for a height answers narrower, and the buttons would wrap in one and not in the other)
     n.set_width_chars(26);
-    n.set_max_width_chars(44);
+    n.set_max_width_chars(26);
     n.set_xalign(1.0);
     n.set_valign(gtk::Align::Center);
     row.append(&n);
     bar.append(&row);
     (bar, n)
+}
+
+/// A box whose children keep their natural width, from the left, and wrap onto more lines when they do not fit (a
+/// FlowBox lines them up in columns, stretches them and spreads them over its row). Its minimum is its widest child.
+pub fn wrap_row(gap_x: i32, gap_y: i32) -> gtk::Box {
+    let b = hbox(0);
+    b.set_layout_manager(Some(wrap::WrapLayout::new(gap_x, gap_y)));
+    b
+}
+
+/// The lines `kids` take in `width`: each child at its natural width (never under its minimum), a new line when the
+/// next one does not fit.
+fn wrap_lines(kids: &[gtk::Widget], width: i32, gap: i32) -> Vec<Vec<(gtk::Widget, i32)>> {
+    let mut lines = Vec::new();
+    let mut line: Vec<(gtk::Widget, i32)> = Vec::new();
+    let mut used = 0;
+    for k in kids {
+        let (min, nat, _, _) = k.measure(gtk::Orientation::Horizontal, -1);
+        let w = nat.min(width).max(min);
+        let need = if line.is_empty() { w } else { used + gap + w };
+        if !line.is_empty() && need > width {
+            lines.push(std::mem::take(&mut line));
+            used = w;
+        } else {
+            used = need;
+        }
+        line.push((k.clone(), w));
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+fn wrap_line_height(line: &[(gtk::Widget, i32)]) -> i32 {
+    line.iter()
+        .map(|(k, w)| k.measure(gtk::Orientation::Vertical, *w).1)
+        .max()
+        .unwrap_or(0)
+}
+
+mod wrap {
+    use gtk::glib;
+    use gtk::subclass::prelude::*;
+
+    mod imp {
+        use super::*;
+        use gtk::prelude::*;
+        use std::cell::Cell;
+
+        #[derive(Default)]
+        pub struct WrapLayout {
+            pub gap_x: Cell<i32>,
+            pub gap_y: Cell<i32>,
+        }
+
+        #[glib::object_subclass]
+        impl ObjectSubclass for WrapLayout {
+            const NAME: &'static str = "MindDecisionWrapLayout";
+            type Type = super::WrapLayout;
+            type ParentType = gtk::LayoutManager;
+        }
+
+        impl ObjectImpl for WrapLayout {}
+
+        impl LayoutManagerImpl for WrapLayout {
+            fn request_mode(&self, _widget: &gtk::Widget) -> gtk::SizeRequestMode {
+                gtk::SizeRequestMode::HeightForWidth
+            }
+
+            fn measure(
+                &self,
+                widget: &gtk::Widget,
+                orientation: gtk::Orientation,
+                for_size: i32,
+            ) -> (i32, i32, i32, i32) {
+                let kids = crate::ui::parts::laid_out(widget);
+                let (gx, gy) = (self.gap_x.get(), self.gap_y.get());
+                if orientation == gtk::Orientation::Horizontal {
+                    let min = kids
+                        .iter()
+                        .map(|k| k.measure(orientation, -1).0)
+                        .max()
+                        .unwrap_or(0);
+                    let nat = kids
+                        .iter()
+                        .map(|k| k.measure(orientation, -1).1)
+                        .sum::<i32>()
+                        + gx * (kids.len() as i32 - 1).max(0);
+                    (min, nat.max(min), -1, -1)
+                } else {
+                    let width = if for_size < 0 { i32::MAX } else { for_size };
+                    let lines = super::super::wrap_lines(&kids, width, gx);
+                    let h = lines
+                        .iter()
+                        .map(|l| super::super::wrap_line_height(l))
+                        .sum::<i32>()
+                        + gy * (lines.len() as i32 - 1).max(0);
+                    (h, h, -1, -1)
+                }
+            }
+
+            fn allocate(&self, widget: &gtk::Widget, width: i32, _height: i32, _baseline: i32) {
+                let (gx, gy) = (self.gap_x.get(), self.gap_y.get());
+                let kids = crate::ui::parts::laid_out(widget);
+                let mut y = 0;
+                for line in super::super::wrap_lines(&kids, width, gx) {
+                    let lh = super::super::wrap_line_height(&line);
+                    let mut x = 0;
+                    for (k, cw) in line {
+                        let ch = k.measure(gtk::Orientation::Vertical, cw).1.min(lh);
+                        k.size_allocate(&gtk::Allocation::new(x, y + (lh - ch) / 2, cw, ch), -1);
+                        x += cw + gx;
+                    }
+                    y += lh + gy;
+                }
+            }
+        }
+    }
+
+    glib::wrapper! {
+        pub struct WrapLayout(ObjectSubclass<imp::WrapLayout>) @extends gtk::LayoutManager;
+    }
+
+    impl WrapLayout {
+        pub fn new(gap_x: i32, gap_y: i32) -> Self {
+            let l: WrapLayout = glib::Object::new();
+            l.imp().gap_x.set(gap_x);
+            l.imp().gap_y.set(gap_y);
+            l
+        }
+    }
 }
 
 /// Puts the note of a [`decision_bar`] under its buttons (`below`), for a bar too narrow to hold both side by side
@@ -489,6 +631,7 @@ pub fn decision_note_below(note: &gtk::Label, below: bool) {
     });
     row.set_spacing(if below { 8 } else { 12 });
     note.set_width_chars(if below { -1 } else { 26 });
+    note.set_max_width_chars(if below { 44 } else { 26 });
     note.set_xalign(if below { 0.0 } else { 1.0 });
 }
 
