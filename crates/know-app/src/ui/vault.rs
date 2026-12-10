@@ -376,6 +376,10 @@ impl VaultPage {
         self.left.set_hexpand(!row);
         self.card_width.set_max(if row { card } else { UNBOUNDED });
         self.card_width.set_hexpand(!row);
+        // stacked under the lists, the card keeps their 4 px inset so every card shares one edge
+        let inset = if row { 0 } else { 4 };
+        self.card_width.set_margin_start(inset);
+        self.card_width.set_margin_end(inset);
         if row {
             self.columns
                 .reorder_child_after(&self.right, Some(&self.card_width));

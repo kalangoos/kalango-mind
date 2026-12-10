@@ -92,7 +92,10 @@ fn promise_block(
         text.set_hexpand(false);
         row.append(&text);
         if let Some((when, why)) = later {
-            let m = super::kit::marker(when, why);
+            // a dim word on the same line, not a chip: the list keeps the design's line height
+            let m = label(&format!("· {when}"), &["t11", "dim"]);
+            m.set_widget_name("soon");
+            m.set_tooltip_text(Some(why));
             m.set_valign(gtk::Align::Center);
             row.append(&m);
         }

@@ -236,6 +236,7 @@ fn shoot(w: &World, name: &str, width: u32, height: u32, args: &[String]) -> Sho
     let out = out_dir();
     let png = out.join(format!("{name}.png"));
     let json = out.join(format!("{name}.json"));
+    let log = out.join(format!("{name}.log"));
     let _ = std::fs::remove_file(&png);
     let _ = std::fs::remove_file(&json);
     let home = w.data.parent().unwrap().join("h");
@@ -268,22 +269,34 @@ fn shoot(w: &World, name: &str, width: u32, height: u32, args: &[String]) -> Sho
         .env("KALANGO_MIND_CAPTURA_MS", "1500")
         .env("KALANGO_MIND_GEOMETRIA", &json)
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(std::fs::File::create(&log).unwrap());
     // the first use opens only when asked (the Explorer offers it on an empty service): its captures ask for it
     if name.starts_with("first-use") {
         command.env("KALANGO_MIND_PRIMEIRO_USO", "1");
     }
     let mut child = command.spawn().unwrap();
     let started = Instant::now();
-    while child.try_wait().unwrap().is_none() {
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
         if started.elapsed() > CAPTURE_LIMIT {
             let _ = child.kill();
             let _ = child.wait();
             panic!("{name}: the app did not finish its capture in {CAPTURE_LIMIT:?}");
         }
         std::thread::sleep(Duration::from_millis(100));
-    }
-    let image = Image::load(&png).unwrap_or_else(|e| panic!("{name}: no capture ({e})"));
+    };
+    let image = Image::load(&png).unwrap_or_else(|e| {
+        // the app's own words say why: a crash, a refused service, a display error
+        let said = std::fs::read_to_string(&log).unwrap_or_default();
+        let tail: Vec<&str> = said.lines().rev().take(12).collect();
+        let tail: Vec<&str> = tail.into_iter().rev().collect();
+        panic!(
+            "{name}: no capture ({e}); the app ended with {status}:\n{}",
+            tail.join("\n")
+        )
+    });
     let text =
         std::fs::read_to_string(&json).unwrap_or_else(|e| panic!("{name}: no geometry ({e})"));
     let geometry = serde_json::from_str::<serde_json::Value>(&text)

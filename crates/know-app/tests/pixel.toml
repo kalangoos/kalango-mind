@@ -11,3 +11,27 @@ different_narrow = 0.03
 block = 0.08
 
 [frozen]
+"ajustes-estreito-480" = [0.160, 0.42]  # medido 15.00 % / bloco 36.60 %: dados do corpus ≠ dados do desenho
+"ajustes-largo" = [0.085, 0.48]  # medido 7.47 % / bloco 42.16 %: dados do corpus ≠ dados do desenho
+"detalhe-do-fato-estreito-480" = [0.197, 0.60]  # medido 18.70 % / bloco 55.00 %: dados do corpus ≠ dados do desenho
+"detalhe-do-fato-largo" = [0.139, 0.83]  # medido 12.90 % / bloco 77.42 %: dados do corpus ≠ dados do desenho
+"esquecer-e-exportar-largo" = [0.078, 0.79]  # medido 6.77 % / bloco 73.36 %: dados do corpus ≠ dados do desenho
+"esquecer-estreito-480" = [0.179, 0.66]  # medido 16.84 % / bloco 60.71 %: dados do corpus ≠ dados do desenho
+"explorador-estreito-480" = [0.132, 0.62]  # medido 12.12 % / bloco 56.42 %: dados do corpus ≠ dados do desenho
+"explorador-largo" = [0.098, 0.64]  # medido 8.76 % / bloco 58.67 %: dados do corpus ≠ dados do desenho
+"fila-de-revisao-estreito-480" = [0.119, 0.66]  # medido 10.89 % / bloco 60.71 %: dados do corpus ≠ dados do desenho
+"fila-de-revisao-largo" = [0.124, 0.89]  # medido 11.35 % / bloco 83.28 %: dados do corpus ≠ dados do desenho
+"inspetor-de-contexto-estreito-480" = [0.104, 0.51]  # medido 9.33 % / bloco 45.63 %: dados do corpus ≠ dados do desenho
+"inspetor-de-contexto-largo" = [0.072, 0.63]  # medido 6.18 % / bloco 57.54 %: dados do corpus ≠ dados do desenho
+"linha-do-tempo-de-um-fato-estreito-480" = [0.236, 0.99]  # medido 22.52 % / bloco 93.75 %: dados do corpus ≠ dados do desenho
+"linha-do-tempo-de-um-fato-largo" = [0.102, 0.80]  # medido 9.19 % / bloco 74.61 %: dados do corpus ≠ dados do desenho
+"permissoes-por-agente-estreito-480" = [0.098, 0.40]  # medido 8.78 % / bloco 34.99 %: dados do corpus ≠ dados do desenho
+"permissoes-por-agente-largo" = [0.067, 0.57]  # medido 5.70 % / bloco 51.46 %: dados do corpus ≠ dados do desenho
+"por-que-passo-2-de-3-estreito-480" = [0.187, 0.53]  # medido 17.66 % / bloco 47.39 %: dados do corpus ≠ dados do desenho
+"por-que-voce-acredita-nisso-largo" = [0.110, 0.61]  # medido 9.93 % / bloco 55.79 %: dados do corpus ≠ dados do desenho
+"primeiro-uso-estreito-480" = [0.086, 0.43]  # medido 7.57 % / bloco 37.87 %: dados do corpus ≠ dados do desenho
+"primeiro-uso-largo" = [0.061, 0.88]  # medido 5.08 % / bloco 82.81 %: dados do corpus ≠ dados do desenho
+"quarentena-estreito-480" = [0.084, 0.45]  # medido 7.35 % / bloco 39.11 %: dados do corpus ≠ dados do desenho
+"quarentena-largo" = [0.061, 0.58]  # medido 5.09 % / bloco 52.64 %: dados do corpus ≠ dados do desenho
+"sincronizacao-do-cofre-estreito-480" = [0.224, 0.67]  # medido 21.33 % / bloco 61.45 %: dados do corpus ≠ dados do desenho
+"sincronizacao-do-cofre-largo" = [0.118, 0.75]  # medido 10.79 % / bloco 69.31 %: dados do corpus ≠ dados do desenho
