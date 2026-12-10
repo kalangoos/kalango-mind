@@ -1290,7 +1290,7 @@ impl Browse {
     /// vault, an agent, a tool, outside content in coral).
     fn provenance_block(&self, n: &NodeView) {
         self.inspector.append(&section_label(tr("Provenance")));
-        let words = n.provenance_words();
+        let words = n.provenance_shown();
         if words.is_empty() {
             let l = widgets::wrapping(
                 tr("The service does not say where this came from."),

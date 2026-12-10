@@ -1523,6 +1523,19 @@ impl NodeView {
         }
         out
     }
+
+    /// What the inspector's "Procedência" shows: the service's provenance, or, when it gives none, the outside
+    /// content it marks on the node (`external:web`), so the block never says "unknown" under a "Veio de fora" notice.
+    pub fn provenance_shown(&self) -> Vec<String> {
+        let words = self.provenance_words();
+        if !words.is_empty() {
+            return words;
+        }
+        self.taint_kinds()
+            .into_iter()
+            .map(|k| format!("external:{k}"))
+            .collect()
+    }
 }
 
 /// The line of a note whose items went to the quarantine ("1 trecho foi para a quarentena"), when any did.
@@ -1686,6 +1699,29 @@ fn head_chips(n: &NodeView, with_provenance: bool) -> Vec<crate::vm::Chip> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_node_without_provenance_shows_its_outside_content_as_where_it_came_from() {
+        // the excerpt with its own provenance keeps it
+        let v = serde_json::json!({"unit_id":3,"trecho":"t","titulo":"T > H","procedencia":"external:web","taint":["web"]});
+        assert_eq!(
+            parse_show("unit:3", &v).unwrap().provenance_shown(),
+            ["external:web"]
+        );
+        // no provenance but outside content: the outside content, never "the service does not say"
+        let v =
+            serde_json::json!({"unit_id":4,"trecho":"t","titulo":"T > H","taint":["web","mail"]});
+        assert_eq!(
+            parse_show("unit:4", &v).unwrap().provenance_shown(),
+            ["external:web", "external:mail"]
+        );
+        // neither: nothing to show (the block says the service does not say)
+        let v = serde_json::json!({"unit_id":5,"trecho":"t","titulo":"T > H"});
+        assert!(parse_show("unit:5", &v)
+            .unwrap()
+            .provenance_shown()
+            .is_empty());
+    }
 
     fn answer() -> SearchAnswer {
         serde_json::from_str(

@@ -14,11 +14,7 @@ pub fn call_json<T: serde::de::DeserializeOwned>(
 ) -> Result<T, ApiError> {
     let a = daemon::request(sock, &daemon::json_args(args), timeout)?;
     if !a.ok {
-        return Err(ApiError::Service(if a.err.is_empty() {
-            a.out
-        } else {
-            a.err
-        }));
+        return Err(crate::api::refused(a));
     }
     serde_json::from_str(&a.out).map_err(|e| ApiError::Broken(e.to_string()))
 }

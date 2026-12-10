@@ -324,6 +324,13 @@ pub fn kind_chip(kind: &str) -> Chip {
     c
 }
 
+/// Whether the list shows an item's batch box or the lock of what never goes in a batch (the design: the lock marks
+/// outside content). Outside content is what the service marks with taint, or what its own reason says came from
+/// outside (pasted text, a web clipping) even when the review carries no taint.
+pub fn batchable(item: &ReviewItem) -> bool {
+    item.taint.is_empty() && !matches!(item.reason.as_str(), "colado" | "recorte_da_web")
+}
+
 /// What turning an item down does, by kind. Only a new fact or an expired hypothesis is retracted
 /// (know-store `reject_review`); for any other kind the request just leaves the queue and nothing else
 /// changes. With no item selected (`""`) the note speaks of the general case.
@@ -934,6 +941,37 @@ mod tests {
 
     use super::*;
     use crate::explore::Status;
+
+    #[test]
+    fn only_an_item_without_outside_content_shows_the_batch_box() {
+        let fact = ReviewItem {
+            kind: "fato".into(),
+            can_confirm: true,
+            ..Default::default()
+        };
+        assert!(batchable(&fact));
+        // a merge or a conflict of the vault keeps its box, as in the design
+        let merge = ReviewItem {
+            kind: "fusao".into(),
+            ..Default::default()
+        };
+        assert!(batchable(&merge));
+        // a web clipping or pasted text is outside content even when the review carries no taint: the lock
+        for reason in ["recorte_da_web", "colado"] {
+            let outside = ReviewItem {
+                kind: "procedencia".into(),
+                reason: reason.into(),
+                ..Default::default()
+            };
+            assert!(!batchable(&outside), "{reason}");
+        }
+        // anything with taint never goes in a batch
+        let tainted = ReviewItem {
+            taint: vec!["web".into()],
+            ..fact.clone()
+        };
+        assert!(!batchable(&tainted));
+    }
 
     fn item(kind: &str, reason: &str, taint: &[&str], can: bool) -> ReviewItem {
         ReviewItem {

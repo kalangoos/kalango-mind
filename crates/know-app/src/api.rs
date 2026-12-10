@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::daemon::{self, Answer, Failure};
 use crate::explore::{self, NodeView, SearchAnswer};
 use crate::forget::{self, ExportDone, ExportOptions, ForgetDone, PreviewAnswer, Previewed};
+use crate::i18n::{tr, trf};
 
 /// Why a call did not produce data.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,12 +77,59 @@ fn ok_out(a: Answer) -> Result<String, ApiError> {
     if a.ok {
         Ok(a.out)
     } else {
-        Err(ApiError::Service(if a.err.is_empty() {
-            a.out
-        } else {
-            a.err
-        }))
+        Err(refused(a))
     }
+}
+
+/// A refusal of the service, in the person's language (every call that reads `err` goes through here).
+pub fn refused(a: Answer) -> ApiError {
+    ApiError::Service(said(if a.err.is_empty() { a.out } else { a.err }))
+}
+
+/// The service's own words when it refuses. Its store says some refusals in English (`refused: the review is already
+/// decided`, `not found: rev-…`): the ones a person meets in normal use (a race with another window or the command
+/// line, a text changed under her) are said in the catalogue's words; any other English refusal is put in a
+/// sentence of ours, its words kept as the technical reason. What already comes in Portuguese is shown as it came.
+pub fn said(m: String) -> String {
+    let t = m.trim();
+    let known = match t {
+        "refused: the review is already decided" => Some(tr(
+            "This item was already decided, in another window or on the command line.",
+        )),
+        "confirmation refused: already confirmed" => Some(tr(
+            "This item was already confirmed, in another window or on the command line.",
+        )),
+        "confirmation refused: the text confirmed is not the text the person saw" => Some(tr(
+            "The text changed after you saw it: nothing was confirmed. Look at it again before approving.",
+        )),
+        "confirmation refused: a record (something that happened) never becomes a confirmed fact" => {
+            Some(tr("A record (something that happened) never becomes a confirmed fact."))
+        }
+        _ => None,
+    };
+    if let Some(k) = known {
+        return k.to_owned();
+    }
+    if let Some(what) = t.strip_prefix("not found: ") {
+        return trf(
+            "“{what}” is not in the engine anymore: it was forgotten or decided elsewhere.",
+            &[("what", what.to_owned())],
+        );
+    }
+    let technical = [
+        "refused: ",
+        "confirmation refused: ",
+        "sqlite: ",
+        "io: ",
+        "service: ",
+    ];
+    if technical.iter().any(|p| t.starts_with(p)) {
+        return trf(
+            "The engine refused the request (technical reason: {reason}).",
+            &[("reason", t.to_owned())],
+        );
+    }
+    m
 }
 
 fn call<T: serde::de::DeserializeOwned>(sock: &Path, args: &[&str]) -> Result<T, ApiError> {
@@ -168,6 +216,28 @@ pub fn stats(sock: &Path) -> Result<Stats, ApiError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_stores_english_refusals_are_said_in_the_catalogues_words() {
+        // the tests read the msgids; the pt_BR catalogue has an entry for each (the i18n scan checks it)
+        let decided = said("refused: the review is already decided".into());
+        assert_eq!(
+            decided,
+            "This item was already decided, in another window or on the command line."
+        );
+        let gone = said("not found: rev-0123".into());
+        assert!(
+            gone.contains("“rev-0123”") && gone.contains("not in the engine anymore"),
+            "{gone}"
+        );
+        let other = said("refused: the token is a symlink".into());
+        assert_eq!(
+            other,
+            "The engine refused the request (technical reason: refused: the token is a symlink)."
+        );
+        // the service's own Portuguese words stay as they came
+        assert_eq!(said("banco em uso".into()), "banco em uso");
+    }
+
     use super::*;
 
     #[test]

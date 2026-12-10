@@ -30,5 +30,11 @@
  "Without the engine, the graph does not load": "Sem o motor, o grafo não carrega",
  "What answers at the engine's address is not your own engine (it belongs to another user or runs among the agents), so the window sent it nothing.": "O que atende no endereço do motor não é o seu próprio motor (é de outro usuário ou roda entre os agentes), então a janela não enviou nada a ele.",
  "Starting the engine…": "Ligando o motor…",
- "It did not start: {reason}": "Não consegui ligar: {reason}"
+ "It did not start: {reason}": "Não consegui ligar: {reason}",
+ "This item was already decided, in another window or on the command line.": "Este item já foi decidido, em outra janela ou na linha de comando.",
+ "This item was already confirmed, in another window or on the command line.": "Este item já foi confirmado, em outra janela ou na linha de comando.",
+ "The text changed after you saw it: nothing was confirmed. Look at it again before approving.": "O texto mudou depois que você o viu: nada foi confirmado. Olhe de novo antes de aprovar.",
+ "A record (something that happened) never becomes a confirmed fact.": "Um registro (algo que aconteceu) nunca vira fato confirmado.",
+ "“{what}” is not in the engine anymore: it was forgotten or decided elsewhere.": "“{what}” não está mais no motor: foi esquecido ou decidido em outro lugar.",
+ "The engine refused the request (technical reason: {reason}).": "O motor recusou o pedido (motivo técnico: {reason})."
 }

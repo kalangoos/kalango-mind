@@ -1181,6 +1181,73 @@ fn the_quarantine_lists_the_held_order_and_erases_it() {
         .all(|r| crate::queue::decisions(&r.item).approve.is_err()));
 }
 
+/// Every file of a folder, by path and bytes (what "nothing changes in your notes" is checked against).
+fn folder_digest(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.push((p.clone(), std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn rejecting_an_item_that_is_not_a_fact_only_closes_the_request() {
+    let w = imported_world();
+    let q = crate::queue::pending(&w.sock, 0).unwrap();
+    let item = q
+        .rows
+        .iter()
+        .map(|r| r.item.clone())
+        .find(|i| i.kind != "fato" && i.kind != "expirada")
+        .expect("the corpus brings reviews of the vault that are not facts");
+    // what the queue tells the person before she rejects it
+    assert_eq!(
+        crate::queue::reject_note(&item.kind),
+        if item.kind == "quarentena" {
+            "Rejecting keeps the excerpt held: it does not become a fact and the request leaves the queue."
+        } else {
+            "Rejecting only closes the request: nothing changes in your notes or your facts."
+        }
+    );
+    let notes = folder_digest(&corpus());
+    let before = api::stats(&w.sock).unwrap();
+    crate::queue::reject(&w.sock, &item.id).unwrap();
+    let after = api::stats(&w.sock).unwrap();
+    // the request left the queue ...
+    assert_eq!(after.reviews_pending, before.reviews_pending - 1);
+    let q = crate::queue::pending(&w.sock, 0).unwrap();
+    assert!(q.rows.iter().all(|r| r.item.id != item.id));
+    // ... and nothing else moved: the facts, what is held in quarantine, the notes read and the notes on disk
+    assert_eq!(
+        (
+            after.facts,
+            after.assertions,
+            after.confirmed,
+            after.hypotheses
+        ),
+        (
+            before.facts,
+            before.assertions,
+            before.confirmed,
+            before.hypotheses
+        )
+    );
+    assert_eq!(
+        (after.quarantine, after.documents, after.units),
+        (before.quarantine, before.documents, before.units)
+    );
+    assert!(folder_digest(&corpus()) == notes, "a note changed on disk");
+}
+
 #[test]
 fn show_carries_the_validity_the_versions_the_account_and_the_evidence() {
     let w = imported_world();

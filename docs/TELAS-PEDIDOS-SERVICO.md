@@ -232,4 +232,11 @@ N14. **[falta]** **Fonte de uma nota colada.** Para uma nota, `show` traz `sha25
     da captura ("Fonte" no desenho do nó com taint). Pedido: `fonte: {"url","capturado_em"}` quando a nota veio de fora.
 N15. **[falta]** **Procedência coerente na entidade.** A entidade "Colado do fórum" vem com `taint: ["web"]` e
     `procedencia: []`: a tela mostra o taint, mas não tem de onde dizer a fonte. Pedido: `procedencia[]` da entidade
-    como união das procedências das suas afirmações, como já é o `taint[]`.
+    como união das procedências das suas afirmações, como já é o `taint[]`. Até lá, a "Procedência" do inspetor mostra o
+    conteúdo de fora marcado (`external:web`), nunca "o serviço não diz" debaixo de um aviso "Veio de fora".
+N16. **[falta]** **Notas separadas de anexos no `stats`.** `documents` conta todo arquivo lido (notas, canvas, PDF,
+    imagens). O primeiro uso conta as notas Markdown da pasta; por isso o aviso do fim da importação e o bloco do cofre
+    dizem "arquivos" (notas e anexos), e não "notas" como o desenho. Pedido: `notes` e `attachments` no `stats`.
+N17. **[falta]** **Taint no item da fila que veio de fora.** O item "Recorte da web · Procedência" chega com `taint: []`.
+    A lista usa o próprio `motivo` do serviço (`recorte_da_web`, `colado`) para mostrar o cadeado do desenho no lugar da
+    caixa de lote. Pedido: o `taint[]` do item, como a nota já traz.

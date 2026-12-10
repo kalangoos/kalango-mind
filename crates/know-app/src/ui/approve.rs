@@ -21,7 +21,7 @@ use super::widgets::{self, button, hbox, vbox, Kind};
 use super::Ctx;
 use crate::api::ApiError;
 use crate::confirm::{self, Refusal};
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::queue;
 use crate::vm::Tone;
 
@@ -268,8 +268,17 @@ impl Approve {
             }
             Outcome::Renewed(Ok(())) => {
                 self.renew.set_visible(false);
+                // the button's own words: "Aprovar na memória" in the queue, "Confirmar" in the detail
+                let button = self
+                    .button
+                    .label()
+                    .map(|l| l.to_string())
+                    .unwrap_or_default();
                 self.say(
-                    Some(tr("A new key is ready. Click “Approve” again to confirm.")),
+                    Some(&trf(
+                        "A new key is ready. Click “{button}” again to confirm.",
+                        &[("button", button)],
+                    )),
                     Some(Tone::Ok),
                 );
             }

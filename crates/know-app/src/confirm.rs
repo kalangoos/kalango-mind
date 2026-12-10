@@ -204,11 +204,7 @@ fn send(sock: &Path, review: &str, token: &str) -> Result<String, Refusal> {
     wipe(&mut bytes);
     let a = answer.map_err(|f| Refusal::Service(f.into()))?;
     if !a.ok {
-        return Err(Refusal::Service(ApiError::Service(if a.err.is_empty() {
-            a.out
-        } else {
-            a.err
-        })));
+        return Err(Refusal::Service(crate::api::refused(a)));
     }
     let c: Confirmed = serde_json::from_str(&a.out)
         .map_err(|e| Refusal::Service(ApiError::Broken(e.to_string())))?;

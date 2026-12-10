@@ -315,9 +315,10 @@ Slice F0 exporta, do `KalangoOS-DesignSystem.figcraft` (servidor headless do Fig
 aplicativo aberto: a regra do projeto é editar só pelo aplicativo, e aqui só se lê), **o nó da janela do app** de cada
 quadro (sem papel de parede, barra nem dock) a 1x, em PNG, mais um JSON de geometria por tela (`x, y, w, h` e cor de
 preenchimento dos nós nomeados: barra lateral, cabeçalho, cartões, botões, chips, ícones). Vão para
-`testes/design/<tela>/<variante>.{png,json}`, com o SHA-256 do `.figcraft` de origem no manifesto. Se o export em 1x do
+`testes/design/<tela>-<variante>.{png,json}`, com o SHA-256 do `.figcraft` de origem no manifesto. Se o export em 1x do
 nó da janela não for possível, o fallback é exportar o quadro todo e recortar pelo retângulo do nó, e isso fica
-registrado no manifesto. (Não verificado: nada disso foi executado; ver 11.)
+registrado no manifesto. Feito: 54 ouros (escuros e claros, largos e de 480 px) em `testes/design/`, a 1x, com o
+SHA-256 do `.figcraft` em `testes/design/manifesto.json`.
 
 ### 8.3 Captura e comparação
 
@@ -436,9 +437,14 @@ código, saiu daqui):
   testes de tela de `know-app/src/display_tests.rs`, que pedem um Xvfb e por isso ficam `#[ignore]` (§8.3).
 - A captura rápida (`WidgetPaintable` → textura → PNG) funciona no Xvfb; a captura fiel pela sessão aninhada do
   niri **não** foi feita para este app.
-- As telas foram comparadas com todos os ouros escuros de dois jeitos: pelo teste da moldura (as âncoras de cada tela
-  a ±1 px do ouro, as colunas, a janela que não cresce e nada fora dela, em 8 larguras) e a olho, nas comparações
-  ouro | app de `docs/capturas/`.
+- As 11 telas de `screens()` em `display_tests.rs` (as 24 comparações de `docs/capturas/`, larga e 480 px) foram
+  comparadas com os seus ouros escuros de dois jeitos: pelo teste da moldura (as âncoras de cada tela a ±1 px do ouro,
+  as colunas, a janela que não cresce e nada fora dela, em 8 larguras) e a olho. Os ouros escuros de **estados**
+  (`estado-vazio`, `estado-erro`, `estado-motor-desligado` e `explorador-no-com-taint`, largos e de 480 px) **não**
+  estão no teste: foram vistos só a olho, contra as capturas `w-*`/`e-*` do passeio do laboratório.
+- O teste de tela captura o primeiro estado de cada seção. O item aberto, "Pedir uma chave nova" e a prévia do
+  esquecer foram vistos no passeio do laboratório, a 1640 e a 480 px (passos 22–24 e `n*-480`); não há moldura de
+  teste para esses estados.
 - O pixel **não** compara com o desenho: os dados do corpus de teste não são os do desenho (nomes, textos, contagens,
   uma versão em vez de quatro), e a diferença passa dos 1,5 % do plano em toda tela. Os limites de
   `know-app/tests/pixel.toml` estão congelados no medido mais uma folga; o pixel só pega uma tela que mudar de

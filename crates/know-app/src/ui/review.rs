@@ -889,7 +889,7 @@ impl ReviewPage {
         b.set_widget_name(&format!("review-row-{i}"));
         let row = hbox(8);
         // the batch selection box (the batch waits for R3), or the lock of what never goes in a batch
-        let mark: gtk::Widget = if r.item.taint.is_empty() {
+        let mark: gtk::Widget = if queue::batchable(&r.item) {
             let b = hbox(0);
             b.add_css_class("rv-check");
             b.set_sensitive(false);

@@ -119,7 +119,6 @@
  "Confirming…": "Confirmando…",
  "Asking the service for a new key…": "Pedindo uma chave nova ao serviço…",
  "Confirmed by you.": "Confirmado por você.",
- "A new key is ready. Click “Approve” again to confirm.": "Uma chave nova está pronta. Clique em “Aprovar” de novo para confirmar.",
  "Delete for good?": "Apagar de vez?",
  "Not available yet: the service does not block sources.": "Ainda não disponível: o serviço não bloqueia fontes.",
  "The excerpt was erased.": "O trecho foi apagado.",
@@ -270,5 +269,6 @@
  "Forget the entity, or only stop writing its note?": "Esquecer a entidade, ou só parar de escrever a nota dela?",
  "{reason} in the note “{name}”": "{reason} na nota “{name}”",
  "Quarantine · {n}": "Quarentena · {n}",
- "never goes to agents": "nunca vai a agente"
+ "never goes to agents": "nunca vai a agente",
+ "A new key is ready. Click “{button}” again to confirm.": "Uma chave nova está pronta. Clique em “{button}” de novo para confirmar."
 }
