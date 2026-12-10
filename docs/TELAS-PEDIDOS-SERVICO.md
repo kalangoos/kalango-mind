@@ -29,13 +29,20 @@ Formato lido hoje (cada comando tem teste contra o serviço real em `crates/know
 1. **[falta]** **Listar sem texto.** `search ""` devolve vazio. A tela começa em "Busque para começar" porque não há como listar
    os nós recentes. Pedido: `list [--kind K] [--status S] [--limit N] [--after CURSOR]`, ordenado por atualização,
    no mesmo formato de `entidades`/`trechos` (ou um array único `itens` com `tipo_do_item`).
-2. **[falta]** **Filtros de tipo, estado, fonte, tempo e escopo.** Hoje a tela só avisa, em uma linha, que eles aparecem quando
-   o serviço os oferecer. Pedido: `search ... --kind pessoa,projeto --status hypothesis,fact --source vault:own,external:web
-   --since 2026-11-01 --scope Trabalho`, com os valores aceitos listados por `facets --json`
-   (`{"tipos":[{"valor","contagem"}], "estados":[...], "fontes":[...], "escopos":[...]}`).
-3. **[parcial]** **Paginação.** `total` chegou: a tela diz "os primeiros 20 de N, refine a busca". Falta `--offset`
-   ou cursor na busca para "mostrar mais". Pedido: `--offset N` ou cursor, e
-   `total` na resposta (`{"total": 14, ...}`) para o "Resultados · 14".
+2. **[parcial]** **Filtros de tipo, estado, fonte, tempo e escopo.** `search` aceita `--kind --status --source --since
+   --until --scope`, e a barra de filtros do Explorador usa todos (cada palavra dos menus tem teste contra o serviço).
+   Falta, e a tela diz:
+   - **filtro de taint**: o "Com taint" fica desligado com o motivo. Pedido: `--taint com|sem`;
+   - **validade no mundo**: o "válido hoje" do desenho não existe; o filtro de tempo chama-se "Registro" e filtra pela
+     data em que o motor indexou o trecho ou atualizou a entidade. Pedido: `--valid-at AAAA-MM-DD`;
+   - **quais escopos e tipos existem**: o menu de Escopo só oferece pessoal e compartilhado (a linha "Espaços" fica
+     indisponível) e o de Tipo oferece as 9 palavras que o serviço escreve. Pedido: `facets --json`
+     (`{"tipos":[{"valor","contagem"}], "estados":[…], "fontes":[…], "escopos":[…]}`);
+   - um filtro de tipo deixa de fora os trechos sem nota, e um filtro de estado quer dizer "tem uma afirmação nesse
+     estado" (o app escreve isso no menu).
+3. **[entregue]** **Paginação.** `--offset` e `total` chegaram: "Mostrar mais" pede a página seguinte e o rodapé diz
+   "Mostrando N de T". Falta só, em cada resultado, o subtítulo do desenho ("Projeto · 9 afirmações"): pedido
+   `contagem_afirmacoes` em cada entidade.
 4. **[falta]** **Destaque do trecho.** O `snippet` marca o termo com `[colchetes]`, que se confunde com os colchetes das notas.
    Pedido: `destaques: [[inicio, fim], ...]` (deslocamentos em caracteres do `snippet`) em cada trecho.
 5. **[entregue]** **Trecho sem arquivo.** `show unit:<unit_id>` e `forget unit:<id>` existem: um trecho sem
@@ -126,10 +133,15 @@ contexto continuam **cascas honestas**: o desenho, o estado do motor, cada lista
 com o motivo; o cartão "O que falta no serviço" lista os pedidos G e X.
 
 **Fila de revisão** (R)
-R1. **[parcial]** A lista chegou sem texto nem confiança: o app pede `show` de cada `asr-` para o título e o
-    número, e ordena "mais antigos primeiro" (o serviço não ordena "fonte primeiro"). As abas por tipo só mostram o número
-    quando a fila inteira está carregada (o serviço conta só o total). Pedido do que falta: `resumo`, `confianca` e
-    `total_por_tipo` na resposta de `reviews`, e `--kind` para filtrar no serviço.
+R1. **[parcial]** `reviews --kind K` chegou: cada aba carrega a sua página e o seu número do serviço (uma chamada
+    leve `--limit 0` por tipo; Fatos junta `fato` e `expirada`, Cofre junta `cofre`, `procedencia` e `quarentena`, e
+    "Mostrar mais" guarda um cursor por tipo). Falta:
+    - `--kind` com vários tipos e `total_por_tipo` na resposta (hoje são 9 chamadas por atualização);
+    - `resumo` e `confianca` em cada revisão (o app pede `show` de cada `asr-`, no máximo 8 ao mesmo tempo);
+    - a ordem "fonte primeiro" (o app mostra "mais antigos primeiro") e `criado_em` com mais que segundos (itens do
+      mesmo segundo saem por id);
+    - revisões do tipo `licao` e `fusao`: o serviço não as escreve, então Lições e Fusões mostram 0 com
+      "ainda não disponível".
 R2. **[parcial]** `review <id> --json` → o item com `fontes[]` (episódio, preferência, trecho, SHA-256, procedência), o texto editável
     (`quando`, `fazer`, `porque`, `escopo`, `vale_para`) e `onde_entra` (quem lê se aprovar).
 R3. **[parcial]** Chegaram `confirmar --token` e `rejeitar`. Faltam `--edited`, `keep-hypothesis` e o lote
