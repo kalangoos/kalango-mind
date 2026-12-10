@@ -47,9 +47,17 @@ menubutton.rv-filter > button:hover, menubutton.rv-filter > button:checked { bac
 window.mind popover button.flat.menuitem.rv-filter-item { min-width: 128px; }
 window.mind popover button.flat.menuitem.rv-filter-item.on { background: @k_raised; font-weight: 600; }
 .rv-field { background: @k_bg; border: 1px solid @k_border; border-radius: 4px; padding: 9px 12px; }
-.rv-held { border: 1px solid alpha(@k_coral, 0.55); border-radius: 6px; padding: 10px; }
+.rv-held { background: @k_surface; border: 1px solid alpha(@k_coral, 0.55); border-radius: 6px; padding: 10px; }
 .rv-held .rv-held-title { color: @k_coral; font-weight: 600; font-size: 12px; }
-.rv-excerpt { background: @k_bg; border: 1px solid alpha(@k_coral, 0.55); border-radius: 4px; padding: 6px 8px; }
+.rv-excerpt { background: @k_bg; border: 1px solid alpha(@k_coral, 0.55); border-radius: 4px; padding: 5px 9px; }
+.rv-excerpt label { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 11px; color: @k_text2; min-height: 30px; }
+.rv-conf { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 11px; color: @k_text2; }
+.rv-conf.head { font-size: 12px; }
+.rv-conf.warn { color: @k_gold; }
+.chip.rv-taint { min-height: 12px; padding: 0 4px; font-size: 10px; font-weight: 600; background: @k_coral; border-color: @k_coral; color: @k_base; }
+.xcard.rv-card { padding: 12px; }
+.card.rv-origin { padding: 10px; }
+.sh-bar.decision { padding: 10px; }
 "#;
 
 enum Detail {
@@ -105,7 +113,8 @@ pub struct ReviewPage {
     more: gtk::Button,
     center: gtk::Box,
     held_box: gtk::Box,
-    held_count: gtk::Label,
+    /// The quarantine card's title with the service's count ("QUARENTENA · 2", as the design).
+    held_title: gtk::Label,
     approve: Rc<Approve>,
     reject: Rc<Act>,
     /// What rejecting the selected item does (it depends on the kind)
@@ -139,9 +148,9 @@ const DETAIL_THREE: i32 = 460;
 const DETAIL_TWO: i32 = 400;
 /// From this width of the detail, the decision bar's note sits on the right of its buttons, as in the design.
 const NOTE_BESIDE: i32 = 640;
-/// What the tab row may take in a list column `list` px wide: inside its 12 px insets and its border.
+/// What the tab row may take in a list column `list` px wide: inside its 11 px insets and its 1 px border.
 fn tabs_room(list: i32) -> i32 {
-    list - 2 * 12 - 2
+    list - 2 * 11 - 2
 }
 /// A tab's side insets (`button.rv-tab` and `button.rv-tab.tight` in [`CSS`]).
 const TAB_PAD: i32 = 10;
@@ -257,13 +266,13 @@ impl ReviewPage {
         foot_reason.set_margin_top(4);
         left.append(&foot_reason);
 
-        // middle: the chosen item
-        let center = vbox(12);
+        // middle: the chosen item, 10 px in and 12 px down as the design; its sections 16 px apart
+        let center = vbox(16);
         center.set_widget_name("review-detail");
         center.set_hexpand(true);
-        center.set_margin_start(8);
-        center.set_margin_end(8);
-        center.set_margin_top(8);
+        center.set_margin_start(10);
+        center.set_margin_end(10);
+        center.set_margin_top(12);
         let body = vbox(16);
         body.append(&center);
         let main_scroll = gtk::ScrolledWindow::new();
@@ -315,7 +324,6 @@ impl ReviewPage {
         let side = vbox(10);
         side.set_valign(gtk::Align::Start);
         side.set_hexpand(false);
-        let held_count = label("—", &["sh-count", "tnum"]);
         let open = gtk::Button::with_label(tr("open"));
         open.add_css_class("link");
         open.set_widget_name("btn-open-quarantine");
@@ -323,16 +331,21 @@ impl ReviewPage {
             let c = ctx.clone();
             open.connect_clicked(move |_| c.go(Section::Quarantine));
         }
-        let qhead = hbox(6);
-        qhead.append(&held_count);
-        qhead.append(&open);
         let (qc, qb) =
-            kit::section_card_with("review-quarantine", tr("Quarantine"), Some(qhead.upcast()));
+            kit::section_card_with("review-quarantine", tr("Quarantine"), Some(open.upcast()));
+        side_card(&qc, &qb);
+        // the card's caps title, where the count goes
+        let held_title = qc
+            .first_child()
+            .and_then(|head| head.first_child())
+            .and_downcast::<gtk::Label>()
+            .unwrap_or_else(|| label("", &[]));
         qb.append(&widgets::wrapping(
             tr("Text that gives orders or imitates the system is held here before being indexed. It never goes to an agent; no approval removes the taint."),
             &["xnote"],
         ));
         let held_box = vbox(8);
+        held_box.set_widget_name("review-held");
         qb.append(&held_box);
         super::approve::loose_title(&qc);
         side.append(&qc);
@@ -362,6 +375,7 @@ impl ReviewPage {
             &["xnote"],
         ));
         bb.append(&lock);
+        side_card(&bc, &bb);
         super::approve::loose_title(&bc);
         side.append(&bc);
 
@@ -403,7 +417,7 @@ impl ReviewPage {
             more,
             center,
             held_box,
-            held_count,
+            held_title,
             approve,
             reject,
             reject_note,
@@ -588,7 +602,7 @@ impl ReviewPage {
         let (into, at): (&gtk::Box, i32) = if three || !wide {
             (&self.columns, 0)
         } else {
-            (&self.body, 8)
+            (&self.body, 10)
         };
         if self.side.parent().as_ref() != Some(into.upcast_ref()) {
             if let Some(p) = self.side.parent().and_downcast::<gtk::Box>() {
@@ -608,8 +622,9 @@ impl ReviewPage {
         }
     }
 
-    /// Wide: the design's card (12 px insets, the rows 6 px from its edge, rules under the head and over the foot).
-    /// Narrow: the list lies on the page, and "Aprovar em lote…" takes the whole width.
+    /// Wide: the design's card (12 px insets, the rows 6 px from its edge, rules under the head and over the foot;
+    /// the card's 1 px border is one of those px). Narrow: the list lies on the page, and "Aprovar em lote…" takes
+    /// the whole width.
     fn shape_list(&self) {
         let wide = self.layout.get() == Layout::Wide;
         if wide {
@@ -617,7 +632,7 @@ impl ReviewPage {
         } else {
             self.left.remove_css_class("rv-list-card");
         }
-        let (pad, inset) = if wide { (12, 6) } else { (0, 0) };
+        let (pad, inset) = if wide { (11, 5) } else { (0, 0) };
         for w in [
             self.head_box.upcast_ref::<gtk::Widget>(),
             self.foot.upcast_ref(),
@@ -633,7 +648,8 @@ impl ReviewPage {
         }
         self.scroll.set_margin_start(inset);
         self.scroll.set_margin_end(inset);
-        self.scroll.set_margin_top(inset);
+        // under the rule, not the border: the full 6 px
+        self.scroll.set_margin_top(if wide { 6 } else { 0 });
         self.foot.set_margin_top(if wide { 6 } else { 10 });
         self.foot.set_margin_bottom(if wide { 6 } else { 0 });
         self.foot_reason
@@ -871,7 +887,7 @@ impl ReviewPage {
             b.add_css_class("sel");
         }
         b.set_widget_name(&format!("review-row-{i}"));
-        let row = hbox(10);
+        let row = hbox(8);
         // the batch selection box (the batch waits for R3), or the lock of what never goes in a batch
         let mark: gtk::Widget = if r.item.taint.is_empty() {
             let b = hbox(0);
@@ -897,11 +913,11 @@ impl ReviewPage {
             &queue::row_origin(&r.item),
             &["xnote"],
         ));
-        if let Some(a) = &r.fact {
-            let (_, n) = crate::explore::shown_confidence(&a.status, a.confidence);
-            if n != "—" {
-                meta.append(&label(&n, &["tnum", "t11", "warn-fg"]));
-            }
+        // the service's confidence at the row's end, only when it gives a number (the design's mono figure)
+        if let Some((n, tone)) = r.fact.as_ref().and_then(queue::confidence_mark) {
+            let c = confidence_label(&n, tone, false);
+            c.set_widget_name(&format!("review-row-confidence-{i}"));
+            meta.append(&c);
         }
         col.append(&meta);
         if !r.item.taint.is_empty() {
@@ -917,9 +933,8 @@ impl ReviewPage {
                     c
                 })
                 .collect();
-            let t = parts::chips_row(&chips);
-            t.set_row_spacing(4);
-            widgets::flow_add(&t, &label(tr("never in a batch"), &["t11", "error-fg"]), 0);
+            let t = chips_flow(&chips, 0);
+            t.append(&label(tr("never in a batch"), &["t11", "error-fg"]));
             col.append(&t);
         }
         row.append(&col);
@@ -983,9 +998,19 @@ impl ReviewPage {
         self.reject
             .set_target(Some(&d.item.id), decide.reject.clone());
 
+        // the item's head: chips, title and note, 8 px apart (the design's sections are 16 px apart)
+        let item_head = vbox(8);
         let top = hbox(8);
-        // the chips wrap when the detail is narrow (a line of them would set its minimum width)
-        let chips = parts::chips_row(&queue::detail_chips(d));
+        // the chips wrap when the detail is narrow (a line of them would set its minimum width); the service's
+        // confidence follows the state of the fact, as the design
+        let list = queue::detail_chips(d);
+        let chips = chips_flow(&list, 1 + usize::from(d.fact.is_some()));
+        if let Some((n, tone)) = d.fact.as_ref().and_then(queue::confidence_mark) {
+            let c = confidence_label(&n, tone, true);
+            c.set_widget_name("review-confidence");
+            let status = chips.first_child().and_then(|k| k.next_sibling());
+            chips.insert_child_after(&c, status.as_ref());
+        }
         chips.set_hexpand(true);
         top.append(&chips);
         let when = trf(
@@ -998,7 +1023,7 @@ impl ReviewPage {
         let wl = widgets::ellipsized(&when, &["xnote"]);
         wl.set_xalign(1.0);
         top.append(&wl);
-        self.center.append(&top);
+        item_head.append(&top);
         let title = widgets::wrapping(
             &queue::row_title(&ReviewRow {
                 item: d.item.clone(),
@@ -1006,18 +1031,21 @@ impl ReviewPage {
             }),
             &["title22"],
         );
+        line_height(&title, 27);
         title.set_widget_name("review-title");
         title.set_selectable(true);
-        self.center.append(&title);
+        item_head.append(&title);
         if let Some(n) = queue::note_name(&d.item.reference) {
             // a long note name wraps instead of setting the detail's minimum width
-            self.center.append(&widgets::wrapping(
+            item_head.append(&widgets::wrapping(
                 &trf("note {name}", &[("name", n)]),
                 &["t12", "muted"],
             ));
         }
+        self.center.append(&item_head);
 
-        // the source first
+        // the source first: its title 8 px over the cards
+        let source = vbox(8);
         let head = hbox(8);
         let caps = kit::caps(tr("Where it came from (the source first)"));
         super::approve::loose_caps(&caps);
@@ -1031,7 +1059,7 @@ impl ReviewPage {
                 &["xnote"],
             ));
         }
-        self.center.append(&head);
+        source.append(&head);
         let sources = widgets::flow(300, 10);
         match &d.fact {
             Some(a) if !a.evidence_detail.is_empty() => {
@@ -1043,12 +1071,14 @@ impl ReviewPage {
                 widgets::flow_add(&sources, &origin_card(d), 300);
             }
         }
-        self.center.append(&sources);
+        source.append(&sources);
+        self.center.append(&source);
 
         // a review about the vault (a link, a copy, a merge mark...) has no text that goes to memory: the person
         // opens the note and decides there, or rejects it here
         if d.fact.is_none() {
             let (vc, vb) = kit::section_card("review-vault", tr("What to decide"), None);
+            vc.add_css_class("rv-card");
             super::approve::loose_title(&vc);
             vb.append(&widgets::wrapping(
                 &trf(
@@ -1085,6 +1115,7 @@ impl ReviewPage {
             tr("Text that goes to memory"),
             Some(kit::soon_chip(tr("Editing waits for the service"))),
         );
+        tc.add_css_class("rv-card");
         super::approve::loose_title(&tc);
         let text = d
             .fact
@@ -1134,11 +1165,17 @@ impl ReviewPage {
     fn render_held(self: &Rc<Self>) {
         widgets::clear(&self.held_box);
         let held = self.held.borrow();
-        self.held_count.set_text(
-            &held
-                .as_ref()
-                .map_or_else(|| "—".to_owned(), |h| crate::vault_view::group(h.total)),
+        // no count while the service has not answered (never a guess)
+        let title = held.as_ref().map_or_else(
+            || tr("Quarantine").to_owned(),
+            |h| {
+                trf(
+                    "Quarantine · {n}",
+                    &[("n", crate::vault_view::group(h.total))],
+                )
+            },
         );
+        self.held_title.set_text(&title.to_uppercase());
         let Some(h) = &*held else { return };
         self.held_banner.set_child(Some(&{
             let b = hbox(8);
@@ -1161,29 +1198,48 @@ impl ReviewPage {
         }));
         self.held_banner
             .set_visible(self.layout.get() == Layout::Narrow && h.total > 0);
+        // the design's card: reason and date, the excerpt in two lines at most, where it came from
         for item in h.items.iter().take(2) {
-            let c = vbox(6);
+            let c = vbox(8);
             c.add_css_class("rv-held");
             let t = hbox(6);
             t.append(&icon("shield", 12, &["error-fg"]));
-            t.append(&widgets::ellipsized(
-                &queue::held_title(&item.reason),
-                &["rv-held-title"],
-            ));
+            let ht = widgets::ellipsized(&queue::held_title(&item.reason), &["rv-held-title"]);
+            line_height(&ht, 15);
+            t.append(&ht);
             t.append(&label(
                 &crate::dates::short(&item.created_at),
                 &["xnote", "tnum"],
             ));
             c.append(&t);
-            let ex = widgets::ellipsized(&crate::explore::shown(&item.excerpt), &["xmono", "t11"]);
+            // one paragraph in two 15 px lines (the height `.rv-excerpt label` gives it), the end ellipsized. An
+            // inscription asks for no width of its own: a wrapping label, measured for the height of the columns,
+            // would ask for its whole text's width and widen the side column past the design's 330 px
+            let ex = gtk::Inscription::new(Some(&queue::one_paragraph(&item.excerpt)));
+            ex.set_min_chars(1);
+            ex.set_nat_chars(1);
+            ex.set_min_lines(1);
+            ex.set_nat_lines(1);
+            ex.set_text_overflow(gtk::InscriptionOverflow::EllipsizeEnd);
+            ex.set_xalign(0.0);
+            ex.set_yalign(0.0);
+            ex.set_hexpand(true);
+            let lines = gtk::pango::AttrList::new();
+            lines.insert(gtk::pango::AttrInt::new_line_height_absolute(
+                15 * gtk::pango::SCALE,
+            ));
+            ex.set_attributes(Some(&lines));
             let exb = hbox(0);
             exb.add_css_class("rv-excerpt");
             exb.append(&ex);
             c.append(&exb);
-            c.append(&widgets::ellipsized(
+            let src = hbox(6);
+            src.append(&icon("doc", 11, &["muted-fg"]));
+            src.append(&widgets::ellipsized(
                 &queue::held_source(item).0,
                 &["xnote"],
             ));
+            c.append(&src);
             self.held_box.append(&c);
         }
     }
@@ -1200,6 +1256,42 @@ fn not_yet(tab: Tab) -> Option<&'static str> {
         )),
         _ => None,
     }
+}
+
+/// Chips 6 px apart at their own width, wrapped onto more lines when the space is short (never setting the column's
+/// minimum), the chips from `taint_from` on as the design's filled coral marks of outside content.
+pub(super) fn chips_flow(chips: &[crate::vm::Chip], taint_from: usize) -> gtk::Box {
+    let f = super::approve::wrap_row(6, 6);
+    for (i, c) in chips.iter().enumerate() {
+        let w = widgets::chip(c);
+        if i >= taint_from {
+            w.add_css_class("rv-taint");
+        }
+        f.append(&w);
+    }
+    f
+}
+
+/// The service's confidence as the design writes it: a mono figure, gold for a hypothesis and muted otherwise
+/// (12 px over the item, 11 px in a row).
+fn confidence_label(n: &str, tone: Tone, head: bool) -> gtk::Label {
+    let mut classes = vec!["rv-conf", "tnum"];
+    if head {
+        classes.push("head");
+    }
+    if tone == Tone::Warn {
+        classes.push("warn");
+    }
+    let l = label(n, &classes);
+    l.set_valign(gtk::Align::Center);
+    l
+}
+
+/// A card of the side column: the design's 12 px padding, 8 px under its title and between its rows.
+fn side_card(card: &gtk::Box, body: &gtk::Box) {
+    card.add_css_class("rv-card");
+    body.set_margin_top(8);
+    body.set_spacing(8);
 }
 
 /// A read-only field of the design's form: its label and the value in a dark box.
@@ -1220,6 +1312,8 @@ fn field(title: &str, value: &str) -> gtk::Box {
 fn origin_card(d: &ReviewDetail) -> gtk::Box {
     let card = vbox(8);
     card.add_css_class("card");
+    // the design's source card: 10 px inside its border
+    card.add_css_class("rv-origin");
     card.set_widget_name("review-origin");
     let head = hbox(8);
     let (ic, title, tone) = match d.item.reason.as_str() {

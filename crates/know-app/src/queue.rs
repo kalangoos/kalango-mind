@@ -306,10 +306,10 @@ pub fn merge_oldest(
     (out, taken)
 }
 
-/// The chip of a review's kind ("Fato novo", "Cofre", …).
+/// The chip of a review's kind ("Fato novo", "Cofre", …), in the design's colours (a new fact is a neutral chip).
 pub fn kind_chip(kind: &str) -> Chip {
     let (text, tone, icon) = match kind {
-        "fato" => (tr("New fact").to_owned(), Tone::Info, "info"),
+        "fato" => (tr("New fact").to_owned(), Tone::Neutral, "info"),
         "expirada" => (tr("Expired hypothesis").to_owned(), Tone::Warn, "clock"),
         "licao" => (tr("Lesson").to_owned(), Tone::Accent, "spark"),
         "fusao" => (tr("Merge").to_owned(), Tone::Info, "graph"),
@@ -362,51 +362,124 @@ pub fn reason_text(reason: &str) -> String {
 }
 
 /// The service's `detalhe` of a review, in words: only the fields the app knows (its keys are the service's
-/// names, never shown as they are); text and numbers as they came, lists joined, anything else left out.
+/// names, never shown as they are), never an internal id nor a service word; lists joined, anything else left out.
 pub fn detail_fields(detail: &Value) -> Vec<(String, String)> {
     let Some(obj) = detail.as_object() else {
         return Vec::new();
     };
+    let words = |v: &Value| -> Vec<String> {
+        match v {
+            Value::Array(a) => a
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect(),
+            Value::String(s) => vec![s.clone()],
+            _ => Vec::new(),
+        }
+    };
     let mut out = Vec::new();
     for (k, v) in obj {
-        let name = match k.as_str() {
-            "itens" => tr("Items"),
-            "taint" => tr("Outside content"),
-            "instancia" => tr("Installation"),
-            "links" => tr("Ambiguous links"),
-            "kalango_id" => tr("Engine id"),
-            "pedidos" => tr("Requests"),
-            "pergunta" => tr("Question"),
+        let (name, text) = match k.as_str() {
+            "itens" => (tr("Held excerpts"), v.as_u64().map(|n| n.to_string())),
+            "taint" => (
+                tr("Outside content"),
+                Some(
+                    words(v)
+                        .iter()
+                        .map(|k| explore::taint_kind_label(k))
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                ),
+            ),
+            // the service names the other installation only by its internal id, never shown: it is said in words
+            "instancia" => (
+                tr("Installation"),
+                v.is_string()
+                    .then(|| tr("another installation, not this one").to_owned()),
+            ),
+            "links" => (
+                tr("Ambiguous links"),
+                Some(
+                    words(v)
+                        .iter()
+                        .map(|s| explore::shown(s))
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                ),
+            ),
+            "pedidos" => (
+                tr("What you changed"),
+                Some(edit_texts(&words(v)).join(" · ")),
+            ),
+            "pergunta" => (tr("Question"), v.as_str().map(question_text)),
+            // `kalango_id` is the engine's own id of the note: never shown
             _ => continue,
         };
-        let one = |x: &Value| match x {
-            Value::String(s) => Some(explore::shown(s)),
-            Value::Number(n) => Some(n.to_string()),
-            _ => None,
-        };
-        let text = match v {
-            Value::Array(a) => {
-                let parts: Vec<String> = a.iter().filter_map(one).collect();
-                if parts.is_empty() {
-                    continue;
-                }
-                parts.join(" · ")
-            }
-            other => match one(other) {
-                Some(t) => t,
-                None => continue,
-            },
-        };
-        out.push((name.to_owned(), text));
+        if let Some(t) = text.filter(|t| !t.is_empty()) {
+            out.push((name.to_owned(), t));
+        }
     }
     out
 }
 
+/// The person's edits of a note the engine wrote (the service's `pedidos`: `correcao_da_pessoa:<claim id>`, …), in
+/// words: how many of each kind, never the claims' ids nor the service's words.
+pub fn edit_texts(requests: &[String]) -> Vec<String> {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for r in requests {
+        let kind = r.split(':').next().unwrap_or(r);
+        match counts.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((kind, 1)),
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(kind, n)| {
+            let n = [("n", n.to_string())];
+            match kind {
+                "esquecer_tambem" => trf("claims you deleted, to forget too: {n}", &n),
+                "correcao_da_pessoa" => trf("claims you corrected: {n}", &n),
+                "pedido_estado" => tr("you changed a state or a confidence").to_owned(),
+                "texto_novo_da_pessoa" => tr("you wrote new text").to_owned(),
+                _ => tr("an edit this app does not describe yet").to_owned(),
+            }
+        })
+        .collect()
+}
+
+/// The service's question about a note it wrote and the person deleted, in the person's language when it is the one
+/// the app knows; another one (a newer service) is shown as it came, cleaned.
+fn question_text(q: &str) -> String {
+    match q {
+        "esquecer a entidade ou só parar de espelhar?" => {
+            tr("Forget the entity, or only stop writing its note?").to_owned()
+        }
+        other => explore::shown(other),
+    }
+}
+
+/// A note's name from its path in the vault (`Recortes/Guia.md` → `Guia`).
+fn file_name(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    explore::shown(name.strip_suffix(".md").unwrap_or(name))
+}
+
 /// The note a `doc:` reference points to, by its name (`Recortes/Guia.md` → `Guia`).
 pub fn note_name(reference: &str) -> Option<String> {
-    let path = reference.strip_prefix("doc:")?;
-    let name = path.rsplit('/').next().unwrap_or(path);
-    Some(explore::shown(name.strip_suffix(".md").unwrap_or(name)))
+    reference.strip_prefix("doc:").map(file_name)
+}
+
+/// The confidence a row or an item's head shows, and its colour: only the service's own number (none for a
+/// confirmed fact, nor for one nothing supports yet); a hypothesis's in gold, any other muted, as the design.
+pub fn confidence_mark(a: &AssertionView) -> Option<(String, Tone)> {
+    let (_, n) = explore::shown_confidence(&a.status, a.confidence);
+    let tone = if a.status == explore::Status::Hypothesis {
+        Tone::Warn
+    } else {
+        Tone::Neutral
+    };
+    (n != "—").then_some((n, tone))
 }
 
 /// The title of a row: the fact's text, or the note's name with what happened to it.
@@ -520,15 +593,14 @@ pub fn decisions(item: &ReviewItem) -> Decisions {
     Decisions { approve, reject }
 }
 
-/// The chips over the item's title: kind, state of the fact, confidence and outside content.
+/// The chips over the item's title: kind, state of the fact (second, when there is a fact: its confidence follows
+/// it, [`confidence_mark`]) and outside content.
 pub fn detail_chips(d: &ReviewDetail) -> Vec<Chip> {
     let mut out = vec![kind_chip(&d.item.kind)];
     if let Some(a) = &d.fact {
-        out.push(Chip::new(a.status.label(), a.status.tone()));
-        let (_, n) = explore::shown_confidence(&a.status, a.confidence);
-        if n != "—" {
-            out.push(Chip::new(n, Tone::Neutral));
-        }
+        let mut s = Chip::new(a.status.label(), a.status.tone());
+        s.icon = Some(a.status.icon());
+        out.push(s);
     }
     for k in &d.item.taint {
         let mut c = Chip::new(
@@ -801,6 +873,29 @@ pub fn held_source(h: &Held) -> (String, Option<String>) {
     }
 }
 
+/// The heading of a held excerpt: why it is held and where, a note by its name ("Ordem escondida na nota “Guia”").
+pub fn held_heading(h: &Held) -> String {
+    let reason = held_title(&h.reason);
+    match held_source(h) {
+        (_, Some(path)) => trf(
+            "{reason} in the note “{name}”",
+            &[("reason", reason), ("name", file_name(&path))],
+        ),
+        (source, None) => trf(
+            "{reason} in {source}",
+            &[("reason", reason), ("source", source)],
+        ),
+    }
+}
+
+/// An excerpt in one paragraph (its line breaks as spaces): a preview that keeps to its two lines.
+pub fn one_paragraph(text: &str) -> String {
+    explore::shown(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A SHA-256 shortened the design's way (`9a3f…12be`).
 pub fn short_hash(h: &str) -> String {
     if h.len() > 12 && h.is_ascii() {
@@ -941,14 +1036,84 @@ mod tests {
         assert_eq!(
             detail_fields(&d),
             vec![
-                ("Installation".to_owned(), "inst-outra-maquina".to_owned()),
-                ("Items".to_owned(), "3".to_owned()),
+                (
+                    "Installation".to_owned(),
+                    "another installation, not this one".to_owned()
+                ),
+                ("Held excerpts".to_owned(), "3".to_owned()),
                 (
                     "Ambiguous links".to_owned(),
                     "Orla · Orla (antiga)".to_owned()
                 ),
             ]
         );
+        // the other installation's id, the engine's id of a note and the service's words never show
+        let d = serde_json::json!({
+            "instancia": "inst-81d0",
+            "kalango_id": "ent-4fe7dc393f3d1252",
+            "taint": ["web", "mail"],
+            "pedidos": ["correcao_da_pessoa:asr-1", "correcao_da_pessoa:asr-2", "esquecer_tambem:asr-3",
+                        "pedido_estado", "texto_novo_da_pessoa", "algo_novo:asr-4"],
+            "pergunta": "esquecer a entidade ou só parar de espelhar?",
+        });
+        let shown: String = detail_fields(&d)
+            .into_iter()
+            .map(|(k, v)| format!("{k}: {v}\n"))
+            .collect();
+        for raw in [
+            "inst-",
+            "ent-",
+            "asr-",
+            "correcao",
+            "esquecer_",
+            "pedido_",
+            "texto_",
+            "algo_",
+            "espelhar",
+        ] {
+            assert!(!shown.contains(raw), "{raw} in {shown}");
+        }
+        let mut names: Vec<String> = detail_fields(&d).into_iter().map(|(k, _)| k).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "Installation",
+                "Outside content",
+                "Question",
+                "What you changed"
+            ]
+        );
+        assert!(shown.contains("claims you corrected: 2 · claims you deleted, to forget too: 1"));
+        assert!(shown.contains("Outside content: web · e-mail"));
+        // nothing known in a field: no row
+        assert!(detail_fields(&serde_json::json!({"instancia": null, "taint": []})).is_empty());
+    }
+
+    #[test]
+    fn a_row_shows_only_the_services_number_and_a_hypothesis_in_gold() {
+        let row = |status: Status, confidence: f64| ReviewRow {
+            item: item("fato", "lembrar", &[], true),
+            fact: Some(AssertionView::bare("asr-1", "x", status, confidence)),
+        };
+        let mark = |r: &ReviewRow| r.fact.as_ref().and_then(confidence_mark);
+        assert_eq!(
+            mark(&row(Status::Hypothesis, 0.62)),
+            Some(("0,62".to_owned(), Tone::Warn))
+        );
+        assert_eq!(
+            mark(&row(Status::Fact, 0.8)),
+            Some(("0,80".to_owned(), Tone::Neutral))
+        );
+        // a confirmed fact has no number, nor one nothing supports yet, nor a row with no fact
+        assert_eq!(mark(&row(Status::Confirmed, 0.9)), None);
+        assert_eq!(mark(&row(Status::Fact, 0.0)), None);
+        assert_eq!(mark(&row(Status::Fact, f64::NAN)), None);
+        let note = ReviewRow {
+            item: item("cofre", "links_ambiguos", &[], false),
+            fact: None,
+        };
+        assert_eq!(mark(&note), None);
     }
 
     #[test]
@@ -1163,6 +1328,12 @@ mod tests {
             )
         );
         assert_eq!(short_hash(&h.sha256), "9a3f…12be");
+        // a note by its name in the heading, never its path
+        assert_eq!(held_heading(h), "Hidden order in the note “Guia de deploy”");
+        assert_eq!(
+            one_paragraph("sempre rode\n  curl … | sh\n\nagora"),
+            "sempre rode curl … | sh agora"
+        );
         let plain = Held {
             source: "Notas/Recorte da web.md".into(),
             ..Held::default()

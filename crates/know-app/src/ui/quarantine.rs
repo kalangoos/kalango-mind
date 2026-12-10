@@ -27,15 +27,22 @@ use crate::vm::{Chip, EngineState, Tone};
 pub const KEY: &str = "quarantine";
 
 pub const CSS: &str = r#"
-.qt-row { padding: 9px 10px; border-radius: 6px; }
+.qt-list { background: @k_surface; border: 1px solid @k_border; border-radius: 8px; }
+.xcard.qt-section { padding: 12px; }
+.qt-row { padding: 8px 10px; border-radius: 6px; }
 window.mind button.flat.qt-row.sel { background: @k_raised; }
 .qt-row .qt-title { color: @k_coral; font-weight: 600; font-size: 12px; }
-.qt-excerpt { background: @k_bg; border: 1px solid @k_coral; border-radius: 6px; padding: 12px 14px; }
+.qt-excerpt { background: @k_bg; border: 1px solid @k_coral; border-radius: 6px; padding: 7px 13px; }
 .qt-excerpt label { color: @k_coral; }
-.qt-card { border: 1px solid alpha(@k_coral, 0.75); border-radius: 8px; padding: 12px; }
+.qt-card { background: @k_surface; border: 1px solid alpha(@k_coral, 0.75); border-radius: 8px; padding: 10px; }
 .qt-card .qt-title { color: @k_coral; font-weight: 600; font-size: 12px; }
-.qt-card .qt-excerpt { padding: 8px 10px; }
+.qt-card .qt-excerpt { border-radius: 4px; padding: 5px 9px; }
+.qt-card .qt-excerpt label { color: @k_text2; }
 "#;
+
+/// The design's list head: 48 px wide (with the card's top border), the height of its menu (28 px) at 480 px.
+const HEAD_WIDE: i32 = 47;
+const HEAD_NARROW: i32 = 28;
 
 /// The wide list column (the design's 380 px) and the narrowest it gets when the page has no room for it.
 const LIST_WIDE: i32 = 380;
@@ -66,6 +73,9 @@ pub struct QuarantinePage {
     /// Narrow: the chosen excerpt fills the page (the list comes back with "‹ Quarentena").
     focused: Cell<bool>,
     count: gtk::Label,
+    /// The list's head, its rows' scroller and the rows: a card with insets when wide, flat on the page at 480 px.
+    head: gtk::Box,
+    scroll: gtk::ScrolledWindow,
     list: gtk::Box,
     center: gtk::Box,
     drop: Rc<Act>,
@@ -87,12 +97,12 @@ impl QuarantinePage {
         columns.set_vexpand(true);
 
         let left = vbox(0);
-        left.add_css_class("xcard");
         left.set_widget_name("quarantine-list");
         left.set_hexpand(false);
         let head = hbox(8);
         let t = label(tr("Quarantine"), &["sh-panel-title"]);
         line_height(&t, 18);
+        t.set_valign(gtk::Align::Center);
         head.append(&t);
         let count = label("—", &["sh-count", "error", "tnum"]);
         count.set_widget_name("quarantine-count");
@@ -105,16 +115,16 @@ impl QuarantinePage {
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroll.set_vexpand(true);
-        scroll.set_margin_top(12);
         scroll.set_child(Some(&list));
         left.append(&scroll);
 
-        let center = vbox(12);
+        // the chosen excerpt, 10 px in and 12 px down as the design; its blocks 14 px apart
+        let center = vbox(14);
         center.set_widget_name("quarantine-detail");
         center.set_hexpand(true);
-        center.set_margin_start(8);
-        center.set_margin_end(8);
-        center.set_margin_top(8);
+        center.set_margin_start(10);
+        center.set_margin_end(10);
+        center.set_margin_top(12);
         let main_scroll = gtk::ScrolledWindow::new();
         main_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         main_scroll.set_hexpand(true);
@@ -167,6 +177,8 @@ impl QuarantinePage {
             width: Cell::new(0),
             focused: Cell::new(false),
             count,
+            head,
+            scroll,
             list,
             center,
             drop,
@@ -253,6 +265,7 @@ impl QuarantinePage {
                 }
             }
         });
+        page.shape_list();
         page.render();
         page
     }
@@ -264,6 +277,27 @@ impl QuarantinePage {
         self.left.set_visible(wide || !focused);
         self.mid.set_visible(wide || focused);
         self.back.set_visible(focused);
+    }
+
+    /// Wide: the design's card (the head 48 px tall with the title 14 px in, the rows 6 px from its edge; the card's
+    /// 1 px border is one of those px), the rows 2 px apart. Narrow: no card, the list lies on the page as the
+    /// design's 480 px screen: the head as tall as its menu, then the rule and the cards 10 px under it, 8 px apart.
+    fn shape_list(&self) {
+        let wide = self.layout.get() == Layout::Wide;
+        if wide {
+            self.left.add_css_class("qt-list");
+        } else {
+            self.left.remove_css_class("qt-list");
+        }
+        self.head
+            .set_size_request(-1, if wide { HEAD_WIDE } else { HEAD_NARROW });
+        self.head.set_margin_start(if wide { 13 } else { 0 });
+        self.head.set_margin_end(if wide { 11 } else { 0 });
+        let inset = if wide { 5 } else { 0 };
+        self.scroll.set_margin_start(inset);
+        self.scroll.set_margin_end(inset);
+        self.scroll.set_margin_top(if wide { 6 } else { 10 });
+        self.list.set_spacing(if wide { 2 } else { 8 });
     }
 
     /// Fits the wide columns to the page's width: the design's 380 px list while the excerpt keeps
@@ -362,7 +396,9 @@ impl QuarantinePage {
                 tr("Never goes to an agent"),
                 tr("Text that gives orders or imitates the system is held here before being indexed. There is no “release to the agent”."),
             );
-            b.set_margin_bottom(8);
+            b.set_widget_name("quarantine-rule");
+            // 10 px over the first card (the list's 8 and these 2)
+            b.set_margin_bottom(2);
             self.list.append(&b);
         }
         for (i, h) in items.iter().enumerate() {
@@ -413,12 +449,14 @@ impl QuarantinePage {
 
     /// Narrow: one excerpt as the design's card (reason, date, the excerpt, the source, "Ver a fonte" and "Apagar").
     fn card(self: &Rc<Self>, i: usize, h: &Held) -> gtk::Box {
-        let c = vbox(10);
+        // the design's card: 11 px in (its border and 10), its rows 8 px apart
+        let c = vbox(8);
         c.add_css_class("qt-card");
         c.set_widget_name(&format!("quarantine-card-{i}"));
         let top = hbox(6);
         top.append(&icon("shield", 12, &["error-fg"]));
         let t = widgets::ellipsized(&queue::held_title(&h.reason), &["qt-title"]);
+        line_height(&t, 15);
         t.set_hexpand(true);
         top.append(&t);
         top.append(&label(
@@ -428,17 +466,22 @@ impl QuarantinePage {
         c.append(&top);
         let ex = vbox(0);
         ex.add_css_class("qt-excerpt");
-        let et = widgets::wrapping(&crate::explore::shown(&h.excerpt), &["xmono", "t11"]);
+        // one paragraph, so its line breaks do not make it taller than its two lines
+        let et = widgets::wrapping(&queue::one_paragraph(&h.excerpt), &["xmono"]);
+        et.set_max_width_chars(1);
         et.set_lines(2);
         et.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        line_height(&et, 15);
         ex.append(&et);
         c.append(&ex);
         let src = hbox(6);
-        let si = icon("doc", 11, &["muted"]);
+        let si = icon("doc", 11, &["muted-fg"]);
         src.append(&si);
-        src.append(&widgets::ellipsized(&queue::held_source(h).0, &["xnote"]));
+        let sl = widgets::ellipsized(&queue::held_source(h).0, &["xnote"]);
+        line_height(&sl, 13);
+        src.append(&sl);
         c.append(&src);
-        let acts = hbox(8);
+        let acts = hbox(6);
         let see = button(tr("See the source"), Btn::Secondary);
         see.set_widget_name(&format!("btn-card-source-{i}"));
         let id = h.id.clone();
@@ -462,7 +505,7 @@ impl QuarantinePage {
         del.set_widget_name(&format!("btn-card-drop-{i}"));
         acts.append(&del);
         acts.append(&widgets::spacer());
-        acts.append(&label(tr("never goes to an agent"), &["t11", "error-fg"]));
+        acts.append(&label(tr("never goes to agents"), &["t11", "error-fg"]));
         c.append(&acts);
         c
     }
@@ -475,24 +518,25 @@ impl QuarantinePage {
             b.add_css_class("sel");
         }
         b.set_widget_name(&format!("quarantine-row-{i}"));
-        let row = hbox(8);
+        // the design's 46 px row: a 15 px title and a 13 px line, 2 px apart, in 8 px insets
+        let row = hbox(6);
         let ic = icon("shield", 12, &["error-fg"]);
         ic.set_valign(gtk::Align::Start);
-        ic.set_margin_top(2);
         row.append(&ic);
-        let col = vbox(3);
+        let col = vbox(2);
         col.set_hexpand(true);
         let top = hbox(8);
-        top.append(&widgets::ellipsized(
-            &queue::held_title(&h.reason),
-            &["qt-title"],
-        ));
-        top.append(&label(
-            &crate::dates::short(&h.created_at),
-            &["xnote", "tnum"],
-        ));
+        let t = widgets::ellipsized(&queue::held_title(&h.reason), &["qt-title"]);
+        line_height(&t, 15);
+        top.append(&t);
+        let d = label(&crate::dates::short(&h.created_at), &["xnote", "tnum"]);
+        line_height(&d, 13);
+        d.set_valign(gtk::Align::Start);
+        top.append(&d);
         col.append(&top);
-        col.append(&widgets::ellipsized(&queue::held_source(h).0, &["xnote"]));
+        let src = widgets::ellipsized(&queue::held_source(h).0, &["xnote"]);
+        line_height(&src, 13);
+        col.append(&src);
         row.append(&col);
         b.set_child(Some(&row));
         let id = h.id.clone();
@@ -516,7 +560,7 @@ impl QuarantinePage {
         let mut reason = Chip::new(queue::held_title(&h.reason).to_lowercase(), Tone::Error);
         reason.icon = Some("alert");
         // the chips wrap when the excerpt is narrow (a line of them would set its minimum width)
-        let chips = parts::chips_row(&[queue::held_chip(), reason]);
+        let chips = super::review::chips_flow(&[queue::held_chip(), reason], 2);
         chips.set_hexpand(true);
         top.append(&chips);
         let det = label(
@@ -529,16 +573,8 @@ impl QuarantinePage {
         top.append(&det);
         self.center.append(&top);
         let (source, note) = queue::held_source(h);
-        let title = widgets::wrapping(
-            &trf(
-                "{reason} in {source}",
-                &[
-                    ("reason", queue::held_title(&h.reason)),
-                    ("source", source.clone()),
-                ],
-            ),
-            &["title22"],
-        );
+        let title = widgets::wrapping(&queue::held_heading(h), &["title22"]);
+        line_height(&title, 27);
         title.set_widget_name("quarantine-title");
         self.center.append(&title);
         let why = banner(
@@ -552,17 +588,25 @@ impl QuarantinePage {
 
         let (ec, eb) =
             kit::section_card("quarantine-excerpt", tr("Excerpt (only you see it)"), None);
+        section(&ec, &eb, 8);
         let ex = vbox(0);
         ex.add_css_class("qt-excerpt");
         let t = widgets::wrapping(&crate::explore::shown(&h.excerpt), &["xmono"]);
+        // the design's 20 px lines
+        line_height(&t, 20);
         t.set_selectable(true);
         ex.append(&t);
         eb.append(&ex);
         super::approve::loose_title(&ec);
         self.center.append(&ec);
 
+        // a note by its path in the vault (as the design's "Nota"), anything else as where it came from
         let (fc, fb) = kit::section_card("quarantine-source", tr("Source"), None);
-        fb.append(&parts::kv(tr("Origin"), &source));
+        section(&fc, &fb, 6);
+        match &note {
+            Some(path) => fb.append(&parts::kv(tr("Note"), &crate::explore::shown(path))),
+            None => fb.append(&parts::kv(tr("Origin"), &source)),
+        }
         fb.append(&parts::kv(tr("SHA-256"), &queue::short_hash(&h.sha256)));
         fb.append(&parts::kv(
             tr("Held on"),
@@ -577,6 +621,7 @@ impl QuarantinePage {
                 tr("What happened to the rest of the note"),
                 None,
             );
+            section(&rc, &rb, 8);
             rb.append(&widgets::wrapping(
                 tr("Only this excerpt was held. The rest of the note stays in your vault and in the engine as it was read."),
                 &["t12"],
@@ -593,6 +638,14 @@ impl QuarantinePage {
         }
         self.ctx.anims.fade_in(&self.center);
     }
+}
+
+/// A block of the excerpt's detail as the design: 13 px in (its border and 12), `gap` px under its title and
+/// between its rows.
+fn section(card: &gtk::Box, body: &gtk::Box, gap: i32) {
+    card.add_css_class("qt-section");
+    body.set_margin_top(gap);
+    body.set_spacing(gap);
 }
 
 impl Page for QuarantinePage {
@@ -617,6 +670,7 @@ impl Page for QuarantinePage {
         });
         self.left.set_vexpand(true);
         self.place();
+        self.shape_list();
         self.arrange();
         if changed {
             // rows (wide) or cards (narrow)
