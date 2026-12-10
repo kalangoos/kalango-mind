@@ -239,6 +239,7 @@ struct Shell {
     small_icon: gtk::Image,
     crumb: gtk::Label,
     search: gtk::Box,
+    entry: gtk::Entry,
     /// The search field's holder, the widget that moves between the toolbar and the narrow search row.
     search_holder: gtk::Box,
     toolbar: gtk::Box,
@@ -548,7 +549,7 @@ pub fn build(
     search_row.set_widget_name("search-row");
     search_row.set_margin_start(10);
     search_row.set_margin_end(10);
-    search_row.set_margin_bottom(8);
+    search_row.set_margin_bottom(10);
     search_row.set_visible(false);
     search.set_size_request(-1, 32);
     search.set_hexpand(false);
@@ -700,6 +701,7 @@ pub fn build(
         small_icon,
         crumb,
         search,
+        entry: entry.clone(),
         search_holder,
         toolbar,
         toolbar_gap,
@@ -811,17 +813,34 @@ pub fn build(
     }
     {
         // Ctrl K: the search field, from anywhere in the window
-        let e2 = entry.clone();
+        let s = Rc::downgrade(&shell);
         let sc = gtk::ShortcutController::new();
         sc.set_scope(gtk::ShortcutScope::Global);
         sc.add_shortcut(gtk::Shortcut::new(
             gtk::ShortcutTrigger::parse_string("<Control>k"),
             Some(gtk::CallbackAction::new(move |_, _| {
-                e2.grab_focus();
+                if let Some(s) = s.upgrade() {
+                    s.focus_search();
+                }
                 glib::Propagation::Stop
             })),
         ));
         window.add_controller(sc);
+    }
+    {
+        // the narrow search row follows the page on screen: the results have it, a detail or the first use not
+        let s = Rc::downgrade(&shell);
+        shell.stack.connect_visible_child_name_notify(move |_| {
+            if let Some(s) = s.upgrade() {
+                s.place_search(s.ctx.layout.get() == Layout::Wide);
+            }
+        });
+        let s = Rc::downgrade(&shell);
+        shell.explorer.connect_page_changed(move || {
+            if let Some(s) = s.upgrade() {
+                s.place_search(s.ctx.layout.get() == Layout::Wide);
+            }
+        });
     }
     {
         let s = Rc::downgrade(&shell);
@@ -904,11 +923,71 @@ pub fn build(
     {
         shell.show_toast(&t, Tone::Ok);
     }
+    // only for the captures: the tooltip of the widget named here, drawn where it would open, to see the tooltips'
+    // look without a pointer
+    if let Some(name) = std::env::var("KALANGO_MIND_DICA_DE_TESTE")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+    {
+        show_tooltip_sample(&over, &name);
+    }
     ctx.refresh();
     window.present();
     // the shell lives as long as the window (its callbacks hold weak references)
     std::mem::forget(shell);
     window
+}
+
+/// Capture aid (`KALANGO_MIND_DICA_DE_TESTE=<widget name>`): once the page has its data, the tooltip of that widget
+/// drawn under it, inside the window. A real tooltip is a surface of its own that an in-window capture does not see;
+/// this one is a `tooltip` node with the same child (`box` › `label`) under the same window, so the same rules draw
+/// it. Says on stderr when the widget is not on screen or has no tooltip.
+fn show_tooltip_sample(over: &gtk::Overlay, name: &str) {
+    fn find(w: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+        if w.widget_name() == name && w.is_mapped() {
+            return Some(w.clone());
+        }
+        let mut c = w.first_child();
+        while let Some(ch) = c {
+            if let Some(found) = find(&ch, name) {
+                return Some(found);
+            }
+            c = ch.next_sibling();
+        }
+        None
+    }
+    let over = over.clone();
+    let name = name.to_owned();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+        let root: gtk::Widget = over.clone().upcast();
+        let Some((text, bounds)) =
+            find(&root, &name).and_then(|w| Some((w.tooltip_text()?, w.compute_bounds(&root)?)))
+        else {
+            eprintln!("kalango-mind-app: {name} is not on screen or has no tooltip");
+            return;
+        };
+        let tip = gtk::Box::builder()
+            .css_name("tooltip")
+            .css_classes(["background"])
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .can_target(false)
+            .build();
+        tip.set_widget_name("tooltip-sample");
+        let inner = hbox(0);
+        let l = gtk::Label::new(Some(&text));
+        l.set_wrap(true);
+        l.set_max_width_chars(70);
+        l.set_xalign(0.0);
+        inner.append(&l);
+        tip.append(&inner);
+        over.add_overlay(&tip);
+        // where GTK opens it: under the widget, inside the window
+        let (_, nat) = tip.preferred_size();
+        let room = over.width() - nat.width() - 4;
+        tip.set_margin_start((bounds.x() as i32).clamp(0, room.max(0)));
+        tip.set_margin_top((bounds.y() + bounds.height()) as i32 + 4);
+    });
 }
 
 /// A destination whose screen is not built yet: said plainly, never with made-up data.
@@ -1061,12 +1140,35 @@ impl Shell {
         self.search.set_hexpand(!wide);
         holder.set_hexpand(!wide);
         parts::set_give_way(holder, 0, if wide { SEARCH_WIDTH } else { -1 });
-        // the design's narrow state pages have no search row; the Explorador with data does
-        let has_data = matches!(
+        self.search_row
+            .set_visible(!wide && self.results_on_screen());
+    }
+
+    /// Whether the Explorador's results are on screen: the only narrow page the design gives the search row (its
+    /// state pages, the fact's detail, the first use and every other page have none).
+    fn results_on_screen(&self) -> bool {
+        matches!(
             &*self.ctx.state.borrow(),
             EngineState::Ready { empty: false }
-        ) && self.section.get() == Section::Explorer;
-        self.search_row.set_visible(!wide && has_data);
+        ) && self.section.get() == Section::Explorer
+            && self.stack.visible_child_name().as_deref() == Some(Section::Explorer.key())
+            && self.explorer.shows_results()
+    }
+
+    /// Ctrl K: the search field. On a narrow window only the results have it, so from anywhere else (with data) it
+    /// leads back to them first, as typing in it would.
+    fn focus_search(self: &Rc<Self>) {
+        let wide = self.ctx.layout.get() == Layout::Wide;
+        let ready = matches!(
+            &*self.ctx.state.borrow(),
+            EngineState::Ready { empty: false }
+        );
+        if !wide && ready && !self.results_on_screen() {
+            self.navigate(Section::Explorer);
+            self.explorer.back_to_results();
+            self.place_search(wide);
+        }
+        self.entry.grab_focus();
     }
 
     fn dispatch(self: &Rc<Self>, r: Resp) {

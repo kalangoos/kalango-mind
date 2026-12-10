@@ -144,6 +144,24 @@ impl Explorer {
         }
     }
 
+    /// Whether the results are on screen (not a detail page, not a state body): the only page whose narrow design
+    /// has the search row.
+    pub fn shows_results(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("browse")
+    }
+
+    /// Leaves a detail page for the results (Ctrl K on a narrow window, where only the results have the field).
+    pub fn back_to_results(self: &Rc<Self>) {
+        if self.detail_open.get() {
+            self.close_detail();
+        }
+    }
+
+    /// Calls `f` whenever the page on screen changes (results, detail, state).
+    pub fn connect_page_changed(&self, f: impl Fn() + 'static) {
+        self.stack.connect_visible_child_name_notify(move |_| f());
+    }
+
     fn shown_ready(&self) -> bool {
         matches!(
             &*self.ctx.state.borrow(),

@@ -1,7 +1,7 @@
 //! The Explorador with data (docs/TELAS.md §3.1 item 1): results list on the left, the Grafo / Lista tabs with the
-//! filter bar in the middle and the node inspector on the right (stacked on a narrow window: tabs and filters on top,
-//! inspector below). The graph is another slice: its tab says so. Every call goes through the worker with a
-//! generation, so an old answer never replaces a newer one.
+//! filter bar in the middle and the node inspector on the right (stacked on a narrow window: one line of filters on
+//! top, the list, the inspector below). The graph is another slice: its tab says so. Every call goes through the
+//! worker with a generation, so an old answer never replaces a newer one.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -43,6 +43,9 @@ pub type OpenDetail = Rc<dyn Fn(String, Trail)>;
 /// The inspector's width in the wide design, and how far it narrows when the middle is short of room.
 const INSPECTOR_WIDTH: i32 = 360;
 const INSPECTOR_FLOOR: i32 = 280;
+
+/// The inspector's height on a narrow window (the design's sheet under the list).
+const NARROW_INSPECTOR_HEIGHT: i32 = 240;
 
 /// Below this window width the list column gives way (the cards of the middle tab carry the same rows).
 const COMPACT_BELOW: i32 = 1000;
@@ -117,6 +120,18 @@ pub struct Browse {
     /// The same line under the cards, for when the results column gives way.
     footer: gtk::Label,
     filter_ui: Vec<FilterUi>,
+    /// The filter bar and what changes in it on a narrow window: the tabs step aside, "Escopo" and "Com taint" go
+    /// behind "Mais" (the narrow design keeps one line: Tipo, Estado, Tempo, Fonte).
+    bar: gtk::Box,
+    tabs_box: gtk::Box,
+    tab_graph: gtk::ToggleButton,
+    tab_list: gtk::ToggleButton,
+    /// The graph tab was on when the window narrowed (the narrow page has the list only): back on when it widens.
+    graph_before_narrow: Cell<bool>,
+    taint: gtk::Box,
+    more: gtk::MenuButton,
+    /// The scope filter's rows inside "Mais" (the same rows as its own menu).
+    more_scope: gtk::Box,
     inspector_col: gtk::Box,
     /// The inspector's holder: the design's 360 px when there is room, down to [`INSPECTOR_FLOOR`] when there is not.
     inspector_holder: gtk::Box,
@@ -222,7 +237,7 @@ fn wrap_line_height(line: &[(gtk::Widget, i32)]) -> i32 {
 
 /// A box whose children keep their natural width and wrap onto more lines when they do not fit (a FlowBox would
 /// line them up in columns and stretch them).
-fn wrap_row(gap_x: i32, gap_y: i32) -> gtk::Box {
+pub(super) fn wrap_row(gap_x: i32, gap_y: i32) -> gtk::Box {
     let b = hbox(0);
     b.set_layout_manager(Some(wrap::WrapLayout::new(gap_x, gap_y)));
     b
@@ -354,6 +369,59 @@ fn filter_button(
     (mb, value, menu)
 }
 
+/// "Mais" (narrow only): the scope filter's rows and the "Com taint" switch, which do not fit the narrow design's one
+/// line of filters. Returns the button and the box the scope rows go in.
+fn more_button(taint_why: &str) -> (gtk::MenuButton, gtk::Box) {
+    let mb = gtk::MenuButton::new();
+    mb.add_css_class("filter");
+    mb.set_widget_name("filter-more");
+    mb.set_valign(gtk::Align::Center);
+    mb.set_always_show_arrow(false);
+    mb.set_tooltip_text(Some(tr("Scope and outside content")));
+    let row = hbox(5);
+    row.append(&label(tr("More"), &["t12", "muted"]));
+    let chev = icon("chevdown", 8, &["muted-fg"]);
+    chev.set_valign(gtk::Align::Center);
+    row.append(&chev);
+    mb.set_child(Some(&row));
+    let menu = vbox(2);
+    menu.add_css_class("filter-menu");
+    menu.set_widget_name("filter-more-menu");
+    menu.append(&label(&Facet::Scope.title(), &["menu-section"]));
+    let scope = vbox(2);
+    menu.append(&scope);
+    let line = hbox(0);
+    line.add_css_class("xdivider");
+    line.set_margin_top(4);
+    line.set_margin_bottom(4);
+    menu.append(&line);
+    let taint = hbox(8);
+    taint.set_margin_start(10);
+    taint.set_margin_end(10);
+    let sw = gtk::Switch::new();
+    sw.set_active(true);
+    sw.set_sensitive(false);
+    sw.set_valign(gtk::Align::Center);
+    taint.append(&sw);
+    taint.append(&label(tr("With taint"), &["t12", "text2"]));
+    taint.append(&widgets::spacer());
+    taint.append(&kit::soon_chip(taint_why));
+    menu.append(&taint);
+    let note = widgets::wrapping(taint_why, &["t11", "muted"]);
+    note.set_max_width_chars(1);
+    note.set_margin_start(10);
+    note.set_margin_end(10);
+    note.set_margin_top(4);
+    note.set_margin_bottom(6);
+    menu.append(&note);
+    let pop = gtk::Popover::new();
+    pop.set_has_arrow(false);
+    pop.set_child(Some(&menu));
+    mb.set_popover(Some(&pop));
+    mb.set_visible(false);
+    (mb, scope)
+}
+
 /// A row of a filter's menu: a check mark (or its empty place) and the words.
 fn menu_row(text: &str, checked: bool) -> gtk::Button {
     let item = gtk::Button::new();
@@ -419,6 +487,10 @@ impl Browse {
         let stack = gtk::Stack::new();
         stack.set_hexpand(true);
         stack.set_vexpand(true);
+        // sized by the tab on screen: the other one (the graph's notice on a narrow window, where its tab steps
+        // aside) must not hold the window taller than its content
+        stack.set_vhomogeneous(false);
+        stack.set_hhomogeneous(false);
         let cards = vbox(8);
         cards.set_widget_name("result-cards");
         cards.set_margin_end(2);
@@ -493,6 +565,8 @@ impl Browse {
         taint.append(&kit::soon_chip(why));
         taint.set_tooltip_text(Some(why));
         bar.append(&taint);
+        let (more, more_scope) = more_button(why);
+        bar.append(&more);
         center.append(&bar);
         center.append(&stack);
 
@@ -536,6 +610,14 @@ impl Browse {
             cards,
             footer,
             filter_ui,
+            bar,
+            tabs_box,
+            tab_graph: tabs[0].clone(),
+            tab_list: tabs[1].clone(),
+            graph_before_narrow: Cell::new(false),
+            taint,
+            more,
+            more_scope,
             inspector_col,
             inspector_holder,
             inspector,
@@ -590,15 +672,22 @@ impl Browse {
         ));
         self.inspector_col.set_hexpand(narrow);
         self.inspector_holder.set_hexpand(narrow);
-        self.inspector_holder.set_vexpand(narrow);
+        // narrow: the design's inspector sheet is 240 px tall under the list, which takes the rest
+        self.inspector_holder.set_vexpand(false);
         self.list_col.set_hexpand(false);
-        self.inspector_col.set_vexpand(narrow);
+        self.inspector_col.set_vexpand(false);
+        parts::set_give_way_height(
+            &self.inspector_holder,
+            narrow.then_some(NARROW_INSPECTOR_HEIGHT),
+        );
+        self.center.set_spacing(if narrow { 10 } else { 8 });
         if narrow {
             parts::set_give_way(&self.inspector_holder, 0, -1);
         } else {
             parts::set_give_way(&self.inspector_holder, INSPECTOR_FLOOR, INSPECTOR_WIDTH);
         }
         self.center.set_vexpand(true);
+        self.arrange_filters(narrow);
         // narrow: the cards keep some room under the filters, the inspector takes the rest
         self.stack
             .set_size_request(-1, if narrow { 150 } else { -1 });
@@ -606,6 +695,40 @@ impl Browse {
         self.sync_filter_values();
         self.arrange_foot();
         self.sync_inspector_frame();
+    }
+
+    /// The narrow design's one line of filters (never two lines, never a sideways scroll): no tabs, since the list is
+    /// the page; Tipo, Estado, Tempo, Fonte in its order; "Mais" with the scope and "Com taint". Wide: the tabs, the
+    /// five filters in the wide design's order and the switch.
+    fn arrange_filters(&self, narrow: bool) {
+        self.tabs_box.set_visible(!narrow);
+        if narrow && !self.tab_list.is_active() {
+            self.graph_before_narrow.set(true);
+            self.tab_list.set_active(true);
+        } else if !narrow && self.graph_before_narrow.replace(false) {
+            self.tab_graph.set_active(true);
+        }
+        self.taint.set_visible(!narrow);
+        self.more.set_visible(narrow);
+        let button = |slot: FilterSlot| {
+            self.filter_ui
+                .iter()
+                .find(|u| u.slot == slot)
+                .map(|u| u.button.clone())
+        };
+        if let Some(scope) = button(FilterSlot::Facet(Facet::Scope)) {
+            scope.set_visible(!narrow);
+        }
+        let before = if narrow {
+            FilterSlot::Facet(Facet::State)
+        } else {
+            FilterSlot::Facet(Facet::Source)
+        };
+        if let (Some(time), Some(prev)) = (button(FilterSlot::Recorded), button(before)) {
+            if time.prev_sibling().as_ref() != Some(prev.upcast_ref()) {
+                self.bar.reorder_child_after(&time, Some(&prev));
+            }
+        }
     }
 
     /// Narrow: the inspector is a card under the list, framed in coral when its node has outside content.
@@ -750,20 +873,29 @@ impl Browse {
                 ui.button.remove_css_class("on");
             }
         }
+        // "Mais" says when the scope it holds narrows
+        if f.narrowed(Facet::Scope) {
+            self.more.add_css_class("on");
+        } else {
+            self.more.remove_css_class("on");
+        }
     }
 
     fn render_filters(self: &Rc<Self>) {
         self.sync_filter_values();
         for i in 0..self.filter_ui.len() {
-            self.fill_menu(i);
+            self.fill_menu(i, &self.filter_ui[i].menu);
+            if self.filter_ui[i].slot == FilterSlot::Facet(Facet::Scope) {
+                self.fill_menu(i, &self.more_scope);
+            }
         }
     }
 
     /// The rows of one filter's menu: what narrowing means, a check row per word (the last word on cannot be
     /// switched off), and "clear" when it narrows.
-    fn fill_menu(self: &Rc<Self>, i: usize) {
+    fn fill_menu(self: &Rc<Self>, i: usize, menu: &gtk::Box) {
         let ui = &self.filter_ui[i];
-        widgets::clear(&ui.menu);
+        widgets::clear(menu);
         let note = |text: &str| {
             let l = widgets::wrapping(text, &["t11", "muted"]);
             l.set_max_width_chars(1);
@@ -775,7 +907,7 @@ impl Browse {
         };
         match ui.slot {
             FilterSlot::Facet(facet) => {
-                ui.menu.append(&note(&facet.note()));
+                menu.append(&note(&facet.note()));
                 let f = self.filters.borrow().clone();
                 let last = f.on_words(facet).len() == 1;
                 for w in facet.words() {
@@ -796,7 +928,7 @@ impl Browse {
                             }
                         }
                     });
-                    ui.menu.append(&item);
+                    menu.append(&item);
                 }
                 if facet == Facet::Scope {
                     // the spaces a person may see: no call of the service lists them
@@ -809,14 +941,14 @@ impl Browse {
                     r.append(&kit::soon_chip(tr(
                         "Not available yet: the service has no call that lists the spaces you may see.",
                     )));
-                    ui.menu.append(&r);
+                    menu.append(&r);
                 }
                 if f.narrowed(facet) {
                     let line = hbox(0);
                     line.add_css_class("xdivider");
                     line.set_margin_top(4);
                     line.set_margin_bottom(2);
-                    ui.menu.append(&line);
+                    menu.append(&line);
                     let clear = menu_row(tr("Clear this filter"), false);
                     clear.set_widget_name(&format!("filter-{}-clear", facet.key()));
                     let me = Rc::downgrade(self);
@@ -828,11 +960,11 @@ impl Browse {
                             }
                         }
                     });
-                    ui.menu.append(&clear);
+                    menu.append(&clear);
                 }
             }
             FilterSlot::Recorded => {
-                ui.menu.append(&note(&Recorded::note()));
+                menu.append(&note(&Recorded::note()));
                 let now = self.filters.borrow().recorded();
                 for r in Recorded::ALL {
                     let item = menu_row(&r.label(), r == now);
@@ -852,7 +984,7 @@ impl Browse {
                             }
                         }
                     });
-                    ui.menu.append(&item);
+                    menu.append(&item);
                 }
             }
         }

@@ -250,13 +250,17 @@ button.card.result-card.tainted { border-color: @k_coral; }
 .state-box.ok { border-color: @k_teal; }
 .state-box.warn { border-color: @k_gold; }
 .state-box.info { border-color: @k_blue; }
+/* the fact's state in its detail page: raised, the state's icon in a ring of its colour */
+.state-box.state-hero { background: @k_surface2; }
+.state-ring { min-width: 34px; min-height: 34px; border-radius: 99px; border: 1px solid currentColor; background: @k_surface; }
+.t15 { font-size: 15px; }
 progressbar.meter trough { min-height: 6px; border-radius: 4px; background: @k_control; border: none; }
-progressbar.meter progress { min-height: 6px; border-radius: 4px; background: @k_accent; border: none; }
+progressbar.meter progress { min-height: 6px; border-radius: 4px; background: @k_accent; border: none; margin: 0; }
 progressbar.meter.ok progress { background: @k_teal; }
 progressbar.meter.warn progress { background: @k_gold; }
 progressbar.meter.info progress { background: @k_blue; }
 progressbar trough { background: @k_control; border-radius: 99px; min-height: 4px; border: none; box-shadow: none; }
-progressbar progress { background: @k_coral; border-radius: 99px; min-height: 4px; border: none; box-shadow: none; }
+progressbar progress { background: @k_coral; border-radius: 99px; min-height: 4px; border: none; box-shadow: none; margin: 0; }
 checkbutton.mindradio { padding: 0; min-width: 0; min-height: 0; }
 checkbutton.mindradio radio { min-width: 14px; min-height: 14px; border-radius: 99px; border: 1px solid @k_border; background-color: @k_field; background-image: none; box-shadow: none; -gtk-icon-source: none; }
 checkbutton.mindradio radio:checked { border-color: @k_accent; background-image: radial-gradient(@k_accent 40%, transparent 46%); }
@@ -265,8 +269,19 @@ checkbutton.mindradio check { min-width: 14px; min-height: 14px; border-radius: 
 checkbutton.mindradio check:checked { border-color: @k_accent; background-image: radial-gradient(@k_accent 40%, transparent 46%); }
 scrolledwindow, viewport { background: transparent; }
 scrolledwindow undershoot, scrolledwindow overshoot { background: none; }
-scrollbar { background: transparent; border: none; }
-scrollbar slider { background: alpha(@k_muted, 0.35); border-radius: 99px; min-width: 6px; min-height: 6px; border: none; }
+/* scrollbars: thin, dark, the slider in the tokens; no trough, no steppers, no light outline (the desktop theme's) */
+window.mind scrollbar, window.mind-dialog scrollbar { background: transparent; background-image: none; border: none; box-shadow: none; padding: 0; }
+window.mind scrollbar trough, window.mind-dialog scrollbar trough { background: transparent; background-image: none; border: none; box-shadow: none; }
+window.mind scrollbar slider, window.mind-dialog scrollbar slider { min-width: 4px; min-height: 4px; margin: 2px; border: none; border-radius: 99px; background: alpha(@k_dim, 0.5); background-image: none; box-shadow: none; }
+window.mind scrollbar.hovering slider, window.mind-dialog scrollbar.hovering slider { min-width: 6px; min-height: 6px; }
+window.mind scrollbar slider:hover, window.mind-dialog scrollbar slider:hover { background: @k_dim; }
+window.mind scrollbar.dragging slider, window.mind-dialog scrollbar.dragging slider, window.mind scrollbar slider:active, window.mind-dialog scrollbar slider:active { background: @k_muted; }
+window.mind scrollbar button, window.mind-dialog scrollbar button { min-width: 0; min-height: 0; margin: 0; padding: 0; border: none; background: none; box-shadow: none; -gtk-icon-size: 0; }
+/* tooltips (they carry the reasons of the buttons that are off): the app's raised surface, its border and text, a
+   card's radius; never the desktop theme's black box */
+window.mind tooltip, window.mind-dialog tooltip { background: @k_surface2; background-image: none; color: @k_text; border: 1px solid @k_border; border-radius: 6px; box-shadow: none; text-shadow: none; padding: 6px 10px; font-family: "Inter", "Inter Variable", sans-serif; font-size: 12px; font-weight: 400; }
+window.mind tooltip > box, window.mind-dialog tooltip > box { border-spacing: 6px; }
+window.mind tooltip label, window.mind-dialog tooltip label { color: @k_text; }
 textview, textview text { background: @k_field; color: @k_text2; }
 "#;
 

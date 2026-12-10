@@ -980,6 +980,17 @@ pub fn meter(confidence: f64) -> (f64, String) {
     (c, format!("{c:.2}").replace('.', ","))
 }
 
+/// The marks under the confidence meter, as the design draws them: the ends, the middle and 0,85 (the most a
+/// hypothesis can reach).
+pub const METER_TICKS: [f64; 4] = [0.0, 0.5, 0.85, 1.0];
+
+/// A mark's words, without trailing zeros (`0`, `0,5`, `0,85`, `1`).
+pub fn tick_label(v: f64) -> String {
+    let (_, text) = meter(v);
+    // "0,00" → "0", "0,50" → "0,5": the integer part always stays
+    text.trim_end_matches('0').trim_end_matches(',').to_owned()
+}
+
 // ---- show
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1969,6 +1980,12 @@ mod tests {
         assert_eq!(shown_confidence(&Status::Confirmed, 0.0), (1.0, "—".into()));
         assert_eq!(shown_confidence(&Status::Fact, 0.86).1, "0,86");
         assert_eq!(shown_confidence(&Status::Fact, 0.0), (0.0, "—".into()));
+    }
+
+    #[test]
+    fn the_meter_s_marks_are_the_design_s() {
+        let marks: Vec<String> = METER_TICKS.iter().map(|v| tick_label(*v)).collect();
+        assert_eq!(marks, ["0", "0,5", "0,85", "1"]);
     }
 
     #[test]

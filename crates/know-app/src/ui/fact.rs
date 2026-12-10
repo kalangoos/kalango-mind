@@ -109,9 +109,6 @@ impl FactPage {
         root.set_vexpand(true);
         root.set_widget_name(which.key());
         let body = vbox(12);
-        body.set_margin_start(8);
-        body.set_margin_end(8);
-        body.set_margin_top(8);
         body.set_margin_bottom(10);
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -161,7 +158,7 @@ impl FactPage {
                         for (t, l) in p.names.borrow().iter() {
                             if *t == target {
                                 l.set_text(&trf("derives from {node}", &[("node", name.clone())]));
-                                l.set_tooltip_text(Some(&target));
+                                l.set_tooltip_text(Some(&name));
                             }
                         }
                     }
@@ -228,6 +225,7 @@ impl FactPage {
 
     fn render(&self) {
         widgets::clear(&self.body);
+        self.set_margins();
         match &*self.loaded.borrow() {
             Loaded::Nothing => self.body.append(&self.nothing()),
             Loaded::Loading => {
@@ -245,6 +243,19 @@ impl FactPage {
                 Which::Why => self.why(a),
             },
         }
+    }
+
+    /// The page inside the content as the design draws it: "Por quê" fills it (its cards meet the content's edges);
+    /// the timeline keeps 4 px (2 when narrow) and 6 above its title block. 2 px stay on the right for the scrollbar.
+    fn set_margins(&self) {
+        let narrow = self.layout.get() == Layout::Narrow;
+        let (side, top) = match self.which {
+            Which::Why => (0, 0),
+            Which::Timeline => (if narrow { 2 } else { 4 }, 6),
+        };
+        self.body.set_margin_start(side);
+        self.body.set_margin_end(side + 2);
+        self.body.set_margin_top(top);
     }
 
     fn nothing(&self) -> gtk::Box {
@@ -295,6 +306,8 @@ impl FactPage {
             }
         });
         h.set_hexpand(true);
+        // the design's page head: its title 4 px in from the cards
+        h.add_css_class("page-header");
         head.append(&h);
         let me = self.me.clone();
         let (seg, toggles) = widgets::segmented(&[tr("All"), tr("Only valid today")], move |i| {
@@ -602,8 +615,11 @@ impl FactPage {
         head.append(&q);
         let col = vbox(6);
         col.set_hexpand(true);
-        col.append(&kit::caps(tr("Why do you believe this?")));
-        let t = widgets::wrapping(&a.text, &["xtitle"]);
+        // the design's head asks the question about this fact (no separate caption over it)
+        let t = widgets::wrapping(
+            &trf("Why do you believe “{fact}”?", &[("fact", a.text.clone())]),
+            &["xtitle"],
+        );
         t.set_widget_name("why-title");
         line_height(&t, 26);
         col.append(&t);
@@ -627,7 +643,7 @@ impl FactPage {
         let c = self.ctx.clone();
         back.connect_clicked(move |_| c.go(Section::Explorer));
         if narrow {
-            col.append(&back);
+            // the narrow design has no way back in the head: the toolbar's section menu is it
             head.append(&col);
         } else {
             // beside the words when the head has room, under them when it has not
@@ -699,14 +715,14 @@ impl FactPage {
             let title = widgets::wrapping(
                 &trf(
                     "derives from {node}",
-                    &[("node", view::node_name(&r.target))],
+                    &[("node", view::node_name(a, &r.target))],
                 ),
                 &["t12", "semibold"],
             );
-            if r.text.is_none() && (r.target.starts_with("ent-") || r.target.starts_with("asr-")) {
-                self.names
-                    .borrow_mut()
-                    .push((r.target.clone(), title.clone()));
+            if let (None, Some(id)) = (&r.text, view::openable(&r.target)) {
+                if id.starts_with("ent-") || id.starts_with("asr-") {
+                    self.names.borrow_mut().push((id.to_owned(), title.clone()));
+                }
             }
             top.append(&title);
             card.append(&top);
@@ -887,7 +903,7 @@ impl FactPage {
             c.append(&side);
             c
         } else {
-            parts::side_by_side(&main, &side, SIDE_WIDTH, SIDE_FLOOR, 12)
+            parts::side_by_side(&main, &side, SIDE_WIDTH, SIDE_FLOOR, 10)
         };
         self.body.append(&columns);
         self.ctx.anims.fade_in(&self.body);
