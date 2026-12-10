@@ -214,3 +214,13 @@ N10. **[falta]** **Fatos que vieram de um trecho retido.** O "Ver os N fatos" da
     `quarantine list`.
 N11. **[falta]** **Modo de cada cofre.** `vaults` traz o `modo` e a tela de Cofre liga as três chaves a ele, mas não há
     como mudar o modo pelo app. Pedido: `vault mode <cofre> leitura|pasta_kalango|notas_da_pessoa` (só a pessoa).
+N12. **[falta]** **Validade da entidade e da nota.** O inspetor mostra VALIDADE (tempo do mundo e do registro) só para a
+    afirmação, que traz `validade`; para entidade, nota e trecho a seção diz "ainda não disponível". Pedido: `show`
+    com `validade: {"de","ate","registrado_em"}` também na entidade (a união das suas afirmações) e na nota.
+N13. **[falta]** **Volatilidade.** O chip "volatilidade lenta" do detalhe do fato não tem campo no serviço e não aparece.
+    Pedido: `show <afirmação>` com `"volatilidade": "lenta|media|rapida"` (o que a P3 usar para vencer hipóteses).
+N14. **[falta]** **Fonte de uma nota colada.** Para uma nota, `show` traz `sha256` e `escritor`, mas não a URL nem a data
+    da captura ("Fonte" no desenho do nó com taint). Pedido: `fonte: {"url","capturado_em"}` quando a nota veio de fora.
+N15. **[falta]** **Procedência coerente na entidade.** A entidade "Colado do fórum" vem com `taint: ["web"]` e
+    `procedencia: []`: a tela mostra o taint, mas não tem de onde dizer a fonte. Pedido: `procedencia[]` da entidade
+    como união das procedências das suas afirmações, como já é o `taint[]`.

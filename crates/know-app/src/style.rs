@@ -114,6 +114,8 @@ button.btn.flat:disabled { background: transparent; }
 window.mind button.flat, window.mind-dialog button.flat { color: @k_text; box-shadow: none; border: none; background-image: none; }
 window.mind button.flat:not(.btn) { background: transparent; }
 window.mind button.flat:not(.btn):hover { background: alpha(@k_raised, 0.5); }
+/* a flat button that is off reads as off: the rule above gives every flat button the text colour */
+window.mind button.flat:disabled, window.mind-dialog button.flat:disabled { color: @k_dim; }
 button.litem { padding: 8px 12px; border-radius: 0; min-height: 0; background: transparent; background-image: none; border: none; box-shadow: none; color: @k_text; }
 button.todo { padding: 0; min-height: 15px; border-radius: 4px; }
 button.trow-button { padding: 0; min-height: 0; border-radius: 0; }
