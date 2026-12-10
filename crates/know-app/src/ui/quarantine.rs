@@ -37,6 +37,15 @@ window.mind button.flat.qt-row.sel { background: @k_raised; }
 .qt-card .qt-excerpt { padding: 8px 10px; }
 "#;
 
+/// The wide list column (the design's 380 px) and the narrowest it gets when the page has no room for it.
+const LIST_WIDE: i32 = 380;
+const LIST_MIN: i32 = 260;
+/// The least width of the excerpt beside the list: with less, the list gives way down to [`LIST_MIN`].
+const DETAIL_MIN: i32 = 400;
+/// From this width of the excerpt, the decision bar's note sits on the right of its buttons, as in the design.
+const NOTE_BESIDE: i32 = 600;
+const GAP: i32 = 10;
+
 /// Answers of "Mostrar mais" and of a card's own "Apagar" (the narrow list).
 const MORE: &str = "quarantine-more";
 const CARD_DROP: &str = "quarantine-card-drop";
@@ -49,7 +58,11 @@ pub struct QuarantinePage {
     left: gtk::Box,
     mid: gtk::Box,
     back: gtk::Button,
+    /// The decision bar's note (on the right of the buttons, or under them when the detail is narrow).
+    note: gtk::Label,
     layout: Cell<Layout>,
+    /// The page's width (0 until it is first allocated: the compact arrangement until then).
+    width: Cell<i32>,
     /// Narrow: the chosen excerpt fills the page (the list comes back with "‹ Quarentena").
     focused: Cell<bool>,
     count: gtk::Label,
@@ -121,7 +134,7 @@ impl QuarantinePage {
         block.set_tooltip_text(Some(tr(
             "Not available yet: the service does not block sources.",
         )));
-        let (bar, _) = decision_bar(
+        let (bar, note) = decision_bar(
             &[&drop.button, &block],
             tr("There is no “release to the agent”."),
         );
@@ -141,7 +154,6 @@ impl QuarantinePage {
 
         columns.append(&left);
         columns.append(&mid);
-        root.append(&columns);
         let page = Rc::new_cyclic(|me| QuarantinePage {
             me: me.clone(),
             root,
@@ -150,7 +162,9 @@ impl QuarantinePage {
             left,
             mid,
             back,
+            note,
             layout: Cell::new(Layout::Wide),
+            width: Cell::new(0),
             focused: Cell::new(false),
             count,
             list,
@@ -207,6 +221,14 @@ impl QuarantinePage {
             }),
         );
         let w = Rc::downgrade(&page);
+        page.root
+            .append(&super::approve::watch_width(&page.columns, move |width| {
+                if let Some(p) = w.upgrade() {
+                    p.width.set(width);
+                    p.place();
+                }
+            }));
+        let w = Rc::downgrade(&page);
         page.back.connect_clicked(move |_| {
             if let Some(p) = w.upgrade() {
                 p.focused.set(false);
@@ -242,6 +264,19 @@ impl QuarantinePage {
         self.left.set_visible(wide || !focused);
         self.mid.set_visible(wide || focused);
         self.back.set_visible(focused);
+    }
+
+    /// Fits the wide columns to the page's width: the design's 380 px list while the excerpt keeps
+    /// [`DETAIL_MIN`] beside it; with less room the list gives way (down to [`LIST_MIN`]) and the decision bar's
+    /// note goes under its buttons. Narrow: the list or the excerpt fills the page.
+    fn place(&self) {
+        let wide = self.layout.get() == Layout::Wide;
+        let list = (self.width.get() - GAP - DETAIL_MIN).clamp(LIST_MIN, LIST_WIDE);
+        self.left.set_size_request(if wide { list } else { -1 }, -1);
+        super::approve::decision_note_below(
+            &self.note,
+            wide && self.width.get() - list - GAP < NOTE_BESIDE,
+        );
     }
 
     fn refresh(&self) {
@@ -480,7 +515,8 @@ impl QuarantinePage {
         let top = hbox(8);
         let mut reason = Chip::new(queue::held_title(&h.reason).to_lowercase(), Tone::Error);
         reason.icon = Some("alert");
-        let chips = parts::chips_line(&[queue::held_chip(), reason]);
+        // the chips wrap when the excerpt is narrow (a line of them would set its minimum width)
+        let chips = parts::chips_row(&[queue::held_chip(), reason]);
         chips.set_hexpand(true);
         top.append(&chips);
         let det = label(
@@ -522,6 +558,7 @@ impl QuarantinePage {
         t.set_selectable(true);
         ex.append(&t);
         eb.append(&ex);
+        super::approve::loose_title(&ec);
         self.center.append(&ec);
 
         let (fc, fb) = kit::section_card("quarantine-source", tr("Source"), None);
@@ -531,6 +568,7 @@ impl QuarantinePage {
             tr("Held on"),
             &crate::dates::short(&h.created_at),
         ));
+        super::approve::loose_title(&fc);
         self.center.append(&fc);
 
         if let Some(path) = note {
@@ -549,6 +587,7 @@ impl QuarantinePage {
             let c = self.ctx.clone();
             forget.connect_clicked(move |_| c.forget_target(&path));
             rb.append(&forget);
+            super::approve::loose_title(&rc);
             self.center.append(&rc);
         }
         self.ctx.anims.fade_in(&self.center);
@@ -575,8 +614,8 @@ impl Page for QuarantinePage {
         } else {
             gtk::Orientation::Vertical
         });
-        self.left.set_size_request(if wide { 380 } else { -1 }, -1);
         self.left.set_vexpand(true);
+        self.place();
         self.arrange();
         if changed {
             // rows (wide) or cards (narrow)

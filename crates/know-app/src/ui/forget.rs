@@ -1,7 +1,7 @@
 //! "Esquecer e exportar": forget an item with the cascade in view, and take knowledge out. Left column: the four
-//! scopes, the target, the cascade, the buttons; right column (below it when narrow): the export. Forgetting
-//! happens only on the person's click on "Esquecer de verdade", after the service's own preview was shown; the
-//! calls go through the worker with a generation, so an old answer never repaints a newer screen.
+//! scopes, the target, the cascade, the buttons; right column (below it when the page has no room for both): the
+//! export. Forgetting happens only on the person's click on "Esquecer de verdade", after the service's own preview
+//! was shown; the calls go through the worker with a generation, so an old answer never repaints a newer screen.
 //! Measures: the design's page "39 · Kalango Mind · Esquecer e exportar" (wide, light, narrow) and the three
 //! frames of "Fluxo 3 · Esquecer" (confirm, fades away, forgotten).
 
@@ -30,6 +30,9 @@ pub struct Forget {
     left_clamp: Clamp,
     header_row: gtk::Box,
     export_panel: gtk::Box,
+    layout: Cell<Layout>,
+    /// The page's width (0 until it is first allocated: the compact arrangement until then).
+    width: Cell<i32>,
     tabs: Vec<gtk::ToggleButton>,
     scope: Cell<Scope>,
     target_box: gtk::Box,
@@ -55,6 +58,16 @@ pub struct Forget {
     export_generation: Cell<u64>,
     export_busy: Cell<bool>,
 }
+
+/// The export panel beside the forget column (the design's 360 px) and the gap between them.
+const EXPORT_WIDE: i32 = 360;
+const GAP: i32 = 16;
+/// The columns' side margins (8 + 4).
+const INSETS: i32 = 12;
+/// The least width of the forget column beside the export panel: with less, the panel goes under it.
+const LEFT_MIN: i32 = 420;
+/// From this width of the forget column, the scopes sit on the right of the title, as in the design.
+const HEADER_ROW: i32 = 600;
 
 fn caps(text: &str) -> gtk::Label {
     label(&text.to_uppercase(), &["muted", "t10", "semibold"])
@@ -247,7 +260,6 @@ impl Forget {
         scroller.set_vexpand(true);
         scroller.set_hexpand(true);
         scroller.set_child(Some(&left_clamp));
-        root.append(&scroller);
 
         let me = Rc::new(Forget {
             root,
@@ -256,6 +268,8 @@ impl Forget {
             left_clamp,
             header_row,
             export_panel,
+            layout: Cell::new(Layout::Wide),
+            width: Cell::new(0),
             tabs,
             scope: Cell::new(Scope::Item),
             target_box,
@@ -279,6 +293,14 @@ impl Forget {
             export_generation: Cell::new(0),
             export_busy: Cell::new(false),
         });
+        let w = Rc::downgrade(&me);
+        me.root
+            .append(&super::approve::watch_width(&scroller, move |width| {
+                if let Some(me) = w.upgrade() {
+                    me.width.set(width);
+                    me.place();
+                }
+            }));
         me.wire(&fmt_buttons);
         me.render();
         me.sync_export();
@@ -351,22 +373,38 @@ impl Forget {
     }
 
     pub fn set_layout(&self, l: Layout) {
-        let wide = l == Layout::Wide;
-        self.columns.set_orientation(if wide {
-            gtk::Orientation::Horizontal
-        } else {
-            gtk::Orientation::Vertical
-        });
+        self.layout.set(l);
         self.left_clamp.set_max(4000);
-        self.export_panel
-            .set_size_request(if wide { 360 } else { -1 }, -1);
-        self.header_row.set_orientation(if wide {
+        self.place();
+    }
+
+    /// Fits the columns to the page's width: the export panel on the right (the design's 360 px) while the forget
+    /// column keeps [`LEFT_MIN`] beside it, otherwise under it at the whole width (always under it at 480 px); the
+    /// scopes on the right of the title while the column keeps [`HEADER_ROW`], otherwise under it.
+    fn place(&self) {
+        let wide = self.layout.get() == Layout::Wide;
+        let room = self.width.get() - INSETS;
+        let beside = wide && room >= LEFT_MIN + GAP + EXPORT_WIDE;
+        let left = if beside {
+            room - GAP - EXPORT_WIDE
+        } else {
+            room
+        };
+        self.columns.set_orientation(if beside {
             gtk::Orientation::Horizontal
         } else {
             gtk::Orientation::Vertical
         });
-        self.header_row.set_spacing(if wide { 10 } else { 8 });
-        self.export_panel.set_hexpand(!wide);
+        self.export_panel
+            .set_size_request(if beside { EXPORT_WIDE } else { -1 }, -1);
+        self.export_panel.set_hexpand(!beside);
+        let row = wide && left >= HEADER_ROW;
+        self.header_row.set_orientation(if row {
+            gtk::Orientation::Horizontal
+        } else {
+            gtk::Orientation::Vertical
+        });
+        self.header_row.set_spacing(if row { 10 } else { 8 });
     }
 
     /// The engine state changed: the buttons that need the engine follow it.
