@@ -86,12 +86,16 @@ quarantined, reviews, errors: [[caminho, mensagem]]}, "renamed": [[de, para]]}`.
 `vault sync` espera (o pedido bloqueia até acabar) e, ao fim, o resumo da leitura em linhas por tipo.
 
 C1. **[parcial]** **Listar cofres e estado.** `vaults` chegou: a tela mostra a pasta, "lido em <data>", "Pasta não
-    encontrada", "N esperando você" (fila + quarentena). Falta o número de conflitos e o estado "lendo".
-    Pedido do que falta: `"conflitos": 0` em `contagens` e `"estado": "lendo"` com `lendo: {"feitas","total"}`
-    (o bloco "Conflitos" mostra "—" até lá).
-C2. **[falta]** **Conflitos com diff.** Hoje o cartão "Conflitos" diz que o serviço não lista. Pedido: `vaults conflicts --json` →
-    `[{"nota","motivo":"fusao_3_vias|syncthing|marcadores_git","sua":"…","do_motor":"…"}]` (linhas do diff já
-    calculadas) e `vault resolve <nota> --keep mine|engine` (só a pessoa; nunca marcador `<<<<<<<` na nota dela).
+    encontrada", "N esperando você" (fila + quarentena). Os conflitos vêm da fila do serviço: cópias de conflito
+    (`reviews --kind conflito`) e notas com marcadores de merge (`reviews --kind cofre`, motivo `marcadores_de_merge`).
+    Falta o estado "lendo". Pedido do que falta: `"estado": "lendo"` com `lendo: {"feitas","total"}`; e um filtro
+    `reviews --reason <motivo>`, porque hoje o app lê até 10 páginas de `cofre` para achar os marcadores e, além
+    disso, mostra "N+".
+C2. **[parcial]** **Conflitos com diff.** O cartão "Conflitos" lista cada conflito (nota, motivo em palavras, data) e
+    abre o item na fila de revisão. Falta ver as duas versões lado a lado e resolver ("ainda não disponível" na tela).
+    Pedido: `vaults conflicts --json` → `[{"nota","motivo":"fusao_3_vias|syncthing|marcadores_git","sua":"…",
+    "do_motor":"…"}]` (linhas do diff já calculadas) e `vault resolve <nota> --keep mine|engine` (só a pessoa; nunca
+    marcador `<<<<<<<` na nota dela).
 C3. **[falta]** **Progresso e leituras do dia.** Hoje só há o resumo final (contagens). Pedido: `vault sync` com progresso
     (`--json-lines`: `{"feitas":120,"total":1284}`) ou `vaults` com `lendo: {"feitas","total"}`; e o histórico
     `vault log --since hoje --json` → `[{"quando","tipo":"nova|alterada|movida|apagada|motor","nota","detalhe"}]`
@@ -109,7 +113,9 @@ C6. **[falta]** **Notas do motor.** O número "Do motor · em Kalango/" precisa 
 Vivo hoje: o estado do motor (do `status`: quem respondeu e o pid) e o armazenamento (do `stats --json`: `db_bytes`,
 documentos, trechos, entidades, afirmações, evidências, links, etiquetas, registros, trechos com taint, lápides,
 segredos descartados) e o caminho do banco (`status.db`). O resto é o desenho com controles travados e a fase que o
-traz; nenhum modelo aparece como carregado e nenhum valor é inventado.
+traz; nenhum modelo aparece como carregado e nenhum valor é inventado. Os interruptores que o serviço não
+conhece (indexação, aprender, "hipóteses entram como talvez", cópia própria) mostram "—" apagado no lugar da chave,
+com o chip da fase: a tela não afirma ligado nem desligado.
 
 A1. **Estado dos modelos (P2).** Pedido: `models --json` → `[{"papel":"vetores|reordenacao|extracao|decisoes",
     "modelo":"LFM2.5-Embedding-350M","estado":"carregado|desligado|esperando|pronto|ausente","vram_mb":700,
@@ -118,7 +124,7 @@ A2. **Regras de indexação que cede à pessoa (P2).** Pedido: `settings get|set
     "pausar_tela_cheia":true,"bateria_so_texto":true,"esperar_gpu":true}` e `indexacao_estado: {"pausada":true,
     "motivo":"uso da maquina","retoma_em_s":60}` (para o aviso "Pausado: você está usando a máquina").
 A3. **Orçamento de contexto (P5).** Pedido: `settings` com `contexto: {"tokens_por_tarefa":2000,"maximo_por_fonte":2,
-    "hipoteses_se_sobrar":true}`; os campos ficam travados em "—" até lá.
+    "hipoteses_se_sobrar":true}` ("Hipóteses entram como talvez"); os campos ficam travados em "—" até lá.
 A4. **Retenção e limite do banco.** Pedido: `settings` com `retencao: {"hipoteses_dias":60,"contexto_dias":30,
     "copia_propria":true}` e `armazenamento: {"limite_bytes":2147483648}` (a barra "412 MB de 2 GB"; sem limite
     informado a tela mostra só o tamanho). Os seletores e o interruptor ficam travados.

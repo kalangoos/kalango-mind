@@ -11,16 +11,6 @@ use crate::i18n::tr;
 use crate::vm::{Chip, Tone};
 
 /// Chips that wrap onto more lines when the space is short.
-/// A few chips on one line (a header's chips: they never wrap under the title).
-pub fn chips_line(chips: &[Chip]) -> gtk::Box {
-    let b = hbox(6);
-    b.set_valign(gtk::Align::Center);
-    for c in chips {
-        b.append(&chip(c));
-    }
-    b
-}
-
 pub fn chips_row(chips: &[Chip]) -> gtk::FlowBox {
     let f = gtk::FlowBox::new();
     f.set_selection_mode(gtk::SelectionMode::None);

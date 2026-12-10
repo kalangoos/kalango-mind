@@ -1,6 +1,7 @@
 //! "Fila de revisão" (docs/TELAS.md §3.1 item 4; design "Mind · Fila de revisão"): the pending items on the left with
 //! the design's tabs, the chosen item in the middle (the source first, the text that goes to memory, where it lands),
-//! the decisions at the foot, and the quarantine and the batch on the right.
+//! the decisions at the foot, and the quarantine and the batch on the right. With less width the quarantine and the
+//! batch go under the item and the list narrows (`ReviewPage::place`); at 480 px the list or the item fills the page.
 //!
 //! Each tab is the service's own list of its kinds (`reviews --kind K`, one call per kind, merged oldest first and
 //! paged by a cursor per kind) and its count is the service's total (`--limit 0`, one light call per kind); at 480 px
@@ -65,7 +66,14 @@ pub struct ReviewPage {
     columns: gtk::Box,
     left: gtk::Box,
     mid: gtk::Box,
+    /// What the detail scrolls: the chosen item, and the side column under it when the page has no room for it
+    /// on the right.
+    body: gtk::Box,
     side: gtk::Box,
+    /// The page's width (0 until it is first allocated: the compact arrangement until then).
+    width: Cell<i32>,
+    /// The list column's width now (the design's 420 px when there is room).
+    list_width: Cell<i32>,
     /// Narrow: "N na quarentena · nunca vão a agentes ›" over the list (the side column is hidden).
     held_banner: gtk::Button,
     layout: Cell<Layout>,
@@ -118,9 +126,23 @@ pub struct ReviewPage {
     generation: Cell<u64>,
 }
 
-/// The wide list column (the design's 420 px) and what its tab row may take inside the 12 px insets and the border.
+/// The wide list column (the design's 420 px) and the narrowest it gets when the page has no room for it.
 const LIST_WIDE: i32 = 420;
-const TABS_ROOM: i32 = LIST_WIDE - 2 * 12 - 2;
+const LIST_MIN: i32 = 260;
+/// The side column (the design's 330 px) and the gap between the columns.
+const SIDE_WIDE: i32 = 330;
+const GAP: i32 = 10;
+/// The least width of the detail beside the list and the side column: with less, the side column goes under the
+/// detail.
+const DETAIL_THREE: i32 = 460;
+/// The least width of the detail beside the list alone: with less, the list gives way down to [`LIST_MIN`].
+const DETAIL_TWO: i32 = 400;
+/// From this width of the detail, the decision bar's note sits on the right of its buttons, as in the design.
+const NOTE_BESIDE: i32 = 640;
+/// What the tab row may take in a list column `list` px wide: inside its 12 px insets and its border.
+fn tabs_room(list: i32) -> i32 {
+    list - 2 * 12 - 2
+}
 /// A tab's side insets (`button.rv-tab` and `button.rv-tab.tight` in [`CSS`]).
 const TAB_PAD: i32 = 10;
 const TAB_PAD_TIGHT: i32 = 6;
@@ -242,11 +264,13 @@ impl ReviewPage {
         center.set_margin_start(8);
         center.set_margin_end(8);
         center.set_margin_top(8);
+        let body = vbox(16);
+        body.append(&center);
         let main_scroll = gtk::ScrolledWindow::new();
         main_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         main_scroll.set_hexpand(true);
         main_scroll.set_vexpand(true);
-        main_scroll.set_child(Some(&center));
+        main_scroll.set_child(Some(&body));
         let approve = Approve::new(ctx.clone(), "review-approve", tr("Approve into memory"));
         let reject = Act::new(
             ctx.clone(),
@@ -310,6 +334,7 @@ impl ReviewPage {
         ));
         let held_box = vbox(8);
         qb.append(&held_box);
+        super::approve::loose_title(&qc);
         side.append(&qc);
         let (bc, bb) = kit::section_card(
             "review-batch",
@@ -337,12 +362,12 @@ impl ReviewPage {
             &["xnote"],
         ));
         bb.append(&lock);
+        super::approve::loose_title(&bc);
         side.append(&bc);
 
         columns.append(&left);
         columns.append(&mid);
         columns.append(&side);
-        root.append(&columns);
 
         let page = Rc::new_cyclic(|me| ReviewPage {
             me: me.clone(),
@@ -351,7 +376,10 @@ impl ReviewPage {
             columns,
             left,
             mid,
+            body,
             side,
+            width: Cell::new(0),
+            list_width: Cell::new(LIST_MIN),
             held_banner,
             layout: Cell::new(Layout::Wide),
             focused: Cell::new(false),
@@ -392,6 +420,14 @@ impl ReviewPage {
             gen_held: Cell::new(0),
             generation: Cell::new(0),
         });
+        let w = Rc::downgrade(&page);
+        page.root
+            .append(&super::approve::watch_width(&page.columns, move |width| {
+                if let Some(p) = w.upgrade() {
+                    p.width.set(width);
+                    p.place();
+                }
+            }));
         let w = Rc::downgrade(&page);
         back.connect_clicked(move |_| {
             if let Some(p) = w.upgrade() {
@@ -529,6 +565,47 @@ impl ReviewPage {
         self.tabs.set_visible(row);
         self.order_note.set_visible(row);
         self.filter.set_visible(!row);
+    }
+
+    /// Fits the wide columns to the page's width: the design's three columns when the detail keeps
+    /// [`DETAIL_THREE`] between the list and the side column; otherwise the side column goes under the detail and
+    /// the list gives way (down to [`LIST_MIN`]) so the detail keeps [`DETAIL_TWO`]. The tab row and the decision
+    /// bar's note follow the room their column has. Narrow: the list or the item fills the page.
+    fn place(&self) {
+        let wide = self.layout.get() == Layout::Wide;
+        let width = self.width.get();
+        let three = wide && width >= LIST_WIDE + DETAIL_THREE + SIDE_WIDE + 2 * GAP;
+        let list = if three {
+            LIST_WIDE
+        } else {
+            (width - GAP - DETAIL_TWO).clamp(LIST_MIN, LIST_WIDE)
+        };
+        let detail = width - list - GAP - if three { SIDE_WIDE + GAP } else { 0 };
+        self.left.set_size_request(if wide { list } else { -1 }, -1);
+        self.side
+            .set_size_request(if three { SIDE_WIDE } else { -1 }, -1);
+        // the side column beside the detail (wide with room, or hidden at 480 px) or under it
+        let (into, at): (&gtk::Box, i32) = if three || !wide {
+            (&self.columns, 0)
+        } else {
+            (&self.body, 8)
+        };
+        if self.side.parent().as_ref() != Some(into.upcast_ref()) {
+            if let Some(p) = self.side.parent().and_downcast::<gtk::Box>() {
+                p.remove(&self.side);
+            }
+            into.append(&self.side);
+        }
+        self.side.set_margin_start(at);
+        self.side.set_margin_end(at);
+        self.side.set_margin_bottom(at);
+        super::approve::decision_note_below(&self.reject_note, wide && detail < NOTE_BESIDE);
+        if wide && self.list_width.replace(list) != list {
+            // the tab row is measured again against the column's new room
+            if let Some(me) = self.me.upgrade() {
+                me.render_head();
+            }
+        }
     }
 
     /// Wide: the design's card (12 px insets, the rows 6 px from its edge, rules under the head and over the foot).
@@ -703,7 +780,8 @@ impl ReviewPage {
         // counts already passes its 396 px), the menu when not even that fits
         let need = need - self.tabs.spacing();
         let spare = 2 * (TAB_PAD - TAB_PAD_TIGHT) * Tab::ALL.len() as i32;
-        let tight = need > TABS_ROOM && need - spare <= TABS_ROOM;
+        let room = tabs_room(self.list_width.get());
+        let tight = need > room && need - spare <= room;
         if tight {
             let mut c = self.tabs.first_child();
             while let Some(w) = c {
@@ -712,7 +790,7 @@ impl ReviewPage {
             }
         }
         self.tabs_fit
-            .set(need - if tight { spare } else { 0 } <= TABS_ROOM);
+            .set(need - if tight { spare } else { 0 } <= room);
         self.arrange();
     }
 
@@ -827,13 +905,21 @@ impl ReviewPage {
         }
         col.append(&meta);
         if !r.item.taint.is_empty() {
-            let t = hbox(6);
-            for k in &r.item.taint {
-                let mut c = crate::vm::Chip::new(crate::explore::taint_kind_label(k), Tone::Error);
-                c.icon = Some("alert");
-                t.append(&widgets::chip(&c));
-            }
-            t.append(&label(tr("never in a batch"), &["t11", "error-fg"]));
+            // the chips wrap in a narrow list instead of widening it
+            let chips: Vec<crate::vm::Chip> = r
+                .item
+                .taint
+                .iter()
+                .map(|k| {
+                    let mut c =
+                        crate::vm::Chip::new(crate::explore::taint_kind_label(k), Tone::Error);
+                    c.icon = Some("alert");
+                    c
+                })
+                .collect();
+            let t = parts::chips_row(&chips);
+            t.set_row_spacing(4);
+            widgets::flow_add(&t, &label(tr("never in a batch"), &["t11", "error-fg"]), 0);
             col.append(&t);
         }
         row.append(&col);
@@ -898,7 +984,8 @@ impl ReviewPage {
             .set_target(Some(&d.item.id), decide.reject.clone());
 
         let top = hbox(8);
-        let chips = parts::chips_line(&queue::detail_chips(d));
+        // the chips wrap when the detail is narrow (a line of them would set its minimum width)
+        let chips = parts::chips_row(&queue::detail_chips(d));
         chips.set_hexpand(true);
         top.append(&chips);
         let when = trf(
@@ -923,7 +1010,8 @@ impl ReviewPage {
         title.set_selectable(true);
         self.center.append(&title);
         if let Some(n) = queue::note_name(&d.item.reference) {
-            self.center.append(&label(
+            // a long note name wraps instead of setting the detail's minimum width
+            self.center.append(&widgets::wrapping(
                 &trf("note {name}", &[("name", n)]),
                 &["t12", "muted"],
             ));
@@ -931,7 +1019,9 @@ impl ReviewPage {
 
         // the source first
         let head = hbox(8);
-        head.append(&kit::caps(tr("Where it came from (the source first)")));
+        let caps = kit::caps(tr("Where it came from (the source first)"));
+        super::approve::loose_caps(&caps);
+        head.append(&caps);
         head.append(&widgets::spacer());
         let evidence = d.fact.as_ref().map_or(0, |a| a.evidence_detail.len());
         // no count when there is none: the card below says where the request came from
@@ -959,6 +1049,7 @@ impl ReviewPage {
         // opens the note and decides there, or rejects it here
         if d.fact.is_none() {
             let (vc, vb) = kit::section_card("review-vault", tr("What to decide"), None);
+            super::approve::loose_title(&vc);
             vb.append(&widgets::wrapping(
                 &trf(
                     "The vault asks you about this note: {reason}. Nothing goes to memory from here.",
@@ -994,6 +1085,7 @@ impl ReviewPage {
             tr("Text that goes to memory"),
             Some(kit::soon_chip(tr("Editing waits for the service"))),
         );
+        super::approve::loose_title(&tc);
         let text = d
             .fact
             .as_ref()
@@ -1193,10 +1285,8 @@ impl Page for ReviewPage {
         } else {
             gtk::Orientation::Vertical
         });
-        self.left
-            .set_size_request(if wide { LIST_WIDE } else { -1 }, -1);
         self.left.set_vexpand(true);
-        self.side.set_size_request(if wide { 330 } else { -1 }, -1);
+        self.place();
         self.shape_list();
         self.arrange();
         // the marks and the menu follow the layout
