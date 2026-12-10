@@ -354,13 +354,17 @@ algum widget ficar cortado ou com largura mínima maior que o espaço (como o `K
 houver rolagem horizontal, ou se o tamanho mínimo da janela passar de 480 px.
 
 Feito em `know-app/src/display_tests.rs` (`#[ignore]`: precisa de um Xvfb e do app compilado desta árvore;
-`KALANGO_MIND_DISPLAY=:98 cargo test -p know-app -- --ignored display_`): as 11 telas e o primeiro uso em 8 larguras
+`FONTCONFIG_FILE=<fontconfig com a Inter> KALANGO_MIND_DISPLAY=:98 cargo test -p know-app -- --ignored display_`):
+as 11 telas e o primeiro uso em 8 larguras
 (480 a 1640) contra um serviço próprio com o corpus inventado. Falha se a janela crescer além do tamanho dado ou se um
 widget com nome sair dela de lado; e confere a ±1 px a moldura de cada tela contra o seu ouro (trilho, busca,
 controles da janela; as colunas de largura fixa em `COLUMNS`). O desenho tem 1 px de borda de janela que o app deixa
 ao compositor: o que se prende à esquerda/topo fica 1 px para dentro no ouro, o que se prende à direita/base 1 px
-para fora. Os números de pixel e o mapa de diferença de cada tela ficam em `target/<perfil>/mind-capturas/` para o
-olhar (os dados do corpus não são os do desenho, então o pixel não reprova).
+para fora. As capturas usam a Inter do desenho (a fontconfig do laboratório, `~/.cache/mind-app/fontes/fonts.conf`; o teste
+falha se ela não achar a Inter). O pixel de cada tela é julgado contra `know-app/tests/pixel.toml`: o padrão do plano
+e, por ouro, o número medido quando a tela foi aprovada a olho, com margem pequena e o motivo (os dados do corpus
+não são os do desenho). Os números e o mapa de diferença de cada tela ficam em `target/<perfil>/mind-capturas/`, e
+as comparações lado a lado (ouro | app) em `docs/capturas/`.
 
 ### 8.4 Desempenho
 

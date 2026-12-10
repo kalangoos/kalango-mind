@@ -3,7 +3,8 @@
 //!
 //! It needs a virtual X display (a Xvfb, never the person's `:0`) and the app built from this tree, so it is
 //! `#[ignore]` and runs on purpose:
-//! `cargo build -p know-app -p know-daemon -p know-cli && KALANGO_MIND_DISPLAY=:98 cargo test -p know-app -- --ignored display_`.
+//! `cargo build -p know-app -p know-daemon -p know-cli && FONTCONFIG_FILE=~/.cache/mind-app/fontes/fonts.conf \
+//! KALANGO_MIND_DISPLAY=:98 cargo test -p know-app -- --ignored display_` (the fontconfig must find Inter).
 //! The captures, their geometry and each screen's pixel numbers and difference map go to `target/<profile>/mind-capturas/`
 //! (never the repository; `KALANGO_MIND_CAPTURAS` moves them). `KALANGO_MIND_TELAS=review,first-use` runs only those.
 //!
