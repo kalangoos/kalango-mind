@@ -1,4 +1,4 @@
-Kalango Mind (repository kalango-knowledge)
+Kalango Mind (repository kalangoos/kalango-mind)
 Copyright (C) 2026 The KalangoOS contributors
 Licensed under the GNU General Public License, version 3 or later (LICENSE).
 
@@ -41,10 +41,9 @@ Format compatibility (no code used):
 - JSON Canvas (https://jsoncanvas.org), the open format of .canvas files (licence to be confirmed before use; see
   docs/OBSIDIAN.md, "Não verificado").
 
-Planned dependencies (not yet in any Cargo.toml; each is checked by deny.toml when code exists): SQLite (public
-domain) via rusqlite (MIT) with FTS5, sqlite-vec (Apache-2.0 per GitHub; dual MIT/Apache-2.0 to be confirmed),
-petgraph (MIT OR Apache-2.0), notify (CC0-1.0 OR Artistic-2.0 to be confirmed), llama.cpp (MIT) as an external
-server. Qdrant (Apache-2.0) only as an optional external backend; Tantivy (MIT) was evaluated and not chosen
+Planned dependencies (not yet in any Cargo.toml; each licence is checked before it is added): sqlite-vec
+(Apache-2.0 per GitHub; dual MIT/Apache-2.0 to be confirmed), petgraph (MIT OR Apache-2.0), notify (CC0-1.0 OR
+Artistic-2.0 to be confirmed), llama.cpp (MIT) as an external server. Qdrant (Apache-2.0) only as an optional external backend; Tantivy (MIT) was evaluated and not chosen
 (docs/PLANO.md, section 5.3).
 
 Models are never part of this repository or of the KalangoOS image. LFM3, LFM2.5-Embedding-350M and
@@ -61,6 +60,7 @@ Rules shared with sibling KalangoOS projects (same maintainers; reimplemented he
   KalangoOS kalango-agente defesa.rs (hidden_order), read on 2026-11-26.
 All three are to move to the shared crates kalango-procedencia and kalango-privacidade (docs/PLANO.md §2).
 
-Rust dependencies (from crates.io, all on the accepted licence list): rusqlite with bundled SQLite (MIT; SQLite is
-public domain), zstd (MIT; libzstd BSD-3-Clause), sha2, unicode-normalization, serde, serde_json, thiserror, libc,
-clap, tempfile (MIT or Apache-2.0).
+Rust dependencies (from crates.io; Cargo.lock has the full tree): rusqlite with bundled SQLite and FTS5 (MIT;
+SQLite is public domain), zstd (MIT; libzstd BSD-3-Clause), ring (Apache-2.0 AND ISC), rustix (Apache-2.0 WITH
+LLVM-exception OR Apache-2.0 OR MIT), sha2, unicode-normalization, serde, serde_json, thiserror, libc, clap, tempfile
+(MIT or Apache-2.0).

@@ -1,0 +1,46 @@
+# Achados do gitleaks que são dados de teste, não segredos. Cada linha é o fingerprint de um achado
+# (commit:arquivo:regra:linha). Conferidos um a um antes de o repositório ficar público (10/12/2026):
+# todos são valores inventados (em testes e num comentário). Um segredo de verdade nunca entra aqui: sai da história.
+
+# crates/know-core/src/privacy.rs: vetores de teste do apagador de segredos (redact_secrets) e um exemplo no comentário de name_value_word: valores inventados para conferir que ele apaga cada formato (Zq8…, Zk9m…, xQ7mP2…, base64 de "thisisasecret", tokens cortados ou com sequências de alfabeto); nenhum é credencial de verdade
+03e96bd8e688aeb34104fecb3a72b6e1d7a8af7c:crates/know-core/src/privacy.rs:private-key:299
+03e96bd8e688aeb34104fecb3a72b6e1d7a8af7c:crates/know-core/src/privacy.rs:jwt:301
+e1b6ff89d7382398ad4f779a137937a7d3cb74b1:crates/know-core/src/privacy.rs:generic-api-key:643
+e1b6ff89d7382398ad4f779a137937a7d3cb74b1:crates/know-core/src/privacy.rs:generic-api-key:656
+b4e7793632e32be28e68ff3d731b13ac1e2e03be:crates/know-core/src/privacy.rs:generic-api-key:740
+b4e7793632e32be28e68ff3d731b13ac1e2e03be:crates/know-core/src/privacy.rs:generic-api-key:741
+b4e7793632e32be28e68ff3d731b13ac1e2e03be:crates/know-core/src/privacy.rs:generic-api-key:748
+322c8db4905ca15f1cce92f6489582b7ae789dd3:crates/know-core/src/privacy.rs:generic-api-key:796
+322c8db4905ca15f1cce92f6489582b7ae789dd3:crates/know-core/src/privacy.rs:generic-api-key:797
+322c8db4905ca15f1cce92f6489582b7ae789dd3:crates/know-core/src/privacy.rs:slack-app-token:806
+322c8db4905ca15f1cce92f6489582b7ae789dd3:crates/know-core/src/privacy.rs:shopify-access-token:808
+e27dbb8ae2e5c494c5318033fd2e37d256be8980:crates/know-core/src/privacy.rs:curl-auth-user:958
+e27dbb8ae2e5c494c5318033fd2e37d256be8980:crates/know-core/src/privacy.rs:curl-auth-user:959
+e27dbb8ae2e5c494c5318033fd2e37d256be8980:crates/know-core/src/privacy.rs:curl-auth-user:1001
+d91841143dfea7b7ee4bd29d4141280c17c081db:crates/know-core/src/privacy.rs:slack-webhook-url:1371
+a3be2d40dd7ecfb949e1830b663fabcdb70d04d2:crates/know-core/src/privacy.rs:curl-auth-user:1679
+bdd1241033d72204f76033444711e74cd54c0ba3:crates/know-core/src/privacy.rs:generic-api-key:698
+bdd1241033d72204f76033444711e74cd54c0ba3:crates/know-core/src/privacy.rs:generic-api-key:1982
+bdd1241033d72204f76033444711e74cd54c0ba3:crates/know-core/src/privacy.rs:generic-api-key:1988
+bdd1241033d72204f76033444711e74cd54c0ba3:crates/know-core/src/privacy.rs:generic-api-key:1992
+bdd1241033d72204f76033444711e74cd54c0ba3:crates/know-core/src/privacy.rs:generic-api-key:1993
+bdd1241033d72204f76033444711e74cd54c0ba3:crates/know-core/src/privacy.rs:generic-api-key:1995
+bdd1241033d72204f76033444711e74cd54c0ba3:crates/know-core/src/privacy.rs:generic-api-key:1999
+d4b7125e1948b001e3fccb59b4d7bc8825d996f7:crates/know-core/src/privacy.rs:private-key:1811
+d4b7125e1948b001e3fccb59b4d7bc8825d996f7:crates/know-core/src/privacy.rs:pypi-upload-token:1830
+d4b7125e1948b001e3fccb59b4d7bc8825d996f7:crates/know-core/src/privacy.rs:generic-api-key:1835
+9368f682302f2f6e3672ed775b5321d99d65cfab:crates/know-core/src/privacy.rs:generic-api-key:2561
+9368f682302f2f6e3672ed775b5321d99d65cfab:crates/know-core/src/privacy.rs:generic-api-key:2564
+9368f682302f2f6e3672ed775b5321d99d65cfab:crates/know-core/src/privacy.rs:generic-api-key:2566
+9a3d445e9c930ef11d9b6a395b98ffbc2c211b84:crates/know-core/src/privacy.rs:grafana-service-account-token:2772
+9a3d445e9c930ef11d9b6a395b98ffbc2c211b84:crates/know-core/src/privacy.rs:grafana-cloud-api-token:2773
+9a3d445e9c930ef11d9b6a395b98ffbc2c211b84:crates/know-core/src/privacy.rs:square-access-token:2776
+9a3d445e9c930ef11d9b6a395b98ffbc2c211b84:crates/know-core/src/privacy.rs:postman-api-token:2777
+7a808fb1daadc2d84fcbcde45d2677e0413b1892:crates/know-core/src/privacy.rs:gitlab-runner-authentication-token:2900
+2ba02a7122ea1a42fae4dea719e936353b877e85:crates/know-core/src/privacy.rs:generic-api-key:3181
+
+# crates/know-store/tests/store.rs: teste que confere que segredos nunca são gravados: chave inventada (o alfabeto em sequência)
+5afafb7572a3f48b9e64ab75322d3c04fa479be7:crates/know-store/tests/store.rs:generic-api-key:73
+
+# crates/know-vault/tests/record_limits.rs: teste do corte de caminho: token do GitHub inventado (o alfabeto em sequência)
+7f4a9e4eff54d33a54778ca595801766fb928aa7:crates/know-vault/tests/record_limits.rs:github-pat:319
