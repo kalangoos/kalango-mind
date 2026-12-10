@@ -97,7 +97,7 @@ Os nove quadros de "Fluxo 1/2/3" são protótipos (Por quê, Aprovar, Esquecer):
 | Fila de revisão | TEM (parcial) | `reviews --kind --state --limit --offset` (cada aba carrega e conta pelo serviço), `review <id>`, `reject <id>`, `confirmar --token -- <id>` (token só pelo soquete, lido no clique); faltam `approve --edited`, `keep-hypothesis` e o lote (R3). Itens com taint nunca são confirmados |
 | Reemitir token | TEM | `reissue <revisão>`: o token some no reinício (tmpfs) e a tela oferece "Pedir uma chave nova" (seção 6) |
 | Quarentena | TEM | `quarantine list --limit --offset` e `quarantine drop`; o app não oferece `release` (o desenho não tem "liberar para o agente"); falta `block-source` |
-| Cofres e sincronização | PARCIAL | `vaults` (lista, modo, último escaneamento, estado, contagens), progresso de `import/sync`, lista de conflitos |
+| Cofres e sincronização | PARCIAL | `vaults` (lista, modo, último escaneamento, estado, contagens), resumo de `import/sync`; os conflitos vêm da fila (`reviews --kind conflito` e `cofre`/`marcadores_de_merge`). Faltam progresso, "lendo", diff e resolver (C1–C3) |
 | Permissões | FALTA | `grants list/set` (só o app grava); o roteiro de agentes vem do `kalangod` |
 | Contexto de agentes | FALTA (P5) | `context list/show` sobre `context_log` |
 | Eventos / atualização ao vivo | FALTA | o protocolo é pedido e resposta; o app faz sondagem leve (5.2). Um `subscribe` (P2+) evitaria isso |
