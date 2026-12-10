@@ -759,7 +759,14 @@ impl Detail {
                     self.foot_note.set_visible(true);
                 }
             }
-            body.append(&self.approve.status);
+            // the answer of "Confirmar" ("Sem chave…", "Pedir uma chave nova", "Uma chave nova está pronta") sits by
+            // the button: in the foot bar when narrow (above the buttons, never down the scroll out of sight)
+            if narrow {
+                self.foot_bar
+                    .insert_child_after(&self.approve.status, Some(&self.foot_note));
+            } else {
+                body.append(&self.approve.status);
+            }
             self.approve.set_review(a.review.as_deref(), allowed);
             let two = hbox(8);
             two.set_homogeneous(true);
