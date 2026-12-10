@@ -1109,6 +1109,8 @@ pub struct AssertionView {
     pub review: Option<String>,
     /// The service says the token flow can confirm it (only a fact the person typed, without outside content).
     pub can_confirm: bool,
+    /// Where its evidence came from (`procedencia[]`: `vault:own`, `external:web`, ...), as the service writes it.
+    pub provenance: Vec<String>,
 }
 
 impl AssertionView {
@@ -1134,6 +1136,7 @@ impl AssertionView {
             confirmed_at: None,
             review: None,
             can_confirm: false,
+            provenance: Vec::new(),
         }
     }
 }
@@ -1161,6 +1164,8 @@ pub struct NodeView {
     pub sensitivity: Option<String>,
     /// Set when the node is one text excerpt (`unit:<id>`); its text is in `summary`.
     pub excerpt: Option<ExcerptInfo>,
+    /// How many items of a note went to the quarantine (`quarentena_itens`; 0 when the service does not say).
+    pub quarantined: u64,
 }
 
 /// Where an excerpt lives and what the engine did with it (`show unit:<id>`).
@@ -1299,19 +1304,28 @@ fn parse_assertion(v: &Value) -> Option<AssertionView> {
             .get("pode_confirmar")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        provenance: provenance_words(v),
     })
+}
+
+/// The provenance words of `procedencia`, a word (a note) or a list (an entity or an assertion aggregates its own).
+fn provenance_words(v: &Value) -> Vec<String> {
+    match v.get("procedencia") {
+        Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// A provenance that is a word (a note) or a list (an entity aggregates its own): one line either way.
 fn provenance_text(v: &Value) -> Option<String> {
-    match v.get("procedencia")? {
-        Value::String(s) if !s.is_empty() => Some(s.clone()),
-        Value::Array(a) => {
-            let words: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
-            (!words.is_empty()).then(|| words.join(", "))
-        }
-        _ => None,
-    }
+    let words = provenance_words(v);
+    (!words.is_empty()).then(|| words.join(", "))
 }
 
 /// `show` of an assertion as the typed view (the Timeline and "Why" pages read one fact).
@@ -1368,6 +1382,7 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             scope,
             sensitivity,
             excerpt: Some(excerpt),
+            quarantined: 0,
         });
     }
     if v.get("caminho").is_some() {
@@ -1387,6 +1402,10 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             scope,
             sensitivity,
             excerpt: None,
+            quarantined: v
+                .get("quarentena_itens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
         })
     } else if v.get("nome").is_some() {
         Ok(NodeView {
@@ -1406,6 +1425,7 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             scope,
             sensitivity,
             excerpt: None,
+            quarantined: 0,
         })
     } else if let Some(a) = parse_assertion(v) {
         Ok(NodeView {
@@ -1423,6 +1443,7 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             scope,
             sensitivity,
             excerpt: None,
+            quarantined: 0,
         })
     } else {
         Err(tr("The answer of the service is not a note, an entity or an assertion.").into())
@@ -1471,6 +1492,87 @@ impl NodeView {
             &[("n", self.assertions.len().to_string())],
         )
     }
+
+    /// Every provenance the service gives for this node, once each, in its order: an assertion's own list, or the
+    /// node's word (a note) or list (an entity aggregates its items').
+    pub fn provenance_words(&self) -> Vec<String> {
+        let words: Vec<String> = match &self.assertion {
+            Some(a) => a.provenance.clone(),
+            None => self
+                .provenance
+                .as_deref()
+                .map(|p| p.split(", ").map(str::to_owned).collect())
+                .unwrap_or_default(),
+        };
+        let mut out: Vec<String> = Vec::new();
+        for w in words {
+            if !w.is_empty() && !out.contains(&w) {
+                out.push(w);
+            }
+        }
+        out
+    }
+}
+
+/// The line of a note whose items went to the quarantine ("1 trecho foi para a quarentena"), when any did.
+pub fn quarantine_line(n: &NodeView) -> Option<String> {
+    match n.quarantined {
+        0 => None,
+        1 => Some(tr("1 excerpt of this note went to the quarantine").to_owned()),
+        k => Some(trf(
+            "{n} excerpts of this note went to the quarantine",
+            &[("n", k.to_string())],
+        )),
+    }
+}
+
+/// What "Por que você acredita nisso?" does from the inspector. The "why" page is about one assertion: an assertion
+/// opens its own; any other node has no single fact to open (its first assertion could be any of them), so the button
+/// is off and says why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WhyTarget {
+    /// The assertion to open.
+    Fact(String),
+    /// The button is off, for this reason.
+    Off(String),
+}
+
+pub fn why_target(n: &NodeView) -> WhyTarget {
+    if let Some(a) = &n.assertion {
+        return WhyTarget::Fact(a.id.clone());
+    }
+    let reason = if n.kind == NodeKind::Excerpt {
+        tr("An excerpt is not an assertion: the “why” belongs to each assertion.")
+    } else if n.assertions.is_empty() {
+        tr("Nothing is asserted about this yet: the “why” belongs to each assertion.")
+    } else {
+        tr("Choose an assertion below: the “why” belongs to each one.")
+    };
+    WhyTarget::Off(reason.to_owned())
+}
+
+/// The inspector's "Validade": world time and record time of an assertion, or why there is nothing to show (the
+/// service gives a validity to each assertion, never to an entity, a note or an excerpt).
+pub fn validity_rows(n: &NodeView) -> Result<Vec<(String, String)>, String> {
+    let Some(a) = &n.assertion else {
+        return Err(tr(
+            "The service gives a validity only to assertions; this item has none of its own yet.",
+        )
+        .to_owned());
+    };
+    let Some(v) = &a.validity else {
+        return Err(tr("The service sent no validity for this assertion.").to_owned());
+    };
+    Ok(vec![
+        (
+            tr("World time").to_owned(),
+            crate::fact_view::span(v.world_from.as_deref(), v.world_to.as_deref()),
+        ),
+        (
+            tr("Record time").to_owned(),
+            crate::fact_view::span(v.record_from.as_deref(), v.record_to.as_deref()),
+        ),
+    ])
 }
 
 /// The warning over a node with outside content. The same words wherever the node appears.
@@ -1505,12 +1607,26 @@ pub fn actions(_node: &NodeView) -> Vec<Action> {
 
 /// The chips under the title: state, provenance, outside-content marks, the service's flags.
 pub fn chips(n: &NodeView) -> Vec<crate::vm::Chip> {
+    head_chips(n, true)
+}
+
+/// The inspector's chips under the title, as the design draws them: the state, the outside-content marks, scope and
+/// sensitivity with their icons. The provenance has its own block ("Procedência") further down.
+pub fn inspector_chips(n: &NodeView) -> Vec<crate::vm::Chip> {
+    head_chips(n, false)
+}
+
+fn head_chips(n: &NodeView, with_provenance: bool) -> Vec<crate::vm::Chip> {
     use crate::vm::Chip;
     let mut out = Vec::new();
     if let Some(s) = n.status() {
-        out.push(Chip::new(s.label(), s.tone()));
+        let mut c = Chip::new(s.label(), s.tone());
+        if !with_provenance {
+            c.icon = Some(s.icon());
+        }
+        out.push(c);
     }
-    if let Some(p) = &n.provenance {
+    if let Some(p) = n.provenance.as_ref().filter(|_| with_provenance) {
         out.push(Chip::new(
             provenance_label(p),
             if n.taint.is_empty() {
@@ -1530,17 +1646,25 @@ pub fn chips(n: &NodeView) -> Vec<crate::vm::Chip> {
     }
     // the design's "Trabalho · comum": where it may be read, and how careful to be with it
     if let Some(sc) = &n.scope {
-        out.push(Chip::new(scope_label(sc), Tone::Neutral));
+        let mut c = Chip::new(scope_label(sc), Tone::Neutral);
+        if !with_provenance {
+            c.icon = Some("lock");
+        }
+        out.push(c);
     }
     if let Some(se) = &n.sensitivity {
-        out.push(Chip::new(
+        let mut c = Chip::new(
             sensitivity_label(se),
             if se == "sensivel" {
                 Tone::Warn
             } else {
                 Tone::Muted
             },
-        ));
+        );
+        if !with_provenance {
+            c.icon = Some("eye");
+        }
+        out.push(c);
     }
     for f in &n.flags {
         out.push(Chip::new(flag_label(f), Tone::Muted));
@@ -1898,6 +2022,82 @@ mod tests {
             shown("<b>x</b> & <span foreground='red'>"),
             "<b>x</b> & <span foreground='red'>"
         );
+    }
+
+    #[test]
+    fn why_opens_only_the_assertion_itself() {
+        // an entity whose first assertion is about another node: the button must not open that one
+        let ent = serde_json::json!({"id":"ent-orla","nome":"Orla","tipo":"nota","aliases":[],
+            "afirmacoes":[
+                {"id":"asr-velho","texto":"Velho → Orla","estado":"fact","confianca":0.8,"taint":[],"evidencias":[]},
+                {"id":"asr-prazo","texto":"Orla prazo 12/12","estado":"fact","confianca":0.86,"taint":[],"evidencias":[]}]});
+        let n = parse_show("ent-orla", &ent).unwrap();
+        assert!(matches!(why_target(&n), WhyTarget::Off(r) if !r.is_empty()));
+
+        let empty =
+            serde_json::json!({"id":"ent-2","nome":"X","tipo":"nota","aliases":[],"afirmacoes":[]});
+        let n = parse_show("ent-2", &empty).unwrap();
+        assert!(matches!(why_target(&n), WhyTarget::Off(_)));
+
+        let note = serde_json::json!({"caminho":"cofre/Orla.md","tipo":"nota","procedencia":"vault:own","taint":[],
+            "afirmacoes":[{"id":"asr-1","texto":"t","estado":"fact","confianca":0.5,"taint":[],"evidencias":[]}]});
+        let n = parse_show("cofre/Orla.md", &note).unwrap();
+        assert!(matches!(why_target(&n), WhyTarget::Off(_)));
+
+        let unit = serde_json::json!({"unit_id":3,"trecho":"texto","caminho":"cofre/Orla.md","afirmacoes":[]});
+        let n = parse_show("unit:3", &unit).unwrap();
+        assert!(matches!(why_target(&n), WhyTarget::Off(_)));
+
+        let asr = serde_json::json!({"id":"asr-prazo","texto":"Orla prazo 12/12","estado":"fact","confianca":0.86,
+            "taint":[],"evidencias":[]});
+        let n = parse_show("asr-prazo", &asr).unwrap();
+        assert_eq!(why_target(&n), WhyTarget::Fact("asr-prazo".into()));
+    }
+
+    #[test]
+    fn the_inspector_shows_the_provenance_and_validity_the_service_gives() {
+        let ent = serde_json::json!({"id":"ent-1","nome":"Orla","tipo":"projeto","aliases":[],
+            "procedencia":["vault:own","external:web","vault:own"],"escopo":"pessoal","sensibilidade":"comum",
+            "afirmacoes":[]});
+        let n = parse_show("ent-1", &ent).unwrap();
+        assert_eq!(n.provenance_words(), vec!["vault:own", "external:web"]);
+        // an entity has no validity of its own: said, never made up
+        assert!(validity_rows(&n).is_err());
+        // the head chips leave the provenance to its own block, and carry the design's icons
+        let c = inspector_chips(&n);
+        assert!(!c.iter().any(|c| c.text == provenance_label("vault:own")));
+        assert!(c.iter().all(|c| c.icon.is_some()));
+        assert!(chips(&n)
+            .iter()
+            .any(|c| c.text.contains(&provenance_label("vault:own"))));
+
+        let note = serde_json::json!({"caminho":"cofre/N.md","tipo":"nota","procedencia":"external:web","taint":["web"],
+            "quarentena_itens":2});
+        let n = parse_show("cofre/N.md", &note).unwrap();
+        assert_eq!(n.provenance_words(), vec!["external:web"]);
+        assert!(validity_rows(&n).is_err());
+        assert!(quarantine_line(&n).is_some_and(|l| l.contains('2')));
+        let mut clean = n.clone();
+        clean.quarantined = 0;
+        assert!(quarantine_line(&clean).is_none());
+
+        let asr = serde_json::json!({"id":"asr-1","texto":"Velho → Orla","estado":"fact","confianca":0.8,"taint":[],
+            "evidencias":[],"procedencia":["vault:own"],
+            "validade":{"mundo":{"de":null,"ate":null},"registro":{"de":"2026-12-10T19:13:39Z","ate":null}}});
+        let n = parse_show("asr-1", &asr).unwrap();
+        assert_eq!(n.provenance_words(), vec!["vault:own"]);
+        let rows = validity_rows(&n).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].1, crate::fact_view::span(None, None));
+        assert_eq!(
+            rows[1].1,
+            crate::fact_view::span(Some("2026-12-10T19:13:39Z"), None)
+        );
+
+        let bare = serde_json::json!({"id":"asr-2","texto":"X","estado":"fact","confianca":0.8,"taint":[],"evidencias":[]});
+        let n = parse_show("asr-2", &bare).unwrap();
+        assert!(n.provenance_words().is_empty());
+        assert!(validity_rows(&n).is_err());
     }
 
     #[test]

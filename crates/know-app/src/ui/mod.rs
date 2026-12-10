@@ -32,10 +32,10 @@ use gtk::glib;
 use gtk::prelude::*;
 
 use crate::i18n::tr;
-use crate::vm::{EngineState, Probe, Tone};
+use crate::vm::{self, EngineState, Probe, StartAttempt, Tone};
 use crate::worker::{Req, Resp, Worker};
 use anim::Anims;
-use widgets::{hbox, icon, label, vbox};
+use widgets::{button, hbox, icon, label, vbox, Kind};
 
 /// A callback the shell hands to the pages (toast, go to a section, open first use).
 type Callback<A> = Rc<dyn Fn(A)>;
@@ -238,9 +238,114 @@ struct Shell {
     first_use: Rc<first_use::FirstUse>,
     forget: Rc<forget::Forget>,
     extra: Vec<(Section, &'static str, Rc<dyn extra::Page>)>,
+    banner: EngineBannerUi,
+    /// Where the last "Ligar o motor" stands (the banner says it until the engine answers).
+    start: RefCell<StartAttempt>,
     toast_box: gtk::Box,
     toast_label: gtk::Label,
     toast_serial: Cell<u64>,
+}
+
+/// The engine banner above every page (docs/TELAS.md §5.2): icon, words, "Ligar o motor" and "Ver o registro"
+/// beside them when wide, under them when narrow.
+struct EngineBannerUi {
+    root: gtk::Box,
+    top: gtk::Box,
+    icon: gtk::Box,
+    title: gtk::Label,
+    text: gtk::Label,
+    failure: gtk::Label,
+    actions: gtk::Box,
+    start: gtk::Button,
+    log: gtk::Button,
+}
+
+impl EngineBannerUi {
+    fn new() -> EngineBannerUi {
+        let root = vbox(10);
+        root.add_css_class("banner");
+        root.set_widget_name("banner");
+        root.set_visible(false);
+        let top = hbox(12);
+        let ic = hbox(0);
+        ic.add_css_class("banner-icon");
+        ic.set_valign(gtk::Align::Center);
+        ic.set_widget_name("banner-icon");
+        top.append(&ic);
+        let col = vbox(2);
+        col.set_hexpand(true);
+        col.set_valign(gtk::Align::Center);
+        // the design's line heights (16 and 15 px): the banner is as tall as its buttons when wide
+        let title = label("", &["banner-title"]);
+        widgets::line_height(&title, 16);
+        let text = widgets::wrapping("", &["banner-text"]);
+        widgets::line_height(&text, 15);
+        let failure = widgets::wrapping("", &["banner-text", "error-fg"]);
+        failure.set_widget_name("banner-failure");
+        widgets::line_height(&failure, 15);
+        failure.set_visible(false);
+        col.append(&title);
+        col.append(&text);
+        col.append(&failure);
+        top.append(&col);
+        let actions = hbox(8);
+        actions.set_valign(gtk::Align::Center);
+        actions.set_halign(gtk::Align::Start);
+        let start = button(tr("Start the engine"), Kind::Primary);
+        start.set_widget_name("btn-start");
+        let log = button(tr("See the log"), Kind::Flat);
+        log.set_widget_name("btn-log");
+        actions.append(&start);
+        actions.append(&log);
+        top.append(&actions);
+        root.append(&top);
+        EngineBannerUi {
+            root,
+            top,
+            icon: ic,
+            title,
+            text,
+            failure,
+            actions,
+            start,
+            log,
+        }
+    }
+
+    /// Shows what the engine state and the last start ask for (nothing at all when the engine is not off).
+    fn show(&self, state: &EngineState, start: &StartAttempt) {
+        let Some(b) = vm::engine_banner(state, start) else {
+            self.root.set_visible(false);
+            return;
+        };
+        for c in ["ok", "warn", "error", "info", "accent"] {
+            self.root.remove_css_class(c);
+        }
+        self.root.add_css_class(b.tone.class());
+        widgets::clear(&self.icon);
+        self.icon
+            .append(&icon(b.icon, 32, &[&format!("{}-fg", b.tone.class())]));
+        self.title.set_text(&b.title);
+        self.text.set_text(&b.text);
+        self.failure
+            .set_text(b.failure.as_deref().unwrap_or_default());
+        self.failure.set_visible(b.failure.is_some());
+        self.start.set_label(&b.start_label);
+        self.start.set_sensitive(b.can_start);
+        self.root.set_visible(true);
+    }
+
+    /// Wide: the actions beside the words. Narrow: under them, aligned with the icon (the design's 480 px banner).
+    fn set_layout(&self, l: Layout) {
+        let in_top = self.actions.parent().as_ref() == Some(self.top.upcast_ref());
+        if l == Layout::Narrow && in_top {
+            self.top.remove(&self.actions);
+            self.root.append(&self.actions);
+        } else if l == Layout::Wide && !in_top {
+            self.root.remove(&self.actions);
+            self.top.append(&self.actions);
+        }
+    }
 }
 
 /// The app icon (the lilac graph of the system's icon family).
@@ -518,9 +623,30 @@ pub fn build(
     {
         stack.add_named(&not_yet(*s), Some(s.key()));
     }
-    let content = vbox(0);
+    // the engine banner sits above every page (none of them draws its own); hidden, it takes no room
+    let banner = EngineBannerUi::new();
+    // the toasts float at the top of the page, under the header and the banner, so they never cover a page's bottom
+    // bar (decision bars, notes, "Mostrar mais"); clicks go through them
+    let toast_box = hbox(8);
+    toast_box.add_css_class("toast");
+    toast_box.set_widget_name("toast");
+    toast_box.set_halign(gtk::Align::Center);
+    toast_box.set_valign(gtk::Align::Start);
+    toast_box.set_margin_top(8);
+    toast_box.set_margin_start(12);
+    toast_box.set_margin_end(12);
+    toast_box.set_can_target(false);
+    toast_box.set_visible(false);
+    let toast_label = widgets::wrapping("", &["t12"]);
+    toast_label.set_max_width_chars(60);
+    toast_box.append(&toast_label);
+    let page_over = gtk::Overlay::new();
+    page_over.set_child(Some(&stack));
+    page_over.add_overlay(&toast_box);
+    let content = vbox(10);
     content.add_css_class("content");
-    content.append(&stack);
+    content.append(&banner.root);
+    content.append(&page_over);
 
     let main = vbox(0);
     main.set_hexpand(true);
@@ -540,16 +666,6 @@ pub fn build(
     watcher.set_vexpand(true);
     over.add_overlay(&watcher);
     over.set_measure_overlay(&watcher, false);
-    let toast_box = hbox(8);
-    toast_box.add_css_class("toast");
-    toast_box.set_halign(gtk::Align::Center);
-    toast_box.set_valign(gtk::Align::End);
-    toast_box.set_margin_bottom(16);
-    toast_box.set_visible(false);
-    let toast_label = widgets::wrapping("", &["t12"]);
-    toast_label.set_max_width_chars(60);
-    toast_box.append(&toast_label);
-    over.add_overlay(&toast_box);
     // the content starts inside the window's 1 px border but is as wide as the window: take the border back on the far sides
     over.set_margin_end(0);
     over.set_margin_bottom(0);
@@ -574,11 +690,29 @@ pub fn build(
         first_use,
         forget,
         extra,
+        banner,
+        start: RefCell::new(StartAttempt::Idle),
         toast_box,
         toast_label,
         toast_serial: Cell::new(0),
     });
     shell.build_menus();
+    {
+        let s = Rc::downgrade(&shell);
+        shell.banner.start.connect_clicked(move |_| {
+            if let Some(s) = s.upgrade() {
+                *s.start.borrow_mut() = StartAttempt::Running;
+                s.sync_banner();
+                s.ctx.worker.send(Req::StartEngine);
+            }
+        });
+        let s = Rc::downgrade(&shell);
+        shell.banner.log.connect_clicked(move |_| {
+            if let Some(s) = s.upgrade() {
+                s.open_log();
+            }
+        });
+    }
 
     // wiring
     {
@@ -741,6 +875,13 @@ pub fn build(
     if std::env::var_os("KALANGO_MIND_PRIMEIRO_USO").is_some() {
         shell.show_first_use();
     }
+    // only for the captures: a toast on open, to see where toasts sit over a page
+    if let Some(t) = std::env::var("KALANGO_MIND_AVISO_DE_TESTE")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+    {
+        shell.show_toast(&t, Tone::Ok);
+    }
     ctx.refresh();
     window.present();
     // the shell lives as long as the window (its callbacks hold weak references)
@@ -866,6 +1007,7 @@ impl Shell {
         } else {
             self.ctx.window.add_css_class("narrow");
         }
+        self.banner.set_layout(l);
         self.explorer.set_layout(l);
         self.first_use.set_layout(l);
         self.forget.set_layout(l);
@@ -917,6 +1059,11 @@ impl Shell {
                 let state = EngineState::from_probe(&result);
                 *self.ctx.probe.borrow_mut() = result.ok();
                 *self.ctx.state.borrow_mut() = state.clone();
+                // once the engine answers, an old failed start is history
+                if state.is_ready() && matches!(*self.start.borrow(), StartAttempt::Failed(_)) {
+                    *self.start.borrow_mut() = StartAttempt::Idle;
+                }
+                self.sync_banner();
                 self.explorer.set_state(&state);
                 self.place_search(self.ctx.layout.get() == Layout::Wide);
                 self.forget.set_state(&state);
@@ -969,12 +1116,40 @@ impl Shell {
                 }
             }
             Resp::EngineStarted(r) => {
-                match r {
-                    Ok(()) => self.ctx.toast(tr("The engine is running."), Tone::Ok),
-                    Err(e) => self.ctx.toast(&e, Tone::Error),
-                }
+                // a failure stays written in the banner (a toast would be gone in 4 s)
+                *self.start.borrow_mut() = match r {
+                    Ok(()) => {
+                        self.ctx.toast(tr("The engine is running."), Tone::Ok);
+                        StartAttempt::Idle
+                    }
+                    Err(e) => StartAttempt::Failed(e),
+                };
+                self.sync_banner();
                 self.ctx.refresh();
             }
+        }
+    }
+
+    fn sync_banner(&self) {
+        self.banner
+            .show(&self.ctx.state.borrow(), &self.start.borrow());
+    }
+
+    /// The engine's log (where `kalango-knowd` writes when this window starts it); said plainly when there is none.
+    fn open_log(&self) {
+        match crate::daemon::log_path().filter(|p| p.exists()) {
+            Some(path) => {
+                let file = gtk::gio::File::for_path(path);
+                gtk::FileLauncher::new(Some(&file)).launch(
+                    Some(&self.ctx.window),
+                    gtk::gio::Cancellable::NONE,
+                    |_| {},
+                );
+            }
+            None => self.ctx.toast(
+                tr("There is no log yet: the engine was not started from this window."),
+                Tone::Info,
+            ),
         }
     }
 

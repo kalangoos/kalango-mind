@@ -1,6 +1,6 @@
-//! The Explorador page: the engine-state banner and the state bodies of the design ("Estado · vazio / motor
-//! desligado / erro") from the foundation slice, and, with data, the results list, the inspector (`browse`) and the
-//! full-page detail (`detail`). The graph is a later slice.
+//! The Explorador page: the state bodies of the design ("Estado · vazio / motor desligado / erro") from the
+//! foundation slice and, with data, the results list, the inspector (`browse`) and the full-page detail (`detail`).
+//! The engine banner above them is the shell's (`ui/mod.rs`), the same for every page. The graph is a later slice.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,17 +16,11 @@ use crate::api::ApiError;
 use crate::explore::{NodeView, SearchAnswer};
 use crate::i18n::tr;
 use crate::vm::{self, EngineState, StateText, Tone};
-use crate::worker::{Req, Slot};
+use crate::worker::Slot;
 
 pub struct Explorer {
     pub root: gtk::Box,
     ctx: Rc<Ctx>,
-    banner: gtk::Box,
-    banner_top: gtk::Box,
-    banner_actions: gtk::Box,
-    banner_icon: gtk::Box,
-    banner_title: gtk::Label,
-    banner_text: gtk::Label,
     clamp: Clamp,
     body: gtk::Box,
     stack: gtk::Stack,
@@ -42,33 +36,6 @@ impl Explorer {
         let root = vbox(10);
         root.set_hexpand(true);
         root.set_vexpand(true);
-
-        // the banner above the area: icon, words, actions (stacked when narrow)
-        let banner = vbox(10);
-        banner.add_css_class("banner");
-        banner.add_css_class("warn");
-        banner.set_widget_name("banner");
-        banner.set_visible(false);
-        let banner_top = hbox(12);
-        let banner_icon = hbox(0);
-        banner_icon.add_css_class("banner-icon");
-        banner_icon.set_valign(gtk::Align::Center);
-        banner_icon.set_widget_name("banner-icon");
-        banner_top.append(&banner_icon);
-        let col = vbox(2);
-        col.set_hexpand(true);
-        col.set_valign(gtk::Align::Center);
-        let banner_title = label("", &["banner-title"]);
-        let banner_text = widgets::wrapping("", &["banner-text"]);
-        col.append(&banner_title);
-        col.append(&banner_text);
-        banner_top.append(&col);
-        let banner_actions = hbox(8);
-        banner_actions.set_valign(gtk::Align::Center);
-        banner_actions.set_halign(gtk::Align::Start);
-        banner_top.append(&banner_actions);
-        banner.append(&banner_top);
-        root.append(&banner);
 
         // the area of the state (sunken, radius 8): the body is centred and at most 520 px wide
         let area = vbox(0);
@@ -115,12 +82,6 @@ impl Explorer {
         let me = Rc::new(Explorer {
             root,
             ctx,
-            banner,
-            banner_top,
-            banner_actions,
-            banner_icon,
-            banner_title,
-            banner_text,
             clamp,
             body,
             stack,
@@ -195,19 +156,6 @@ impl Explorer {
         // 520 px in the wide design, 380 in the narrow one
         self.clamp
             .set_max(if l == Layout::Wide { 520 } else { 386 });
-        let narrow = l == Layout::Narrow;
-        self.banner_top
-            .set_orientation(gtk::Orientation::Horizontal);
-        // narrow: the actions go under the words, aligned with the icon
-        if narrow {
-            if self.banner_actions.parent().as_ref() == Some(self.banner_top.upcast_ref()) {
-                self.banner_top.remove(&self.banner_actions);
-                self.banner.append(&self.banner_actions);
-            }
-        } else if self.banner_actions.parent().as_ref() == Some(self.banner.upcast_ref()) {
-            self.banner.remove(&self.banner_actions);
-            self.banner_top.append(&self.banner_actions);
-        }
     }
 
     /// Shows what the engine state asks for. Called with every probe: it only rebuilds when something changed.
@@ -231,7 +179,6 @@ impl Explorer {
             return;
         }
         *self.shown.borrow_mut() = Some(key);
-        self.set_banner(state);
         match state {
             EngineState::Starting => {}
             EngineState::Ready { empty: false } => {
@@ -252,63 +199,6 @@ impl Explorer {
                     self.build_state(other, &t);
                 }
             }
-        }
-    }
-
-    fn set_banner(self: &Rc<Self>, state: &EngineState) {
-        widgets::clear(&self.banner_actions);
-        let Some((tone, icon_name, title, text)) = vm::banner_text(state) else {
-            self.banner.set_visible(false);
-            return;
-        };
-        for c in ["ok", "warn", "error", "info", "accent"] {
-            self.banner.remove_css_class(c);
-        }
-        self.banner.add_css_class(tone.class());
-        widgets::clear(&self.banner_icon);
-        self.banner_icon
-            .append(&icon(icon_name, 32, &[&format!("{}-fg", tone.class())]));
-        self.banner_title.set_text(&title);
-        self.banner_text.set_text(&text);
-        if matches!(state, EngineState::Off { .. }) {
-            let start = button(tr("Start the engine"), Kind::Primary);
-            start.set_widget_name("btn-start");
-            let me = Rc::downgrade(self);
-            start.connect_clicked(move |b| {
-                if let Some(me) = me.upgrade() {
-                    b.set_sensitive(false);
-                    me.ctx.worker.send(Req::StartEngine);
-                }
-            });
-            self.banner_actions.append(&start);
-            let log = button(tr("See the log"), Kind::Flat);
-            log.set_widget_name("btn-log");
-            let me = Rc::downgrade(self);
-            log.connect_clicked(move |_| {
-                if let Some(me) = me.upgrade() {
-                    me.open_log();
-                }
-            });
-            self.banner_actions.append(&log);
-        }
-        self.banner.set_visible(true);
-    }
-
-    /// The engine's log (where `kalango-knowd` writes when this window starts it); said plainly when there is none.
-    fn open_log(&self) {
-        let path = crate::daemon::log_path();
-        if path.as_deref().is_some_and(std::path::Path::exists) {
-            let file = gtk::gio::File::for_path(path.unwrap());
-            gtk::FileLauncher::new(Some(&file)).launch(
-                Some(&self.ctx.window),
-                gtk::gio::Cancellable::NONE,
-                |_| {},
-            );
-        } else {
-            self.ctx.toast(
-                tr("There is no log yet: the engine was not started from this window."),
-                Tone::Info,
-            );
         }
     }
 

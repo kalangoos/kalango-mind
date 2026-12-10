@@ -210,18 +210,62 @@ pub fn state_text(s: &EngineState, db_hint: &str) -> Option<StateText> {
     }
 }
 
-/// The banner above the page ("O motor de conhecimento está parado"), when the state calls for one.
-pub fn banner_text(s: &EngineState) -> Option<(Tone, &'static str, String, String)> {
-    match s {
-        EngineState::Off { .. } => Some((
-            Tone::Warn,
-            "alert",
-            tr("The knowledge engine is stopped").into(),
-            tr("Agents go on without it and say so in the context inspector. Nothing was lost.")
-                .into(),
-        )),
-        _ => None,
+/// Where "Ligar o motor" stands: never pressed (or done), under way, or failed with the reason.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum StartAttempt {
+    #[default]
+    Idle,
+    Running,
+    Failed(String),
+}
+
+/// The engine banner above every page (docs/TELAS.md §5.2: "O motor de conhecimento está parado"), with its
+/// "Ligar o motor" and "Ver o registro".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineBanner {
+    pub tone: Tone,
+    pub icon: &'static str,
+    pub title: String,
+    pub text: String,
+    /// Why the last "Ligar o motor" did not work, when it did not.
+    pub failure: Option<String>,
+    /// The words of the start button and whether it can be pressed (not while a start is under way).
+    pub start_label: String,
+    pub can_start: bool,
+}
+
+/// The banner the shell shows above the page, for every page: when the engine is off, or when starting it failed
+/// before any answer came. Nothing while it runs, starts or answers with an error (the pages say that themselves).
+pub fn engine_banner(s: &EngineState, start: &StartAttempt) -> Option<EngineBanner> {
+    let off = match s {
+        EngineState::Off { .. } => true,
+        EngineState::Starting => matches!(start, StartAttempt::Failed(_)),
+        _ => false,
+    };
+    if !off {
+        return None;
     }
+    let running = *start == StartAttempt::Running;
+    Some(EngineBanner {
+        tone: Tone::Warn,
+        icon: "alert",
+        title: tr("The knowledge engine is stopped").into(),
+        text: tr("Agents go on without it and say so in the context inspector. Nothing was lost.")
+            .into(),
+        failure: match start {
+            StartAttempt::Failed(why) => Some(trf(
+                "It did not start: {reason}",
+                &[("reason", lower_first(why))],
+            )),
+            _ => None,
+        },
+        start_label: if running {
+            tr("Starting the engine…").into()
+        } else {
+            tr("Start the engine").into()
+        },
+        can_start: !running,
+    })
 }
 
 /// One line of the Explorador until its list and graph arrive: what the engine holds, in numbers.
@@ -323,12 +367,45 @@ mod tests {
 
     #[test]
     fn only_the_stopped_engine_gets_a_banner() {
-        assert!(banner_text(&EngineState::Off { timed_out: true }).is_some());
-        assert!(banner_text(&EngineState::Ready { empty: true }).is_none());
-        assert!(banner_text(&EngineState::Error {
-            code: None,
-            detail: String::new()
-        })
-        .is_none());
+        let idle = StartAttempt::Idle;
+        for off in [
+            EngineState::Off { timed_out: true },
+            EngineState::Off { timed_out: false },
+        ] {
+            let b = engine_banner(&off, &idle).unwrap();
+            assert!(b.can_start);
+            assert!(b.failure.is_none());
+        }
+        for quiet in [
+            EngineState::Starting,
+            EngineState::Ready { empty: true },
+            EngineState::Ready { empty: false },
+            EngineState::Error {
+                code: None,
+                detail: String::new(),
+            },
+        ] {
+            assert!(engine_banner(&quiet, &idle).is_none(), "{quiet:?}");
+            assert!(
+                engine_banner(&quiet, &StartAttempt::Running).is_none(),
+                "{quiet:?}"
+            );
+        }
+        // a start under way: the banner stays, its button waits
+        let b = engine_banner(
+            &EngineState::Off { timed_out: false },
+            &StartAttempt::Running,
+        )
+        .unwrap();
+        assert!(!b.can_start);
+        // a start that failed: the banner says why, and the button can be pressed again
+        let failed = StartAttempt::Failed("The engine exited right away (1)".into());
+        let b = engine_banner(&EngineState::Off { timed_out: false }, &failed).unwrap();
+        assert!(b.can_start);
+        assert!(b.failure.unwrap().contains("exited right away"));
+        // failed before the first answer came: still the banner
+        assert!(engine_banner(&EngineState::Starting, &failed).is_some());
+        // once it answers, no banner whatever happened before
+        assert!(engine_banner(&EngineState::Ready { empty: false }, &failed).is_none());
     }
 }
