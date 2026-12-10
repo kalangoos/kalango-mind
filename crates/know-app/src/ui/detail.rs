@@ -684,9 +684,9 @@ impl Detail {
         let narrow = self.layout.get() == Layout::Narrow && n.assertion.is_some();
         let forget = button(tr("Forget…"), Kind::Danger);
         forget.set_widget_name("btn-forget-node");
-        let target = n.target.clone();
+        let (target, name) = (n.target.clone(), n.title.clone());
         let ctx = self.ctx.clone();
-        forget.connect_clicked(move |_| ctx.forget_target(&target));
+        forget.connect_clicked(move |_| ctx.forget_target(&target, &name));
         if let Some(a) = &n.assertion {
             // only what the service allows: a pending fact the person typed, without outside content
             let allowed = crate::queue::fact_approval(a);

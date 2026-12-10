@@ -1055,9 +1055,9 @@ impl Browse {
         // the design's "Esquecer…" is a plain text button; the confirmation is the forget screen's
         let forget = button(tr("Forget…"), Kind::Flat);
         forget.set_widget_name("btn-forget-node");
-        let target = n.target.clone();
+        let (target, name) = (n.target.clone(), n.title.clone());
         let ctx = self.ctx.clone();
-        forget.connect_clicked(move |_| ctx.forget_target(&target));
+        forget.connect_clicked(move |_| ctx.forget_target(&target, &name));
         let mut foot = Vec::new();
         let why = button(tr("Why do you believe this?"), Kind::Primary);
         why.set_widget_name("btn-why");

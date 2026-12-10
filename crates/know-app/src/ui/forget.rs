@@ -37,6 +37,8 @@ pub struct Forget {
     scope: Cell<Scope>,
     target_box: gtk::Box,
     entry: gtk::Entry,
+    /// A target handed over by another screen and the name shown for it in the field: `(target, name)`.
+    picked: RefCell<Option<(String, String)>>,
     see: gtk::Button,
     hint: gtk::Label,
     result: gtk::Box,
@@ -140,7 +142,7 @@ impl Forget {
         let head = vbox(4);
         head.append(&widgets::wrapping(tr("Forget"), &["title22"]));
         head.append(&widgets::wrapping(
-            tr("Forgetting erases from the disk of truth: database, WAL, indexed text, vectors and the generated note."),
+            tr("Forgetting erases from the disk of truth: database, WAL, indexed text and the generated note."),
             &["muted", "t13"],
         ));
 
@@ -274,6 +276,7 @@ impl Forget {
             scope: Cell::new(Scope::Item),
             target_box,
             entry,
+            picked: RefCell::new(None),
             see,
             hint,
             result,
@@ -422,11 +425,33 @@ impl Forget {
         }
     }
 
-    /// Another screen hands a target over ("Esquecer…" in the explorer): the field takes it and asks for the preview.
-    pub fn open_target(self: &Rc<Self>, target: &str) {
+    /// Another screen hands a target over ("Esquecer…" in the explorer): the field shows its name (the target stays
+    /// behind it) and the preview is asked.
+    pub fn open_target(self: &Rc<Self>, target: &str, name: &str) {
         self.tabs[0].set_active(true);
-        self.entry.set_text(target);
+        *self.picked.borrow_mut() = Some((target.to_owned(), name.to_owned()));
+        self.entry
+            .set_text(if name.is_empty() { target } else { name });
         self.ask_preview();
+    }
+
+    /// The target of the field: the handed-over one while the field still shows its name, else what was typed.
+    fn field_target(&self) -> Result<String, forget::TargetProblem> {
+        let text = self.entry.text();
+        let picked = self.picked.borrow();
+        forget::field_target(
+            text.as_str(),
+            picked.as_ref().map(|(t, n)| (t.as_str(), n.as_str())),
+        )
+    }
+
+    /// How a target is shown: by the name it was handed over with, else as typed (a note's path).
+    fn shown(&self, target: &str) -> (String, bool) {
+        let picked = self.picked.borrow();
+        forget::shown_target(
+            target,
+            picked.as_ref().map(|(t, n)| (t.as_str(), n.as_str())),
+        )
     }
 
     fn pick_scope(self: &Rc<Self>, s: Scope) {
@@ -447,6 +472,15 @@ impl Forget {
     // ---- the flow
 
     fn target_edited(self: &Rc<Self>) {
+        // typing something else lets go of the handed-over target
+        let keep = self
+            .picked
+            .borrow()
+            .as_ref()
+            .is_some_and(|(_, n)| n.as_str() == self.entry.text().as_str());
+        if !keep {
+            *self.picked.borrow_mut() = None;
+        }
         // a new text makes the old preview stale: nothing may be confirmed for a target that is not the one shown
         let stale = !matches!(*self.phase.borrow(), Phase::Idle);
         if stale && !matches!(*self.phase.borrow(), Phase::Confirming(_)) {
@@ -459,7 +493,7 @@ impl Forget {
         if !self.ready.get() || matches!(*self.phase.borrow(), Phase::Confirming(_)) {
             return;
         }
-        let target = match forget::normalize_target(self.entry.text().as_str()) {
+        let target = match self.field_target() {
             Ok(t) => t,
             Err(p) => {
                 self.hint.set_text(p.text());
@@ -611,7 +645,15 @@ impl Forget {
         row.append(&icon(kind.icon(), 18, &["accent-fg"]));
         let col = vbox(2);
         col.set_hexpand(true);
-        col.append(&widgets::ellipsized(target, &["mono", "medium"]));
+        let (shown, typed) = self.shown(target);
+        col.append(&widgets::ellipsized(
+            &shown,
+            if typed {
+                &["mono", "medium"][..]
+            } else {
+                &["medium"][..]
+            },
+        ));
         let sub = match total {
             Some(n) => trf(
                 "{kind} · {n} items go with it",

@@ -585,7 +585,8 @@ impl QuarantinePage {
             forget.set_widget_name("btn-forget-note");
             forget.set_halign(gtk::Align::Start);
             let c = self.ctx.clone();
-            forget.connect_clicked(move |_| c.forget_target(&path));
+            // a note path is already in people's words: it is shown as it is
+            forget.connect_clicked(move |_| c.forget_target(&path, ""));
             rb.append(&forget);
             super::approve::loose_title(&rc);
             self.center.append(&rc);

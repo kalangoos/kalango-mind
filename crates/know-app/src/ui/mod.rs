@@ -155,7 +155,8 @@ pub struct Ctx {
     toast: RefCell<Option<ToastFn>>,
     first_use: RefCell<Option<Rc<dyn Fn()>>>,
     go: RefCell<Option<Callback<Section>>>,
-    forget_to: RefCell<Option<Callback<String>>>,
+    /// (target, the name to show for it)
+    forget_to: RefCell<Option<Callback<(String, String)>>>,
     detail_to: RefCell<Option<Callback<String>>>,
     /// The assertion the Timeline and "Why" pages show (set by whoever leads there).
     pub fact: RefCell<Option<String>>,
@@ -207,11 +208,12 @@ impl Ctx {
             f(s);
         }
     }
-    /// Hands a target to "Esquecer e exportar" (the preview is asked there; nothing is removed from here).
-    pub fn forget_target(&self, target: &str) {
+    /// Hands a target to "Esquecer e exportar" with the name the person knows it by (the preview is asked there;
+    /// nothing is removed from here). The forget screen shows the name, never the service's id.
+    pub fn forget_target(&self, target: &str, name: &str) {
         let f = self.forget_to.borrow().clone();
         if let Some(f) = f {
-            f(target.to_owned());
+            f((target.to_owned(), name.to_owned()));
         }
     }
     /// Opens the first-use page ("Primeiro uso").
@@ -759,10 +761,10 @@ pub fn build(
     }
     {
         let s = Rc::downgrade(&shell);
-        *ctx.forget_to.borrow_mut() = Some(Rc::new(move |target| {
+        *ctx.forget_to.borrow_mut() = Some(Rc::new(move |(target, name): (String, String)| {
             if let Some(s) = s.upgrade() {
                 s.navigate(Section::Forget);
-                s.forget.open_target(&target);
+                s.forget.open_target(&target, &name);
             }
         }));
         let s = Rc::downgrade(&shell);

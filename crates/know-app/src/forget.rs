@@ -113,6 +113,25 @@ impl TargetProblem {
     }
 }
 
+/// The target of the forget field. `picked` is a target handed over by another screen with the name the field
+/// shows for it: while the field still reads that name, the target is the handed-over one (an id the person never
+/// sees); anything else is read as typed.
+pub fn field_target(text: &str, picked: Option<(&str, &str)>) -> Result<String, TargetProblem> {
+    match picked {
+        Some((target, name)) if !name.is_empty() && text == name => Ok(target.to_owned()),
+        _ => normalize_target(text),
+    }
+}
+
+/// How the target card names a target: the name it was handed over with, or what the person typed (a note's path,
+/// shown as typed). The second value says it is typed text (drawn in monospace).
+pub fn shown_target(target: &str, picked: Option<(&str, &str)>) -> (String, bool) {
+    match picked {
+        Some((t, name)) if t == target && !name.is_empty() => (name.to_owned(), false),
+        _ => (target.to_owned(), true),
+    }
+}
+
 /// The text of the field as a target: spaces and a pair of quotes around a pasted path go away.
 pub fn normalize_target(input: &str) -> Result<String, TargetProblem> {
     let mut t = input.trim();
@@ -180,7 +199,7 @@ impl NodeKind {
             NodeKind::Entity => tr("people, projects, places"),
             NodeKind::Assertion => tr("facts, hypotheses and records"),
             NodeKind::Evidence => tr("where each assertion came from"),
-            NodeKind::Unit => tr("indexed text and vectors"),
+            NodeKind::Unit => tr("indexed text"),
             NodeKind::Quarantine => tr("held for your review"),
         }
     }
@@ -523,6 +542,31 @@ impl ExportDone {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_handed_over_target_is_shown_by_its_name_never_by_its_id() {
+        let picked = Some(("ent-d2a0c7afc7e84298", "Tiago Ramos"));
+        assert_eq!(
+            super::field_target("Tiago Ramos", picked),
+            Ok("ent-d2a0c7afc7e84298".to_owned())
+        );
+        let (shown, typed) = super::shown_target("ent-d2a0c7afc7e84298", picked);
+        assert_eq!((shown.as_str(), typed), ("Tiago Ramos", false));
+        assert!(!shown.contains("ent-"));
+        // typing something else lets go of it: the text is the target, shown as typed
+        assert_eq!(
+            super::field_target("Mapas/Mapa de projetos.md", picked),
+            Ok("Mapas/Mapa de projetos.md".to_owned())
+        );
+        assert_eq!(
+            super::shown_target("Mapas/Mapa de projetos.md", picked),
+            ("Mapas/Mapa de projetos.md".to_owned(), true)
+        );
+        assert_eq!(
+            super::field_target("", None),
+            Err(super::TargetProblem::Empty)
+        );
+    }
+
     use super::*;
 
     fn items(v: &[&str]) -> Vec<String> {
