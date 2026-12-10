@@ -135,7 +135,7 @@ pub fn engine_notice(
             Tone::Warn,
             "alert",
             tr("The engine is stopped").to_owned(),
-            tr("The service starts by the socket when something asks; Kalango Mind can start it from the Explorer.").to_owned(),
+            tr("The service starts by the socket when something asks; the “Start the engine” banner on every page starts it.").to_owned(),
         ),
         EngineState::Error { detail, .. } => {
             (Tone::Error, "alert", tr("The engine answered with an error").to_owned(), detail.clone())

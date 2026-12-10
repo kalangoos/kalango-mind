@@ -3,7 +3,7 @@
 //! log yet (docs/TELAS-PEDIDOS-SERVICO.md G and X): each list is an honest empty state, and each control or value that
 //! needs the service is locked or shows "—", with its own short reason. No item, name or number is made up.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -32,6 +32,10 @@ pub const CSS: &str = r#"
 /// The design's widths of the wide window: the list on the left and the inspector's column on the right.
 const LEFT_WIDTH: i32 = 300;
 const SIDE_WIDTH: i32 = 340;
+/// The least the main column keeps beside them; with less, the inspector goes under it, then the list too.
+const MAIN_FLOOR: i32 = 440;
+/// The space between the columns.
+const GAP: i32 = 10;
 
 pub struct ShellPage {
     kind: Kind,
@@ -52,6 +56,11 @@ pub struct ShellPage {
     scope_stack: Option<gtk::Box>,
     engine: gtk::Box,
     state: RefCell<EngineState>,
+    /// The page's arrangement follows the shell's layout and the width the page gets.
+    fit: kit::Fit,
+    layout: Cell<Layout>,
+    /// The columns shown now: the list beside the main column, and the inspector beside it too.
+    shown: Cell<(bool, bool)>,
 }
 
 /// A button the service does not back yet: off, with the reason in the tooltip.
@@ -376,7 +385,9 @@ impl ShellPage {
         if let Some(s) = &side {
             columns.append(s);
         }
-        root.append(&columns);
+        let fit = kit::Fit::new(&columns, 0);
+        fit.set_vexpand(true);
+        root.append(&fit);
 
         let page = Rc::new(ShellPage {
             kind,
@@ -393,9 +404,65 @@ impl ShellPage {
             scope_stack,
             engine,
             state: RefCell::new(EngineState::Starting),
+            fit,
+            layout: Cell::new(Layout::Wide),
+            // never an arrangement (the inspector only stands beside with the list), so the first one places every
+            // panel
+            shown: Cell::new((false, true)),
         });
+        {
+            let w = Rc::downgrade(&page);
+            page.fit.connect_width(move |_| {
+                if let Some(p) = w.upgrade() {
+                    p.arrange();
+                }
+            });
+        }
         page.render();
         page
+    }
+
+    /// Which columns stand side by side, from the layout and the width the page really has: the list (300 px) and
+    /// the inspector (340 px) only while the main column keeps [`MAIN_FLOOR`] (or its own minimum, if larger). The
+    /// rest goes in the main column's scroll, after its content (the design's 480 px frames): the inspector's cards,
+    /// then the tasks; the list of agents becomes the "Agente" field.
+    fn arrange(&self) {
+        let width = self.fit.given();
+        let wide = self.layout.get() == Layout::Wide;
+        let mut skip: Vec<&gtk::Widget> = vec![self.left.upcast_ref()];
+        if let Some(s) = &self.side {
+            skip.push(s.upcast_ref());
+        }
+        let main = kit::children_min(&self.main, &skip).max(MAIN_FLOOR);
+        let left = wide && width >= LEFT_WIDTH + GAP + main;
+        let side = left && width >= LEFT_WIDTH + GAP + main + GAP + SIDE_WIDTH;
+        if self.shown.replace((left, side)) == (left, side) {
+            return;
+        }
+        detach(&self.left);
+        if let Some(s) = &self.side {
+            detach(s);
+        }
+        self.left
+            .set_size_request(if left { LEFT_WIDTH } else { -1 }, -1);
+        self.left.set_vexpand(left);
+        if left {
+            self.columns.prepend(&self.left);
+        }
+        if let Some(s) = &self.side {
+            s.set_size_request(if side { SIDE_WIDTH } else { -1 }, -1);
+            if side {
+                self.columns.append(s);
+            } else {
+                self.main.append(s);
+            }
+        }
+        if !left && self.kind == Kind::Context {
+            self.main.append(&self.left);
+        }
+        if let Some(f) = &self.agent_field {
+            f.set_visible(!left);
+        }
     }
 
     fn render(&self) {
@@ -442,45 +509,19 @@ impl Page for ShellPage {
     }
 
     fn set_layout(&self, l: Layout) {
+        self.layout.set(l);
         let wide = l == Layout::Wide;
         self.title.set_text(if wide {
             self.kind.title()
         } else {
             self.kind.short_title()
         });
-        // wide: list | main | inspector in columns. Narrow: one scroll, the main column first (the design's 480 px
-        // frames); the inspector's cards follow it, the tasks list comes last and the agents list becomes the field.
-        detach(&self.left);
-        if let Some(s) = &self.side {
-            detach(s);
-        }
-        if wide {
-            self.left.set_size_request(LEFT_WIDTH, -1);
-            self.left.set_vexpand(true);
-            self.columns.prepend(&self.left);
-            if let Some(s) = &self.side {
-                s.set_size_request(SIDE_WIDTH, -1);
-                self.columns.append(s);
-            }
-        } else {
-            self.left.set_size_request(-1, -1);
-            self.left.set_vexpand(false);
-            if let Some(s) = &self.side {
-                s.set_size_request(-1, -1);
-                self.main.append(s);
-            }
-            if self.kind == Kind::Context {
-                self.main.append(&self.left);
-            }
-        }
         self.action.set_visible(wide);
-        if let Some(f) = &self.agent_field {
-            f.set_visible(!wide);
-        }
         if let (Some(t), Some(s)) = (&self.scope_table, &self.scope_stack) {
             t.set_visible(wide);
             s.set_visible(!wide);
         }
+        self.arrange();
     }
 
     fn set_state(&self, s: &EngineState) {

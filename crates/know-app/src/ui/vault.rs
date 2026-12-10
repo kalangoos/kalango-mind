@@ -12,6 +12,7 @@ use std::rc::Rc;
 use gtk::glib;
 use gtk::prelude::*;
 
+use super::clamp::Clamp;
 use super::extra::{self, Page};
 use super::kit;
 use super::widgets::{self, button, chip, hbox, icon, label, line_height, vbox, Kind};
@@ -37,6 +38,16 @@ pub const CSS: &str = r#"
 /// The conflicts the card lists; the rest wait in the review queue ("N more in the review queue").
 const CONFLICTS_SHOWN: usize = 5;
 
+/// The left card's width in the design, and the least it narrows to while it still stands beside the lists.
+const CARD_WIDTH: i32 = 420;
+const CARD_MIN: i32 = 320;
+/// The least the right column (conflicts, last read) keeps beside the card; with less the card goes under it.
+const LISTS_FLOOR: i32 = 400;
+/// The space between the two columns.
+const GAP: i32 = 10;
+/// The card's width when it stands under the lists: all there is.
+const UNBOUNDED: i32 = 100_000;
+
 /// What one refresh reads: the counts, the vaults (`None`: an older service) and the conflicts.
 type Refreshed = (
     StatsFull,
@@ -57,12 +68,16 @@ pub struct VaultPage {
     refresh_gen: Cell<u64>,
     sync_gen: Cell<u64>,
     wide: Cell<bool>,
+    /// The width the columns get (the arrangement follows it, see `arrange`).
+    fit: kit::Fit,
     ready: Cell<bool>,
     /// The capture aid ran (see `test_aid`).
     aid_done: Cell<bool>,
     // the pieces that change
     columns: gtk::Box,
     left: gtk::Box,
+    /// Holds the card at its width beside the lists: a long name in it never takes their room.
+    card_width: Clamp,
     right: gtk::Box,
     folder_title: gtk::Label,
     folder_sub: gtk::Label,
@@ -100,7 +115,7 @@ impl VaultPage {
         let left = vbox(0);
         left.add_css_class("xcard");
         left.set_widget_name("vault-card");
-        left.set_size_request(420, -1);
+        left.set_size_request(CARD_WIDTH, -1);
         left.set_hexpand(false);
         left.set_valign(gtk::Align::Start);
 
@@ -272,9 +287,13 @@ impl VaultPage {
         right.append(&last);
 
         let columns = hbox(10);
-        columns.append(&left);
+        let card_width = Clamp::new(CARD_WIDTH, &left);
+        card_width.set_hexpand(false);
+        card_width.set_valign(gtk::Align::Start);
+        columns.append(&card_width);
         columns.append(&right);
-        body.append(&columns);
+        let fit = kit::Fit::new(&columns, 0);
+        body.append(&fit);
 
         let page = Rc::new(VaultPage {
             root,
@@ -283,10 +302,12 @@ impl VaultPage {
             refresh_gen: Cell::new(0),
             sync_gen: Cell::new(0),
             wide: Cell::new(true),
+            fit,
             ready: Cell::new(false),
             aid_done: Cell::new(false),
             columns,
             left,
+            card_width,
             right,
             folder_title,
             folder_sub,
@@ -311,6 +332,12 @@ impl VaultPage {
         total.set_widget_name("vault-total");
         {
             let w = Rc::downgrade(&page);
+            page.fit.connect_width(move |_| {
+                if let Some(p) = w.upgrade() {
+                    p.arrange();
+                }
+            });
+            let w = Rc::downgrade(&page);
             sync.connect_clicked(move |_| {
                 if let Some(p) = w.upgrade() {
                     p.sync_now();
@@ -331,6 +358,31 @@ impl VaultPage {
         }
         page.render();
         page
+    }
+
+    /// The card beside the lists while both keep their least width (the card narrows from 420 to 320 px first);
+    /// otherwise, as at 480 px, the title and the lists first and the card under them.
+    fn arrange(&self) {
+        let width = self.fit.given();
+        let lists = self.right.measure(gtk::Orientation::Horizontal, -1).0;
+        let card = (width - GAP - lists.max(LISTS_FLOOR)).min(CARD_WIDTH);
+        let row = self.wide.get() && card >= CARD_MIN;
+        self.columns.set_orientation(if row {
+            gtk::Orientation::Horizontal
+        } else {
+            gtk::Orientation::Vertical
+        });
+        self.left.set_size_request(if row { card } else { -1 }, -1);
+        self.left.set_hexpand(!row);
+        self.card_width.set_max(if row { card } else { UNBOUNDED });
+        self.card_width.set_hexpand(!row);
+        if row {
+            self.columns
+                .reorder_child_after(&self.right, Some(&self.card_width));
+        } else {
+            self.columns
+                .reorder_child_after(&self.card_width, Some(&self.right));
+        }
     }
 
     fn refresh(&self) {
@@ -501,6 +553,9 @@ impl VaultPage {
         } else {
             self.sync.set_tooltip_text(None);
         }
+        drop(m);
+        // new content can need more room than the arrangement chosen for this width
+        self.arrange();
     }
 
     /// The "Conflitos" card: the count in the title, a row per conflict (it opens the item in the review queue), how
@@ -744,23 +799,7 @@ impl Page for VaultPage {
     }
 
     fn set_layout(&self, l: Layout) {
-        let wide = l == Layout::Wide;
-        self.wide.set(wide);
-        self.columns.set_orientation(if wide {
-            gtk::Orientation::Horizontal
-        } else {
-            gtk::Orientation::Vertical
-        });
-        self.left.set_size_request(if wide { 420 } else { -1 }, -1);
-        self.left.set_hexpand(!wide);
-        // narrow: the title first, the card with the numbers and actions below it (the design shows the lists first)
-        if !wide {
-            self.columns
-                .reorder_child_after(&self.left, Some(&self.right));
-        } else {
-            self.columns
-                .reorder_child_after(&self.right, Some(&self.left));
-        }
+        self.wide.set(l == Layout::Wide);
         self.render();
     }
 

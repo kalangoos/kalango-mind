@@ -53,11 +53,11 @@
  "The engine is running": "O motor está rodando",
  "The engine is stopped": "O motor está parado",
  "The service does not have retention settings yet.": "O serviço ainda não tem ajustes de retenção.",
- "The service starts by the socket when something asks; Kalango Mind can start it from the Explorer.": "O serviço é ativado pelo soquete quando algo pede; o Kalango Mind pode iniciá-lo pelo Explorador.",
  "Tokens per task": "Tokens por tarefa",
  "turns on when the search needs it": "liga quando a busca precisar",
  "Vectors": "Vetores",
  "Wait if the GPU is busy (Cast, Train, game)": "Esperar se a GPU estiver ocupada (Cast, Train, jogo)",
  "Waiting for the engine": "Esperando o motor",
- "All local": "Tudo local"
+ "All local": "Tudo local",
+ "The service starts by the socket when something asks; the “Start the engine” banner on every page starts it.": "O serviço é ativado pelo soquete quando algo pede; a faixa “Ligar o motor”, em todas as páginas, o inicia."
 }

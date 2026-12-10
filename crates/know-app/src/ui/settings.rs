@@ -22,6 +22,9 @@ use crate::vm::EngineState;
 
 pub const KEY: &str = "settings";
 
+/// The least width of a column of cards: as many columns as fit side by side, at most three.
+const COLUMN_MIN: i32 = 360;
+
 pub const CSS: &str = r#"
 .set-model { padding: 14px 10px; }
 .set-chip { background: @k_surface2; border-radius: 6px; min-width: 32px; min-height: 32px; }
@@ -110,7 +113,8 @@ impl SettingsPage {
         head_row.append(&head);
         body.append(&head_row);
 
-        let cols = widgets::flow(380, 10);
+        // three columns at 1640, two from about 860 px, one below
+        let cols = widgets::flow(COLUMN_MIN, 10);
         cols.set_max_children_per_line(3);
         cols.set_margin_start(4);
         cols.set_margin_end(4);
@@ -243,7 +247,7 @@ impl SettingsPage {
 
         for c in [&c1, &c2, &c3] {
             c.set_valign(gtk::Align::Start);
-            widgets::flow_add(&cols, c, 380);
+            widgets::flow_add(&cols, c, COLUMN_MIN);
         }
         body.append(&cols);
 

@@ -234,6 +234,118 @@ pub fn locked_field(name: &str, title: &str, value: &str, hint: &str) -> gtk::Bo
     b
 }
 
+mod fit_imp {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use gtk::glib;
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+
+    /// What the page does with a new width.
+    pub type OnWidth = Rc<dyn Fn(i32)>;
+
+    #[derive(Default)]
+    pub struct Fit {
+        pub child: RefCell<Option<gtk::Widget>>,
+        pub floor: Cell<i32>,
+        pub width: Cell<i32>,
+        pub on_width: RefCell<Option<OnWidth>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Fit {
+        const NAME: &'static str = "MindFit";
+        type Type = super::Fit;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Fit {
+        fn dispose(&self) {
+            if let Some(c) = self.child.take() {
+                c.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Fit {
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let Some(child) = self.child.borrow().clone() else {
+                return (0, 0, -1, -1);
+            };
+            if orientation == gtk::Orientation::Horizontal {
+                // never more than the floor: the page rearranges for the width it gets instead of forcing the window
+                let (min, nat, _, _) = child.measure(orientation, for_size);
+                (min.min(self.floor.get()), nat, -1, -1)
+            } else {
+                let (cmin, _, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+                let w = if for_size < 0 { -1 } else { for_size.max(cmin) };
+                let (min, nat, _, _) = child.measure(orientation, w);
+                (min, nat, -1, -1)
+            }
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            let Some(child) = self.child.borrow().clone() else {
+                return;
+            };
+            if self.width.replace(width) != width {
+                if let Some(f) = self.on_width.borrow().clone() {
+                    // the arrangement changes after this allocation, never inside it
+                    glib::idle_add_local_once(move || f(width));
+                }
+            }
+            let (cmin, _, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+            child.allocate(width.max(cmin), height, baseline, None);
+        }
+    }
+}
+
+gtk::glib::wrapper! {
+    /// A page's content that follows the width it is given: it asks the window for no more than `floor` px, tells
+    /// the page each new width (after the allocation) so the page can rearrange its columns, and clips the one frame
+    /// in between. The page's own arrangement must fit the width it chose it for.
+    pub struct Fit(ObjectSubclass<fit_imp::Fit>) @extends gtk::Widget;
+}
+
+impl Fit {
+    pub fn new(child: &impl IsA<gtk::Widget>, floor: i32) -> Self {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let f: Fit = gtk::glib::Object::new();
+        f.imp().floor.set(floor);
+        f.set_overflow(gtk::Overflow::Hidden);
+        f.set_hexpand(true);
+        child.set_parent(&f);
+        *f.imp().child.borrow_mut() = Some(child.clone().upcast());
+        f
+    }
+
+    /// Calls `f` with every new width, once the allocation is done.
+    pub fn connect_width(&self, f: impl Fn(i32) + 'static) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        *self.imp().on_width.borrow_mut() = Some(std::rc::Rc::new(f));
+    }
+
+    /// The last width it was given (0 before the first allocation).
+    pub fn given(&self) -> i32 {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        self.imp().width.get()
+    }
+}
+
+/// The widest minimum among the visible children of `b`, leaving out `skip` (the panels a layout moved into it).
+pub fn children_min(b: &gtk::Box, skip: &[&gtk::Widget]) -> i32 {
+    let mut m = 0;
+    let mut c = b.first_child();
+    while let Some(w) = c {
+        if w.is_visible() && !skip.contains(&&w) {
+            m = m.max(w.measure(gtk::Orientation::Horizontal, -1).0);
+        }
+        c = w.next_sibling();
+    }
+    m
+}
+
 /// Buttons that wrap onto more lines when the width is short (never a row wider than the window).
 pub fn button_row(buttons: &[&gtk::Button]) -> gtk::FlowBox {
     let f = gtk::FlowBox::new();
