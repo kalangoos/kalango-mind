@@ -292,13 +292,20 @@ impl Detail {
                 );
                 named.push((subj.target.clone(), sl.clone()));
                 sub.append(&sl);
+                let object = a.relations.iter().find(|r| r.kind == "objeto");
                 if let Some(p) = &a.predicate {
+                    // the arrow only when there is something for it to point at
+                    let words = crate::fact_view::predicate_label(p);
                     sub.append(&label(
-                        &format!("— {} →", crate::fact_view::predicate_label(p)),
+                        &if object.is_some() {
+                            format!("— {words} →")
+                        } else {
+                            format!("— {words}")
+                        },
                         &["t12", "muted", "mono"],
                     ));
                 }
-                if let Some(obj) = a.relations.iter().find(|r| r.kind == "objeto") {
+                if let Some(obj) = object {
                     let ol = label(
                         &crate::fact_view::node_name(&obj.target),
                         &["t12", "semibold"],

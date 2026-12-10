@@ -582,11 +582,12 @@ fn the_first_use_plan_runs_against_the_real_service_and_leaves_the_empty_state()
     .unwrap();
     let mem = first_use::memory_info(&mem_dir).unwrap();
     assert_eq!(mem.count, Some(2));
-    // the very plan "Começar" sends, step by step, through the socket
-    for step in first_use::plan(&vault, Some(&mem)) {
-        let a = daemon::request(&w.sock, &step, daemon::LONG).unwrap();
-        assert!(a.ok, "{step:?}: {}", a.err);
-    }
+    // the very plan "Começar" sends, the way the worker sends it; the import's report comes back for the toast
+    // and the vault page's "Última leitura"
+    let report = crate::worker::apply_on(&w.sock, &first_use::plan(&vault, Some(&mem)))
+        .unwrap()
+        .expect("the import's report");
+    assert_eq!(report.import.added, 1, "{report:?}");
     let p = probe(&w.sock).unwrap();
     assert!(
         p.stats.vaults >= 1 && p.stats.documents >= 1,

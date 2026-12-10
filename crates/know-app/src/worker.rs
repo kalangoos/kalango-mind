@@ -251,19 +251,35 @@ fn handle(r: Req) -> Resp {
 fn apply(steps: &[Vec<String>]) -> Result<Option<crate::service::SyncReport>, String> {
     let sock = daemon::socket_path()
         .ok_or_else(|| tr("There is no runtime folder (XDG_RUNTIME_DIR).").to_owned())?;
+    apply_on(&sock, steps)
+}
+
+/// The first use's steps on `sock`, one after the other; the vault import's report (asked in JSON) comes back.
+pub fn apply_on(
+    sock: &std::path::Path,
+    steps: &[Vec<String>],
+) -> Result<Option<crate::service::SyncReport>, String> {
     let mut report = None;
     for step in steps {
-        let mut a = daemon::request(&sock, step, daemon::LONG);
+        let is_import = step.first().map(String::as_str) == Some("vault")
+            && step.get(1).map(String::as_str) == Some("import");
+        // the import's report is read from its JSON answer (the other steps keep their plain answer)
+        let args: Vec<String> = if is_import {
+            std::iter::once("--json".to_owned())
+                .chain(step.iter().cloned())
+                .collect()
+        } else {
+            step.clone()
+        };
+        let mut a = daemon::request(sock, &args, daemon::LONG);
         if matches!(a, Err(daemon::Failure::Off)) {
             daemon::start()?;
-            a = daemon::request(&sock, step, daemon::LONG);
+            a = daemon::request(sock, &args, daemon::LONG);
         }
         match a {
             Ok(ans) if ans.ok => {
                 // `vault import` answers with the same report as `vault sync`
-                if step.first().map(String::as_str) == Some("vault")
-                    && step.get(1).map(String::as_str) == Some("import")
-                {
+                if is_import {
                     report = serde_json::from_str(&ans.out).ok();
                 }
             }
