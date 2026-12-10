@@ -18,7 +18,10 @@ pub struct FirstUse {
     pub root: gtk::Box,
     ctx: Rc<Ctx>,
     page: gtk::Box,
-    steps: gtk::Box,
+    /// The three steps: in as many columns as fit (three, two with the promises under them, or one).
+    steps: gtk::Grid,
+    vault_card: gtk::Box,
+    memory_card: gtk::Box,
     promises: gtk::Box,
     bar: gtk::Box,
     foot_note: gtk::Label,
@@ -31,6 +34,10 @@ pub struct FirstUse {
     sub_short: gtk::Label,
     scroller: gtk::ScrolledWindow,
     layout: Cell<Layout>,
+    /// The page's width (0 until it is first allocated: the compact arrangement until then).
+    width: Cell<i32>,
+    /// How the steps are placed now: their columns, 0 for the narrow column (-1 before the first placing).
+    arrangement: Cell<i32>,
     choices: gtk::Box,
     /// The candidates in the order of the rows, with their radio.
     rows: RefCell<Vec<(VaultCandidate, gtk::CheckButton, gtk::Box)>>,
@@ -43,6 +50,14 @@ pub struct FirstUse {
     home: std::path::PathBuf,
 }
 
+/// A step card's column, the least it gets before the steps go to fewer columns.
+const STEP_MIN: i32 = 280;
+const STEP_GAP: i32 = 12;
+/// The page's side margins: the design's 40 px, 20 px when the page is narrower than [`ROOMY`].
+const SIDE_WIDE: i32 = 40;
+const SIDE_TIGHT: i32 = 20;
+const ROOMY: i32 = 1000;
+
 fn step(n: u32, title: &str) -> gtk::Box {
     let h = hbox(8);
     let badge = label(&n.to_string(), &["step-badge"]);
@@ -50,7 +65,12 @@ fn step(n: u32, title: &str) -> gtk::Box {
     badge.set_halign(gtk::Align::Center);
     badge.set_valign(gtk::Align::Center);
     h.append(&badge);
-    h.append(&label(title, &["fu-step-title", "semibold"]));
+    // the title wraps in a narrow column instead of setting its minimum width
+    let t = label(title, &["fu-step-title", "semibold"]);
+    t.set_wrap(true);
+    t.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    t.set_xalign(0.0);
+    h.append(&t);
     h
 }
 
@@ -123,9 +143,11 @@ impl FirstUse {
         head.append(&sub_short);
         page.append(&head);
 
-        // the steps: three columns when wide, a column when narrow
-        let steps = hbox(12);
-        steps.set_homogeneous(true);
+        // the steps: as many columns as fit when wide, a column when narrow
+        let steps = gtk::Grid::new();
+        steps.set_column_homogeneous(true);
+        steps.set_column_spacing(STEP_GAP as u32);
+        steps.set_row_spacing(STEP_GAP as u32);
         steps.set_widget_name("fu-steps");
 
         // step 1: the vault
@@ -149,7 +171,6 @@ impl FirstUse {
             &["muted", "t11"],
         ));
         c1.set_valign(gtk::Align::Start);
-        steps.append(&c1);
 
         // step 2: the Memory
         let c2 = card();
@@ -161,7 +182,6 @@ impl FirstUse {
         memory_switch.set_valign(gtk::Align::Center);
         memory_switch.set_active(true);
         c2.set_valign(gtk::Align::Start);
-        steps.append(&c2);
 
         // step 3 (wide only): what the engine will and will not do
         let c3 = card();
@@ -206,7 +226,6 @@ impl FirstUse {
             ],
         ));
         c3.set_valign(gtk::Align::Start);
-        steps.append(&c3);
         page.append(&steps);
 
         let scroller = gtk::ScrolledWindow::new();
@@ -214,7 +233,6 @@ impl FirstUse {
         scroller.set_vexpand(true);
         scroller.set_hexpand(true);
         scroller.set_child(Some(&page));
-        root.append(&scroller);
 
         // the buttons: in the page when wide, at the foot of the window when narrow
         let bar = hbox(8);
@@ -225,18 +243,21 @@ impl FirstUse {
         later.set_widget_name("btn-later");
         bar.append(&start);
         bar.append(&later);
-        let foot_note = label(
+        // it wraps (right-aligned) when the bar is narrow instead of setting the page's minimum width
+        let foot_note = widgets::wrapping(
             tr("It takes a few minutes; you can use the machine meanwhile."),
             &["muted", "t11"],
         );
+        foot_note.set_max_width_chars(1);
         foot_note.set_xalign(1.0);
-        foot_note.set_halign(gtk::Align::End);
 
         let me = Rc::new(FirstUse {
             root,
             ctx,
             page,
             steps,
+            vault_card: c1,
+            memory_card: c2,
             promises: c3,
             bar,
             foot_note,
@@ -249,6 +270,8 @@ impl FirstUse {
             sub_short,
             scroller,
             layout: Cell::new(Layout::Wide),
+            width: Cell::new(0),
+            arrangement: Cell::new(-1),
             choices,
             rows: RefCell::new(Vec::new()),
             memory_box,
@@ -285,6 +308,14 @@ impl FirstUse {
                 }
             });
         }
+        let w = Rc::downgrade(&me);
+        me.root
+            .append(&super::approve::watch_width(&me.scroller, move |width| {
+                if let Some(me) = w.upgrade() {
+                    me.width.set(width);
+                    me.place();
+                }
+            }));
         me.set_scanning();
         me
     }
@@ -292,26 +323,14 @@ impl FirstUse {
     pub fn set_layout(&self, l: Layout) {
         self.layout.set(l);
         let wide = l == Layout::Wide;
-        let (top, side, bottom, gap) = if wide {
-            (30, 40, 20, 20)
-        } else {
-            (10, 4, 4, 12)
-        };
+        let (top, bottom, gap) = if wide { (30, 20, 20) } else { (10, 4, 12) };
         self.page.set_margin_top(top);
-        self.page.set_margin_start(side);
-        self.page.set_margin_end(side);
         self.page.set_margin_bottom(bottom);
         self.page.set_spacing(gap);
         self.logo.set_pixel_size(if wide { 56 } else { 40 });
         widgets::line_height(&self.title, if wide { 34 } else { 24 });
         widgets::line_height(&self.sub_short, if wide { 17 } else { 16 });
-        self.steps.set_orientation(if wide {
-            gtk::Orientation::Horizontal
-        } else {
-            gtk::Orientation::Vertical
-        });
-        self.steps.set_homogeneous(wide);
-        self.steps.set_spacing(12);
+        self.place();
         self.promises.set_visible(wide);
         self.other_link.set_visible(!wide);
         self.head.set_spacing(if wide { 10 } else { 8 });
@@ -343,7 +362,6 @@ impl FirstUse {
         }
         if wide {
             self.bar.append(&self.other);
-            self.bar.append(&widgets::spacer());
             self.bar.append(&self.foot_note);
             self.page.append(&self.bar);
             self.bar.set_margin_start(0);
@@ -359,7 +377,52 @@ impl FirstUse {
         if wide {
             self.start.set_hexpand(false);
         }
-        let _ = &self.scroller;
+    }
+
+    /// Fits the page to its width: the steps in three columns while each keeps [`STEP_MIN`], in two with the
+    /// promises under them, or in one; the design's side margins while the page is [`ROOMY`]. Narrow: one column
+    /// without the promises, the page almost to the edges.
+    fn place(&self) {
+        let wide = self.layout.get() == Layout::Wide;
+        let width = self.width.get();
+        let side = match (wide, width >= ROOMY) {
+            (false, _) => 4,
+            (true, true) => SIDE_WIDE,
+            (true, false) => SIDE_TIGHT,
+        };
+        self.page.set_margin_start(side);
+        self.page.set_margin_end(side);
+        let room = width - 2 * side;
+        let columns = if !wide {
+            1
+        } else if room >= 3 * STEP_MIN + 2 * STEP_GAP {
+            3
+        } else if room >= 2 * STEP_MIN + STEP_GAP {
+            2
+        } else {
+            1
+        };
+        // 0: the narrow column, without the promises
+        let arrangement = if wide { columns } else { 0 };
+        if self.arrangement.replace(arrangement) == arrangement {
+            return;
+        }
+        let cards = [&self.vault_card, &self.memory_card, &self.promises];
+        for c in cards {
+            if c.parent().is_some() {
+                self.steps.remove(c);
+            }
+        }
+        // (column, row, columns it spans) of each card
+        let places: [(i32, i32, i32); 3] = match arrangement {
+            3 => [(0, 0, 1), (1, 0, 1), (2, 0, 1)],
+            2 => [(0, 0, 1), (1, 0, 1), (0, 1, 2)],
+            _ => [(0, 0, 1), (0, 1, 1), (0, 2, 1)],
+        };
+        let shown = if wide { 3 } else { 2 };
+        for (c, (x, y, span)) in cards.into_iter().zip(places).take(shown) {
+            self.steps.attach(c, x, y, span, 1);
+        }
     }
 
     /// The page opens: look at the folders again (the worker does it).

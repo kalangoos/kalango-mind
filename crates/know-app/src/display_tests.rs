@@ -237,7 +237,8 @@ fn shoot(w: &World, name: &str, width: u32, height: u32, args: &[String]) -> Sho
     let _ = std::fs::remove_file(&json);
     let home = w.data.parent().unwrap().join("h");
     std::fs::create_dir_all(&home).unwrap();
-    let mut child = Command::new(built("kalango-mind-app", "know-app", BUILD_APP))
+    let mut command = Command::new(built("kalango-mind-app", "know-app", BUILD_APP));
+    command
         .args(args)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -263,9 +264,12 @@ fn shoot(w: &World, name: &str, width: u32, height: u32, args: &[String]) -> Sho
         .env("KALANGO_MIND_CAPTURA_MS", "1500")
         .env("KALANGO_MIND_GEOMETRIA", &json)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+        .stderr(Stdio::null());
+    // the first use opens only when asked (the Explorer offers it on an empty service): its captures ask for it
+    if name.starts_with("first-use") {
+        command.env("KALANGO_MIND_PRIMEIRO_USO", "1");
+    }
+    let mut child = command.spawn().unwrap();
     let started = Instant::now();
     while child.try_wait().unwrap().is_none() {
         if started.elapsed() > CAPTURE_LIMIT {
@@ -389,8 +393,13 @@ fn geometry_problems(
         }
     }
     for (g, widget, design) in COLUMNS.iter().filter(|(g, _, _)| *g == golden) {
-        let (Some(n), Some(a)) = (node(design), shot.geometry.get(*widget).and_then(Rect::of))
-        else {
+        // the column is the widest node of its name (the rail's item of the same name is 44 px)
+        let column = nodes
+            .iter()
+            .filter(|(name, _)| name == design)
+            .map(|(_, r)| *r)
+            .max_by(|a, b| a.w.total_cmp(&b.w));
+        let (Some(n), Some(a)) = (column, shot.geometry.get(*widget).and_then(Rect::of)) else {
             out.push(format!("{g}: {widget} or “{design}” is missing"));
             continue;
         };

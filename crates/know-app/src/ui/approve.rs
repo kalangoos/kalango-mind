@@ -6,6 +6,7 @@
 //!   clicks again.
 //! - [`Act`]: a one-target action of the service (reject a review, erase a held excerpt) that asks for a second
 //!   click before it runs, and says what happened.
+//! - [`decision_bar`] and [`watch_width`]: the bar under a decision, and the width the decision pages fit to.
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -473,6 +474,65 @@ pub fn decision_bar(buttons: &[&gtk::Button], note: &str) -> (gtk::Box, gtk::Lab
     row.append(&n);
     bar.append(&row);
     (bar, n)
+}
+
+/// Puts the note of a [`decision_bar`] under its buttons (`below`), for a bar too narrow to hold both side by side
+/// (the 26 characters the note keeps beside the buttons would set the column's minimum), or back on their right.
+pub fn decision_note_below(note: &gtk::Label, below: bool) {
+    let Some(row) = note.parent().and_downcast::<gtk::Box>() else {
+        return;
+    };
+    row.set_orientation(if below {
+        gtk::Orientation::Vertical
+    } else {
+        gtk::Orientation::Horizontal
+    });
+    row.set_spacing(if below { 8 } else { 12 });
+    note.set_width_chars(if below { -1 } else { 26 });
+    note.set_xalign(if below { 0.0 } else { 1.0 });
+}
+
+/// Lets the title of a `kit::section_card` give way (ellipsized) instead of setting its card's minimum width: a
+/// narrow detail column keeps the card's marker and loses the end of its title.
+pub fn loose_title(card: &gtk::Box) {
+    if let Some(l) = card
+        .first_child()
+        .and_then(|head| head.first_child())
+        .and_downcast::<gtk::Label>()
+    {
+        loose_caps(&l);
+    }
+}
+
+/// An ellipsized caps title that still shows whole when there is room: its natural width leaves out the letter
+/// spacing, so it also takes a share of the row's spare width.
+pub fn loose_caps(l: &gtk::Label) {
+    l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    l.set_hexpand(true);
+}
+
+/// Wraps `content` so that `fit` hears the width it is given, never what it asks for: the watcher is an overlay
+/// left out of the measure. `fit` runs when the width changes, on idle (outside the size allocation, so it may
+/// change sizes and move widgets). A page that fits itself to the width starts in its most compact arrangement, so
+/// its first measure never forces the window wider than it was given.
+pub fn watch_width(content: &impl IsA<gtk::Widget>, fit: impl Fn(i32) + 'static) -> gtk::Overlay {
+    let over = gtk::Overlay::new();
+    over.set_child(Some(content));
+    let watcher = gtk::DrawingArea::new();
+    watcher.set_can_target(false);
+    watcher.set_can_focus(false);
+    over.add_overlay(&watcher);
+    over.set_measure_overlay(&watcher, false);
+    let last = Rc::new(Cell::new(-1));
+    let fit = Rc::new(fit);
+    watcher.connect_resize(move |_, width, _| {
+        if last.replace(width) == width {
+            return;
+        }
+        let (last, fit) = (last.clone(), fit.clone());
+        glib::idle_add_local_once(move || fit(last.get()));
+    });
+    over
 }
 
 #[cfg(test)]
