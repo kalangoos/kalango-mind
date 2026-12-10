@@ -71,7 +71,7 @@
  "{n} notes unchanged": "{n} notas sem mudança",
  "already up to date": "já estava em dia",
  "Follows the vault's mode; the app cannot change the mode yet.": "Segue o modo do cofre; o app ainda não muda o modo.",
- "The vault is a mirror, not the authority: state, confidence and taint live in the database.": "O cofre é espelho, não a autoridade: estado, confiança e taint moram no banco.",
+ "The vault is a mirror, not the authority: state, confidence and the outside-content mark live in the database.": "O cofre é espelho, não a autoridade: estado, confiança e a marca de conteúdo de fora moram no banco.",
  "No vault yet: nothing is read or written.": "Ainda não há cofre: nada é lido nem escrito.",
  "The service did not say this vault's mode.": "O serviço não disse o modo deste cofre.",
  "These are the first vault's settings; each vault has its own mode.": "Estes são os ajustes do primeiro cofre; cada cofre tem o seu modo.",
@@ -87,6 +87,6 @@
  "Could not read the conflicts": "Não foi possível ler os conflitos",
  "Conflicts · {n}": "Conflitos · {n}",
  "No conflicts": "Nenhum conflito",
- "No conflict copy and no note with git merge markers is waiting in the review queue.": "Nenhuma cópia de conflito e nenhuma nota com marcadores de merge do git esperam na fila de revisão.",
+ "No conflict copy and no note with conflict marks is waiting in the review queue.": "Nenhuma cópia de conflito e nenhuma nota com marcas de conflito espera na fila de revisão.",
  "Open in the review queue": "Abrir na fila de revisão"
 }

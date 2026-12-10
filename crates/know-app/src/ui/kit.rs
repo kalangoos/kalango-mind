@@ -49,7 +49,13 @@ pub fn soon_chip(reason: &str) -> gtk::Box {
     marker(tr("not available yet"), reason)
 }
 
-/// A muted chip with a tooltip: "arrives with P2", "not available yet", ...
+/// The marker of something planned that is not there yet. The reason (what is missing) goes in the tooltip.
+pub fn later_chip(reason: &str) -> gtk::Box {
+    marker(tr("in a later version"), reason)
+}
+
+/// A muted chip with a tooltip: "in a later version", "not available yet", ... (people words, never the plan's
+/// phase names).
 pub fn marker(text: &str, reason: &str) -> gtk::Box {
     let c = chip(&Chip::new(text, Tone::Muted));
     c.set_tooltip_text(Some(reason));
@@ -214,7 +220,8 @@ pub fn section_card_with(
     (card, body)
 }
 
-/// A labelled field that shows a value the person cannot change here (yet): label, a dark field, a hint.
+/// A labelled field that shows a value the person cannot change here (yet): label, a dark field, a hint (none when
+/// `hint` is empty).
 pub fn locked_field(name: &str, title: &str, value: &str, hint: &str) -> gtk::Box {
     let b = vbox(6);
     b.set_widget_name(name);
@@ -228,9 +235,11 @@ pub fn locked_field(name: &str, title: &str, value: &str, hint: &str) -> gtk::Bo
     v.set_valign(gtk::Align::Center);
     f.append(&v);
     b.append(&f);
-    let h = widgets::wrapping(hint, &["xnote"]);
-    h.set_max_width_chars(60);
-    b.append(&h);
+    if !hint.is_empty() {
+        let h = widgets::wrapping(hint, &["xnote"]);
+        h.set_max_width_chars(60);
+        b.append(&h);
+    }
     b
 }
 

@@ -182,7 +182,7 @@ impl VaultPage {
         policy_note.set_widget_name("vault-policy-note");
         usage.append(&policy_note);
         let foot = widgets::wrapping(
-            tr("The vault is a mirror, not the authority: state, confidence and taint live in the database."),
+            tr("The vault is a mirror, not the authority: state, confidence and the outside-content mark live in the database."),
             &["xnote"],
         );
         usage.append(&foot);
@@ -608,7 +608,7 @@ impl VaultPage {
                         "conflicts-none",
                         "check",
                         tr("No conflicts"),
-                        tr("No conflict copy and no note with git merge markers is waiting in the review queue."),
+                        tr("No conflict copy and no note with conflict marks is waiting in the review queue."),
                     );
                     return;
                 }

@@ -159,7 +159,7 @@ impl ShellPage {
                     "agents-empty",
                     "shield",
                     tr("The agents cannot be listed yet"),
-                    tr("The roster of agents and flows comes from kalangod, and the service does not read or write grants yet."),
+                    tr("The list of agents and flows comes from the system, and the service does not read or write grants yet."),
                 );
                 left = p;
 
@@ -174,7 +174,7 @@ impl ShellPage {
                     "agent-pick",
                     tr("Agent"),
                     "—",
-                    tr("The agents cannot be listed yet: the roster comes from kalangod, and the service does not read grants yet."),
+                    tr("The agents cannot be listed yet: their list comes from the system, and the service does not read grants yet."),
                 );
                 field.set_margin_start(4);
                 field.set_margin_end(4);
@@ -275,18 +275,24 @@ impl ShellPage {
                     &["xnote"],
                 ));
                 widgets::flow_add(&two, &sens, 300);
+                // the system does not give the agents these tools yet: planned, with a neutral marker
                 let (tools, tb) = kit::section_card(
                     "perm-tools",
                     tr("What is a tool and what is only yours"),
-                    None,
+                    Some(kit::later_chip(tr(
+                        "The system does not give the agents tools to read, propose or forget knowledge yet.",
+                    ))),
                 );
                 tools.set_hexpand(true);
                 for (k, v) in [
-                    (tr("Read"), tr("observe · tool conhecimento.buscar")),
-                    (tr("Propose"), tr("user · goes to the queue")),
+                    (
+                        tr("Read"),
+                        tr("only looks · within what the agent may read"),
+                    ),
+                    (tr("Propose"), tr("goes to your review queue")),
                     (
                         tr("Forget"),
-                        tr("system · asks for approval with the cascade"),
+                        tr("asks for your approval, showing everything that goes with it"),
                     ),
                 ] {
                     let r = hbox(10);
@@ -302,11 +308,14 @@ impl ShellPage {
                 ));
                 widgets::flow_add(&two, &tools, 300);
                 main.append(&two);
+                // what holds today, checked in the service: every connection must be this user and come from outside
+                // the agents' slice (know-daemon `peer::check`), so no agent reaches the database through the engine.
+                // Per-agent scopes in each query do not exist yet, and the banner says so instead of promising them.
                 main.append(&super::forget::banner(
                     Tone::Ok,
                     "check",
-                    tr("Applied in the database, not on the screen"),
-                    tr("The scope goes in every query (SQL and vector partitions): an agent does not find what is only another agent's."),
+                    tr("Applied in the engine, not on the screen"),
+                    tr("The engine answers only you: anything running in the agents' isolated area is refused. Scopes per agent do not exist yet."),
                 ));
             }
             Kind::Context => {

@@ -1,8 +1,10 @@
 //! "Ajustes" (design: page "39 · Kalango Mind", frames "Ajustes"): models, indexing that yields to the person, the
 //! context budget, storage and retention, and learning. Three columns that fit the width (a flow box, one column when
 //! narrow). Only what has real data is alive: the engine's state (indexing card) and the database's size and counts
-//! (`stats`, storage card). The rest is the design's layout with locked controls and the phase that brings it
-//! (docs/TELAS-PEDIDOS-SERVICO.md, section "Ajustes"). Nothing here pretends a loaded model or a saved setting.
+//! (`stats`, storage card). The rest is the design's layout with locked controls and a marker that says, in people
+//! words, that it is not there yet (docs/TELAS-PEDIDOS-SERVICO.md, section "Ajustes"). A marker sits only over what it
+//! is about: the storage card's size and counts are real, so its marker goes on the retention lines, not on the title.
+//! Nothing here pretends a loaded model or a saved setting.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -17,7 +19,7 @@ use super::{Ctx, Layout};
 use crate::api::ApiError;
 use crate::i18n::tr;
 use crate::service::{self, StatsFull};
-use crate::settings_view::{self as view, Phase};
+use crate::settings_view::{self as view, Locked};
 use crate::vm::EngineState;
 
 pub const KEY: &str = "settings";
@@ -66,6 +68,12 @@ fn setting_row(r: &view::SettingRow) -> gtk::Box {
     }
 }
 
+/// The marker of a block the engine does not back yet: its words, and what is missing in the tooltip.
+fn locked_marker(l: Locked) -> gtk::Box {
+    let (text, reason) = l.marker();
+    kit::marker(text, reason)
+}
+
 fn model_row(m: &view::ModelRow) -> gtk::Box {
     let row = hbox(10);
     row.add_css_class("set-model");
@@ -88,10 +96,7 @@ fn model_row(m: &view::ModelRow) -> gtk::Box {
     col.append(&name);
     col.append(&detail);
     row.append(&col);
-    row.append(&kit::marker(
-        Phase::P2.text(),
-        tr("No model is loaded in this version: the search is text only."),
-    ));
+    row.append(&locked_marker(Locked::Models));
     row
 }
 
@@ -129,17 +134,14 @@ impl SettingsPage {
         }
         mb.append(&rows);
         mb.append(&widgets::wrapping(
-            tr("Never two big models at once in VRAM."),
+            tr("Never two big models at once in the GPU's memory."),
             &["xnote"],
         ));
         c1.append(&models);
         let (budget, bb) = kit::section_card(
             "set-budget",
             tr("Context budget"),
-            Some(kit::marker(
-                Phase::P5.text(),
-                tr("The context the agents receive is built from P5 on."),
-            )),
+            Some(locked_marker(Locked::Budget)),
         );
         bb.append(&kit::locked_field(
             "budget-tokens",
@@ -163,10 +165,7 @@ impl SettingsPage {
         let (indexing, ib) = kit::section_card(
             "set-indexing",
             tr("Indexing that yields to you"),
-            Some(kit::marker(
-                Phase::P2.text(),
-                tr("The background indexing and its rules come with the vector models."),
-            )),
+            Some(locked_marker(Locked::Indexing)),
         );
         let notice = hbox(12);
         notice.add_css_class("set-notice");
@@ -178,17 +177,14 @@ impl SettingsPage {
         }
         ib.append(&sw);
         ib.append(&widgets::wrapping(
-            tr("Background work yields to the person: it stops when the machine or the GPU is in use. These rules arrive with the models."),
+            tr("With these rules, background work will yield to you: it will stop while you use the machine or the GPU. They come with the models."),
             &["xnote"],
         ));
         c2.append(&indexing);
         let (learn, lb) = kit::section_card(
             "set-learn",
             tr("Learn"),
-            Some(kit::marker(
-                Phase::P4.text(),
-                tr("Learning from conversations and episodes arrives with P4."),
-            )),
+            Some(locked_marker(Locked::Learning)),
         );
         let sw = vbox(8);
         for r in view::learning_rows() {
@@ -197,18 +193,12 @@ impl SettingsPage {
         lb.append(&sw);
         c2.append(&learn);
 
-        // ---- column 3: storage and retention
+        // ---- column 3: storage and retention. The size, the counts and the path are real (`stats`, `status`), so
+        // the title has no marker: it goes on the retention lines, the only part the service does not have.
         let c3 = vbox(10);
-        let (storage, sb) = kit::section_card(
-            "set-storage",
-            tr("Storage and retention"),
-            Some(kit::marker(
-                Phase::Request.text(),
-                tr("The service does not have retention settings yet."),
-            )),
-        );
+        let (storage, sb) = kit::section_card("set-storage", tr("Storage and retention"), None);
         let top = hbox(8);
-        let db_line = label(tr("Database (one SQLite file)"), &["t12"]);
+        let db_line = label(tr("Database (a single file)"), &["t12"]);
         db_line.set_hexpand(true);
         let db_size = label("—", &["xsub", "tnum"]);
         db_size.set_widget_name("db-size");
@@ -218,30 +208,37 @@ impl SettingsPage {
         let counts = vbox(0);
         counts.set_widget_name("storage-counts");
         sb.append(&counts);
-        let sel = |name: &str, title: &str| {
-            kit::locked_field(
-                name,
-                title,
-                "—",
-                tr("The service does not have retention settings yet."),
-            )
-        };
-        sb.append(&sel(
-            "retention-hyp",
-            tr("Hypotheses with no new evidence expire in"),
-        ));
-        sb.append(&sel("retention-ctx", tr("Context log kept for")));
-        for r in view::retention_rows() {
-            sb.append(&setting_row(&r));
-        }
         let path = widgets::wrapping("", &["xmono", "dim", "t11"]);
         path.set_selectable(true);
         path.set_widget_name("db-path");
         sb.append(&path);
-        sb.append(&widgets::wrapping(
-            tr("Never on /mnt/servidores."),
-            &["xnote"],
+        let div = hbox(0);
+        div.add_css_class("xdivider");
+        sb.append(&div);
+        let retention = vbox(10);
+        retention.set_widget_name("retention");
+        let head = hbox(8);
+        let rt = label(tr("Retention"), &["t12", "semibold"]);
+        line_height(&rt, 15);
+        head.append(&rt);
+        head.append(&widgets::spacer());
+        head.append(&locked_marker(Locked::Retention));
+        retention.append(&head);
+        // the reason is said once, by the marker; each locked field repeats it in its tooltip
+        let field = |name: &str, title: &str| {
+            let f = kit::locked_field(name, title, "—", "");
+            f.set_tooltip_text(Some(Locked::Retention.marker().1));
+            f
+        };
+        retention.append(&field(
+            "retention-hyp",
+            tr("Hypotheses with no new evidence expire in"),
         ));
+        retention.append(&field("retention-ctx", tr("Context log kept for")));
+        for r in view::retention_rows() {
+            retention.append(&setting_row(&r));
+        }
+        sb.append(&retention);
         c3.append(&storage);
         c3.append(&widgets::spacer());
 
@@ -310,7 +307,7 @@ impl SettingsPage {
         self.notice.append(&col);
 
         // the database
-        self.db_line.set_text(tr("Database (one SQLite file)"));
+        self.db_line.set_text(tr("Database (a single file)"));
         widgets::clear(&self.counts);
         match &*self.stats.borrow() {
             Some(s) => {
