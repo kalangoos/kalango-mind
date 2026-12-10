@@ -75,7 +75,11 @@ fn ok_out(a: Answer) -> Result<String, ApiError> {
     if a.ok {
         Ok(a.out)
     } else {
-        Err(ApiError::Service(if a.err.is_empty() { a.out } else { a.err }))
+        Err(ApiError::Service(if a.err.is_empty() {
+            a.out
+        } else {
+            a.err
+        }))
     }
 }
 

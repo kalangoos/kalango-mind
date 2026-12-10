@@ -73,7 +73,10 @@ fn model_row(m: &view::ModelRow) -> gtk::Box {
     col.append(&name);
     col.append(&detail);
     row.append(&col);
-    row.append(&kit::marker(Phase::P2.text(), tr("No model is loaded in this version: the search is text only.")));
+    row.append(&kit::marker(
+        Phase::P2.text(),
+        tr("No model is loaded in this version: the search is text only."),
+    ));
     row
 }
 
@@ -109,16 +112,35 @@ impl SettingsPage {
             rows.append(&model_row(&m));
         }
         mb.append(&rows);
-        mb.append(&widgets::wrapping(tr("Never two big models at once in VRAM."), &["xnote"]));
+        mb.append(&widgets::wrapping(
+            tr("Never two big models at once in VRAM."),
+            &["xnote"],
+        ));
         c1.append(&models);
         let (budget, bb) = kit::section_card(
             "set-budget",
             tr("Context budget"),
-            Some(kit::marker(Phase::P5.text(), tr("The context the agents receive is built from P5 on."))),
+            Some(kit::marker(
+                Phase::P5.text(),
+                tr("The context the agents receive is built from P5 on."),
+            )),
         );
-        bb.append(&kit::locked_field("budget-tokens", tr("Tokens per task"), "—", tr("How much of the agent's context memory may take.")));
-        bb.append(&kit::locked_field("budget-source", tr("Maximum per source"), "—", tr("How many items of one source go in at most.")));
-        bb.append(&lock_row(tr("Hypotheses come in as “maybe” when there is room"), true));
+        bb.append(&kit::locked_field(
+            "budget-tokens",
+            tr("Tokens per task"),
+            "—",
+            tr("How much of the agent's context memory may take."),
+        ));
+        bb.append(&kit::locked_field(
+            "budget-source",
+            tr("Maximum per source"),
+            "—",
+            tr("How many items of one source go in at most."),
+        ));
+        bb.append(&lock_row(
+            tr("Hypotheses come in as “maybe” when there is room"),
+            true,
+        ));
         c1.append(&budget);
 
         // ---- column 2: indexing, learning
@@ -126,7 +148,10 @@ impl SettingsPage {
         let (indexing, ib) = kit::section_card(
             "set-indexing",
             tr("Indexing that yields to you"),
-            Some(kit::marker(Phase::P2.text(), tr("The background indexing and its rules come with the vector models."))),
+            Some(kit::marker(
+                Phase::P2.text(),
+                tr("The background indexing and its rules come with the vector models."),
+            )),
         );
         let notice = hbox(12);
         notice.add_css_class("set-notice");
@@ -145,7 +170,10 @@ impl SettingsPage {
         let (learn, lb) = kit::section_card(
             "set-learn",
             tr("Learn"),
-            Some(kit::marker(Phase::P4.text(), tr("Learning from conversations and episodes arrives with P4."))),
+            Some(kit::marker(
+                Phase::P4.text(),
+                tr("Learning from conversations and episodes arrives with P4."),
+            )),
         );
         let sw = vbox(8);
         for (t, on) in view::learning_switches() {
@@ -159,7 +187,10 @@ impl SettingsPage {
         let (storage, sb) = kit::section_card(
             "set-storage",
             tr("Storage and retention"),
-            Some(kit::marker(Phase::Request.text(), tr("The service does not have retention settings yet."))),
+            Some(kit::marker(
+                Phase::Request.text(),
+                tr("The service does not have retention settings yet."),
+            )),
         );
         let top = hbox(8);
         let db_line = label(tr("Database (one SQLite file)"), &["t12"]);
@@ -173,16 +204,27 @@ impl SettingsPage {
         counts.set_widget_name("storage-counts");
         sb.append(&counts);
         let sel = |name: &str, title: &str| {
-            kit::locked_field(name, title, "—", tr("The service does not have retention settings yet."))
+            kit::locked_field(
+                name,
+                title,
+                "—",
+                tr("The service does not have retention settings yet."),
+            )
         };
-        sb.append(&sel("retention-hyp", tr("Hypotheses with no new evidence expire in")));
+        sb.append(&sel(
+            "retention-hyp",
+            tr("Hypotheses with no new evidence expire in"),
+        ));
         sb.append(&sel("retention-ctx", tr("Context log kept for")));
         sb.append(&lock_row(tr("Own backup (expires and rewrites)"), false));
         let path = widgets::wrapping("", &["xmono", "dim", "t11"]);
         path.set_selectable(true);
         path.set_widget_name("db-path");
         sb.append(&path);
-        sb.append(&widgets::wrapping(tr("Never on /mnt/servidores."), &["xnote"]));
+        sb.append(&widgets::wrapping(
+            tr("Never on /mnt/servidores."),
+            &["xnote"],
+        ));
         c3.append(&storage);
         c3.append(&widgets::spacer());
 
@@ -218,7 +260,8 @@ impl SettingsPage {
         // the engine's state
         widgets::clear(&self.notice);
         let probe = self.ctx.probe.borrow().clone();
-        let (tone, ic, title, text) = view::engine_notice(&self.state.borrow(), probe.as_ref().map(|p| &p.status));
+        let (tone, ic, title, text) =
+            view::engine_notice(&self.state.borrow(), probe.as_ref().map(|p| &p.status));
         for c in ["ok", "warn", "error"] {
             self.notice.remove_css_class(c);
         }
@@ -227,11 +270,15 @@ impl SettingsPage {
         i.add_css_class("set-chip");
         i.set_valign(gtk::Align::Start);
         i.set_halign(gtk::Align::Center);
-        i.append(&icon(ic, 16, &[match tone {
-            crate::vm::Tone::Ok => "ok-fg",
-            crate::vm::Tone::Warn => "warn-fg",
-            _ => "error-fg",
-        }]));
+        i.append(&icon(
+            ic,
+            16,
+            &[match tone {
+                crate::vm::Tone::Ok => "ok-fg",
+                crate::vm::Tone::Warn => "warn-fg",
+                _ => "error-fg",
+            }],
+        ));
         self.notice.append(&i);
         let col = vbox(2);
         col.set_hexpand(true);
@@ -298,7 +345,9 @@ impl Page for SettingsPage {
             match r {
                 Ok(s) => *self.stats.borrow_mut() = Some(s),
                 // a failed read keeps what was there: the engine state card already says what is wrong
-                Err(ApiError::Off | ApiError::TimedOut | ApiError::Service(_) | ApiError::Broken(_)) => {}
+                Err(
+                    ApiError::Off | ApiError::TimedOut | ApiError::Service(_) | ApiError::Broken(_),
+                ) => {}
             }
             self.render();
         }

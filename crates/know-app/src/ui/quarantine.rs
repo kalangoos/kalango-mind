@@ -1,0 +1,391 @@
+//! "Quarentena" (docs/TELAS.md §3.1 item 9; design "Mind · Quarentena"): the held excerpts on the left, the chosen
+//! one in the middle (why it is held, its text, where it came from) and the decisions at the foot. The app is the only
+//! legitimate reader of these excerpts: no agent tool lists them.
+//!
+//! Real today: the list (`quarantine list`) and "Apagar o trecho" (`quarantine drop`, the same erase as "Esquecer").
+//! "Bloquear a fonte" waits for the service (Q2). There is no "release to the agent": the service's `release` (the
+//! excerpt becomes ordinary outside text) is not offered, as the design says.
+
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gtk::prelude::*;
+
+use super::approve::{decision_bar, Act};
+use super::extra::{self, Page};
+use super::forget::banner;
+use super::kit;
+use super::parts;
+use super::widgets::{self, button, hbox, icon, label, line_height, vbox, Kind as Btn};
+use super::{Ctx, Layout};
+use crate::api::ApiError;
+use crate::i18n::{tr, trf};
+use crate::queue::{self, Held, HeldPage};
+use crate::vm::{Chip, EngineState, Tone};
+
+pub const KEY: &str = "quarantine";
+
+pub const CSS: &str = r#"
+.qt-row { padding: 9px 10px; border-radius: 6px; }
+.qt-row.sel { background: @k_raised; }
+.qt-row .qt-title { color: @k_coral; font-weight: 600; font-size: 12px; }
+.qt-excerpt { background: @k_bg; border: 1px solid @k_coral; border-radius: 6px; padding: 12px 14px; }
+.qt-excerpt label { color: @k_coral; }
+"#;
+
+pub struct QuarantinePage {
+    me: std::rc::Weak<QuarantinePage>,
+    root: gtk::Box,
+    ctx: Rc<Ctx>,
+    columns: gtk::Box,
+    left: gtk::Box,
+    count: gtk::Label,
+    list: gtk::Box,
+    center: gtk::Box,
+    drop: Rc<Act>,
+    page: RefCell<Option<Result<HeldPage, ApiError>>>,
+    selected: RefCell<Option<String>>,
+    state: RefCell<EngineState>,
+    generation: Cell<u64>,
+}
+
+impl QuarantinePage {
+    pub fn build(ctx: Rc<Ctx>) -> Rc<dyn Page> {
+        let root = vbox(0);
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+        root.set_widget_name(KEY);
+        let columns = hbox(10);
+        columns.set_hexpand(true);
+        columns.set_vexpand(true);
+
+        let left = vbox(0);
+        left.add_css_class("xcard");
+        left.set_widget_name("quarantine-list");
+        left.set_hexpand(false);
+        let head = hbox(8);
+        let t = label(tr("Quarantine"), &["sh-panel-title"]);
+        line_height(&t, 18);
+        head.append(&t);
+        let count = label("—", &["sh-count", "tnum"]);
+        count.set_widget_name("quarantine-count");
+        count.set_valign(gtk::Align::Center);
+        head.append(&count);
+        head.append(&widgets::spacer());
+        left.append(&head);
+        let list = vbox(2);
+        list.set_widget_name("quarantine-rows");
+        let scroll = gtk::ScrolledWindow::new();
+        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroll.set_vexpand(true);
+        scroll.set_margin_top(12);
+        scroll.set_child(Some(&list));
+        left.append(&scroll);
+
+        let center = vbox(12);
+        center.set_widget_name("quarantine-detail");
+        center.set_hexpand(true);
+        center.set_margin_start(8);
+        center.set_margin_end(8);
+        center.set_margin_top(8);
+        let main_scroll = gtk::ScrolledWindow::new();
+        main_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        main_scroll.set_hexpand(true);
+        main_scroll.set_vexpand(true);
+        main_scroll.set_child(Some(&center));
+        let drop = Act::new(
+            ctx.clone(),
+            "quarantine-drop",
+            tr("Delete the excerpt"),
+            tr("Delete for good?"),
+            Btn::Danger,
+            queue::drop_held,
+        );
+        drop.button.set_widget_name("btn-drop");
+        let block = button(tr("Block the source"), Btn::Secondary);
+        block.set_sensitive(false);
+        block.set_tooltip_text(Some(tr(
+            "Not available yet: the service does not block sources (Q2).",
+        )));
+        let bar = decision_bar(
+            &[&drop.button, &block],
+            tr("There is no “release to the agent”."),
+        );
+        let mid = vbox(10);
+        mid.set_hexpand(true);
+        mid.append(&main_scroll);
+        mid.append(&bar);
+
+        columns.append(&left);
+        columns.append(&mid);
+        root.append(&columns);
+        let page = Rc::new_cyclic(|me| QuarantinePage {
+            me: me.clone(),
+            root,
+            ctx,
+            columns,
+            left,
+            count,
+            list,
+            center,
+            drop,
+            page: RefCell::new(None),
+            selected: RefCell::new(None),
+            state: RefCell::new(EngineState::Starting),
+            generation: Cell::new(0),
+        });
+        let w = Rc::downgrade(&page);
+        page.drop.on_done(move |r| {
+            if let Some(p) = w.upgrade() {
+                match r {
+                    Ok(()) => {
+                        p.ctx.toast(tr("The excerpt was erased."), Tone::Ok);
+                        *p.selected.borrow_mut() = None;
+                        p.refresh();
+                        p.ctx.refresh();
+                    }
+                    Err(e) => p.ctx.toast(&crate::explore::error_text(&e), Tone::Error),
+                }
+            }
+        });
+        page.render();
+        page
+    }
+
+    fn refresh(&self) {
+        let g = self.generation.get() + 1;
+        self.generation.set(g);
+        extra::submit(&self.ctx, KEY, g, queue::quarantine);
+    }
+
+    fn render(&self) {
+        let Some(me) = self.me.upgrade() else { return };
+        widgets::clear(&self.list);
+        widgets::clear(&self.center);
+        let page = self.page.borrow();
+        self.count.set_text(&match &*page {
+            Some(Ok(p)) => crate::vault_view::group(p.total),
+            _ => "—".to_owned(),
+        });
+        match &*page {
+            None if !self.state.borrow().is_ready() => {
+                self.list.append(&kit::empty_block(
+                    "quarantine-off",
+                    "info",
+                    tr("The engine is not answering"),
+                    tr("The quarantine appears when the engine is running."),
+                ));
+            }
+            None => {
+                let (sk, _) = widgets::skeleton(3);
+                self.list.append(&sk);
+            }
+            Some(Err(e)) => {
+                self.list.append(&kit::empty_block(
+                    "quarantine-error",
+                    "alert",
+                    tr("The quarantine could not be read"),
+                    &crate::explore::error_text(e),
+                ));
+            }
+            Some(Ok(p)) if p.items.is_empty() => {
+                self.list.append(&kit::empty_block(
+                    "quarantine-empty",
+                    "shield",
+                    tr("Nothing is held"),
+                    tr("Text that gives orders or imitates the system appears here, never in the memory."),
+                ));
+            }
+            Some(Ok(_)) => {}
+        }
+        let items: Vec<Held> = match &*page {
+            Some(Ok(p)) => p.items.clone(),
+            _ => Vec::new(),
+        };
+        drop(page);
+        let sel = {
+            let s = self.selected.borrow().clone();
+            s.filter(|id| items.iter().any(|h| &h.id == id))
+                .or_else(|| items.first().map(|h| h.id.clone()))
+        };
+        *self.selected.borrow_mut() = sel.clone();
+        for (i, h) in items.iter().enumerate() {
+            self.list
+                .append(&me.row(i, h, sel.as_deref() == Some(h.id.as_str())));
+        }
+        match items.iter().find(|h| Some(&h.id) == sel.as_ref()) {
+            Some(h) => self.detail(h),
+            None => {
+                self.drop.set_target(None, Err(String::new()));
+                self.center.append(&kit::empty_block(
+                    "quarantine-detail-empty",
+                    "info",
+                    tr("No excerpt selected"),
+                    tr("Each held excerpt shows here with its source and the reason it was held."),
+                ));
+            }
+        }
+    }
+
+    fn row(self: &Rc<Self>, i: usize, h: &Held, on: bool) -> gtk::Button {
+        let b = gtk::Button::new();
+        b.add_css_class("flat");
+        b.add_css_class("qt-row");
+        if on {
+            b.add_css_class("sel");
+        }
+        b.set_widget_name(&format!("quarantine-row-{i}"));
+        let row = hbox(8);
+        let ic = icon("shield", 12, &["error-fg"]);
+        ic.set_valign(gtk::Align::Start);
+        ic.set_margin_top(2);
+        row.append(&ic);
+        let col = vbox(3);
+        col.set_hexpand(true);
+        let top = hbox(8);
+        top.append(&widgets::ellipsized(
+            &queue::held_title(&h.reason),
+            &["qt-title"],
+        ));
+        top.append(&label(
+            &crate::dates::short(&h.created_at),
+            &["xnote", "tnum"],
+        ));
+        col.append(&top);
+        col.append(&widgets::ellipsized(&queue::held_source(h).0, &["xnote"]));
+        row.append(&col);
+        b.set_child(Some(&row));
+        let id = h.id.clone();
+        let w = Rc::downgrade(self);
+        b.connect_clicked(move |_| {
+            if let Some(p) = w.upgrade() {
+                *p.selected.borrow_mut() = Some(id.clone());
+                p.render();
+            }
+        });
+        b
+    }
+
+    fn detail(&self, h: &Held) {
+        self.drop.set_target(Some(&h.id), Ok(()));
+        let top = hbox(8);
+        let mut reason = Chip::new(queue::held_title(&h.reason).to_lowercase(), Tone::Error);
+        reason.icon = Some("alert");
+        top.append(&parts::chips_row(&[queue::held_chip(), reason]));
+        top.append(&widgets::spacer());
+        let det = label(
+            &trf(
+                "held on {date}",
+                &[("date", crate::dates::short(&h.created_at))],
+            ),
+            &["xnote", "tnum"],
+        );
+        top.append(&det);
+        self.center.append(&top);
+        let (source, note) = queue::held_source(h);
+        let title = widgets::wrapping(
+            &trf(
+                "{reason} in {source}",
+                &[
+                    ("reason", queue::held_title(&h.reason)),
+                    ("source", source.clone()),
+                ],
+            ),
+            &["title22"],
+        );
+        title.set_widget_name("quarantine-title");
+        self.center.append(&title);
+        let why = banner(
+            Tone::Error,
+            "alert",
+            tr("Why it is here"),
+            &queue::held_why(&h.reason),
+        );
+        why.set_widget_name("quarantine-why");
+        self.center.append(&why);
+
+        let (ec, eb) =
+            kit::section_card("quarantine-excerpt", tr("Excerpt (only you see it)"), None);
+        let ex = vbox(0);
+        ex.add_css_class("qt-excerpt");
+        let t = widgets::wrapping(&crate::explore::shown(&h.excerpt), &["xmono"]);
+        t.set_selectable(true);
+        ex.append(&t);
+        eb.append(&ex);
+        self.center.append(&ec);
+
+        let (fc, fb) = kit::section_card("quarantine-source", tr("Source"), None);
+        fb.append(&parts::kv(tr("Origin"), &source));
+        fb.append(&parts::kv(tr("SHA-256"), &queue::short_hash(&h.sha256)));
+        fb.append(&parts::kv(
+            tr("Held on"),
+            &crate::dates::short(&h.created_at),
+        ));
+        self.center.append(&fc);
+
+        if let Some(path) = note {
+            let (rc, rb) = kit::section_card(
+                "quarantine-rest",
+                tr("What happened to the rest of the note"),
+                None,
+            );
+            rb.append(&widgets::wrapping(
+                tr("Only this excerpt was held. The rest of the note stays in your vault and in the engine as it was read."),
+                &["t12"],
+            ));
+            let forget = button(tr("Forget the whole note…"), Btn::Flat);
+            forget.set_widget_name("btn-forget-note");
+            forget.set_halign(gtk::Align::Start);
+            let c = self.ctx.clone();
+            forget.connect_clicked(move |_| c.forget_target(&path));
+            rb.append(&forget);
+            self.center.append(&rc);
+        }
+        self.ctx.anims.fade_in(&self.center);
+    }
+}
+
+impl Page for QuarantinePage {
+    fn root(&self) -> gtk::Widget {
+        self.root.clone().upcast()
+    }
+
+    fn show(&self) {
+        self.ctx.anims.fade_in(&self.root);
+        if self.state.borrow().is_ready() {
+            self.refresh();
+        }
+    }
+
+    fn set_layout(&self, l: Layout) {
+        let wide = l == Layout::Wide;
+        self.columns.set_orientation(if wide {
+            gtk::Orientation::Horizontal
+        } else {
+            gtk::Orientation::Vertical
+        });
+        self.left
+            .set_size_request(if wide { 380 } else { -1 }, if wide { -1 } else { 220 });
+        self.left.set_vexpand(wide);
+    }
+
+    fn set_state(&self, s: &EngineState) {
+        let was = self.state.replace(s.clone()).is_ready();
+        if s.is_ready() && !was {
+            self.refresh();
+        } else if !s.is_ready() && was {
+            self.render();
+        }
+    }
+
+    fn on_answer(&self, generation: u64, payload: Box<dyn Any + Send>) {
+        if generation != self.generation.get() {
+            return;
+        }
+        if let Some(r) = extra::take::<HeldPage>(payload) {
+            *self.page.borrow_mut() = Some(r);
+            self.render();
+        }
+    }
+}

@@ -1,19 +1,21 @@
 //! "Detalhe do fato" (docs/TELAS.md §3.1 item 2): one node on a full page. For an assertion: its epistemic state
 //! (Registro › Hipótese › Fato › Confirmado) with the confidence meter, the evidences as cards and the actions.
 //! For an entity or a note: what it is and the assertions about it (each opens its own detail).
-//! What the service does not carry yet (validity, the confidence calculation, relations, who reads the fact,
-//! excerpt/SHA per evidence) is said as such and requested in docs/TELAS-PEDIDOS-SERVICO.md; nothing is invented.
-//! There is no "Confirmar" here: confirming is the review flow's (with its token), and an item with outside
-//! content is never offered it.
+//! The service's `show` carries the validity, the versions, the account of the confidence, the relations and each
+//! evidence whole; what it does not carry yet (who reads the fact, "Corrigir") is said as such and requested in
+//! docs/TELAS-PEDIDOS-SERVICO.md. "Confirmar" appears only when the service says the token flow can confirm the
+//! item (`pode_confirmar`), and runs the protected click of `confirm.rs`; outside content is never offered it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
 
+use super::approve::{Act, Approve};
 use super::forget::banner;
+use super::kit;
 use super::parts;
-use super::widgets::{self, button, hbox, icon, label, vbox, Kind};
+use super::widgets::{self, button, detach, hbox, icon, label, vbox, Kind};
 use super::{Ctx, Layout};
 use crate::api::ApiError;
 use crate::explore::{self, NodeKind, NodeView};
@@ -39,6 +41,10 @@ pub struct Detail {
     /// The nodes the person came through (an entity before its assertion), oldest first.
     trail: RefCell<Vec<(String, String)>>,
     generation: Cell<u64>,
+    approve: Rc<Approve>,
+    wrong: Rc<Act>,
+    /// What was asked last (to show it again after a decision).
+    current: RefCell<Option<String>>,
 }
 
 impl Detail {
@@ -59,7 +65,17 @@ impl Detail {
         scroll.set_hexpand(true);
         scroll.set_child(Some(&content));
         root.append(&scroll);
-        Rc::new(Detail {
+        let approve = Approve::new(ctx.clone(), "detail-approve", tr("Confirm"));
+        let wrong = Act::new(
+            ctx.clone(),
+            "detail-wrong",
+            tr("It is wrong"),
+            tr("Reject for good?"),
+            Kind::Secondary,
+            crate::queue::reject,
+        );
+        wrong.button.set_widget_name("btn-wrong");
+        let d = Rc::new(Detail {
             root,
             ctx,
             back,
@@ -69,7 +85,40 @@ impl Detail {
             loaded: RefCell::new(Loaded::Nothing),
             trail: RefCell::new(Vec::new()),
             generation: Cell::new(0),
-        })
+            approve,
+            wrong,
+            current: RefCell::new(None),
+        });
+        let w = Rc::downgrade(&d);
+        d.approve.on_confirmed(move |_| {
+            if let Some(d) = w.upgrade() {
+                d.reopen();
+            }
+        });
+        let w = Rc::downgrade(&d);
+        d.wrong.on_done(move |r| {
+            if let Some(d) = w.upgrade() {
+                match r {
+                    Ok(()) => {
+                        d.ctx
+                            .toast(tr("Rejected: nothing was confirmed."), Tone::Ok);
+                        d.reopen();
+                    }
+                    Err(e) => d.ctx.toast(&explore::error_text(&e), Tone::Error),
+                }
+            }
+        });
+        d
+    }
+
+    /// Asks for the same node again (after a decision changed it).
+    fn reopen(self: &Rc<Self>) {
+        let target = self.current.borrow().clone();
+        if let Some(t) = target {
+            let trail = self.trail.borrow().clone();
+            self.open(&t, trail);
+        }
+        self.ctx.refresh();
     }
 
     pub fn set_layout(self: &Rc<Self>, l: Layout) {
@@ -82,6 +131,7 @@ impl Detail {
     /// Opens `target`; `trail` are the nodes the person came through.
     pub fn open(self: &Rc<Self>, target: &str, trail: Vec<(String, String)>) {
         *self.trail.borrow_mut() = trail;
+        *self.current.borrow_mut() = Some(target.to_owned());
         let g = self.generation.get() + 1;
         self.generation.set(g);
         *self.loaded.borrow_mut() = Loaded::Loading;
@@ -164,7 +214,8 @@ impl Detail {
         }
         if let Loaded::Node(n) = &*self.loaded.borrow() {
             self.crumbs.append(&label("›", &["muted", "t11"]));
-            self.crumbs.append(&widgets::ellipsized(&clip(&n.title), &["t11", "muted"]));
+            self.crumbs
+                .append(&widgets::ellipsized(&clip(&n.title), &["t11", "muted"]));
         }
     }
 
@@ -192,18 +243,23 @@ impl Detail {
         let columns = if narrow { vbox(12) } else { hbox(12) };
         let main = vbox(12);
         main.set_hexpand(true);
-        if let Some(a) = &n.assertion {
-            main.append(&self.state_card(a));
-            main.append(&self.validity_card());
-            main.append(&self.evidence_section(a));
-        } else {
-            main.append(&self.about_card(n));
-            main.append(&self.assertions_section(n));
-        }
         let side = vbox(12);
         side.set_size_request(if narrow { -1 } else { 360 }, -1);
         side.set_hexpand(narrow);
         side.append(&self.actions_card(n));
+        if let Some(a) = &n.assertion {
+            let top = widgets::flow(320, 12);
+            widgets::flow_add(&top, &self.state_card(a), 320);
+            widgets::flow_add(&top, &self.validity_card(a), 320);
+            main.append(&top);
+            main.append(&self.evidence_section(a));
+            main.append(&self.relations_card(a));
+            side.append(&account_card(a));
+            side.append(&readers_card());
+        } else {
+            main.append(&self.about_card(n));
+            main.append(&self.assertions_section(n));
+        }
         columns.append(&main);
         columns.append(&side);
         self.content.append(&columns);
@@ -213,7 +269,7 @@ impl Detail {
     fn card(title: &str) -> (gtk::Box, gtk::Box) {
         let card = vbox(10);
         card.add_css_class("card");
-        card.append(&label(title, &["block-label"]));
+        card.append(&kit::caps(title));
         let body = vbox(8);
         card.append(&body);
         (card, body)
@@ -223,51 +279,158 @@ impl Detail {
     fn state_card(&self, a: &explore::AssertionView) -> gtk::Box {
         let (card, body) = Self::card(tr("Epistemic state"));
         card.set_widget_name("state-card");
+        card.set_hexpand(true);
         let head = vbox(4);
         head.add_css_class("state-box");
         head.add_css_class(a.status.tone().class());
         let name = hbox(8);
-        name.append(&icon(a.status.icon(), 16, &[&format!("{}-fg", a.status.tone().class())]));
+        name.append(&icon(
+            a.status.icon(),
+            16,
+            &[&format!("{}-fg", a.status.tone().class())],
+        ));
         let l = label(&a.status.label(), &["t13", "semibold"]);
         l.set_widget_name("state-label");
         name.append(&l);
         head.append(&name);
-        head.append(&widgets::wrapping(&a.status.explanation(), &["t12", "muted"]));
+        head.append(&widgets::wrapping(
+            &a.status.explanation(),
+            &["t12", "muted"],
+        ));
         body.append(&head);
         body.append(&parts::chain(&a.status));
-        body.append(&label(tr("Confidence"), &["block-label"]));
+        let cl = hbox(8);
+        cl.append(&label(tr("Confidence"), &["t12", "muted"]));
+        body.append(&cl);
         body.append(&parts::meter(a.confidence, a.status.tone()));
-        body.append(&widgets::wrapping(
-            tr("This is the number the service stores. How it was calculated is not shown yet."),
-            &["t11", "muted"],
-        ));
+        let note = match (&a.confirmed_by, &a.confirmed_at) {
+            (Some(who), Some(at)) => trf(
+                "Confirmed by {who} on {date}.",
+                &[("who", who.clone()), ("date", crate::dates::short(at))],
+            ),
+            _ => tr(
+                "Calculated by the service; the account is in “How the confidence was calculated”.",
+            )
+            .to_owned(),
+        };
+        body.append(&widgets::wrapping(&note, &["t11", "muted"]));
         card
     }
 
-    /// "Validade no tempo": the service does not report it yet, and the page says so.
-    fn validity_card(&self) -> gtk::Box {
+    /// "Validade no tempo": world time and record time, and the way to the timeline.
+    fn validity_card(self: &Rc<Self>, a: &explore::AssertionView) -> gtk::Box {
         let (card, body) = Self::card(tr("Validity in time"));
         card.set_widget_name("validity-card");
-        body.append(&widgets::wrapping(
-            tr("The service does not report yet when this was true in the world or when it was recorded."),
-            &["t12", "muted"],
+        card.set_hexpand(true);
+        let v = a.validity.clone().unwrap_or_default();
+        body.append(&parts::kv(
+            tr("World time"),
+            &crate::fact_view::span(v.world_from.as_deref(), v.world_to.as_deref()),
         ));
+        body.append(&parts::kv(
+            tr("Record time"),
+            &crate::fact_view::span(v.record_from.as_deref(), v.record_to.as_deref()),
+        ));
+        body.append(&parts::kv(tr("Versions"), &a.versions.len().to_string()));
+        let open = button(tr("Open the timeline"), Kind::Secondary);
+        open.set_widget_name("btn-timeline");
+        open.set_halign(gtk::Align::Start);
+        let ctx = self.ctx.clone();
+        let id = a.id.clone();
+        open.connect_clicked(move |_| ctx.open_fact(super::Section::Timeline, &id));
+        body.append(&open);
         card
     }
 
     fn evidence_section(&self, a: &explore::AssertionView) -> gtk::Box {
-        let (card, body) = Self::card(&trf("Evidence · {n}", &[("n", a.evidence.len().to_string())]));
+        let n = a.evidence_detail.len().max(a.evidence.len());
+        let (card, body) = Self::card(&trf("Evidence · {n}", &[("n", n.to_string())]));
         card.set_widget_name("evidence-section");
-        if a.evidence.is_empty() {
-            body.append(&widgets::wrapping(tr("This assertion lists no evidence."), &["t12", "muted"]));
+        if n == 0 {
+            body.append(&widgets::wrapping(
+                tr("This assertion lists no evidence."),
+                &["t12", "muted"],
+            ));
         } else {
-            let flow = widgets::flow(240, 8);
-            for (i, e) in a.evidence.iter().enumerate() {
-                widgets::flow_add(&flow, &parts::evidence_card(i, e), 240);
+            let flow = widgets::flow(260, 10);
+            if a.evidence_detail.is_empty() {
+                for (i, e) in a.evidence.iter().enumerate() {
+                    widgets::flow_add(&flow, &parts::evidence_card(i, e), 260);
+                }
+            } else {
+                for (i, e) in a.evidence_detail.iter().enumerate() {
+                    widgets::flow_add(&flow, &parts::evidence_detail_card(i, e), 260);
+                }
             }
             body.append(&flow);
         }
-        body.append(&parts::evidence_gap());
+        card
+    }
+
+    /// "Relações": subject, what it replaced, what replaced it, what it derives from and what it gave rise to.
+    fn relations_card(self: &Rc<Self>, a: &explore::AssertionView) -> gtk::Box {
+        let (card, body) = Self::card(&trf(
+            "Relations · {n}",
+            &[("n", a.relations.len().to_string())],
+        ));
+        card.set_widget_name("relations-card");
+        if a.relations.is_empty() {
+            body.append(&widgets::wrapping(tr("No relation."), &["t12", "muted"]));
+        }
+        let trail: Vec<(String, String)> = self
+            .trail
+            .borrow()
+            .iter()
+            .cloned()
+            .chain(std::iter::once((a.id.clone(), a.text.clone())))
+            .collect();
+        for (i, r) in a.relations.iter().enumerate() {
+            let b = gtk::Button::new();
+            b.add_css_class("arow");
+            b.set_widget_name(&format!("relation-{i}"));
+            let row = hbox(12);
+            let k = label(&crate::fact_view::relation_label(&r.kind), &["kv-key"]);
+            k.set_size_request(110, -1);
+            row.append(&k);
+            let col = vbox(4);
+            col.set_hexpand(true);
+            col.append(&widgets::wrapping(
+                r.text.as_deref().unwrap_or(&r.target),
+                &["t12", "medium"],
+            ));
+            let meta = hbox(6);
+            if let Some(s) = &r.status {
+                meta.append(&widgets::chip(&crate::vm::Chip::new(s.label(), s.tone())));
+            }
+            if let Some(c) = r.confidence {
+                meta.append(&label(&explore::meter(c).1, &["tnum", "t11", "warn-fg"]));
+            }
+            for k in &r.taint {
+                meta.append(&widgets::chip(&crate::vm::Chip::new(
+                    trf("taint: {kind}", &[("kind", k.clone())]),
+                    Tone::Error,
+                )));
+            }
+            if meta.first_child().is_some() {
+                col.append(&meta);
+            }
+            row.append(&col);
+            row.append(&icon("right", 12, &["muted"]));
+            b.set_child(Some(&row));
+            let target = r.target.clone();
+            let openable = target.starts_with("asr-")
+                || target.starts_with("ent-")
+                || target.starts_with("unit:");
+            b.set_sensitive(openable);
+            let me = Rc::downgrade(self);
+            let trail = trail.clone();
+            b.connect_clicked(move |_| {
+                if let Some(me) = me.upgrade() {
+                    me.open(&target, trail.clone());
+                }
+            });
+            body.append(&b);
+        }
         card
     }
 
@@ -277,6 +440,17 @@ impl Detail {
             _ => tr("The entity"),
         });
         card.set_widget_name("about-card");
+        if let Some((text, origin)) = &n.summary {
+            let t = widgets::wrapping(text, &["t12"]);
+            t.set_selectable(true);
+            body.append(&t);
+            if origin == "modelo" {
+                body.append(&widgets::chip(&crate::vm::Chip::new(
+                    tr("written by the model · hypothesis"),
+                    Tone::Warn,
+                )));
+            }
+        }
         if let Some(p) = &n.provenance {
             body.append(&parts::kv(tr("Provenance"), &explore::provenance_label(p)));
         }
@@ -296,7 +470,10 @@ impl Detail {
         let (card, body) = Self::card(&n.assertions_heading());
         card.set_widget_name("assertions-section");
         if n.assertions.is_empty() {
-            body.append(&widgets::wrapping(tr("Nothing is asserted about this yet."), &["t12", "muted"]));
+            body.append(&widgets::wrapping(
+                tr("Nothing is asserted about this yet."),
+                &["t12", "muted"],
+            ));
         }
         let trail: Vec<(String, String)> = self
             .trail
@@ -324,10 +501,68 @@ impl Detail {
     fn actions_card(self: &Rc<Self>, n: &NodeView) -> gtk::Box {
         let (card, body) = Self::card(tr("Actions"));
         card.set_widget_name("actions-card");
-        let why = button(tr("Why do you believe this?"), Kind::Primary);
+        if let Some(a) = &n.assertion {
+            // only what the service allows: a pending fact the person typed, without outside content
+            let allowed = if a.can_confirm {
+                Ok(())
+            } else if a.status == explore::Status::Confirmed {
+                Err(tr("Already confirmed.").to_owned())
+            } else if !a.taint.is_empty() {
+                Err(tr("Content from outside is never confirmed.").to_owned())
+            } else {
+                Err(tr("Only a fact you asked to remember is confirmed here; the rest goes through the review queue.").to_owned())
+            };
+            if allowed.is_ok() {
+                self.approve.button.set_hexpand(true);
+                detach(&self.approve.button);
+                detach(&self.approve.status);
+                body.append(&self.approve.button);
+                body.append(&widgets::wrapping(tr("It becomes “confirmed by you”. The key is read at the click and used once."), &["t11", "muted"]));
+                body.append(&self.approve.status);
+            }
+            self.approve.set_review(a.review.as_deref(), allowed);
+            let two = hbox(8);
+            two.set_homogeneous(true);
+            let fix = button(tr("Correct…"), Kind::Secondary);
+            fix.set_sensitive(false);
+            fix.set_tooltip_text(Some(tr(
+                "Not available yet: the service does not take a correction.",
+            )));
+            two.append(&fix);
+            detach(&self.wrong.button);
+            two.append(&self.wrong.button);
+            let wrong_ok = match &a.review {
+                Some(_) if a.status != explore::Status::Confirmed => Ok(()),
+                _ => Err(tr(
+                    "Not available yet: the service rejects only what waits in the queue.",
+                )
+                .to_owned()),
+            };
+            self.wrong.set_target(a.review.as_deref(), wrong_ok);
+            body.append(&two);
+            body.append(&widgets::wrapping(tr("“It is wrong” rejects the pending item: it leaves what holds today and stays in the history."), &["t11", "muted"]));
+        }
+        let why = button(
+            tr("Why do you believe this?"),
+            if n.assertion.is_some() {
+                Kind::Secondary
+            } else {
+                Kind::Primary
+            },
+        );
         why.set_widget_name("btn-why");
+        let fact = n
+            .assertion
+            .as_ref()
+            .map(|a| a.id.clone())
+            .or_else(|| n.assertions.first().map(|a| a.id.clone()));
+        why.set_sensitive(fact.is_some());
         let ctx_why = self.ctx.clone();
-        why.connect_clicked(move |_| ctx_why.go(super::Section::Why));
+        why.connect_clicked(move |_| {
+            if let Some(f) = &fact {
+                ctx_why.open_fact(super::Section::Why, f);
+            }
+        });
         body.append(&why);
         let forget = button(tr("Forget…"), Kind::Danger);
         forget.set_widget_name("btn-forget-node");
@@ -339,7 +574,7 @@ impl Detail {
             tr("Erases from the disk this item, its evidence and what derived only from it. You see the list before anything goes."),
             &["t11", "muted"],
         ));
-        let back = button(tr("Back"), Kind::Secondary);
+        let back = button(tr("Back"), Kind::Flat);
         back.set_widget_name("btn-back");
         let me = Rc::downgrade(self);
         back.connect_clicked(move |_| {
@@ -350,6 +585,74 @@ impl Detail {
         body.append(&back);
         card
     }
+}
+
+/// "Como a confiança foi calculada": the service's own account, source by source.
+fn account_card(a: &explore::AssertionView) -> gtk::Box {
+    let (card, body) = Detail::card(tr("How the confidence was calculated"));
+    card.set_widget_name("account-card");
+    let Some(acc) = &a.account else {
+        body.append(&widgets::wrapping(
+            tr("The service did not send the account."),
+            &["t12", "muted"],
+        ));
+        return card;
+    };
+    body.append(&label(
+        "peso = prior(procedência) × suporte × decaimento",
+        &["mono", "t11", "muted"],
+    ));
+    for s in &acc.sources {
+        body.append(&crate::ui::fact::account_row(s));
+    }
+    let total = hbox(8);
+    let l = widgets::wrapping(tr("independent sources"), &["t12"]);
+    total.append(&l);
+    total.append(&label(
+        &crate::fact_view::product_text(acc),
+        &["mono", "t11", "muted"],
+    ));
+    total.append(&label(
+        &explore::meter(acc.independent).1,
+        &["mono", "t12", "semibold"],
+    ));
+    body.append(&total);
+    if acc.contradiction > 0.0 {
+        body.append(&parts::kv(
+            tr("Contradiction"),
+            &explore::meter(acc.contradiction).1,
+        ));
+    }
+    let v = hbox(8);
+    v.append(&widgets::wrapping(tr("confidence"), &["t12"]));
+    v.append(&label(
+        &explore::meter(acc.value).1,
+        &["mono", "t13", "semibold", "warn-fg"],
+    ));
+    body.append(&v);
+    if !acc.matches {
+        body.append(&widgets::wrapping(
+            tr("The stored number differs from the account: the service will recalculate it."),
+            &["t11", "warn-fg"],
+        ));
+    }
+    let f = widgets::wrapping(&acc.formula, &["t11", "muted"]);
+    f.set_selectable(true);
+    body.append(&f);
+    card
+}
+
+/// "Quem lê este fato": the service does not say yet (request 12).
+fn readers_card() -> gtk::Box {
+    let (card, body) = kit::section_card(
+        "readers-card",
+        tr("Who reads this fact"),
+        Some(kit::soon_chip(tr(
+            "The service does not say yet which agents read a fact (request 12).",
+        ))),
+    );
+    body.append(&widgets::wrapping(tr("Which agents read this fact appears here when the service says it. Change it in Permissions."), &["t11", "muted"]));
+    card
 }
 
 /// A long title in a breadcrumb.

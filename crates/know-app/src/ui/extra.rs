@@ -27,26 +27,64 @@ pub trait Page {
 /// The pages and the section each one fills.
 pub fn build(ctx: &Rc<Ctx>) -> Vec<(Section, &'static str, Rc<dyn Page>)> {
     let mut pages: Vec<(Section, &'static str, Rc<dyn Page>)> = vec![
-        (Section::Vault, super::vault::KEY, super::vault::VaultPage::build(ctx.clone())),
-        (Section::Settings, super::settings::KEY, super::settings::SettingsPage::build(ctx.clone())),
+        (
+            Section::Vault,
+            super::vault::KEY,
+            super::vault::VaultPage::build(ctx.clone()),
+        ),
+        (
+            Section::Settings,
+            super::settings::KEY,
+            super::settings::SettingsPage::build(ctx.clone()),
+        ),
     ];
+    pages.push((
+        Section::Review,
+        super::review::KEY,
+        super::review::ReviewPage::build(ctx.clone()),
+    ));
+    pages.push((
+        Section::Quarantine,
+        super::quarantine::KEY,
+        super::quarantine::QuarantinePage::build(ctx.clone()),
+    ));
+    for which in [super::fact::Which::Timeline, super::fact::Which::Why] {
+        let section = match which {
+            super::fact::Which::Timeline => Section::Timeline,
+            super::fact::Which::Why => Section::Why,
+        };
+        pages.push((
+            section,
+            which.key(),
+            super::fact::FactPage::build(ctx.clone(), which),
+        ));
+    }
     for kind in crate::shells_view::Kind::ALL {
         let section = match kind {
-            Kind::Review => Section::Review,
-            Kind::Timeline => Section::Timeline,
             Kind::Context => Section::Context,
             Kind::Permissions => Section::Permissions,
-            Kind::Quarantine => Section::Quarantine,
-            Kind::Why => Section::Why,
         };
-        pages.push((section, kind.key(), super::shells::ShellPage::build(ctx.clone(), kind)));
+        pages.push((
+            section,
+            kind.key(),
+            super::shells::ShellPage::build(ctx.clone(), kind),
+        ));
     }
     pages
 }
 
 /// The CSS of the pages of this slice (appended to the shared rules).
 pub fn css() -> String {
-    [super::kit::CSS, super::vault::CSS, super::settings::CSS, super::shells::CSS].concat()
+    [
+        super::kit::CSS,
+        super::vault::CSS,
+        super::settings::CSS,
+        super::shells::CSS,
+        super::review::CSS,
+        super::quarantine::CSS,
+        super::fact::CSS,
+    ]
+    .concat()
 }
 
 /// Runs `f` on the worker thread (never on the GTK thread) against the service socket and hands the typed result
@@ -64,7 +102,19 @@ pub fn submit<T: Send + 'static>(
         };
         Box::new(r)
     });
-    ctx.worker.send(Req::Page { page, generation, job });
+    ctx.worker.send(Req::Page {
+        page,
+        generation,
+        job,
+    });
+}
+
+/// The typed result of a [`submit`], or the payload back when it is of another type (a page that asks for several
+/// kinds of answer tries them in turn).
+pub fn take_or<T: 'static>(
+    payload: Box<dyn Any + Send>,
+) -> Result<Result<T, ApiError>, Box<dyn Any + Send>> {
+    payload.downcast::<Result<T, ApiError>>().map(|b| *b)
 }
 
 /// The typed result of a [`submit`] (None when the payload is of another type).

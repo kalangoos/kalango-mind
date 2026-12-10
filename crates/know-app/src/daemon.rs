@@ -71,6 +71,15 @@ pub fn socket_path() -> Option<PathBuf> {
 
 /// Sends the CLI arguments (without the program name) and waits up to `timeout` for the answer.
 pub fn request(sock: &Path, args: &[String], timeout: Duration) -> Result<Answer, Failure> {
+    let mut line =
+        serde_json::to_vec(&Request { args }).map_err(|e| Failure::Broken(e.to_string()))?;
+    line.push(b'\n');
+    exchange(sock, &line, timeout)
+}
+
+/// Sends one request line already built (ending in `\n`) and reads the answer. The confirmation builds its own line
+/// so it can wipe the token from it afterwards (`confirm.rs`).
+pub fn exchange(sock: &Path, line: &[u8], timeout: Duration) -> Result<Answer, Failure> {
     let mut s = UnixStream::connect(sock).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => Failure::Off,
         _ => Failure::Broken(e.to_string()),
@@ -78,10 +87,7 @@ pub fn request(sock: &Path, args: &[String], timeout: Duration) -> Result<Answer
     s.set_read_timeout(Some(timeout))
         .and_then(|()| s.set_write_timeout(Some(Duration::from_secs(10))))
         .map_err(|e| Failure::Broken(e.to_string()))?;
-    let mut line =
-        serde_json::to_string(&Request { args }).map_err(|e| Failure::Broken(e.to_string()))?;
-    line.push('\n');
-    s.write_all(line.as_bytes())
+    s.write_all(line)
         .map_err(|e| Failure::Broken(e.to_string()))?;
     let mut answer = String::new();
     match BufReader::new(&s).read_line(&mut answer) {
@@ -136,7 +142,9 @@ pub fn find_binary() -> Option<PathBuf> {
 /// the window does not stop the engine). Returns once the socket answers, or the reason it did not. Never as root.
 pub fn start() -> Result<(), String> {
     if rustix::process::geteuid().is_root() {
-        return Err(tr("The window does not start the engine as root: open it as your own user.").into());
+        return Err(
+            tr("The window does not start the engine as root: open it as your own user.").into(),
+        );
     }
     let sock = socket_path()
         .ok_or_else(|| tr("There is no runtime folder (XDG_RUNTIME_DIR).").to_string())?;
@@ -185,7 +193,11 @@ pub fn log_path() -> Option<PathBuf> {
 fn log_file() -> Option<std::fs::File> {
     let p = log_path()?;
     std::fs::create_dir_all(p.parent()?).ok()?;
-    std::fs::OpenOptions::new().create(true).append(true).open(p).ok()
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(p)
+        .ok()
 }
 
 /// `$XDG_DATA_HOME` (or `~/.local/share`): where the Memory of the agent lives, in `kalango/`.

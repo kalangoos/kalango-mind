@@ -215,7 +215,9 @@ impl Cascade {
         let mut counts = [0usize; 6];
         let mut unknown = 0;
         for item in items {
-            let kind = item.split_once(':').and_then(|(k, _)| NodeKind::from_key(k));
+            let kind = item
+                .split_once(':')
+                .and_then(|(k, _)| NodeKind::from_key(k));
             match kind {
                 Some(k) => counts[NodeKind::ORDER.iter().position(|o| *o == k).unwrap_or(0)] += 1,
                 None => unknown += 1,
@@ -268,13 +270,23 @@ impl Previewed {
 
     /// The arguments of the destructive call. Built only here, and only the person's click asks for it.
     pub fn confirm_args(&self) -> Vec<String> {
-        vec!["--json".into(), "forget".into(), self.target.clone(), "--yes".into()]
+        vec![
+            "--json".into(),
+            "forget".into(),
+            self.target.clone(),
+            "--yes".into(),
+        ]
     }
 }
 
 /// The arguments of the preview.
 pub fn preview_args(target: &str) -> Vec<String> {
-    vec!["--json".into(), "forget".into(), target.to_owned(), "--preview".into()]
+    vec![
+        "--json".into(),
+        "forget".into(),
+        target.to_owned(),
+        "--preview".into(),
+    ]
 }
 
 /// What `forget --yes --json` says (the fields the screen reads).
@@ -309,7 +321,11 @@ impl ForgetDone {
             (d.documents, tr("1 note"), tr("{n} notes")),
             (d.entities, tr("1 entity"), tr("{n} entities")),
             (d.assertions, tr("1 assertion"), tr("{n} assertions")),
-            (d.evidence, tr("1 piece of evidence"), tr("{n} pieces of evidence")),
+            (
+                d.evidence,
+                tr("1 piece of evidence"),
+                tr("{n} pieces of evidence"),
+            ),
             (d.units, tr("1 text excerpt"), tr("{n} text excerpts")),
         ] {
             match n {
@@ -332,7 +348,10 @@ impl ForgetDone {
             out.push(tr("The rows are deleted; the final cleanup of the database pages is still pending.").to_owned());
         }
         if !self.files_removed.is_empty() {
-            out.push(trf("{n} generated notes were removed from the vault.", &[("n", self.files_removed.len().to_string())]));
+            out.push(trf(
+                "{n} generated notes were removed from the vault.",
+                &[("n", self.files_removed.len().to_string())],
+            ));
         }
         if !self.files_kept.is_empty() {
             out.push(trf(
@@ -352,7 +371,6 @@ fn join_pt(parts: &[String]) -> String {
     }
 }
 
-
 /// Where the "One item" flow is. The window draws exactly this and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -365,7 +383,10 @@ pub enum Phase {
     /// The person clicked: the service is deleting in one transaction.
     Confirming(Previewed),
     /// It is gone.
-    Forgotten { previewed: Previewed, done: ForgetDone },
+    Forgotten {
+        previewed: Previewed,
+        done: ForgetDone,
+    },
     /// The service refused or could not answer; `target` lets the person look again.
     Failed { target: String, message: String },
 }
@@ -383,7 +404,10 @@ pub fn error_text(e: &ApiError) -> String {
 pub fn after_preview(target: &str, result: Result<PreviewAnswer, ApiError>) -> Phase {
     match result {
         Ok(a) => Phase::Preview(Previewed::new(target.to_owned(), &a)),
-        Err(e) => Phase::Failed { target: target.to_owned(), message: error_text(&e) },
+        Err(e) => Phase::Failed {
+            target: target.to_owned(),
+            message: error_text(&e),
+        },
     }
 }
 
@@ -391,7 +415,10 @@ pub fn after_preview(target: &str, result: Result<PreviewAnswer, ApiError>) -> P
 pub fn after_confirm(previewed: Previewed, result: Result<ForgetDone, ApiError>) -> Phase {
     match result {
         Ok(done) => Phase::Forgotten { previewed, done },
-        Err(e) => Phase::Failed { target: previewed.target().to_owned(), message: error_text(&e) },
+        Err(e) => Phase::Failed {
+            target: previewed.target().to_owned(),
+            message: error_text(&e),
+        },
     }
 }
 
@@ -512,9 +539,15 @@ mod tests {
     #[test]
     fn a_typed_target_is_cleaned_and_never_an_option() {
         assert_eq!(normalize_target("  ent-123 "), Ok("ent-123".into()));
-        assert_eq!(normalize_target("\"Pessoas/Ana Tavares.md\""), Ok("Pessoas/Ana Tavares.md".into()));
+        assert_eq!(
+            normalize_target("\"Pessoas/Ana Tavares.md\""),
+            Ok("Pessoas/Ana Tavares.md".into())
+        );
         assert_eq!(normalize_target("   "), Err(TargetProblem::Empty));
-        assert_eq!(normalize_target("--yes"), Err(TargetProblem::LooksLikeAnOption));
+        assert_eq!(
+            normalize_target("--yes"),
+            Err(TargetProblem::LooksLikeAnOption)
+        );
         assert_eq!(normalize_target("\"\""), Err(TargetProblem::Empty));
     }
 
@@ -572,25 +605,40 @@ mod tests {
         };
         let p = Previewed::new("ent-1".into(), &ans);
         assert_eq!(p.confirm_args(), ["--json", "forget", "ent-1", "--yes"]);
-        assert_eq!(preview_args("ent-1"), ["--json", "forget", "ent-1", "--preview"]);
+        assert_eq!(
+            preview_args("ent-1"),
+            ["--json", "forget", "ent-1", "--preview"]
+        );
         assert!(!preview_args("ent-1").contains(&"--yes".to_owned()));
         assert_eq!(p.cascade.total(), 2);
     }
 
     #[test]
     fn the_preview_answer_reads_the_service_json_and_ignores_the_rest() {
-        let a: PreviewAnswer = serde_json::from_str(r#"{"resumo":"x","itens":["entity:ent-1"],"extra":1}"#).unwrap();
+        let a: PreviewAnswer =
+            serde_json::from_str(r#"{"resumo":"x","itens":["entity:ent-1"],"extra":1}"#).unwrap();
         assert_eq!(a.itens, ["entity:ent-1"]);
     }
 
     #[test]
     fn the_forgotten_sentence_lists_only_what_went() {
         let done = ForgetDone {
-            database: Removed { assertions: 6, evidence: 1, units: 9, ..Removed::default() },
+            database: Removed {
+                assertions: 6,
+                evidence: 1,
+                units: 9,
+                ..Removed::default()
+            },
             ..ForgetDone::default()
         };
-        assert_eq!(done.removed_text(), "6 assertions, 1 piece of evidence and 9 text excerpts left the disk.");
-        assert_eq!(ForgetDone::default().removed_text(), "Nothing was left to remove.");
+        assert_eq!(
+            done.removed_text(),
+            "6 assertions, 1 piece of evidence and 9 text excerpts left the disk."
+        );
+        assert_eq!(
+            ForgetDone::default().removed_text(),
+            "Nothing was left to remove."
+        );
     }
 
     #[test]
@@ -621,14 +669,25 @@ mod tests {
         };
         assert_eq!(
             o.args(),
-            ["--json", "vault", "export", "--json-file", "/tmp/x/out.json", "--include-tainted", "--include-sensitive"]
+            [
+                "--json",
+                "vault",
+                "export",
+                "--json-file",
+                "/tmp/x/out.json",
+                "--include-tainted",
+                "--include-sensitive"
+            ]
         );
         assert!(o.warning().is_some());
     }
 
     #[test]
     fn json_export_waits_for_a_file_and_markdown_ignores_a_stale_one() {
-        let mut o = ExportOptions { format: ExportFormat::Json, ..ExportOptions::default() };
+        let mut o = ExportOptions {
+            format: ExportFormat::Json,
+            ..ExportOptions::default()
+        };
         assert!(!o.ready());
         o.json_file = Some("/tmp/a.json".into());
         assert!(o.ready());
@@ -650,7 +709,10 @@ mod tests {
 
     #[test]
     fn confirm_is_offered_only_for_a_preview_with_something_in_it() {
-        let full = PreviewAnswer { resumo: String::new(), itens: items(&["entity:ent-1"]) };
+        let full = PreviewAnswer {
+            resumo: String::new(),
+            itens: items(&["entity:ent-1"]),
+        };
         let empty = PreviewAnswer::default();
         assert!(can_confirm(&after_preview("ent-1", Ok(full))));
         assert!(!can_confirm(&after_preview("ent-1", Ok(empty))));
@@ -660,7 +722,10 @@ mod tests {
 
     #[test]
     fn a_failed_confirm_is_a_failure_never_a_forgotten() {
-        let ans = PreviewAnswer { resumo: String::new(), itens: items(&["entity:ent-1"]) };
+        let ans = PreviewAnswer {
+            resumo: String::new(),
+            itens: items(&["entity:ent-1"]),
+        };
         let p = Previewed::new("ent-1".into(), &ans);
         match after_confirm(p.clone(), Err(ApiError::Service("banco em uso".into()))) {
             Phase::Failed { target, message } => {
@@ -669,7 +734,10 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        assert!(matches!(after_confirm(p, Ok(ForgetDone::default())), Phase::Forgotten { .. }));
+        assert!(matches!(
+            after_confirm(p, Ok(ForgetDone::default())),
+            Phase::Forgotten { .. }
+        ));
     }
 
     #[test]

@@ -150,7 +150,11 @@ pub fn section_card(name: &str, title: &str, marker: Option<gtk::Box>) -> (gtk::
 }
 
 /// [`section_card`] with any widget at the far end (a count, a button).
-pub fn section_card_with(name: &str, title: &str, marker: Option<gtk::Widget>) -> (gtk::Box, gtk::Box) {
+pub fn section_card_with(
+    name: &str,
+    title: &str,
+    marker: Option<gtk::Widget>,
+) -> (gtk::Box, gtk::Box) {
     let card = vbox(0);
     card.add_css_class("xcard");
     card.set_widget_name(name);

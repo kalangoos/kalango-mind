@@ -212,13 +212,16 @@ impl Browse {
         } else {
             gtk::Orientation::Horizontal
         });
-        self.list_col.set_visible(!narrow && self.width.get() >= COMPACT_BELOW);
+        self.list_col
+            .set_visible(!narrow && self.width.get() >= COMPACT_BELOW);
         self.inspector_col.set_hexpand(narrow);
         self.list_col.set_hexpand(false);
         self.inspector_col.set_vexpand(narrow);
-        self.inspector_col.set_size_request(if narrow { -1 } else { 360 }, -1);
+        self.inspector_col
+            .set_size_request(if narrow { -1 } else { 360 }, -1);
         self.center.set_vexpand(true);
-        self.center.set_size_request(-1, if narrow { 190 } else { -1 });
+        self.center
+            .set_size_request(-1, if narrow { 190 } else { -1 });
     }
 
     pub fn set_width(&self, width: i32) {
@@ -239,7 +242,9 @@ impl Browse {
             self.render_results();
             return;
         }
-        *self.phase.borrow_mut() = SearchPhase::Loading { query: query.clone() };
+        *self.phase.borrow_mut() = SearchPhase::Loading {
+            query: query.clone(),
+        };
         self.render_results();
         self.ctx.worker.send(Req::Search {
             generation: g,
@@ -265,11 +270,12 @@ impl Browse {
         }
         *self.phase.borrow_mut() = phase;
         // keep the selection when its row is still there; otherwise open the first row that can be opened
-        let keep = self
-            .selected
-            .borrow()
-            .as_ref()
-            .is_some_and(|t| self.rows.borrow().iter().any(|r| r.target.as_ref() == Some(t)));
+        let keep = self.selected.borrow().as_ref().is_some_and(|t| {
+            self.rows
+                .borrow()
+                .iter()
+                .any(|r| r.target.as_ref() == Some(t))
+        });
         let first = self.rows.borrow().iter().find_map(|r| r.target.clone());
         self.render_results();
         if !keep {
@@ -368,17 +374,22 @@ impl Browse {
             self.inspector.append(&b);
         }
         if let Some(a) = &n.assertion {
-            self.inspector.append(&label(tr("Summary"), &["block-label"]));
+            self.inspector
+                .append(&label(tr("Summary"), &["block-label"]));
             self.inspector.append(&widgets::wrapping(&a.text, &["t12"]));
             self.inspector.append(&parts::chain(&a.status));
-            self.inspector.append(&parts::meter(a.confidence, a.status.tone()));
+            self.inspector
+                .append(&parts::meter(a.confidence, a.status.tone()));
         }
         if !n.aliases.is_empty() {
-            self.inspector.append(&label(tr("Also called"), &["block-label"]));
-            self.inspector.append(&widgets::wrapping(&n.aliases.join(" · "), &["t12"]));
+            self.inspector
+                .append(&label(tr("Also called"), &["block-label"]));
+            self.inspector
+                .append(&widgets::wrapping(&n.aliases.join(" · "), &["t12"]));
         }
         if n.assertion.is_none() {
-            self.inspector.append(&label(&n.assertions_heading(), &["block-label"]));
+            self.inspector
+                .append(&label(&n.assertions_heading(), &["block-label"]));
             if n.assertions.is_empty() {
                 self.inspector.append(&widgets::wrapping(
                     tr("Nothing is asserted about this yet."),
@@ -389,11 +400,7 @@ impl Browse {
             for (i, a) in n.assertions.iter().enumerate() {
                 let open = self.open_detail.clone();
                 let trail = trail.clone();
-                let row = parts::assertion_row(
-                    i,
-                    a,
-                    Rc::new(move |id| open(id, trail.clone())),
-                );
+                let row = parts::assertion_row(i, a, Rc::new(move |id| open(id, trail.clone())));
                 self.inspector.append(&row);
             }
         }
@@ -402,10 +409,15 @@ impl Browse {
                 &crate::i18n::trf("Evidence · {n}", &[("n", a.evidence.len().to_string())]),
                 &["block-label"],
             ));
-            for (i, e) in a.evidence.iter().enumerate() {
-                self.inspector.append(&parts::evidence_card(i, e));
+            if a.evidence_detail.is_empty() {
+                for (i, e) in a.evidence.iter().enumerate() {
+                    self.inspector.append(&parts::evidence_card(i, e));
+                }
+            } else {
+                for (i, e) in a.evidence_detail.iter().enumerate() {
+                    self.inspector.append(&parts::evidence_detail_card(i, e));
+                }
             }
-            self.inspector.append(&parts::evidence_gap());
         }
         let actions = hbox(8);
         actions.set_widget_name("inspector-actions");
@@ -430,7 +442,20 @@ impl Browse {
         let why = button(tr("Why do you believe this?"), Kind::Primary);
         why.set_widget_name("btn-why");
         let ctx = self.ctx.clone();
-        why.connect_clicked(move |_| ctx.go(super::Section::Why));
+        let fact = n
+            .assertion
+            .as_ref()
+            .map(|a| a.id.clone())
+            .or_else(|| n.assertions.first().map(|a| a.id.clone()));
+        why.set_sensitive(fact.is_some());
+        if fact.is_none() {
+            why.set_tooltip_text(Some(tr("Nothing is asserted about this yet.")));
+        }
+        why.connect_clicked(move |_| {
+            if let Some(f) = &fact {
+                ctx.open_fact(super::Section::Why, f);
+            }
+        });
         self.inspector_foot.append(&why);
         self.inspector_foot.append(&actions);
     }
@@ -462,7 +487,16 @@ impl Browse {
             } else {
                 Tone::Accent
             };
-            let b = state_block(if tone == Tone::Error { "alert-big" } else { "graph-big" }, tone, &title, &text);
+            let b = state_block(
+                if tone == Tone::Error {
+                    "alert-big"
+                } else {
+                    "graph-big"
+                },
+                tone,
+                &title,
+                &text,
+            );
             b.set_widget_name("results-state");
             self.cards.append(&b);
         }
@@ -473,10 +507,15 @@ impl Browse {
             self.cards.append(&self.card(i, r, on));
         }
         let footer = match &phase {
-            SearchPhase::Done { rows, ranking, .. } if !rows.is_empty() => {
-                let mut s = explore::results_footer(rows.len(), ranking);
+            SearchPhase::Done {
+                rows,
+                ranking,
+                total,
+                ..
+            } if !rows.is_empty() => {
+                let mut s = explore::results_footer(rows.len(), *total, ranking);
                 s.push(' ');
-                s.push_str(tr("Filters by type, state, source, time and scope appear when the service offers them."));
+                s.push_str(tr("Filters by type, state, source, time and scope come in a later version of this window."));
                 s
             }
             _ => String::new(),
@@ -503,7 +542,15 @@ impl Browse {
         let tile = hbox(0);
         tile.add_css_class("kind-tile");
         tile.set_valign(gtk::Align::Center);
-        tile.append(&icon(if r.kind == RowKind::Entity { "graph" } else { "doc" }, 13, &["accent-fg"]));
+        tile.append(&icon(
+            if r.kind == RowKind::Entity {
+                "graph"
+            } else {
+                "doc"
+            },
+            13,
+            &["accent-fg"],
+        ));
         row.append(&tile);
         let col = vbox(1);
         col.set_hexpand(true);
@@ -538,10 +585,21 @@ impl Browse {
         b.set_sensitive(r.target.is_some());
         let col = vbox(4);
         let head = hbox(8);
-        head.append(&icon(if r.kind == RowKind::Entity { "graph" } else { "doc" }, 13, &["accent-fg"]));
+        head.append(&icon(
+            if r.kind == RowKind::Entity {
+                "graph"
+            } else {
+                "doc"
+            },
+            13,
+            &["accent-fg"],
+        ));
         head.append(&widgets::ellipsized(&r.title, &["card-title"]));
         for k in &r.taint {
-            head.append(&chip(&Chip::new(crate::i18n::trf("taint: {kind}", &[("kind", k.clone())]), Tone::Error)));
+            head.append(&chip(&Chip::new(
+                crate::i18n::trf("taint: {kind}", &[("kind", k.clone())]),
+                Tone::Error,
+            )));
         }
         col.append(&head);
         col.append(&widgets::ellipsized(&r.subtitle, &["t11", "muted"]));
@@ -556,7 +614,10 @@ impl Browse {
         }
         if r.more > 0 {
             col.append(&label(
-                &crate::i18n::trf("+{n} more excerpts of this note", &[("n", r.more.to_string())]),
+                &crate::i18n::trf(
+                    "+{n} more excerpts of this note",
+                    &[("n", r.more.to_string())],
+                ),
                 &["t11", "muted"],
             ));
         }

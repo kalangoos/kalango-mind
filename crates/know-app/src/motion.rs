@@ -14,7 +14,6 @@
 // The motion of the design: some springs wait for the slices that use them.
 #![allow(dead_code)]
 
-
 /// How a spring feels (mass 1 for every one of them).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Feel {

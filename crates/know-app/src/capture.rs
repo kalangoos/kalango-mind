@@ -16,19 +16,22 @@ pub fn schedule(window: &gtk::ApplicationWindow) {
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(1500);
     let win = window.clone();
-    glib::timeout_add_local_once(std::time::Duration::from_millis(u64::from(after)), move || {
-        if let Err(e) = capture(&win, std::path::Path::new(&png)) {
-            eprintln!("kalango-mind-app: captura falhou: {e}");
-        }
-        if let Some(json) = std::env::var_os("KALANGO_MIND_GEOMETRIA") {
-            if let Err(e) = std::fs::write(&json, geometry(&win)) {
-                eprintln!("kalango-mind-app: geometria falhou: {e}");
+    glib::timeout_add_local_once(
+        std::time::Duration::from_millis(u64::from(after)),
+        move || {
+            if let Err(e) = capture(&win, std::path::Path::new(&png)) {
+                eprintln!("kalango-mind-app: captura falhou: {e}");
             }
-        }
-        if let Some(app) = win.application() {
-            app.quit();
-        }
-    });
+            if let Some(json) = std::env::var_os("KALANGO_MIND_GEOMETRIA") {
+                if let Err(e) = std::fs::write(&json, geometry(&win)) {
+                    eprintln!("kalango-mind-app: geometria falhou: {e}");
+                }
+            }
+            if let Some(app) = win.application() {
+                app.quit();
+            }
+        },
+    );
 }
 
 /// `KALANGO_MIND_GEOMETRIA_VIVA=<file.json>`: the rectangles of the named widgets, rewritten every 250 ms, so a
@@ -66,7 +69,11 @@ fn capture(win: &gtk::ApplicationWindow, path: &std::path::Path) -> Result<(), S
 /// `{"nome": {"x":..,"y":..,"w":..,"h":..}}` for every widget that has a name, relative to the window.
 fn geometry(win: &gtk::ApplicationWindow) -> String {
     let mut out = serde_json::Map::new();
-    fn walk(w: &gtk::Widget, root: &gtk::Widget, out: &mut serde_json::Map<String, serde_json::Value>) {
+    fn walk(
+        w: &gtk::Widget,
+        root: &gtk::Widget,
+        out: &mut serde_json::Map<String, serde_json::Value>,
+    ) {
         let name = w.widget_name();
         if !name.is_empty() && w.is_mapped() && !name.starts_with("Gtk") {
             if let Some(r) = w.compute_bounds(root) {

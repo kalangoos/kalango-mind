@@ -9,21 +9,25 @@
 
 mod api;
 mod capture;
+mod confirm;
 mod daemon;
+mod dates;
 mod explore;
+mod fact_view;
 mod first_use;
 mod forget;
 mod i18n;
 #[rustfmt::skip]
 mod icon_data;
 mod motion;
+mod queue;
 mod service;
 mod settings_view;
 mod shells_view;
 mod style;
 mod ui;
-mod vm;
 mod vault_view;
+mod vm;
 mod worker;
 
 #[cfg(test)]

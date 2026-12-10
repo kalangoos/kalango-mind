@@ -25,7 +25,9 @@ pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
 /// Pango would round the font's ascent and descent up and make every line a pixel or two taller).
 pub fn line_height(l: &gtk::Label, px: i32) {
     let attrs = l.attributes().unwrap_or_default();
-    attrs.insert(gtk::pango::AttrInt::new_line_height_absolute(px * gtk::pango::SCALE));
+    attrs.insert(gtk::pango::AttrInt::new_line_height_absolute(
+        px * gtk::pango::SCALE,
+    ));
     l.set_attributes(Some(&attrs));
 }
 
@@ -211,6 +213,17 @@ pub fn skeleton(rows: usize) -> (gtk::Box, Vec<gtk::Widget>) {
     (b, blocks)
 }
 
+/// Takes a widget that is reused between renders out of its old parent (a box, or any other).
+pub fn detach(w: &impl IsA<gtk::Widget>) {
+    if let Some(p) = w.parent() {
+        if let Some(b) = p.downcast_ref::<gtk::Box>() {
+            b.remove(w);
+        } else {
+            w.unparent();
+        }
+    }
+}
+
 /// Removes every child of a box.
 pub fn clear(b: &gtk::Box) {
     while let Some(c) = b.first_child() {
@@ -240,4 +253,3 @@ pub fn flow_add(f: &gtk::FlowBox, w: &impl IsA<gtk::Widget>, min: i32) {
     c.set_focusable(false);
     f.append(&c);
 }
-

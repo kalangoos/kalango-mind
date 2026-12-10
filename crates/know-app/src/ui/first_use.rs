@@ -76,7 +76,9 @@ fn card() -> gtk::Box {
 
 impl FirstUse {
     pub fn new(ctx: Rc<Ctx>) -> Rc<FirstUse> {
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let home = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default();
         let root = vbox(0);
         root.set_hexpand(true);
         root.set_vexpand(true);
@@ -96,7 +98,10 @@ impl FirstUse {
             tr("The system's mind: what your agents know, where it came from and why. Fact, hypothesis and confirmed never mix."),
             &["fu-sub"],
         );
-        let sub_short = widgets::wrapping(tr("What your agents know, where it came from and why."), &["fu-sub"]);
+        let sub_short = widgets::wrapping(
+            tr("What your agents know, where it came from and why."),
+            &["fu-sub"],
+        );
         for l in [&sub_long, &sub_short] {
             widgets::line_height(l, 17);
         }
@@ -191,7 +196,10 @@ impl FirstUse {
         later.set_widget_name("btn-later");
         bar.append(&start);
         bar.append(&later);
-        let foot_note = label(tr("It takes a few minutes; you can use the machine meanwhile."), &["muted", "t11"]);
+        let foot_note = label(
+            tr("It takes a few minutes; you can use the machine meanwhile."),
+            &["muted", "t11"],
+        );
         foot_note.set_xalign(1.0);
         foot_note.set_halign(gtk::Align::End);
 
@@ -255,7 +263,11 @@ impl FirstUse {
     pub fn set_layout(&self, l: Layout) {
         self.layout.set(l);
         let wide = l == Layout::Wide;
-        let (top, side, bottom, gap) = if wide { (30, 40, 20, 20) } else { (10, 4, 4, 12) };
+        let (top, side, bottom, gap) = if wide {
+            (30, 40, 20, 20)
+        } else {
+            (10, 4, 4, 12)
+        };
         self.page.set_margin_top(top);
         self.page.set_margin_start(side);
         self.page.set_margin_end(side);
@@ -264,7 +276,11 @@ impl FirstUse {
         self.logo.set_pixel_size(if wide { 56 } else { 40 });
         widgets::line_height(&self.title, if wide { 34 } else { 24 });
         widgets::line_height(&self.sub_short, if wide { 17 } else { 16 });
-        self.steps.set_orientation(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
+        self.steps.set_orientation(if wide {
+            gtk::Orientation::Horizontal
+        } else {
+            gtk::Orientation::Vertical
+        });
         self.steps.set_homogeneous(wide);
         self.steps.set_spacing(12);
         self.promises.set_visible(wide);
@@ -274,14 +290,26 @@ impl FirstUse {
         self.sub_short.set_visible(!wide);
         self.foot_note.set_visible(wide);
         // the bar moves: into the page when wide, under the scroll when narrow
-        if let Some(p) = self.bar.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+        if let Some(p) = self
+            .bar
+            .parent()
+            .and_then(|p| p.downcast::<gtk::Box>().ok())
+        {
             p.remove(&self.bar);
         }
-        if let Some(p) = self.foot_note.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+        if let Some(p) = self
+            .foot_note
+            .parent()
+            .and_then(|p| p.downcast::<gtk::Box>().ok())
+        {
             p.remove(&self.foot_note);
         }
         // "Choose another folder…" sits in the bar when wide (the design leaves that room empty) and in the card when narrow
-        if let Some(p) = self.other.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+        if let Some(p) = self
+            .other
+            .parent()
+            .and_then(|p| p.downcast::<gtk::Box>().ok())
+        {
             p.remove(&self.other);
         }
         if wide {
@@ -319,7 +347,8 @@ impl FirstUse {
         widgets::clear(&self.choices);
         widgets::clear(&self.memory_box);
         self.rows.borrow_mut().clear();
-        self.choices.append(&label(tr("Looking for vaults…"), &["muted", "t12"]));
+        self.choices
+            .append(&label(tr("Looking for vaults…"), &["muted", "t12"]));
         self.start.set_sensitive(false);
     }
 
@@ -337,7 +366,12 @@ impl FirstUse {
         self.start.set_sensitive(true);
     }
 
-    fn add_choice(self: &Rc<Self>, c: VaultCandidate, selected: bool, group: &Rc<RefCell<Option<gtk::CheckButton>>>) {
+    fn add_choice(
+        self: &Rc<Self>,
+        c: VaultCandidate,
+        selected: bool,
+        group: &Rc<RefCell<Option<gtk::CheckButton>>>,
+    ) {
         let row = hbox(10);
         row.add_css_class("choice");
         row.set_widget_name(match c.kind {
@@ -353,13 +387,28 @@ impl FirstUse {
             None => *group.borrow_mut() = Some(radio.clone()),
         }
         row.append(&radio);
-        row.append(&icon(if c.kind == VaultKind::New { "plus" } else { "folder" }, 16, &[if c.kind == VaultKind::New { "muted-fg" } else { "cream-fg" }]));
+        row.append(&icon(
+            if c.kind == VaultKind::New {
+                "plus"
+            } else {
+                "folder"
+            },
+            16,
+            &[if c.kind == VaultKind::New {
+                "muted-fg"
+            } else {
+                "cream-fg"
+            }],
+        ));
         let col = vbox(2);
         col.set_hexpand(true);
         let (title, class): (String, &[&str]) = if c.kind == VaultKind::New {
             (tr("Create a new vault").to_owned(), &["t12", "medium"])
         } else {
-            (first_use::display_path(&c.path, &self.home), &["mono", "medium"])
+            (
+                first_use::display_path(&c.path, &self.home),
+                &["mono", "medium"],
+            )
         };
         let tl = widgets::ellipsized(&title, class);
         widgets::line_height(&tl, if c.kind == VaultKind::New { 15 } else { 16 });
@@ -449,8 +498,10 @@ impl FirstUse {
                 ));
             }
             None => {
-                self.memory_box
-                    .append(&widgets::wrapping(tr("No Memory found on this machine."), &["muted", "t12"]));
+                self.memory_box.append(&widgets::wrapping(
+                    tr("No Memory found on this machine."),
+                    &["muted", "t12"],
+                ));
             }
         }
         *self.memory.borrow_mut() = m;
@@ -468,25 +519,35 @@ impl FirstUse {
         let dialog = gtk::FileDialog::new();
         dialog.set_title(tr("Choose another folder…"));
         let w = Rc::downgrade(self);
-        dialog.select_folder(Some(&self.ctx.window), gtk::gio::Cancellable::NONE, move |r| {
-            let (Some(me), Ok(file)) = (w.upgrade(), r) else {
-                return;
-            };
-            let Some(path) = file.path() else { return };
-            let already = me.rows.borrow().iter().position(|(c, _, _)| c.path == path);
-            if let Some(i) = already {
-                if let Some((_, radio, _)) = me.rows.borrow().get(i) {
-                    radio.set_active(true);
+        dialog.select_folder(
+            Some(&self.ctx.window),
+            gtk::gio::Cancellable::NONE,
+            move |r| {
+                let (Some(me), Ok(file)) = (w.upgrade(), r) else {
+                    return;
+                };
+                let Some(path) = file.path() else { return };
+                let already = me.rows.borrow().iter().position(|(c, _, _)| c.path == path);
+                if let Some(i) = already {
+                    if let Some((_, radio, _)) = me.rows.borrow().get(i) {
+                        radio.set_active(true);
+                    }
+                    return;
                 }
-                return;
-            }
-            let group = Rc::new(RefCell::new(me.rows.borrow().first().map(|(_, r, _)| r.clone())));
-            me.add_choice(
-                VaultCandidate { path, kind: VaultKind::Chosen, notes: 0 },
-                true,
-                &group,
-            );
-        });
+                let group = Rc::new(RefCell::new(
+                    me.rows.borrow().first().map(|(_, r, _)| r.clone()),
+                ));
+                me.add_choice(
+                    VaultCandidate {
+                        path,
+                        kind: VaultKind::Chosen,
+                        notes: 0,
+                    },
+                    true,
+                    &group,
+                );
+            },
+        );
     }
 
     /// "Começar": run the plan. The buttons wait; the answer comes back through [`FirstUse::on_applied`].
@@ -515,7 +576,10 @@ impl FirstUse {
                 self.ctx.toast(tr("The vault is ready."), Tone::Ok);
                 self.ctx.go(Section::Explorer);
             }
-            Err(e) => self.ctx.toast(&trf("Could not set up: {error}", &[("error", e)]), Tone::Error),
+            Err(e) => self.ctx.toast(
+                &trf("Could not set up: {error}", &[("error", e)]),
+                Tone::Error,
+            ),
         }
         self.ctx.refresh();
     }

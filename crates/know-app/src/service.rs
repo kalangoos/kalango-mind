@@ -14,7 +14,11 @@ pub fn call_json<T: serde::de::DeserializeOwned>(
 ) -> Result<T, ApiError> {
     let a = daemon::request(sock, &daemon::json_args(args), timeout)?;
     if !a.ok {
-        return Err(ApiError::Service(if a.err.is_empty() { a.out } else { a.err }));
+        return Err(ApiError::Service(if a.err.is_empty() {
+            a.out
+        } else {
+            a.err
+        }));
     }
     serde_json::from_str(&a.out).map_err(|e| ApiError::Broken(e.to_string()))
 }
@@ -76,26 +80,53 @@ pub fn vault_sync(sock: &Path) -> Result<SyncReport, ApiError> {
     call_json(sock, &["vault", "sync"], daemon::LONG)
 }
 
-/// `vaults`: the list of vaults with their folder and state. The service does not have this command yet (see
-/// docs/TELAS-PEDIDOS-SERVICO.md); `Err(ApiError::Service)` means exactly that.
+/// One vault of `vaults --json` (docs/TELAS-PEDIDOS-SERVICO.md C1, as the trilha S delivered it).
 #[derive(Clone, Debug, Default, serde::Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct VaultInfo {
     #[serde(alias = "raiz")]
     pub root: String,
+    /// `leitura`, `pasta_kalango` or `notas_da_pessoa`.
     #[serde(alias = "modo")]
     pub mode: String,
-    /// `em_dia`, `lendo`, `pausado` or `conflito` (the request C1 of the pedidos file).
+    /// `ok`, `atencao` (something waits in the queue or the quarantine), `sem_escaneamento` or `ausente`.
     #[serde(alias = "estado")]
     pub state: String,
-    #[serde(alias = "ultima_leitura")]
-    pub last_read: String,
-    #[serde(alias = "conflitos")]
-    pub conflicts: u64,
+    /// RFC 3339 (UTC) of the last scan, when there was one.
+    #[serde(alias = "ultimo_escaneamento")]
+    pub last_scan: Option<String>,
+    #[serde(alias = "presente")]
+    pub present: bool,
+    /// The service watches the folder (it runs as a service and the folder exists).
+    #[serde(alias = "vigiado")]
+    pub watched: bool,
+    #[serde(alias = "contagens")]
+    pub counts: VaultCounts,
 }
 
+#[derive(Clone, Debug, Default, serde::Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct VaultCounts {
+    #[serde(alias = "notas")]
+    pub notes: u64,
+    #[serde(alias = "trechos")]
+    pub excerpts: u64,
+    #[serde(alias = "notas_com_taint")]
+    pub tainted_notes: u64,
+    #[serde(alias = "quarentena")]
+    pub quarantine: u64,
+    #[serde(alias = "revisoes_pendentes")]
+    pub reviews_pending: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct VaultsAnswer {
+    cofres: Vec<VaultInfo>,
+}
+
+/// `vaults`: the vaults with their folder, mode, state and counts (only the person may ask).
 pub fn vaults(sock: &Path) -> Result<Vec<VaultInfo>, ApiError> {
-    call_json(sock, &["vaults"], daemon::timeout())
+    call_json::<VaultsAnswer>(sock, &["vaults"], daemon::timeout()).map(|a| a.cofres)
 }
 
 #[cfg(test)]
@@ -103,12 +134,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_requested_vault_listing_parses_with_the_portuguese_keys() {
-        let v: Vec<VaultInfo> = serde_json::from_str(
-            r#"[{"raiz":"~/Notas","modo":"pasta_kalango","estado":"pausado","ultima_leitura":"02:00","conflitos":3,"vigia":true}]"#,
+    fn the_vault_listing_parses_with_the_portuguese_keys() {
+        let v: VaultsAnswer = serde_json::from_str(
+            r#"{"api":1,"cofres":[{"id":1,"raiz":"/n/Notas","modo":"pasta_kalango","instancia":"i","ultimo_escaneamento":"2026-11-24T05:00:00Z",
+                "estado":"atencao","presente":true,"vigiado":false,"contagens":{"notas":51,"trechos":90,"notas_com_taint":2,
+                "quarentena":1,"revisoes_pendentes":5},"novo":1}]}"#,
         )
         .unwrap();
-        assert_eq!((v[0].root.as_str(), v[0].state.as_str(), v[0].conflicts), ("~/Notas", "pausado", 3));
+        let v = &v.cofres[0];
+        assert_eq!(
+            (
+                v.root.as_str(),
+                v.state.as_str(),
+                v.counts.notes,
+                v.counts.reviews_pending
+            ),
+            ("/n/Notas", "atencao", 51, 5)
+        );
+        assert_eq!(v.last_scan.as_deref(), Some("2026-11-24T05:00:00Z"));
+        assert!(v.present && !v.watched);
     }
 
     #[test]
@@ -126,7 +170,9 @@ mod tests {
 
     #[test]
     fn stats_full_reads_the_extra_counts_and_ignores_the_rest() {
-        let s: StatsFull = serde_json::from_str(r#"{"tags":19,"tainted_units":1,"db_bytes":380928,"novo":1}"#).unwrap();
+        let s: StatsFull =
+            serde_json::from_str(r#"{"tags":19,"tainted_units":1,"db_bytes":380928,"novo":1}"#)
+                .unwrap();
         assert_eq!((s.tags, s.tainted_units, s.db_bytes), (19, 1, 380_928));
         assert_eq!(s.documents, 0);
     }

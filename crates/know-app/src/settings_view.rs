@@ -84,7 +84,10 @@ pub fn learning_switches() -> [(&'static str, bool); 4] {
 }
 
 /// The box at the top of the indexing card: what the engine is doing, from the state the shell already knows.
-pub fn engine_notice(state: &EngineState, status: Option<&Status>) -> (Tone, &'static str, String, String) {
+pub fn engine_notice(
+    state: &EngineState,
+    status: Option<&Status>,
+) -> (Tone, &'static str, String, String) {
     match state {
         EngineState::Ready { .. } => {
             let (title, text) = match status {
@@ -133,7 +136,11 @@ fn size_text_in(bytes: u64, comma: bool) -> String {
         format!("{v:.0}")
     } else {
         let s = format!("{v:.1}");
-        if comma { s.replace('.', ",") } else { s }
+        if comma {
+            s.replace('.', ",")
+        } else {
+            s
+        }
     };
     format!("{n} {}", UNITS[u])
 }
@@ -149,9 +156,15 @@ pub fn storage_rows(s: &StatsFull) -> Vec<(String, String)> {
         (tr("Links").to_owned(), group(s.links)),
         (tr("Tags").to_owned(), group(s.tags)),
         (tr("Episode records").to_owned(), group(s.records)),
-        (tr("Excerpts with outside content (taint)").to_owned(), group(s.tainted_units)),
+        (
+            tr("Excerpts with outside content (taint)").to_owned(),
+            group(s.tainted_units),
+        ),
         (tr("Forgotten (tombstones)").to_owned(), group(s.tombstones)),
-        (tr("Secrets discarded before saving").to_owned(), group(s.secrets_discarded)),
+        (
+            tr("Secrets discarded before saving").to_owned(),
+            group(s.secrets_discarded),
+        ),
     ]
 }
 
@@ -171,20 +184,32 @@ mod tests {
 
     #[test]
     fn the_engine_notice_follows_the_state() {
-        let st = Status { via: "kalango-knowd".into(), pid: 42, db: "/x/mind.db".into() };
+        let st = Status {
+            via: "kalango-knowd".into(),
+            pid: 42,
+            db: "/x/mind.db".into(),
+        };
         let (tone, _, title, text) = engine_notice(&EngineState::Ready { empty: false }, Some(&st));
         assert_eq!((tone, title.as_str()), (Tone::Ok, "The engine is running"));
         assert!(text.contains("pid 42"), "{text}");
         let (tone, _, _, _) = engine_notice(&EngineState::Off { timed_out: false }, None);
         assert_eq!(tone, Tone::Warn);
-        let direct = Status { via: "direto".into(), ..Status::default() };
+        let direct = Status {
+            via: "direto".into(),
+            ..Status::default()
+        };
         let (_, _, title, _) = engine_notice(&EngineState::Ready { empty: true }, Some(&direct));
         assert_eq!(title, "The engine answered directly");
     }
 
     #[test]
     fn storage_rows_are_the_counts_of_the_service() {
-        let s = StatsFull { documents: 1284, units: 9, tainted_units: 1, ..StatsFull::default() };
+        let s = StatsFull {
+            documents: 1284,
+            units: 9,
+            tainted_units: 1,
+            ..StatsFull::default()
+        };
         let rows = storage_rows(&s);
         assert_eq!(rows[0], ("Notes".to_owned(), "1\u{202f}284".to_owned()));
         assert!(rows.iter().any(|(k, v)| k.contains("taint") && v == "1"));
@@ -194,7 +219,10 @@ mod tests {
     #[test]
     fn the_four_model_slots_name_what_the_plan_foresees() {
         let m = model_rows();
-        assert_eq!(m.map(|r| r.name), ["LFM2.5-Embedding-350M", "LFM2.5-ColBERT-350M", "LFM3", "d1"]);
+        assert_eq!(
+            m.map(|r| r.name),
+            ["LFM2.5-Embedding-350M", "LFM2.5-ColBERT-350M", "LFM3", "d1"]
+        );
         assert_eq!(Phase::P2.text(), "arrives with P2");
     }
 }

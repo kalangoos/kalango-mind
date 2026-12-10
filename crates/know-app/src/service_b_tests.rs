@@ -27,7 +27,10 @@ struct World {
 
 impl World {
     fn new() -> World {
-        let dir = tempfile::Builder::new().prefix("mb").tempdir_in("/tmp").unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("mb")
+            .tempdir_in("/tmp")
+            .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let (run, data) = (dir.path().join("r"), dir.path().join("d"));
@@ -36,7 +39,13 @@ impl World {
             std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         let sock = run.join("kalango").join("know.sock");
-        World { _dir: dir, run, data, sock, knowd: None }
+        World {
+            _dir: dir,
+            run,
+            data,
+            sock,
+            knowd: None,
+        }
     }
 
     fn cli(&self, args: &[&str]) {
@@ -46,7 +55,11 @@ impl World {
             .env("XDG_DATA_HOME", &self.data)
             .output()
             .unwrap();
-        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     fn start(&mut self) {
@@ -62,7 +75,13 @@ impl World {
                 .unwrap(),
         );
         for _ in 0..100 {
-            if daemon::request(&self.sock, &daemon::json_args(&["status"]), Duration::from_secs(2)).is_ok() {
+            if daemon::request(
+                &self.sock,
+                &daemon::json_args(&["status"]),
+                Duration::from_secs(2),
+            )
+            .is_ok()
+            {
                 return;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -92,22 +111,49 @@ fn the_vault_sync_report_and_the_full_counts_come_from_the_real_service() {
     w.start();
     let stats = service::stats(&w.sock).unwrap();
     assert_eq!(stats.vaults, 1);
-    assert!(stats.documents > 40 && stats.units > 0 && stats.tags > 0, "{stats:?}");
+    assert!(
+        stats.documents > 40 && stats.units > 0 && stats.tags > 0,
+        "{stats:?}"
+    );
     assert!(stats.db_bytes > 0);
     // a second read of an unchanged vault changes nothing: everything is "unchanged"
     let r = service::vault_sync(&w.sock).unwrap();
-    assert_eq!(r.import.added + r.import.changed + r.import.removed, 0, "{r:?}");
+    assert_eq!(
+        r.import.added + r.import.changed + r.import.removed,
+        0,
+        "{r:?}"
+    );
     assert_eq!(r.import.unchanged, stats.documents);
     assert!(r.import.errors.is_empty());
 }
 
 #[test]
-fn the_service_has_no_vault_listing_yet_and_the_screen_knows_it() {
+fn the_service_lists_the_vaults_and_the_screen_reads_them() {
     let mut w = World::new();
-    w.cli(&["init"]);
+    w.cli(&["init", "--vault", w.data.join("cofre").to_str().unwrap()]);
+    w.cli(&["vault", "import", &corpus()]);
     w.start();
-    // this test fails the day the service gets `vaults`: then the screen's "not available yet" must go
-    assert!(matches!(service::vaults(&w.sock), Err(ApiError::Service(_))));
+    let v = service::vaults(&w.sock).unwrap();
+    assert!(!v.is_empty(), "{v:?}");
+    let corpus_vault = v
+        .iter()
+        .find(|x| x.counts.notes > 40)
+        .expect("the imported corpus is listed");
+    assert!(
+        corpus_vault.present && corpus_vault.last_scan.is_some(),
+        "{corpus_vault:?}"
+    );
+    // the invented corpus holds a hidden order and links that wait: the vault asks for attention
+    assert_eq!(corpus_vault.state, "atencao");
+    let m = crate::vault_view::Model {
+        stats: Some(service::stats(&w.sock).unwrap()),
+        vaults: Some(v),
+        ..Default::default()
+    };
+    assert!(crate::vault_view::status_chip(&m)
+        .unwrap()
+        .text
+        .contains("waiting for you"));
 }
 
 #[test]
@@ -117,20 +163,12 @@ fn nobody_listening_is_off() {
 }
 
 #[test]
-fn the_shells_show_the_numbers_the_real_service_has() {
-    use crate::shells_view::{list_note, pending_text, quarantine_text, Kind};
+fn the_shells_left_are_requests_the_service_does_not_answer_yet() {
     let mut w = World::new();
-    w.cli(&["init", "--vault", w.data.join("cofre").to_str().unwrap()]);
-    w.cli(&["vault", "import", &corpus()]);
+    w.cli(&["init"]);
     w.start();
-    let s = service::stats(&w.sock).unwrap();
-    // the invented corpus holds a hidden-order excerpt and links that wait for review
-    assert!(s.quarantine >= 1 && s.reviews_pending >= 1, "{s:?}");
-    assert_eq!(pending_text(Some(&s)), crate::vault_view::group(s.reviews_pending));
-    assert_eq!(quarantine_text(Some(&s)), crate::vault_view::group(s.quarantine));
-    assert!(list_note(Kind::Review, Some(&s)).contains(&crate::vault_view::group(s.reviews_pending)));
-    // and the service cannot list them: each of these commands is a request, not a feature
-    for cmd in [["reviews"], ["quarantine"], ["timeline"], ["grants"], ["context"], ["why"]] {
+    // grants and the context log are requests (G, X): the day one of these answers, its shell must light up
+    for cmd in [["grants"], ["context"], ["timeline"], ["why"]] {
         let a = daemon::request(&w.sock, &daemon::json_args(&cmd), Duration::from_secs(5)).unwrap();
         assert!(!a.ok, "{cmd:?} exists now: the shell must light up");
     }

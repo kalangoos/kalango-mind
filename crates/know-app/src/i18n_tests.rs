@@ -82,10 +82,8 @@ fn every_translatable_string_has_a_pt_br_entry() {
 
 #[test]
 fn the_catalog_has_no_entry_nobody_uses() {
-    let used: std::collections::HashSet<String> = translatable_strings()
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect();
+    let used: std::collections::HashSet<String> =
+        translatable_strings().into_iter().map(|(_, s)| s).collect();
     let catalog = crate::i18n::catalog(Some("pt_BR"));
     let unused: Vec<_> = catalog.keys().filter(|k| !used.contains(*k)).collect();
     assert!(

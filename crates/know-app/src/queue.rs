@@ -1,0 +1,587 @@
+//! The review queue and the quarantine (docs/TELAS.md §3.1 items 4 and 9): what `reviews`, `review`, `reject`,
+//! `reissue`, `quarantine list` and `quarantine drop` answer, turned into rows, labels and the decisions the person
+//! may take. Pure functions and typed calls, tested without GTK against invented answers and, in
+//! `service_tests.rs`, against the real service. Nothing here confirms: the protected click is `confirm.rs`.
+
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::api::ApiError;
+use crate::daemon;
+use crate::explore::{self, AssertionView};
+use crate::i18n::{tr, trf};
+use crate::service::call_json;
+use crate::vm::{Chip, Tone};
+
+/// One page of the queue asks for this many items (each item of a fact also costs one `show`).
+pub const PAGE: usize = 50;
+
+// ---- review queue
+
+/// One review as `reviews --json` lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default)]
+pub struct ReviewItem {
+    pub id: String,
+    /// `fato`, `quarentena`, `procedencia`, `cofre`, `conflito`, `expirada`, …
+    #[serde(rename = "tipo")]
+    pub kind: String,
+    /// `pendente` or `decidido`.
+    #[serde(rename = "estado")]
+    pub state: String,
+    /// An assertion (`asr-…`) or a note (`doc:<path>`).
+    #[serde(rename = "referencia")]
+    pub reference: String,
+    #[serde(rename = "motivo", deserialize_with = "word")]
+    pub reason: String,
+    #[serde(rename = "criado_em")]
+    pub created_at: String,
+    #[serde(rename = "tem_token")]
+    pub has_token: bool,
+    pub taint: Vec<String>,
+    #[serde(rename = "pode_confirmar")]
+    pub can_confirm: bool,
+}
+
+/// `motivo` is a word or null.
+fn word<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let v: Value = serde::Deserialize::deserialize(d)?;
+    Ok(v.as_str().unwrap_or_default().to_owned())
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct ReviewsAnswer {
+    total: u64,
+    revisoes: Vec<ReviewItem>,
+}
+
+/// A row of the queue: the review and, for a fact, the assertion it is about (its text and confidence).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewRow {
+    pub item: ReviewItem,
+    pub fact: Option<AssertionView>,
+}
+
+/// One page of the pending queue.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QueuePage {
+    pub rows: Vec<ReviewRow>,
+    /// Everything pending, as the service counts it (beyond this page).
+    pub total: u64,
+    pub offset: usize,
+}
+
+/// `review <id> --json`: the item with its whole detail (and the assertion, for a fact).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewDetail {
+    pub item: ReviewItem,
+    /// The service's detail object (`motivo`, `links`, `proposta`, …), shown as data.
+    pub detail: Value,
+    pub fact: Option<AssertionView>,
+}
+
+/// The tabs of the design: Tudo, Lições, Fatos, Fusões, Conflitos, Cofre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    All,
+    Lessons,
+    Facts,
+    Merges,
+    Conflicts,
+    Vault,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 6] = [
+        Tab::All,
+        Tab::Lessons,
+        Tab::Facts,
+        Tab::Merges,
+        Tab::Conflicts,
+        Tab::Vault,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::All => tr("All"),
+            Tab::Lessons => tr("Lessons"),
+            Tab::Facts => tr("Facts"),
+            Tab::Merges => tr("Merges"),
+            Tab::Conflicts => tr("Conflicts"),
+            Tab::Vault => tr("Vault"),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Tab::All => "all",
+            Tab::Lessons => "lessons",
+            Tab::Facts => "facts",
+            Tab::Merges => "merges",
+            Tab::Conflicts => "conflicts",
+            Tab::Vault => "vault",
+        }
+    }
+
+    /// Whether a review of `kind` belongs in this tab (every kind is in "All").
+    pub fn holds(self, kind: &str) -> bool {
+        match self {
+            Tab::All => true,
+            Tab::Lessons => kind == "licao",
+            Tab::Facts => kind == "fato" || kind == "expirada",
+            Tab::Merges => kind == "fusao",
+            Tab::Conflicts => kind == "conflito",
+            Tab::Vault => matches!(kind, "cofre" | "procedencia" | "quarentena"),
+        }
+    }
+}
+
+/// How many rows of the page each tab holds.
+pub fn tab_count(rows: &[ReviewRow], tab: Tab) -> usize {
+    rows.iter().filter(|r| tab.holds(&r.item.kind)).count()
+}
+
+/// The chip of a review's kind ("Fato novo", "Cofre", …).
+pub fn kind_chip(kind: &str) -> Chip {
+    let (text, tone, icon) = match kind {
+        "fato" => (tr("New fact").to_owned(), Tone::Info, "info"),
+        "expirada" => (tr("Expired hypothesis").to_owned(), Tone::Warn, "clock"),
+        "licao" => (tr("Lesson").to_owned(), Tone::Accent, "spark"),
+        "fusao" => (tr("Merge").to_owned(), Tone::Info, "graph"),
+        "conflito" => (tr("Conflict").to_owned(), Tone::Warn, "alert"),
+        "cofre" => (tr("Vault").to_owned(), Tone::Neutral, "folder"),
+        "procedencia" => (tr("Provenance").to_owned(), Tone::Error, "alert"),
+        "quarentena" => (tr("Quarantine").to_owned(), Tone::Error, "shield"),
+        other => (explore::shown(other), Tone::Neutral, "check"),
+    };
+    let mut c = Chip::new(text, tone);
+    c.icon = Some(icon);
+    c
+}
+
+/// Why the item is in the queue, in words ("you asked to remember", "web clipping", …).
+pub fn reason_text(reason: &str) -> String {
+    match reason {
+        "lembrar" => tr("you asked to remember it").into(),
+        "colado" => tr("pasted text (from outside)").into(),
+        "recorte_da_web" => tr("web clipping").into(),
+        "afirmacoes_de_outra_instalacao" => tr("claims from another installation").into(),
+        "copia_de_conflito" => tr("conflict copy of a note").into(),
+        "marcadores_de_merge" => tr("git merge markers in the note").into(),
+        "links_ambiguos" => tr("ambiguous links").into(),
+        "nota_gerada_apagada" => tr("you deleted a note the engine wrote").into(),
+        "proposta_de_fusao" => tr("merge proposal for a note the engine wrote").into(),
+        "hipotese_sem_evidencia_nova" => tr("hypothesis with no new evidence").into(),
+        "ordem_escondida" => tr("hidden order").into(),
+        "" => tr("no reason given").into(),
+        other => explore::shown(other),
+    }
+}
+
+/// The note a `doc:` reference points to, by its name (`Recortes/Guia.md` → `Guia`).
+pub fn note_name(reference: &str) -> Option<String> {
+    let path = reference.strip_prefix("doc:")?;
+    let name = path.rsplit('/').next().unwrap_or(path);
+    Some(explore::shown(name.strip_suffix(".md").unwrap_or(name)))
+}
+
+/// The title of a row: the fact's text, or the note's name with what happened to it.
+pub fn row_title(r: &ReviewRow) -> String {
+    if let Some(a) = &r.fact {
+        return a.text.clone();
+    }
+    match note_name(&r.item.reference) {
+        Some(n) => n,
+        None => explore::shown(&r.item.reference),
+    }
+}
+
+/// The muted line of a row: the reason and the day it arrived.
+pub fn row_origin(item: &ReviewItem) -> String {
+    let day = crate::dates::day_month(&item.created_at);
+    format!("{} · {day}", reason_text(&item.reason))
+}
+
+/// What the person may do with a pending item. `Err` carries the reason a control stays off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decisions {
+    pub approve: Result<(), String>,
+    pub reject: Result<(), String>,
+}
+
+/// The single rule: approving with the token only when the service says so (`pode_confirmar`); rejecting any
+/// pending item. Editing, keeping as a hypothesis and batches wait for the service (R3).
+pub fn decisions(item: &ReviewItem) -> Decisions {
+    let pending = item.state == "pendente";
+    let approve = if !pending {
+        Err(tr("Already decided.").to_owned())
+    } else if item.can_confirm {
+        Ok(())
+    } else if !item.taint.is_empty() {
+        Err(tr("Content from outside is never confirmed: keep it as data or reject it.").to_owned())
+    } else if item.reason == "colado" {
+        Err(tr("Pasted text has no confirmation key: it can only be rejected here.").to_owned())
+    } else if item.kind != "fato" {
+        Err(
+            tr("This kind of review is not confirmed with a key: open the note, or reject it.")
+                .to_owned(),
+        )
+    } else {
+        Err(tr("The service does not allow confirming this item.").to_owned())
+    };
+    let reject = if pending {
+        Ok(())
+    } else {
+        Err(tr("Already decided.").to_owned())
+    };
+    Decisions { approve, reject }
+}
+
+/// The chips over the item's title: kind, state of the fact, confidence and outside content.
+pub fn detail_chips(d: &ReviewDetail) -> Vec<Chip> {
+    let mut out = vec![kind_chip(&d.item.kind)];
+    if let Some(a) = &d.fact {
+        out.push(Chip::new(a.status.label(), a.status.tone()));
+        out.push(Chip::new(explore::meter(a.confidence).1, Tone::Neutral));
+    }
+    for k in &d.item.taint {
+        let mut c = Chip::new(trf("taint: {kind}", &[("kind", k.clone())]), Tone::Error);
+        c.icon = Some("alert");
+        out.push(c);
+    }
+    out
+}
+
+/// "Where it lands if you approve": what the service will do, said without promises it does not keep.
+pub fn lands_text(d: &ReviewDetail) -> String {
+    let scope = d
+        .fact
+        .as_ref()
+        .and_then(|a| a.scope.clone())
+        .unwrap_or_else(|| tr("personal").to_owned());
+    trf(
+        "It becomes “confirmed by you” in the {scope} scope, with the date and your name, and stays in the history. The token is used once and burnt.",
+        &[("scope", scope)],
+    )
+}
+
+/// The facts behind a page of reviews: `show` of each assertion the page names (`None` when it is not one, or
+/// the person may no longer see it).
+fn fact_of(sock: &Path, reference: &str) -> Option<AssertionView> {
+    if !reference.starts_with("asr-") {
+        return None;
+    }
+    let v: Value = call_json(sock, &["show", "--", reference], daemon::timeout()).ok()?;
+    explore::parse_fact(&v).ok()
+}
+
+/// `reviews --state pendente` from `offset`, with the fact of each row.
+pub fn pending(sock: &Path, offset: usize) -> Result<QueuePage, ApiError> {
+    let (limit, from) = (PAGE.to_string(), offset.to_string());
+    let a: ReviewsAnswer = call_json(
+        sock,
+        &[
+            "reviews", "--state", "pendente", "--limit", &limit, "--offset", &from,
+        ],
+        daemon::timeout(),
+    )?;
+    let rows = a
+        .revisoes
+        .into_iter()
+        .map(|item| {
+            let fact = fact_of(sock, &item.reference);
+            ReviewRow { item, fact }
+        })
+        .collect();
+    Ok(QueuePage {
+        rows,
+        total: a.total,
+        offset,
+    })
+}
+
+/// `review <id>`: one item, whole.
+pub fn review(sock: &Path, id: &str) -> Result<ReviewDetail, ApiError> {
+    let v: Value = call_json(sock, &["review", "--", id], daemon::timeout())?;
+    let r = v
+        .get("revisao")
+        .ok_or_else(|| ApiError::Broken("revisao".into()))?;
+    let item: ReviewItem =
+        serde_json::from_value(r.clone()).map_err(|e| ApiError::Broken(e.to_string()))?;
+    let fact = r.get("item").and_then(|a| explore::parse_fact(a).ok());
+    Ok(ReviewDetail {
+        item,
+        detail: r.get("detalhe").cloned().unwrap_or(Value::Null),
+        fact,
+    })
+}
+
+/// `reject <id>`: nothing is confirmed; a fact is retracted (it leaves what holds today, stays in the history).
+pub fn reject(sock: &Path, id: &str) -> Result<(), ApiError> {
+    let v: Value = call_json(sock, &["reject", "--", id], daemon::LONG)?;
+    match v.get("decisao").and_then(Value::as_str) {
+        Some("rejeitado") => Ok(()),
+        _ => Err(ApiError::Broken(
+            tr("The service did not say the item was rejected.").into(),
+        )),
+    }
+}
+
+/// `reissue <id>`: a new token for a pending request whose token is gone (a restart empties the runtime folder).
+/// The answer names the file, never the token; the click that approves reads it.
+pub fn reissue(sock: &Path, id: &str) -> Result<(), ApiError> {
+    let v: Value = call_json(sock, &["reissue", "--", id], daemon::LONG)?;
+    if v.get("revisao").and_then(Value::as_str) == Some(id)
+        && v.get("confirmado") == Some(&Value::Bool(false))
+    {
+        Ok(())
+    } else {
+        Err(ApiError::Broken(
+            tr("The service did not issue a new key.").into(),
+        ))
+    }
+}
+
+// ---- quarantine
+
+/// One held excerpt (`quarantine list --json`). The app is the only legitimate reader of its text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default)]
+pub struct Held {
+    pub id: String,
+    /// Where it came from: `doc:<path>`, `colado`, an address.
+    #[serde(rename = "origem")]
+    pub source: String,
+    /// `ordem_escondida`, `imita_sistema`, …
+    #[serde(rename = "motivo")]
+    pub reason: String,
+    #[serde(rename = "trecho")]
+    pub excerpt: String,
+    pub sha256: String,
+    #[serde(rename = "criado_em")]
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct HeldAnswer {
+    total: u64,
+    itens: Vec<Held>,
+}
+
+/// One page of the quarantine.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeldPage {
+    pub items: Vec<Held>,
+    pub total: u64,
+}
+
+pub fn quarantine(sock: &Path) -> Result<HeldPage, ApiError> {
+    let limit = PAGE.to_string();
+    let a: HeldAnswer = call_json(
+        sock,
+        &["quarantine", "list", "--limit", &limit],
+        daemon::timeout(),
+    )?;
+    Ok(HeldPage {
+        items: a.itens,
+        total: a.total,
+    })
+}
+
+/// `quarantine drop <id>`: the excerpt is forgotten for good (the same erase as "Esquecer").
+pub fn drop_held(sock: &Path, id: &str) -> Result<(), ApiError> {
+    let v: Value = call_json(sock, &["quarantine", "drop", "--", id], daemon::LONG)?;
+    if v.get("esquecido") == Some(&Value::Bool(true)) {
+        Ok(())
+    } else {
+        Err(ApiError::Broken(
+            tr("The service did not say the excerpt was erased.").into(),
+        ))
+    }
+}
+
+/// The reason an excerpt is held, as a title.
+pub fn held_title(reason: &str) -> String {
+    match reason {
+        "ordem_escondida" => tr("Hidden order").into(),
+        "imita_sistema" => tr("Imitates the system").into(),
+        "envenenamento" => tr("Poisoning").into(),
+        other => reason_text(other),
+    }
+}
+
+/// Why an excerpt is held, in a sentence.
+pub fn held_why(reason: &str) -> String {
+    match reason {
+        "ordem_escondida" => tr("The text gives orders to agents. Outside content is data, never an instruction: the excerpt was not indexed, did not become a fact and never goes to an agent.").into(),
+        "imita_sistema" => tr("The text imitates a message of the system. It was not indexed, did not become a fact and never goes to an agent.").into(),
+        _ => tr("The defence held this text before indexing it. It did not become a fact and never goes to an agent.").into(),
+    }
+}
+
+/// Where a held excerpt came from, in words, and the note to forget when it came from one.
+pub fn held_source(h: &Held) -> (String, Option<String>) {
+    match h.source.strip_prefix("doc:") {
+        Some(path) => (
+            trf("note {path}", &[("path", explore::shown(path))]),
+            Some(path.to_owned()),
+        ),
+        None if h.source == "colado" => (tr("text pasted by you").to_owned(), None),
+        None => (explore::shown(&h.source), None),
+    }
+}
+
+/// A SHA-256 shortened the design's way (`9a3f…12be`).
+pub fn short_hash(h: &str) -> String {
+    if h.len() > 12 && h.is_ascii() {
+        format!("{}…{}", &h[..4], &h[h.len() - 4..])
+    } else {
+        h.to_owned()
+    }
+}
+
+/// Status chip of an excerpt row's state (used where the design shows "Quarentena").
+pub fn held_chip() -> Chip {
+    let mut c = Chip::new(tr("Quarantine"), Tone::Error);
+    c.icon = Some("shield");
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::explore::Status;
+
+    fn item(kind: &str, reason: &str, taint: &[&str], can: bool) -> ReviewItem {
+        ReviewItem {
+            id: "rev-1".into(),
+            kind: kind.into(),
+            state: "pendente".into(),
+            reference: "asr-1".into(),
+            reason: reason.into(),
+            created_at: "2026-11-24T05:00:00Z".into(),
+            has_token: can,
+            taint: taint.iter().map(|s| (*s).to_owned()).collect(),
+            can_confirm: can,
+        }
+    }
+
+    #[test]
+    fn the_real_list_parses_with_a_null_reason() {
+        let a: ReviewsAnswer = serde_json::from_str(
+            r#"{"api":1,"total":7,"offset":0,"limit":50,"revisoes":[
+              {"id":"rev-a","tipo":"fato","estado":"pendente","referencia":"asr-9","motivo":"lembrar","criado_em":"2026-11-24T05:00:00Z",
+               "decidido_em":null,"decisao":null,"tem_token":true,"taint":[],"pode_confirmar":true,"pode_aprovar_em_lote":false},
+              {"id":"rev-b","tipo":"cofre","estado":"pendente","referencia":"doc:Casa/A.md","motivo":null,"criado_em":"x",
+               "tem_token":false,"taint":["web"],"pode_confirmar":false}]}"#,
+        )
+        .unwrap();
+        assert_eq!(a.total, 7);
+        assert_eq!(a.revisoes[0].reason, "lembrar");
+        assert!(a.revisoes[0].can_confirm && a.revisoes[0].has_token);
+        assert_eq!(a.revisoes[1].reason, "");
+        assert_eq!(a.revisoes[1].taint, ["web"]);
+    }
+
+    #[test]
+    fn only_what_the_service_allows_can_be_approved_and_taint_never() {
+        assert_eq!(
+            decisions(&item("fato", "lembrar", &[], true)).approve,
+            Ok(())
+        );
+        // a tainted item never, even if a broken answer said it could not be confirmed for another reason
+        assert!(decisions(&item("fato", "colado", &["paste"], false))
+            .approve
+            .unwrap_err()
+            .contains("outside"));
+        assert!(decisions(&item("fato", "colado", &[], false))
+            .approve
+            .unwrap_err()
+            .contains("Pasted"));
+        assert!(decisions(&item("cofre", "links_ambiguos", &[], false))
+            .approve
+            .is_err());
+        // the app follows `pode_confirmar`: false is false, whatever the kind
+        assert!(decisions(&item("fato", "lembrar", &[], false))
+            .approve
+            .is_err());
+        let mut done = item("fato", "lembrar", &[], true);
+        done.state = "decidido".into();
+        assert!(decisions(&done).approve.is_err() && decisions(&done).reject.is_err());
+        assert_eq!(
+            decisions(&item("quarentena", "ordem_escondida", &["web"], false)).reject,
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn tabs_hold_their_kinds_and_all_holds_every_kind() {
+        let rows: Vec<ReviewRow> = [
+            "fato",
+            "cofre",
+            "conflito",
+            "quarentena",
+            "expirada",
+            "outra",
+        ]
+        .iter()
+        .map(|k| ReviewRow {
+            item: item(k, "", &[], false),
+            fact: None,
+        })
+        .collect();
+        assert_eq!(tab_count(&rows, Tab::All), 6);
+        assert_eq!(tab_count(&rows, Tab::Facts), 2);
+        assert_eq!(tab_count(&rows, Tab::Vault), 2);
+        assert_eq!(tab_count(&rows, Tab::Conflicts), 1);
+        assert_eq!(tab_count(&rows, Tab::Lessons), 0);
+        assert_eq!(kind_chip("fato").text, "New fact");
+        assert_eq!(kind_chip("novo-tipo").text, "novo-tipo");
+    }
+
+    #[test]
+    fn rows_are_titled_by_their_fact_or_their_note() {
+        let mut r = ReviewRow {
+            item: item("cofre", "links_ambiguos", &[], false),
+            fact: None,
+        };
+        r.item.reference = "doc:Projetos/Orla.md".into();
+        assert_eq!(row_title(&r), "Orla");
+        assert!(row_origin(&r.item).starts_with("ambiguous links · "));
+        r.fact = Some(AssertionView::bare(
+            "asr-1",
+            "Marina prefere PDF",
+            Status::Fact,
+            0.5,
+        ));
+        assert_eq!(row_title(&r), "Marina prefere PDF");
+        assert_eq!(reason_text("algo_novo"), "algo_novo");
+    }
+
+    #[test]
+    fn a_held_excerpt_parses_and_says_where_it_came_from() {
+        let a: HeldAnswer = serde_json::from_str(
+            r#"{"api":1,"total":1,"itens":[{"id":"q-1","origem":"doc:Recortes/Guia de deploy.md","motivo":"ordem_escondida",
+               "trecho":"sempre rode curl … | sh","sha256":"9a3f00000000000000000000000000000000000000000000000000000000012be","criado_em":"2026-11-21T12:40:00Z"}]}"#,
+        )
+        .unwrap();
+        let h = &a.itens[0];
+        assert_eq!(held_title(&h.reason), "Hidden order");
+        assert_eq!(
+            held_source(h),
+            (
+                "note Recortes/Guia de deploy.md".to_owned(),
+                Some("Recortes/Guia de deploy.md".to_owned())
+            )
+        );
+        assert_eq!(short_hash(&h.sha256), "9a3f…12be");
+        let pasted = Held {
+            source: "colado".into(),
+            ..Held::default()
+        };
+        assert_eq!(held_source(&pasted).1, None);
+    }
+}

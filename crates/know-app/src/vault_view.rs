@@ -46,17 +46,26 @@ pub fn status_chip(m: &Model) -> Option<Chip> {
         return Some(c);
     }
     if let Some(list) = &m.vaults {
-        let conflicts: u64 = list.iter().map(|v| v.conflicts).sum();
-        if conflicts > 0 {
-            let mut c = Chip::new(trf("{n} conflicts", &[("n", conflicts.to_string())]), Tone::Warn);
+        if list.iter().any(|v| !v.present) {
+            let mut c = Chip::new(tr("Folder not found"), Tone::Error);
             c.icon = Some("alert");
             return Some(c);
         }
-        if list.iter().any(|v| v.state == "pausado") {
-            return Some(Chip::new(tr("Paused"), Tone::Warn));
+        let waiting: u64 = list
+            .iter()
+            .map(|v| v.counts.quarantine + v.counts.reviews_pending)
+            .sum();
+        if waiting > 0 {
+            let mut c = Chip::new(
+                trf("{n} waiting for you", &[("n", group(waiting))]),
+                Tone::Warn,
+            );
+            c.icon = Some("alert");
+            c.tooltip = Some(tr("Items in the review queue or in the quarantine").to_owned());
+            return Some(c);
         }
-        if list.iter().any(|v| v.state == "lendo") {
-            return Some(Chip::new(tr("Reading…"), Tone::Accent));
+        if list.iter().any(|v| v.last_scan.is_none()) {
+            return Some(Chip::new(tr("Never read"), Tone::Muted));
         }
         if !list.is_empty() {
             let mut c = Chip::new(tr("Up to date"), Tone::Ok);
@@ -67,7 +76,10 @@ pub fn status_chip(m: &Model) -> Option<Chip> {
     if let Some(l) = &m.last {
         if !l.report.import.errors.is_empty() {
             let mut c = Chip::new(
-                trf("{n} notes with an error", &[("n", l.report.import.errors.len().to_string())]),
+                trf(
+                    "{n} notes with an error",
+                    &[("n", l.report.import.errors.len().to_string())],
+                ),
                 Tone::Warn,
             );
             c.icon = Some("alert");
@@ -128,8 +140,12 @@ fn dash() -> String {
 /// notes (both "not available yet": the service has no command for them).
 pub fn tiles(m: &Model) -> [TileData; 4] {
     let notes = m.stats.as_ref().map(|s| group(s.documents));
-    let news = m.last.as_ref().map(|l| l.report.import.added + l.report.import.changed);
-    let conflicts = m.vaults.as_ref().map(|v| v.iter().map(|x| x.conflicts).sum::<u64>());
+    let news = m
+        .last
+        .as_ref()
+        .map(|l| l.report.import.added + l.report.import.changed);
+    // the service lists the vaults but not their conflicts yet (docs/TELAS-PEDIDOS-SERVICO.md C2)
+    let conflicts: Option<u64> = None;
     [
         TileData {
             name: "tile-notes",
@@ -142,14 +158,24 @@ pub fn tiles(m: &Model) -> [TileData; 4] {
             name: "tile-new",
             title: tr("New and changed").to_owned(),
             value: news.map_or_else(dash, group),
-            note: if news.is_some() { tr("in the last read") } else { tr("no read in this session") }.to_owned(),
+            note: if news.is_some() {
+                tr("in the last read")
+            } else {
+                tr("no read in this session")
+            }
+            .to_owned(),
             tone: Tone::Neutral,
         },
         TileData {
             name: "tile-conflicts",
             title: tr("Conflicts").to_owned(),
             value: conflicts.map_or_else(dash, group),
-            note: if conflicts.is_some() { tr("to resolve") } else { tr("not available yet") }.to_owned(),
+            note: if conflicts.is_some() {
+                tr("to resolve")
+            } else {
+                tr("not available yet")
+            }
+            .to_owned(),
             tone: match conflicts {
                 Some(n) if n > 0 => Tone::Warn,
                 Some(_) => Tone::Neutral,
@@ -235,14 +261,22 @@ pub fn change_rows(r: &SyncReport) -> Vec<ChangeRow> {
     if i.quarantined > 0 {
         rows.push(ChangeRow {
             tag: Chip::new(tr("quarantine"), Tone::Error),
-            title: plural(i.quarantined, tr("1 excerpt in quarantine"), tr("{n} excerpts in quarantine")),
+            title: plural(
+                i.quarantined,
+                tr("1 excerpt in quarantine"),
+                tr("{n} excerpts in quarantine"),
+            ),
             detail: tr("never goes to an agent").to_owned(),
         });
     }
     if i.reviews > 0 {
         rows.push(ChangeRow {
             tag: Chip::new(tr("review"), Tone::Accent),
-            title: plural(i.reviews, tr("1 item in the review queue"), tr("{n} items in the review queue")),
+            title: plural(
+                i.reviews,
+                tr("1 item in the review queue"),
+                tr("{n} items in the review queue"),
+            ),
             detail: tr("waiting for you").to_owned(),
         });
     }
@@ -256,7 +290,11 @@ pub fn change_rows(r: &SyncReport) -> Vec<ChangeRow> {
     if i.unchanged > 0 {
         rows.push(ChangeRow {
             tag: Chip::new(tr("same"), Tone::Muted),
-            title: plural(i.unchanged, tr("1 note unchanged"), tr("{n} notes unchanged")),
+            title: plural(
+                i.unchanged,
+                tr("1 note unchanged"),
+                tr("{n} notes unchanged"),
+            ),
             detail: tr("already up to date").to_owned(),
         });
     }
@@ -282,26 +320,46 @@ mod tests {
     use crate::service::ImportCounts;
 
     fn stats(vaults: u64, documents: u64) -> StatsFull {
-        StatsFull { vaults, documents, ..StatsFull::default() }
+        StatsFull {
+            vaults,
+            documents,
+            ..StatsFull::default()
+        }
     }
 
     fn report(added: u64, changed: u64) -> SyncReport {
-        SyncReport { import: ImportCounts { added, changed, ..ImportCounts::default() }, renamed: vec![] }
+        SyncReport {
+            import: ImportCounts {
+                added,
+                changed,
+                ..ImportCounts::default()
+            },
+            renamed: vec![],
+        }
     }
 
     #[test]
     fn without_a_vault_there_is_no_chip() {
         assert_eq!(status_chip(&Model::default()), None);
-        let m = Model { stats: Some(stats(0, 0)), ..Model::default() };
+        let m = Model {
+            stats: Some(stats(0, 0)),
+            ..Model::default()
+        };
         assert_eq!(status_chip(&m), None);
         assert_eq!(short_line(&m), "No vault imported yet");
     }
 
     #[test]
     fn the_states_follow_what_really_happened() {
-        let mut m = Model { stats: Some(stats(1, 51)), ..Model::default() };
+        let mut m = Model {
+            stats: Some(stats(1, 51)),
+            ..Model::default()
+        };
         assert_eq!(status_chip(&m).unwrap().text, "Imported");
-        m.last = Some(Last { report: report(1, 0), at: "02:00".into() });
+        m.last = Some(Last {
+            report: report(1, 0),
+            at: "02:00".into(),
+        });
         let c = status_chip(&m).unwrap();
         assert_eq!((c.text.as_str(), c.tone), ("Up to date", Tone::Ok));
         m.last.as_mut().unwrap().report.import.errors = vec![("a.md".into(), "x".into())];
@@ -314,26 +372,61 @@ mod tests {
     }
 
     #[test]
-    fn a_service_that_lists_vaults_decides_paused_and_conflicts() {
-        let vault = |state: &str, conflicts| VaultInfo { state: state.into(), conflicts, ..VaultInfo::default() };
-        let m = Model { stats: Some(stats(1, 3)), vaults: Some(vec![vault("pausado", 0)]), ..Model::default() };
-        assert_eq!(status_chip(&m).unwrap().text, "Paused");
-        let m = Model { stats: Some(stats(1, 3)), vaults: Some(vec![vault("em_dia", 3)]), ..Model::default() };
-        assert_eq!(status_chip(&m).unwrap().text, "3 conflicts");
-        assert_eq!(tiles(&m)[2].value, "3");
-        assert_eq!(tiles(&m)[2].tone, Tone::Warn);
+    fn the_service_s_vault_states_decide_the_chip() {
+        use crate::service::VaultCounts;
+        let vault = |present, scanned: bool, waiting| VaultInfo {
+            present,
+            last_scan: scanned.then(|| "2026-11-24T05:00:00Z".to_owned()),
+            counts: VaultCounts {
+                reviews_pending: waiting,
+                ..VaultCounts::default()
+            },
+            ..VaultInfo::default()
+        };
+        let m = |v| Model {
+            stats: Some(stats(1, 3)),
+            vaults: Some(vec![v]),
+            ..Model::default()
+        };
+        assert_eq!(
+            status_chip(&m(vault(false, true, 0))).unwrap().text,
+            "Folder not found"
+        );
+        assert_eq!(
+            status_chip(&m(vault(true, true, 3))).unwrap().text,
+            "3 waiting for you"
+        );
+        assert_eq!(
+            status_chip(&m(vault(true, false, 0))).unwrap().text,
+            "Never read"
+        );
+        assert_eq!(
+            status_chip(&m(vault(true, true, 0))).unwrap().text,
+            "Up to date"
+        );
+        // conflicts are not listed by the service: never a made-up number
+        assert_eq!(tiles(&m(vault(true, true, 0)))[2].value, "—");
     }
 
     #[test]
     fn the_tiles_never_invent_a_number() {
-        let m = Model { stats: Some(stats(1, 1284)), ..Model::default() };
+        let m = Model {
+            stats: Some(stats(1, 1284)),
+            ..Model::default()
+        };
         let t = tiles(&m);
         assert_eq!(t[0].value, "1\u{202f}284");
         assert_eq!(t[1].value, "—");
         assert_eq!(t[2].value, "—");
         assert_eq!(t[2].note, "not available yet");
         assert_eq!(t[3].value, "—");
-        let m = Model { last: Some(Last { report: report(5, 2), at: "x".into() }), ..m };
+        let m = Model {
+            last: Some(Last {
+                report: report(5, 2),
+                at: "x".into(),
+            }),
+            ..m
+        };
         assert_eq!(tiles(&m)[1].value, "7");
     }
 
@@ -346,9 +439,18 @@ mod tests {
         r.renamed = vec![("A.md".into(), "B/A.md".into())];
         let rows = change_rows(&r);
         let tags: Vec<_> = rows.iter().map(|r| r.tag.text.as_str()).collect();
-        assert_eq!(tags, ["new", "changed", "deleted", "moved", "quarantine", "error"]);
+        assert_eq!(
+            tags,
+            ["new", "changed", "deleted", "moved", "quarantine", "error"]
+        );
         r.import.unchanged = 40;
-        assert_eq!(change_rows(&r).iter().filter(|x| x.tag.text == "same").count(), 1);
+        assert_eq!(
+            change_rows(&r)
+                .iter()
+                .filter(|x| x.tag.text == "same")
+                .count(),
+            1
+        );
         r.import.unchanged = 0;
         assert_eq!(rows[0].title, "2 new notes");
         assert_eq!(rows[3].title, "A.md → B/A.md");

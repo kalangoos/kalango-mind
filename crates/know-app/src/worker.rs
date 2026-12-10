@@ -8,10 +8,10 @@ use std::sync::mpsc;
 
 use crate::api::{self, ApiError};
 use crate::daemon;
-use crate::i18n::tr;
 use crate::explore::{NodeView, SearchAnswer};
 use crate::first_use::{self, Scan};
 use crate::forget::{ExportDone, ExportOptions, ForgetDone, PreviewAnswer, Previewed};
+use crate::i18n::tr;
 use crate::vm::Probe;
 
 #[derive(Debug)]
@@ -27,22 +27,42 @@ pub enum Req {
     /// `forget --preview` of a typed target. The newest generation wins on the screen.
     ForgetPreview { generation: u64, target: String },
     /// `forget --yes`: only built from a [`Previewed`] target, only by the person's click.
-    ForgetConfirm { generation: u64, previewed: Previewed },
+    ForgetConfirm {
+        generation: u64,
+        previewed: Previewed,
+    },
     /// `search`: the newest generation wins on the screen; queued searches are coalesced to the newest.
-    Search { generation: u64, query: String, limit: usize },
+    Search {
+        generation: u64,
+        query: String,
+        limit: usize,
+    },
     /// `show` of a node, for the inspector or the detail page (each slot has its own generation).
-    Show { generation: u64, slot: Slot, target: String },
+    Show {
+        generation: u64,
+        slot: Slot,
+        target: String,
+    },
     /// `vault export` with the person's switches.
-    Export { generation: u64, options: ExportOptions },
+    Export {
+        generation: u64,
+        options: ExportOptions,
+    },
     /// A call of a page of `ui::extra` (see `extra::submit`): runs on this thread, answers with `Resp::Page`.
-    Page { page: &'static str, generation: u64, job: Job },
+    Page {
+        page: &'static str,
+        generation: u64,
+        job: Job,
+    },
 }
 
 /// A closure a page hands the worker; it gets the service socket (None when there is no runtime folder).
 pub struct Job(Box<dyn FnOnce(Option<std::path::PathBuf>) -> Box<dyn std::any::Any + Send> + Send>);
 
 impl Job {
-    pub fn new(f: impl FnOnce(Option<std::path::PathBuf>) -> Box<dyn std::any::Any + Send> + Send + 'static) -> Job {
+    pub fn new(
+        f: impl FnOnce(Option<std::path::PathBuf>) -> Box<dyn std::any::Any + Send> + Send + 'static,
+    ) -> Job {
         Job(Box::new(f))
     }
 }
@@ -90,7 +110,8 @@ pub enum Resp {
     Shown {
         generation: u64,
         slot: Slot,
-        result: Result<NodeView, ApiError>,
+        /// Boxed: a node with its assertions is large, and the other answers are small.
+        result: Result<Box<NodeView>, ApiError>,
     },
     /// The answer of a `Req::Page`.
     Page {
@@ -118,7 +139,8 @@ impl Worker {
                     while let Ok(next) = rx.try_recv() {
                         if matches!(
                             (&req, &next),
-                            (Req::Probe { .. }, Req::Probe { .. }) | (Req::Search { .. }, Req::Search { .. })
+                            (Req::Probe { .. }, Req::Probe { .. })
+                                | (Req::Search { .. }, Req::Search { .. })
                         ) {
                             req = next;
                         } else {
@@ -164,7 +186,9 @@ fn handle(r: Req) -> Resp {
         },
         Req::StartEngine => Resp::EngineStarted(daemon::start()),
         Req::Scan => {
-            let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+            let home = std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default();
             Resp::Scan(first_use::scan(&home, &daemon::data_home()))
         }
         Req::Apply { steps } => Resp::Applied(apply(&steps)),
@@ -173,25 +197,43 @@ fn handle(r: Req) -> Resp {
             result: on_socket(|s| api::forget_preview(s, &target)),
             target,
         },
-        Req::ForgetConfirm { generation, previewed } => Resp::ForgetDone {
+        Req::ForgetConfirm {
+            generation,
+            previewed,
+        } => Resp::ForgetDone {
             generation,
             result: on_socket(|s| api::forget_confirm(s, &previewed)),
         },
-        Req::Search { generation, query, limit } => Resp::Searched {
+        Req::Search {
+            generation,
+            query,
+            limit,
+        } => Resp::Searched {
             generation,
             result: on_socket(|s| api::search(s, &query, limit)),
             query,
         },
-        Req::Show { generation, slot, target } => Resp::Shown {
+        Req::Show {
             generation,
             slot,
-            result: on_socket(|s| api::show(s, &target)),
+            target,
+        } => Resp::Shown {
+            generation,
+            slot,
+            result: on_socket(|s| api::show(s, &target).map(Box::new)),
         },
-        Req::Export { generation, options } => Resp::ExportDone {
+        Req::Export {
+            generation,
+            options,
+        } => Resp::ExportDone {
             generation,
             result: on_socket(|s| api::export(s, &options)),
         },
-        Req::Page { page, generation, job } => Resp::Page {
+        Req::Page {
+            page,
+            generation,
+            job,
+        } => Resp::Page {
             page,
             generation,
             payload: (job.0)(daemon::socket_path()),
@@ -201,7 +243,8 @@ fn handle(r: Req) -> Resp {
 
 /// Runs the plan against the engine (started first when nobody listens). Long calls: an import waits until it ends.
 fn apply(steps: &[Vec<String>]) -> Result<(), String> {
-    let sock = daemon::socket_path().ok_or_else(|| tr("There is no runtime folder (XDG_RUNTIME_DIR).").to_owned())?;
+    let sock = daemon::socket_path()
+        .ok_or_else(|| tr("There is no runtime folder (XDG_RUNTIME_DIR).").to_owned())?;
     for step in steps {
         let mut a = daemon::request(&sock, step, daemon::LONG);
         if matches!(a, Err(daemon::Failure::Off)) {
@@ -212,7 +255,9 @@ fn apply(steps: &[Vec<String>]) -> Result<(), String> {
             Ok(ans) if ans.ok => {}
             Ok(ans) => return Err(if ans.err.is_empty() { ans.out } else { ans.err }),
             Err(daemon::Failure::Off) => return Err(tr("The engine is stopped.").to_owned()),
-            Err(daemon::Failure::TimedOut) => return Err(tr("The engine took too long to answer.").to_owned()),
+            Err(daemon::Failure::TimedOut) => {
+                return Err(tr("The engine took too long to answer.").to_owned())
+            }
             Err(daemon::Failure::Broken(m)) => return Err(m),
         }
     }

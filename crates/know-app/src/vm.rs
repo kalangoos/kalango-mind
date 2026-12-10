@@ -62,7 +62,10 @@ pub enum EngineState {
     /// Nobody listens, or no answer in time (`timed_out`).
     Off { timed_out: bool },
     /// The engine answered with an error (`code` such as `SQLITE_BUSY` when we can tell).
-    Error { code: Option<String>, detail: String },
+    Error {
+        code: Option<String>,
+        detail: String,
+    },
     /// Reading and indexing (only when the service reports progress; it does not yet).
     #[allow(dead_code)]
     Indexing { done: u64, total: u64 },
@@ -116,7 +119,9 @@ pub fn error_code(message: &str) -> Option<String> {
     {
         return Some("SQLITE_BUSY".into());
     }
-    let first = message.split(|c: char| !(c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit())).next()?;
+    let first = message
+        .split(|c: char| !(c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit()))
+        .next()?;
     (first.len() >= 4 && first.contains('_')).then(|| first.to_owned())
 }
 
@@ -125,7 +130,11 @@ pub fn db_file_name(detail: &str) -> Option<String> {
     detail
         .split_whitespace()
         .find(|w| w.contains('/') && (w.ends_with(".db") || w.contains(".db")))
-        .and_then(|w| w.trim_matches(|c: char| c == '`' || c == '.' || c == ',' || c == ';').rsplit('/').next())
+        .and_then(|w| {
+            w.trim_matches(|c: char| c == '`' || c == '.' || c == ',' || c == ';')
+                .rsplit('/')
+                .next()
+        })
         .map(str::to_owned)
 }
 
@@ -208,7 +217,8 @@ pub fn banner_text(s: &EngineState) -> Option<(Tone, &'static str, String, Strin
             Tone::Warn,
             "alert",
             tr("The knowledge engine is stopped").into(),
-            tr("Agents go on without it and say so in the context inspector. Nothing was lost.").into(),
+            tr("Agents go on without it and say so in the context inspector. Nothing was lost.")
+                .into(),
         )),
         _ => None,
     }
@@ -236,14 +246,29 @@ mod tests {
             status: Status::default(),
             stats: Stats::default(),
         });
-        assert_eq!(EngineState::from_probe(&ok), EngineState::Ready { empty: true });
+        assert_eq!(
+            EngineState::from_probe(&ok),
+            EngineState::Ready { empty: true }
+        );
         let full = Ok(Probe {
             status: Status::default(),
-            stats: Stats { documents: 2, ..Stats::default() },
+            stats: Stats {
+                documents: 2,
+                ..Stats::default()
+            },
         });
-        assert_eq!(EngineState::from_probe(&full), EngineState::Ready { empty: false });
-        assert_eq!(EngineState::from_probe(&Err(ApiError::Off)), EngineState::Off { timed_out: false });
-        assert_eq!(EngineState::from_probe(&Err(ApiError::TimedOut)), EngineState::Off { timed_out: true });
+        assert_eq!(
+            EngineState::from_probe(&full),
+            EngineState::Ready { empty: false }
+        );
+        assert_eq!(
+            EngineState::from_probe(&Err(ApiError::Off)),
+            EngineState::Off { timed_out: false }
+        );
+        assert_eq!(
+            EngineState::from_probe(&Err(ApiError::TimedOut)),
+            EngineState::Off { timed_out: true }
+        );
     }
 
     #[test]
@@ -255,7 +280,10 @@ mod tests {
         ] {
             assert_eq!(error_code(m).as_deref(), Some("SQLITE_BUSY"), "{m}");
         }
-        assert_eq!(error_code("SQLITE_CORRUPT: x").as_deref(), Some("SQLITE_CORRUPT"));
+        assert_eq!(
+            error_code("SQLITE_CORRUPT: x").as_deref(),
+            Some("SQLITE_CORRUPT")
+        );
         assert_eq!(error_code("algo deu errado"), None);
     }
 
@@ -263,17 +291,25 @@ mod tests {
     fn the_error_state_names_the_file_from_the_detail() {
         let s = EngineState::Error {
             code: Some("SQLITE_BUSY".into()),
-            detail: "SQLITE_BUSY · ~/.local/share/kalango/conhecimento/conhecimento.db · pid 48211".into(),
+            detail: "SQLITE_BUSY · ~/.local/share/kalango/conhecimento/conhecimento.db · pid 48211"
+                .into(),
         };
         let t = state_text(&s, "").unwrap();
         assert!(t.text.contains("conhecimento.db"), "{}", t.text);
-        assert_eq!(t.detail.as_deref(), Some("SQLITE_BUSY · ~/.local/share/kalango/conhecimento/conhecimento.db · pid 48211"));
+        assert_eq!(
+            t.detail.as_deref(),
+            Some("SQLITE_BUSY · ~/.local/share/kalango/conhecimento/conhecimento.db · pid 48211")
+        );
     }
 
     #[test]
     fn only_the_stopped_engine_gets_a_banner() {
         assert!(banner_text(&EngineState::Off { timed_out: true }).is_some());
         assert!(banner_text(&EngineState::Ready { empty: true }).is_none());
-        assert!(banner_text(&EngineState::Error { code: None, detail: String::new() }).is_none());
+        assert!(banner_text(&EngineState::Error {
+            code: None,
+            detail: String::new()
+        })
+        .is_none());
     }
 }

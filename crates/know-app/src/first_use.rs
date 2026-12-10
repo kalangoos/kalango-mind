@@ -176,7 +176,10 @@ pub fn memory_info(dir: &Path) -> Option<MemoryInfo> {
     let data = std::fs::read(&json).ok()?;
     let count = serde_json::from_slice::<serde_json::Value>(&data)
         .ok()
-        .and_then(|v| v.get("lembrancas").and_then(|l| l.as_array().map(|a| a.len() as u32)));
+        .and_then(|v| {
+            v.get("lembrancas")
+                .and_then(|l| l.as_array().map(|a| a.len() as u32))
+        });
     Some(MemoryInfo {
         dir: dir.to_path_buf(),
         file: "memoria.json",
@@ -242,7 +245,11 @@ mod tests {
         note(&h.join("Documentos/Fotos"), "legenda.md");
         std::fs::create_dir_all(h.join(".cache/segredo")).unwrap();
         let s = scan(h, &h.join("data"));
-        let got: Vec<_> = s.vaults.iter().map(|c| (display_path(&c.path, h), c.kind, c.notes)).collect();
+        let got: Vec<_> = s
+            .vaults
+            .iter()
+            .map(|c| (display_path(&c.path, h), c.kind, c.notes))
+            .collect();
         assert_eq!(
             got,
             vec![
@@ -251,7 +258,10 @@ mod tests {
             ]
         );
         assert_eq!(s.new_vault.kind, VaultKind::New);
-        assert_eq!(display_path(&s.new_vault.path, h), "~/Documentos/Kalango Mind");
+        assert_eq!(
+            display_path(&s.new_vault.path, h),
+            "~/Documentos/Kalango Mind"
+        );
     }
 
     #[test]
@@ -267,9 +277,16 @@ mod tests {
     fn the_memory_is_counted_when_plain_and_only_named_when_encrypted() {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(memory_info(d.path()), None);
-        std::fs::write(d.path().join("memoria.json"), r#"{"lembrancas":[{"id":1},{"id":2},{"id":3}]}"#).unwrap();
+        std::fs::write(
+            d.path().join("memoria.json"),
+            r#"{"lembrancas":[{"id":1},{"id":2},{"id":3}]}"#,
+        )
+        .unwrap();
         let m = memory_info(d.path()).unwrap();
-        assert_eq!((m.file, m.count, m.encrypted), ("memoria.json", Some(3), false));
+        assert_eq!(
+            (m.file, m.count, m.encrypted),
+            ("memoria.json", Some(3), false)
+        );
         std::fs::write(d.path().join("memoria.bin"), b"\x00\x01").unwrap();
         let m = memory_info(d.path()).unwrap();
         assert_eq!((m.file, m.count, m.encrypted), ("memoria.bin", None, true));
@@ -277,10 +294,18 @@ mod tests {
 
     #[test]
     fn the_plan_indexes_the_vault_in_the_mode_that_keeps_notes_read_only() {
-        let m = MemoryInfo { dir: "/d/kalango".into(), file: "memoria.json", count: Some(1), encrypted: false };
+        let m = MemoryInfo {
+            dir: "/d/kalango".into(),
+            file: "memoria.json",
+            count: Some(1),
+            encrypted: false,
+        };
         let p = plan(Path::new("/h/Notas"), Some(&m));
         assert_eq!(p[0], ["init", "--vault", "/h/Notas"]);
-        assert_eq!(p[1], ["vault", "import", "/h/Notas", "--mode", "pasta_kalango"]);
+        assert_eq!(
+            p[1],
+            ["vault", "import", "/h/Notas", "--mode", "pasta_kalango"]
+        );
         assert_eq!(p[2], ["memoria", "importar", "--dir", "/d/kalango"]);
         assert_eq!(plan(Path::new("/h/Notas"), None).len(), 2);
     }

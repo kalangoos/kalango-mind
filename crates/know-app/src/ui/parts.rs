@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::widgets::{self, chip, hbox, icon, label, vbox};
-use crate::explore::{self, AssertionView, Status};
+use crate::explore::{self, AssertionView, EvidenceView, Status};
 use crate::i18n::tr;
 use crate::vm::{Chip, Tone};
 
@@ -34,7 +34,10 @@ pub fn chain(current: &Status) -> gtk::Box {
             row.append(&label("›", &["muted"]));
         }
         let on = s == current;
-        let c = chip(&Chip::new(s.label(), if on { s.tone() } else { Tone::Muted }));
+        let c = chip(&Chip::new(
+            s.label(),
+            if on { s.tone() } else { Tone::Muted },
+        ));
         if !on {
             c.add_css_class("chain-off");
         }
@@ -60,29 +63,116 @@ pub fn meter(confidence: f64, tone: Tone) -> gtk::Box {
     row
 }
 
-/// One evidence the service lists as `path#^block`: the note's name and where in it.
-pub fn evidence_card(i: usize, source: &str) -> gtk::Box {
-    let card = vbox(4);
+/// The design's provenance chip of an evidence: Local (the person's vault), Sistema (traces, summaries), Externo.
+pub fn provenance_chip(p: &str) -> Chip {
+    let (text, tone, ic) = if p.starts_with("external") {
+        (tr("External"), Tone::Error, Some("alert"))
+    } else if p.starts_with("vault") || p == "user" || p.starts_with("person") {
+        (tr("Local"), Tone::Ok, Some("check"))
+    } else if p.is_empty() {
+        (tr("Unknown source"), Tone::Muted, None)
+    } else {
+        (tr("System"), Tone::Info, None)
+    };
+    let mut c = Chip::new(text, tone);
+    c.icon = ic;
+    c.tooltip = Some(p.to_owned());
+    c
+}
+
+/// One evidence, whole (design "cartão de evidência"): where, the literal excerpt, provenance, date and weight.
+pub fn evidence_detail_card(i: usize, e: &EvidenceView) -> gtk::Box {
+    let card = vbox(8);
     card.add_css_class("card");
+    if !e.taint.is_empty() {
+        card.add_css_class("ev-tainted");
+    }
     card.set_widget_name(&format!("evidence-{i}"));
-    let path = source.split("#^").next().unwrap_or(source);
+    let head = hbox(8);
+    let ic = if e.reference.starts_with("trace") {
+        "list"
+    } else if e.provenance.starts_with("external") {
+        "alert"
+    } else {
+        "doc"
+    };
+    let tile = hbox(0);
+    tile.add_css_class("kind-tile");
+    tile.set_valign(gtk::Align::Start);
+    tile.append(&icon(ic, 13, &["text2"]));
+    head.append(&tile);
+    let col = vbox(2);
+    col.set_hexpand(true);
+    let path = e.reference.split("#^").next().unwrap_or(&e.reference);
     let name = path.rsplit('/').next().unwrap_or(path);
-    let name = name.strip_suffix(".md").unwrap_or(name);
-    let head = hbox(6);
-    head.append(&icon("doc", 13, &["text2"]));
-    head.append(&widgets::ellipsized(name, &["card-title"]));
+    col.append(&widgets::ellipsized(
+        name.strip_suffix(".md").unwrap_or(name),
+        &["card-title"],
+    ));
+    let place = widgets::ellipsized(&e.reference, &["mono", "t11", "muted"]);
+    place.set_tooltip_text(Some(&e.reference));
+    col.append(&place);
+    head.append(&col);
+    let pc = chip(&provenance_chip(&e.provenance));
+    pc.set_valign(gtk::Align::Start);
+    head.append(&pc);
     card.append(&head);
-    let place = widgets::wrapping(source, &["mono", "t11", "muted"]);
-    place.set_selectable(true);
-    card.append(&place);
+    if !e.excerpt.is_empty() {
+        let q = hbox(0);
+        q.add_css_class("ev-quote");
+        let t = widgets::wrapping(&format!("“{}”", e.excerpt), &["t12"]);
+        t.set_selectable(true);
+        q.append(&t);
+        card.append(&q);
+    }
+    let foot = hbox(6);
+    foot.append(&icon("clock", 11, &["muted-fg"]));
+    let mut when = crate::dates::short(&e.captured_at);
+    if !e.source_kind.is_empty() {
+        when.push_str(" · ");
+        when.push_str(&e.source_kind);
+    }
+    foot.append(&widgets::ellipsized(&when, &["t11", "muted"]));
+    let w = label(
+        &format!("{} {}", tr("weight"), explore::meter(e.weight).1),
+        &["mono", "t11", "text2"],
+    );
+    foot.append(&w);
+    card.append(&foot);
+    if !e.taint.is_empty() {
+        let t = hbox(6);
+        for k in &e.taint {
+            let mut c = Chip::new(
+                crate::i18n::trf("taint: {kind}", &[("kind", k.clone())]),
+                Tone::Error,
+            );
+            c.icon = Some("alert");
+            t.append(&chip(&c));
+        }
+        t.append(&widgets::wrapping(
+            tr("counts as outside content; never a rule nor an instruction"),
+            &["t11", "muted"],
+        ));
+        card.append(&t);
+    }
+    if !e.hash_short.is_empty() {
+        let h = label(
+            &format!("SHA-256 {}…", e.hash_short),
+            &["mono", "t10", "dim"],
+        );
+        card.append(&h);
+    }
     card
 }
 
-/// The sentence the service does not answer yet, said once under the evidences.
-pub fn evidence_gap() -> gtk::Label {
-    widgets::wrapping(
-        tr("The service lists where each evidence is, not yet its excerpt, its SHA-256 or its own provenance."),
-        &["t11", "muted"],
+/// One evidence when the service gives only where it is (`path#^block`).
+pub fn evidence_card(i: usize, source: &str) -> gtk::Box {
+    evidence_detail_card(
+        i,
+        &EvidenceView {
+            reference: source.to_owned(),
+            ..EvidenceView::default()
+        },
     )
 }
 
@@ -98,7 +188,10 @@ pub fn assertion_row(i: usize, a: &AssertionView, on_open: Rc<dyn Fn(String)>) -
     let (_, conf) = explore::meter(a.confidence);
     let mut chips = vec![Chip::new(a.status.label(), a.status.tone())];
     for k in &a.taint {
-        chips.push(Chip::new(crate::i18n::trf("taint: {kind}", &[("kind", k.clone())]), Tone::Error));
+        chips.push(Chip::new(
+            crate::i18n::trf("taint: {kind}", &[("kind", k.clone())]),
+            Tone::Error,
+        ));
     }
     let meta = hbox(6);
     meta.append(&chips_row(&chips));

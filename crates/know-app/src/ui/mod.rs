@@ -7,15 +7,19 @@
 //! is the pattern of `kalango-train-app/src/ui/mod.rs`.
 
 pub mod anim;
+pub mod approve;
 pub mod browse;
 pub mod clamp;
 pub mod detail;
 pub mod explorer;
 pub mod extra;
+pub mod fact;
 pub mod first_use;
 pub mod forget;
 pub mod kit;
 pub mod parts;
+pub mod quarantine;
+pub mod review;
 pub mod settings;
 pub mod shells;
 pub mod vault;
@@ -149,9 +153,35 @@ pub struct Ctx {
     first_use: RefCell<Option<Rc<dyn Fn()>>>,
     go: RefCell<Option<Callback<Section>>>,
     forget_to: RefCell<Option<Callback<String>>>,
+    detail_to: RefCell<Option<Callback<String>>>,
+    /// The assertion the Timeline and "Why" pages show (set by whoever leads there).
+    pub fact: RefCell<Option<String>>,
+    /// Worker answers for controls that are not pages (`extra::submit` with their own key).
+    handlers: RefCell<Vec<(&'static str, AnswerFn)>>,
 }
 
+/// A handler of worker answers (see [`Ctx::on_answer`]).
+pub type AnswerFn = Rc<dyn Fn(u64, Box<dyn std::any::Any + Send>)>;
+
 impl Ctx {
+    /// Opens the Timeline or the "Why" page on one assertion.
+    pub fn open_fact(&self, s: Section, assertion: &str) {
+        *self.fact.borrow_mut() = Some(assertion.to_owned());
+        self.go(s);
+    }
+    /// Opens a node in the Explorer's detail page.
+    pub fn open_detail(&self, target: &str) {
+        let f = self.detail_to.borrow().clone();
+        if let Some(f) = f {
+            f(target.to_owned());
+        }
+    }
+    /// Routes the worker answers sent with `key` to `f` (a control that lives outside the pages of `extra`).
+    pub fn on_answer(&self, key: &'static str, f: AnswerFn) {
+        let mut h = self.handlers.borrow_mut();
+        h.retain(|(k, _)| *k != key);
+        h.push((key, f));
+    }
     pub fn toast(&self, text: &str, tone: Tone) {
         let f = self.toast.borrow().clone();
         if let Some(f) = f {
@@ -287,7 +317,11 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
             glib::idle_add_local_once(move || {
                 let (rw, rh) = win.default_size();
                 let (dw, dh) = (rw - win.width(), rh - win.height());
-                if win.width() > 0 && (dw > 0 || dh > 0) && !win.is_maximized() && !win.is_fullscreen() {
+                if win.width() > 0
+                    && (dw > 0 || dh > 0)
+                    && !win.is_maximized()
+                    && !win.is_fullscreen()
+                {
                     win.set_default_size(rw + dw, rh + dh);
                 }
             });
@@ -313,6 +347,9 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         first_use: RefCell::new(None),
         go: RefCell::new(None),
         forget_to: RefCell::new(None),
+        detail_to: RefCell::new(None),
+        fact: RefCell::new(None),
+        handlers: RefCell::new(Vec::new()),
     });
 
     // rail (64 px: icon, divider, the 8 destinations, a gap, Ajustes)
@@ -567,6 +604,13 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
                 s.forget.open_target(&target);
             }
         }));
+        let s = Rc::downgrade(&shell);
+        *ctx.detail_to.borrow_mut() = Some(Rc::new(move |target| {
+            if let Some(s) = s.upgrade() {
+                s.navigate(Section::Explorer);
+                s.explorer.open_detail(&target, Vec::new());
+            }
+        }));
     }
     {
         // the header field: 120 ms after the last key a search runs (an older answer is dropped by its generation)
@@ -769,7 +813,12 @@ impl Shell {
         }
         for (sec, b, marker) in &self.nav_buttons {
             // "Por quê" belongs to the Explorer in the rail
-            let on = *sec == if s == Section::Why { Section::Explorer } else { s };
+            let on = *sec
+                == if s == Section::Why {
+                    Section::Explorer
+                } else {
+                    s
+                };
             marker.set_visible(on);
             if on {
                 b.add_css_class("selected");
@@ -777,7 +826,11 @@ impl Shell {
                 b.remove_css_class("selected");
             }
         }
-        let crumb = if s == Section::Why { Section::Explorer } else { s };
+        let crumb = if s == Section::Why {
+            Section::Explorer
+        } else {
+            s
+        };
         self.crumb.set_text(&format!("›  {}", crumb.title()));
         self.page_label.set_text(crumb.title());
         self.place_search(self.ctx.layout.get() == Layout::Wide);
@@ -812,22 +865,34 @@ impl Shell {
 
     /// The search field sits in the toolbar when wide and in its own row under it when narrow (as in the design).
     fn place_search(&self, wide: bool) {
-        let want: gtk::Box = if wide { self.toolbar.clone() } else { self.search_row.clone() };
+        let want: gtk::Box = if wide {
+            self.toolbar.clone()
+        } else {
+            self.search_row.clone()
+        };
         if self.search.parent().as_ref() != Some(want.upcast_ref()) {
-            if let Some(p) = self.search.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+            if let Some(p) = self
+                .search
+                .parent()
+                .and_then(|p| p.downcast::<gtk::Box>().ok())
+            {
                 p.remove(&self.search);
             }
             if wide {
-                self.toolbar.insert_child_after(&self.search, Some(&self.toolbar_gap));
+                self.toolbar
+                    .insert_child_after(&self.search, Some(&self.toolbar_gap));
             } else {
                 self.search_row.append(&self.search);
             }
         }
         self.search.set_hexpand(!wide);
-        self.search.set_size_request(if wide { 380 } else { -1 }, 32);
+        self.search
+            .set_size_request(if wide { 380 } else { -1 }, 32);
         // the design's narrow state pages have no search row; the Explorador with data does
-        let has_data = matches!(&*self.ctx.state.borrow(), EngineState::Ready { empty: false })
-            && self.section.get() == Section::Explorer;
+        let has_data = matches!(
+            &*self.ctx.state.borrow(),
+            EngineState::Ready { empty: false }
+        ) && self.section.get() == Section::Explorer;
         self.search_row.set_visible(!wide && has_data);
     }
 
@@ -848,16 +913,43 @@ impl Shell {
                     page.set_state(&state);
                 }
             }
-            Resp::Searched { generation, query, result } => self.explorer.on_searched(generation, &query, result),
-            Resp::Shown { generation, slot, result } => self.explorer.on_shown(generation, slot, result),
+            Resp::Searched {
+                generation,
+                query,
+                result,
+            } => self.explorer.on_searched(generation, &query, result),
+            Resp::Shown {
+                generation,
+                slot,
+                result,
+            } => self.explorer.on_shown(generation, slot, result.map(|n| *n)),
             Resp::Scan(scan) => self.first_use.on_scan(scan),
             Resp::Applied(r) => self.first_use.on_applied(r),
-            Resp::ForgetPreview { generation, target, result } => self.forget.on_preview(generation, &target, result),
+            Resp::ForgetPreview {
+                generation,
+                target,
+                result,
+            } => self.forget.on_preview(generation, &target, result),
             Resp::ForgetDone { generation, result } => self.forget.on_forgotten(generation, result),
             Resp::ExportDone { generation, result } => self.forget.on_exported(generation, result),
-            Resp::Page { page, generation, payload } => {
+            Resp::Page {
+                page,
+                generation,
+                payload,
+            } => {
                 if let Some((_, _, p)) = self.extra.iter().find(|(_, k, _)| *k == page) {
                     p.on_answer(generation, payload);
+                    return;
+                }
+                let h = self
+                    .ctx
+                    .handlers
+                    .borrow()
+                    .iter()
+                    .find(|(k, _)| *k == page)
+                    .map(|(_, f)| f.clone());
+                if let Some(f) = h {
+                    f(generation, payload);
                 }
             }
             Resp::EngineStarted(r) => {

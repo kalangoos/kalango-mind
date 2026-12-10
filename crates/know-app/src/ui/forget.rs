@@ -16,8 +16,8 @@ use super::widgets::{self, button, hbox, icon, label, vbox, Kind};
 use super::{Ctx, Layout};
 use crate::api::ApiError;
 use crate::forget::{
-    self, can_confirm, Cascade, ExportFormat, ExportOptions, ForgetDone, Phase, PreviewAnswer, Previewed, Scope,
-    TargetKind,
+    self, can_confirm, Cascade, ExportFormat, ExportOptions, ForgetDone, Phase, PreviewAnswer,
+    Previewed, Scope, TargetKind,
 };
 use crate::i18n::{tr, trf};
 use crate::vm::{EngineState, Tone};
@@ -74,12 +74,16 @@ pub(super) fn banner(tone: Tone, ic: &'static str, title: &str, text: &str) -> g
     let i = hbox(0);
     i.add_css_class("banner-icon");
     i.set_valign(gtk::Align::Start);
-    i.append(&icon(ic, 16, &[match tone {
-        Tone::Error => "error-fg",
-        Tone::Ok => "ok-fg",
-        Tone::Warn => "warn-fg",
-        _ => "text2",
-    }]));
+    i.append(&icon(
+        ic,
+        16,
+        &[match tone {
+            Tone::Error => "error-fg",
+            Tone::Ok => "ok-fg",
+            Tone::Warn => "warn-fg",
+            _ => "text2",
+        }],
+    ));
     b.append(&i);
     let col = vbox(2);
     col.set_hexpand(true);
@@ -188,7 +192,8 @@ impl Forget {
         fmt_buttons[0].set_widget_name("format-vault");
         fmt_buttons[1].set_widget_name("format-json");
         export_panel.append(&fmt);
-        let (tainted_row, export_tainted) = switch_row(tr("Include items with external content (taint)"));
+        let (tainted_row, export_tainted) =
+            switch_row(tr("Include items with external content (taint)"));
         export_tainted.set_widget_name("switch-tainted");
         let (sensitive_row, export_sensitive) = switch_row(tr("Include sensitive items"));
         export_sensitive.set_widget_name("switch-sensitive");
@@ -291,7 +296,10 @@ impl Forget {
                 me.target_edited();
             }
         });
-        for (b, f) in fmt_buttons.iter().zip([ExportFormat::Vault, ExportFormat::Json]) {
+        for (b, f) in fmt_buttons
+            .iter()
+            .zip([ExportFormat::Vault, ExportFormat::Json])
+        {
             let w = Rc::downgrade(self);
             b.connect_toggled(move |b| {
                 if b.is_active() {
@@ -325,10 +333,19 @@ impl Forget {
 
     pub fn set_layout(&self, l: Layout) {
         let wide = l == Layout::Wide;
-        self.columns.set_orientation(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
+        self.columns.set_orientation(if wide {
+            gtk::Orientation::Horizontal
+        } else {
+            gtk::Orientation::Vertical
+        });
         self.left_clamp.set_max(4000);
-        self.export_panel.set_size_request(if wide { 370 } else { -1 }, -1);
-        self.header_row.set_orientation(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
+        self.export_panel
+            .set_size_request(if wide { 370 } else { -1 }, -1);
+        self.header_row.set_orientation(if wide {
+            gtk::Orientation::Horizontal
+        } else {
+            gtk::Orientation::Vertical
+        });
         self.header_row.set_spacing(if wide { 10 } else { 8 });
         self.export_panel.set_hexpand(!wide);
     }
@@ -397,12 +414,22 @@ impl Forget {
         self.hint.set_visible(false);
         let g = self.generation.get() + 1;
         self.generation.set(g);
-        self.set_phase(Phase::Previewing { target: target.clone() });
-        self.ctx.worker.send(Req::ForgetPreview { generation: g, target });
+        self.set_phase(Phase::Previewing {
+            target: target.clone(),
+        });
+        self.ctx.worker.send(Req::ForgetPreview {
+            generation: g,
+            target,
+        });
     }
 
     /// The worker's preview answer.
-    pub fn on_preview(self: &Rc<Self>, generation: u64, target: &str, result: Result<PreviewAnswer, ApiError>) {
+    pub fn on_preview(
+        self: &Rc<Self>,
+        generation: u64,
+        target: &str,
+        result: Result<PreviewAnswer, ApiError>,
+    ) {
         if generation != self.generation.get() {
             return;
         }
@@ -412,14 +439,19 @@ impl Forget {
     /// "Esquecer de verdade": only reachable from a preview that has something in it, only by the click.
     fn confirm(self: &Rc<Self>) {
         let current = self.phase.borrow().clone();
-        let Phase::Preview(previewed) = current.clone() else { return };
+        let Phase::Preview(previewed) = current.clone() else {
+            return;
+        };
         if !can_confirm(&current) {
             return;
         }
         let g = self.generation.get() + 1;
         self.generation.set(g);
         self.set_phase(Phase::Confirming(previewed.clone()));
-        self.ctx.worker.send(Req::ForgetConfirm { generation: g, previewed });
+        self.ctx.worker.send(Req::ForgetConfirm {
+            generation: g,
+            previewed,
+        });
     }
 
     /// The worker's answer to the confirmed call.
@@ -435,7 +467,10 @@ impl Forget {
         let gone = matches!(phase, Phase::Forgotten { .. });
         self.set_phase(phase);
         if gone {
-            self.ctx.toast(tr("Forgotten · erased from the disk, with what derived from it."), Tone::Ok);
+            self.ctx.toast(
+                tr("Forgotten · erased from the disk, with what derived from it."),
+                Tone::Ok,
+            );
             self.ctx.refresh();
         }
     }
@@ -458,10 +493,15 @@ impl Forget {
     }
 
     fn sync_buttons(&self) {
-        let busy = matches!(*self.phase.borrow(), Phase::Previewing { .. } | Phase::Confirming(_));
+        let busy = matches!(
+            *self.phase.borrow(),
+            Phase::Previewing { .. } | Phase::Confirming(_)
+        );
         let has_text = !self.entry.text().trim().is_empty();
-        self.see.set_sensitive(self.ready.get() && has_text && !busy);
-        self.entry.set_sensitive(!matches!(*self.phase.borrow(), Phase::Confirming(_)));
+        self.see
+            .set_sensitive(self.ready.get() && has_text && !busy);
+        self.entry
+            .set_sensitive(!matches!(*self.phase.borrow(), Phase::Confirming(_)));
     }
 
     // ---- drawing
@@ -492,7 +532,12 @@ impl Forget {
             Phase::Confirming(p) => self.render_cascade(&p, true),
             Phase::Forgotten { previewed, done } => self.render_done(&previewed, &done),
             Phase::Failed { target, message } => {
-                let b = banner(Tone::Error, "alert", &trf("Could not forget {target}", &[("target", target)]), &message);
+                let b = banner(
+                    Tone::Error,
+                    "alert",
+                    &trf("Could not forget {target}", &[("target", target)]),
+                    &message,
+                );
                 b.set_widget_name("forget-failed");
                 self.result.append(&b);
             }
@@ -509,7 +554,10 @@ impl Forget {
         col.set_hexpand(true);
         col.append(&widgets::ellipsized(target, &["mono", "medium"]));
         let sub = match total {
-            Some(n) => trf("{kind} · {n} items go with it", &[("kind", kind.label().to_owned()), ("n", n.to_string())]),
+            Some(n) => trf(
+                "{kind} · {n} items go with it",
+                &[("kind", kind.label().to_owned()), ("n", n.to_string())],
+            ),
             None => kind.label().to_owned(),
         };
         col.append(&widgets::wrapping(&sub, &["muted", "t11"]));
@@ -521,7 +569,8 @@ impl Forget {
     /// The cascade (preview and confirming): the target, the rows, the warning and the buttons.
     fn render_cascade(self: &Rc<Self>, p: &Previewed, confirming: bool) {
         let cascade: &Cascade = &p.cascade;
-        self.result.append(&self.target_card(p.target(), Some(cascade.total())));
+        self.result
+            .append(&self.target_card(p.target(), Some(cascade.total())));
         if cascade.is_empty() {
             self.result.append(&widgets::wrapping(
                 tr("There is nothing to forget for this target."),
@@ -575,7 +624,10 @@ impl Forget {
             row.add_css_class("sep");
             row.append(&label(tr("Other items"), &["t12", "medium"]));
             row.append(&widgets::spacer());
-            row.append(&label(&cascade.unknown.to_string(), &["count-pill", "tnum"]));
+            row.append(&label(
+                &cascade.unknown.to_string(),
+                &["count-pill", "tnum"],
+            ));
             list.append(&row);
             rows.push(row.upcast::<gtk::Widget>());
         }
@@ -586,14 +638,24 @@ impl Forget {
         if confirming {
             let bar = gtk::ProgressBar::new();
             bar.set_widget_name("forget-progress");
-            self.result.append(&label(tr("erasing in one transaction…"), &["error-fg", "t12"]));
+            self.result.append(&label(
+                tr("erasing in one transaction…"),
+                &["error-fg", "t12"],
+            ));
             self.result.append(&bar);
             self.start_pulse(&bar);
         }
         self.result.append(&out_of_reach());
 
         let actions = hbox(8);
-        let go = button(if confirming { tr("Forgetting…") } else { tr("Forget for real") }, Kind::Danger);
+        let go = button(
+            if confirming {
+                tr("Forgetting…")
+            } else {
+                tr("Forget for real")
+            },
+            Kind::Danger,
+        );
         go.set_widget_name("btn-forget");
         go.set_sensitive(!confirming);
         let w = Rc::downgrade(self);
@@ -625,12 +687,14 @@ impl Forget {
         self.pulse.set(id);
         let bar = bar.clone();
         let w = Rc::downgrade(self);
-        glib::timeout_add_local(std::time::Duration::from_millis(90), move || match w.upgrade() {
-            Some(me) if me.pulse.get() == id => {
-                bar.pulse();
-                glib::ControlFlow::Continue
+        glib::timeout_add_local(std::time::Duration::from_millis(90), move || {
+            match w.upgrade() {
+                Some(me) if me.pulse.get() == id => {
+                    bar.pulse();
+                    glib::ControlFlow::Continue
+                }
+                _ => glib::ControlFlow::Break,
             }
-            _ => glib::ControlFlow::Break,
         });
     }
 
@@ -668,12 +732,16 @@ impl Forget {
             let r = r.clone();
             let anims = self.ctx.anims.clone();
             let delay = crate::motion::cascade_delay_ms(i) as u64 + 40;
-            glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || anims.reveal(&r, false));
+            glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
+                anims.reveal(&r, false)
+            });
         }
         if let Some(list) = list {
             let anims = self.ctx.anims.clone();
             let delay = (crate::motion::cascade_delay_ms(rows.len()) as u64) + 420;
-            glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || anims.reveal(&list, false));
+            glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || {
+                anims.reveal(&list, false)
+            });
         }
         let _ = &previewed;
         let summary = self.done_card(&done);
@@ -708,7 +776,8 @@ impl Forget {
     }
 
     fn render_done(self: &Rc<Self>, previewed: &Previewed, done: &ForgetDone) {
-        self.result.append(&self.target_card(previewed.target(), None));
+        self.result
+            .append(&self.target_card(previewed.target(), None));
         self.result.append(&self.done_card(done));
     }
 
@@ -727,10 +796,15 @@ impl Forget {
         } else {
             tr("By default, items with external content and sensitive items stay out.")
         };
-        self.export_note.set_text(&format!("{} {tail}", self.export_note.text()));
+        self.export_note
+            .set_text(&format!("{} {tail}", self.export_note.text()));
         let busy = self.export_busy.get();
         self.export_button.set_sensitive(self.ready.get() && !busy);
-        self.export_button.set_label(if busy { tr("Exporting…") } else { tr("Export…") });
+        self.export_button.set_label(if busy {
+            tr("Exporting…")
+        } else {
+            tr("Export…")
+        });
     }
 
     fn begin_export(self: &Rc<Self>) {
@@ -742,12 +816,18 @@ impl Forget {
             dialog.set_title(tr("Save the JSON export"));
             dialog.set_initial_name(Some("kalango-mind.json"));
             let w = Rc::downgrade(self);
-            dialog.save(Some(&self.ctx.window), gtk::gio::Cancellable::NONE, move |r| {
-                let (Some(me), Ok(file)) = (w.upgrade(), r) else { return };
-                let Some(path) = file.path() else { return };
-                me.export_options.borrow_mut().json_file = Some(path);
-                me.send_export();
-            });
+            dialog.save(
+                Some(&self.ctx.window),
+                gtk::gio::Cancellable::NONE,
+                move |r| {
+                    let (Some(me), Ok(file)) = (w.upgrade(), r) else {
+                        return;
+                    };
+                    let Some(path) = file.path() else { return };
+                    me.export_options.borrow_mut().json_file = Some(path);
+                    me.send_export();
+                },
+            );
         } else {
             self.send_export();
         }
@@ -763,11 +843,18 @@ impl Forget {
         self.export_busy.set(true);
         self.export_result.set_visible(false);
         self.sync_export();
-        self.ctx.worker.send(Req::Export { generation: g, options });
+        self.ctx.worker.send(Req::Export {
+            generation: g,
+            options,
+        });
     }
 
     /// The worker's export answer.
-    pub fn on_exported(self: &Rc<Self>, generation: u64, result: Result<forget::ExportDone, ApiError>) {
+    pub fn on_exported(
+        self: &Rc<Self>,
+        generation: u64,
+        result: Result<forget::ExportDone, ApiError>,
+    ) {
         if generation != self.export_generation.get() {
             return;
         }

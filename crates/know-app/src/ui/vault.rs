@@ -121,7 +121,9 @@ impl VaultPage {
             (tr("kalango-* properties in your notes"), false),
         ] {
             let (r, _) = kit::switch_row(text, on, false);
-            r.set_tooltip_text(Some(tr("The service does not tell each vault's setting yet.")));
+            r.set_tooltip_text(Some(tr(
+                "The service does not tell each vault's setting yet.",
+            )));
             rows.append(&r);
         }
         usage.append(&rows);
@@ -169,9 +171,14 @@ impl VaultPage {
         conflicts.set_widget_name("vault-conflicts");
         let ct = hbox(8);
         ct.append(&kit::caps(tr("Conflicts")));
-        ct.append(&kit::soon_chip(tr("The service does not list conflicts yet")));
+        ct.append(&kit::soon_chip(tr(
+            "The service does not list conflicts yet",
+        )));
         conflicts.append(&ct);
-        conflicts.append(&widgets::wrapping(tr("we never write <<<<<<< in your notes"), &["xnote"]));
+        conflicts.append(&widgets::wrapping(
+            tr("we never write <<<<<<< in your notes"),
+            &["xnote"],
+        ));
         conflicts.append(&kit::empty_block(
             "conflicts-empty",
             "info",
@@ -273,7 +280,9 @@ impl VaultPage {
         let g = self.sync_gen.get() + 1;
         self.sync_gen.set(g);
         // the sync generation is odd-tagged so it never meets a refresh's number
-        extra::submit(&self.ctx, KEY, g * 2 + 1, |sock| Ok(Answer::Synced(service::vault_sync(sock))));
+        extra::submit(&self.ctx, KEY, g * 2 + 1, |sock| {
+            Ok(Answer::Synced(service::vault_sync(sock)))
+        });
     }
 
     /// Redraws every piece that depends on the model.
@@ -281,18 +290,34 @@ impl VaultPage {
         let m = self.model.borrow();
         let n = m.vault_count();
         let known = n > 0;
-        self.title.set_text(if self.wide.get() { tr("Vault synchronization") } else { tr("Vault") });
-        self.subtitle.set_text(&if self.wide.get() { view::subtitle(&m) } else { view::short_line(&m) });
+        self.title.set_text(if self.wide.get() {
+            tr("Vault synchronization")
+        } else {
+            tr("Vault")
+        });
+        self.subtitle.set_text(&if self.wide.get() {
+            view::subtitle(&m)
+        } else {
+            view::short_line(&m)
+        });
 
         self.folder_title.set_text(&match n {
             0 => tr("No vault yet").to_owned(),
             1 => tr("Vault imported").to_owned(),
             n => trf("{n} vaults imported", &[("n", n.to_string())]),
         });
-        self.folder_sub.set_text(match &m.vaults {
-            Some(v) if v.len() == 1 && !v[0].root.is_empty() => &v[0].root,
-            _ => tr("The service does not tell the folder yet"),
-        });
+        let roots = m
+            .vaults
+            .as_ref()
+            .map(|v| {
+                v.iter()
+                    .map(|x| x.root.as_str())
+                    .filter(|r| !r.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            })
+            .filter(|r| !r.is_empty());
+        self.folder_sub.set_text(roots.as_deref().unwrap_or("—"));
 
         widgets::clear(&self.head_chip);
         widgets::clear(&self.state_row);
@@ -303,9 +328,16 @@ impl VaultPage {
             self.state_row.append(&chip(&c));
         }
         if known {
-            let when = match &m.last {
-                Some(l) => trf("last read at {time}", &[("time", l.at.clone())]),
-                None => tr("no read in this session").to_owned(),
+            let scanned = m
+                .vaults
+                .as_ref()
+                .and_then(|v| v.iter().filter_map(|x| x.last_scan.clone()).max());
+            let when = match (&m.last, scanned) {
+                (Some(l), _) => trf("last read at {time}", &[("time", l.at.clone())]),
+                (None, Some(ts)) => {
+                    trf("last read on {date}", &[("date", crate::dates::short(&ts))])
+                }
+                (None, None) => tr("never read").to_owned(),
             };
             self.state_row.append(&widgets::wrapping(&when, &["xnote"]));
         }
@@ -315,7 +347,11 @@ impl VaultPage {
             self.tiles.remove(&c);
         }
         for t in view::tiles(&m) {
-            widgets::flow_add(&self.tiles, &kit::tile(t.name, &t.title, &t.value, &t.note, t.tone), 150);
+            widgets::flow_add(
+                &self.tiles,
+                &kit::tile(t.name, &t.title, &t.value, &t.note, t.tone),
+                150,
+            );
         }
 
         // what the last read did
@@ -338,10 +374,16 @@ impl VaultPage {
             }
         }
 
-        self.sync.set_sensitive(self.ready.get() && known && !m.reading);
-        self.sync.set_label(if m.reading { tr("Reading…") } else { tr("Sync now") });
+        self.sync
+            .set_sensitive(self.ready.get() && known && !m.reading);
+        self.sync.set_label(if m.reading {
+            tr("Reading…")
+        } else {
+            tr("Sync now")
+        });
         if !known && self.ready.get() {
-            self.sync.set_tooltip_text(Some(tr("Import a vault first (Change folder…).")));
+            self.sync
+                .set_tooltip_text(Some(tr("Import a vault first (Change folder…).")));
         } else {
             self.sync.set_tooltip_text(None);
         }
@@ -446,14 +488,20 @@ impl Page for VaultPage {
     fn set_layout(&self, l: Layout) {
         let wide = l == Layout::Wide;
         self.wide.set(wide);
-        self.columns.set_orientation(if wide { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
+        self.columns.set_orientation(if wide {
+            gtk::Orientation::Horizontal
+        } else {
+            gtk::Orientation::Vertical
+        });
         self.left.set_size_request(if wide { 420 } else { -1 }, -1);
         self.left.set_hexpand(!wide);
         // narrow: the title first, the card with the numbers and actions below it (the design shows the lists first)
         if !wide {
-            self.columns.reorder_child_after(&self.left, Some(&self.right));
+            self.columns
+                .reorder_child_after(&self.left, Some(&self.right));
         } else {
-            self.columns.reorder_child_after(&self.right, Some(&self.left));
+            self.columns
+                .reorder_child_after(&self.right, Some(&self.left));
         }
         self.render();
     }
@@ -477,8 +525,12 @@ impl Page for VaultPage {
     fn on_answer(&self, generation: u64, payload: Box<dyn Any + Send>) {
         // only the newest answer of each kind repaints: an old one never overwrites a newer screen
         match extra::take::<Answer>(payload) {
-            Some(Ok(Answer::Refreshed(r))) if generation == self.refresh_gen.get() => self.on_refreshed(r),
-            Some(Ok(Answer::Synced(r))) if generation == self.sync_gen.get() * 2 + 1 => self.on_synced(r),
+            Some(Ok(Answer::Refreshed(r))) if generation == self.refresh_gen.get() => {
+                self.on_refreshed(r)
+            }
+            Some(Ok(Answer::Synced(r))) if generation == self.sync_gen.get() * 2 + 1 => {
+                self.on_synced(r)
+            }
             _ => {}
         }
     }

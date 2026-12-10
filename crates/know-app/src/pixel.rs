@@ -9,7 +9,6 @@
 // load/save serve the golden comparisons of the screens' tests, which come with each slice.
 #![allow(dead_code)]
 
-
 /// Per-channel difference (out of 255) from which a pixel counts as different.
 pub const CHANNEL_TOLERANCE: u8 = 12;
 /// Share of different pixels the whole image may have.
@@ -23,7 +22,11 @@ pub const RADIUS: isize = 1;
 
 /// The radius in use: [`RADIUS`], or `$KALANGO_MIND_RAIO` (a measurement aid, to say how far the text drifts).
 fn radius() -> isize {
-    std::env::var("KALANGO_MIND_RAIO").ok().and_then(|v| v.parse().ok()).filter(|r| (0..=8).contains(r)).unwrap_or(RADIUS)
+    std::env::var("KALANGO_MIND_RAIO")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|r| (0..=8).contains(r))
+        .unwrap_or(RADIUS)
 }
 /// Side of the blocks (in pixels) whose local share is limited.
 pub const BLOCK: usize = 64;
@@ -43,7 +46,8 @@ use gtk::gdk::prelude::TextureExt;
 impl Image {
     /// Decodes a PNG (no display needed).
     pub fn load(path: &std::path::Path) -> Result<Image, String> {
-        let tex = gtk::gdk::Texture::from_filename(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let tex = gtk::gdk::Texture::from_filename(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         let (w, h) = (tex.width() as usize, tex.height() as usize);
         let mut dl = gtk::gdk::TextureDownloader::new(&tex);
         dl.set_format(gtk::gdk::MemoryFormat::R8g8b8a8);
@@ -69,7 +73,8 @@ impl Image {
             &bytes,
             self.width * 4,
         );
-        tex.save_to_png(path).map_err(|e| format!("{}: {e}", path.display()))
+        tex.save_to_png(path)
+            .map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// Over black, then half size by averaging 2 × 2 boxes (odd edges are dropped).
@@ -84,7 +89,10 @@ impl Image {
         for y in 0..h {
             for x in 0..w {
                 for c in 0..3 {
-                    let s = px(2 * x, 2 * y, c) + px(2 * x + 1, 2 * y, c) + px(2 * x, 2 * y + 1, c) + px(2 * x + 1, 2 * y + 1, c);
+                    let s = px(2 * x, 2 * y, c)
+                        + px(2 * x + 1, 2 * y, c)
+                        + px(2 * x, 2 * y + 1, c)
+                        + px(2 * x + 1, 2 * y + 1, c);
                     rgba[(y * w + x) * 4 + c] = ((s + 2) / 4) as u8;
                 }
             }
@@ -122,7 +130,9 @@ pub fn max_different(width: usize) -> f64 {
 
 impl Diff {
     pub fn ok(&self) -> bool {
-        self.size_mismatch.is_none() && self.different <= max_different(self.width) && self.worst_block <= MAX_BLOCK
+        self.size_mismatch.is_none()
+            && self.different <= max_different(self.width)
+            && self.worst_block <= MAX_BLOCK
     }
 }
 
@@ -138,13 +148,23 @@ pub fn mean_abs_diff(capture: &Image, golden: &Image) -> f64 {
     }
     let mut sum = 0u64;
     let mut n = 0u64;
-    for (pa, pb) in a.rgba.as_chunks::<4>().0.iter().zip(b.rgba.as_chunks::<4>().0) {
+    for (pa, pb) in a
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.rgba.as_chunks::<4>().0)
+    {
         for (x, y) in pa[..3].iter().zip(&pb[..3]) {
             sum += u64::from(x.abs_diff(*y));
             n += 1;
         }
     }
-    if n == 0 { 0.0 } else { sum as f64 / (n as f64 * 255.0) }
+    if n == 0 {
+        0.0
+    } else {
+        sum as f64 / (n as f64 * 255.0)
+    }
 }
 
 /// `kalango-mind-app --comparar <captura.png> <ouro.png> <mapa.png> [x,y,w,h ...]`: prints the numbers as JSON (test aid).
@@ -172,13 +192,22 @@ impl Image {
     /// Over black, full size (RGBA with alpha 255).
     pub fn flatten(&self) -> Image {
         let mut rgba = vec![255u8; self.width * self.height * 4];
-        for (o, p) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(self.rgba.as_chunks::<4>().0) {
+        for (o, p) in rgba
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.rgba.as_chunks::<4>().0)
+        {
             let a = u32::from(p[3]);
             for c in 0..3 {
                 o[c] = ((u32::from(p[c]) * a + 127) / 255) as u8;
             }
         }
-        Image { width: self.width, height: self.height, rgba }
+        Image {
+            width: self.width,
+            height: self.height,
+            rgba,
+        }
     }
 }
 
@@ -209,7 +238,11 @@ pub fn compare(capture: &Image, golden: &Image) -> (Diff, Image) {
 
 /// The same, ignoring the rectangles `(x, y, w, h)` of the golden (regions the app has no data for: the graph, the
 /// confidence calculation). Masked pixels never count as different.
-pub fn compare_masked(capture: &Image, golden: &Image, masks: &[(usize, usize, usize, usize)]) -> (Diff, Image) {
+pub fn compare_masked(
+    capture: &Image,
+    golden: &Image,
+    masks: &[(usize, usize, usize, usize)],
+) -> (Diff, Image) {
     let (a, b) = (capture.flatten(), golden.flatten());
     if (a.width, a.height) != (b.width, b.height) {
         return (
@@ -217,15 +250,26 @@ pub fn compare_masked(capture: &Image, golden: &Image, masks: &[(usize, usize, u
                 different: 1.0,
                 worst_block: 1.0,
                 worst_at: (0, 0),
-                size_mismatch: Some(((capture.width, capture.height), (golden.width, golden.height))),
+                size_mismatch: Some((
+                    (capture.width, capture.height),
+                    (golden.width, golden.height),
+                )),
                 width: capture.width,
             },
             a,
         );
     }
     let (w, h) = (a.width, a.height);
-    let masked = |x: usize, y: usize| masks.iter().any(|&(mx, my, mw, mh)| x >= mx && x < mx + mw && y >= my && y < my + mh);
-    let mut map = Image { width: w, height: h, rgba: vec![0; w * h * 4] };
+    let masked = |x: usize, y: usize| {
+        masks
+            .iter()
+            .any(|&(mx, my, mw, mh)| x >= mx && x < mx + mw && y >= my && y < my + mh)
+    };
+    let mut map = Image {
+        width: w,
+        height: h,
+        rgba: vec![0; w * h * 4],
+    };
     let mut count = 0usize;
     let mut counted = 0usize;
     let mut blocks = vec![0usize; w.div_ceil(BLOCK) * h.div_ceil(BLOCK)];
@@ -240,7 +284,9 @@ pub fn compare_masked(capture: &Image, golden: &Image, masks: &[(usize, usize, u
                 continue;
             }
             counted += 1;
-            if differs(&a.rgba[i..i + 4], &b.rgba[i..i + 4]) && (!matches_near(&a, &b, x, y) || !matches_near(&b, &a, x, y)) {
+            if differs(&a.rgba[i..i + 4], &b.rgba[i..i + 4])
+                && (!matches_near(&a, &b, x, y) || !matches_near(&b, &a, x, y))
+            {
                 count += 1;
                 blocks[(y / BLOCK) * w.div_ceil(BLOCK) + x / BLOCK] += 1;
                 map.rgba[i..i + 4].copy_from_slice(&[255, 40, 60, 255]);
@@ -286,7 +332,11 @@ mod tests {
         for _ in 0..w * h {
             rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
         }
-        Image { width: w, height: h, rgba }
+        Image {
+            width: w,
+            height: h,
+            rgba,
+        }
     }
 
     #[test]

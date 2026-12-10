@@ -54,6 +54,8 @@ pub struct SearchAnswer {
     pub entities: Vec<EntityHit>,
     #[serde(rename = "trechos")]
     pub snippets: Vec<Snippet>,
+    /// Entities plus excerpts that match (the service counts beyond the page it returns).
+    pub total: Option<u64>,
 }
 
 /// What a row stands for.
@@ -157,7 +159,10 @@ fn file_stem(path: &str) -> String {
 
 /// Cuts long text at a character boundary and drops control characters (nothing from a note may steer the layout).
 pub fn shown(s: &str) -> String {
-    let clean: String = s.chars().filter(|c| !c.is_control() || *c == '\n').collect();
+    let clean: String = s
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .collect();
     if clean.chars().count() > SHOWN_MAX {
         let cut: String = clean.chars().take(SHOWN_MAX).collect();
         format!("{cut}…")
@@ -193,9 +198,19 @@ pub enum SearchPhase {
     /// Nothing typed yet.
     Idle,
     /// Asked, waiting (the old rows stay until the new answer comes).
-    Loading { query: String },
-    Done { query: String, rows: Vec<ResultRow>, ranking: String },
-    Failed { query: String, error: ApiError },
+    Loading {
+        query: String,
+    },
+    Done {
+        query: String,
+        rows: Vec<ResultRow>,
+        ranking: String,
+        total: Option<u64>,
+    },
+    Failed {
+        query: String,
+        error: ApiError,
+    },
 }
 
 impl SearchPhase {
@@ -211,6 +226,7 @@ impl SearchPhase {
                     query: query.to_owned(),
                     rows: rows(&a),
                     ranking,
+                    total: a.total,
                 }
             }
             Err(error) => SearchPhase::Failed {
@@ -249,22 +265,30 @@ pub fn error_text(e: &ApiError) -> String {
     }
 }
 
-/// "Resultados · N" header and the footer line (what the service did, said plainly).
-pub fn results_footer(rows: usize, ranking: &str) -> String {
+/// "Resultados · N" header and the footer line (what the service did, said plainly). `total` is the service's count
+/// of everything that matches.
+pub fn results_footer(rows: usize, total: Option<u64>, ranking: &str) -> String {
     let order = if ranking == "recentes" {
         tr("most recent first (the words are too common to rank)")
     } else {
         tr("by relevance")
     };
-    if rows >= SEARCH_LIMIT {
+    if total.is_some_and(|t| t > rows as u64) {
         trf(
-            "Showing the first {n}, {order}. The service does not page yet, so there may be more.",
-            &[("n", rows.to_string()), ("order", order.to_owned())],
+            "Showing the first {n} of {total}, {order}. Refine the search to see the others.",
+            &[
+                ("n", rows.to_string()),
+                ("total", total.unwrap_or_default().to_string()),
+                ("order", order.to_owned()),
+            ],
         )
     } else if rows == 1 {
         trf("One found, {order}.", &[("order", order.to_owned())])
     } else {
-        trf("{n} found, {order}.", &[("n", rows.to_string()), ("order", order.to_owned())])
+        trf(
+            "{n} found, {order}.",
+            &[("n", rows.to_string()), ("order", order.to_owned())],
+        )
     }
 }
 
@@ -282,7 +306,12 @@ pub enum Status {
 }
 
 impl Status {
-    pub const CHAIN: [Status; 4] = [Status::Record, Status::Hypothesis, Status::Fact, Status::Confirmed];
+    pub const CHAIN: [Status; 4] = [
+        Status::Record,
+        Status::Hypothesis,
+        Status::Fact,
+        Status::Confirmed,
+    ];
 
     pub fn from_key(k: &str) -> Status {
         match k {
@@ -322,9 +351,16 @@ impl Status {
     pub fn explanation(&self) -> String {
         match self {
             Status::Record => tr("What happened; it is not a claim about the world.").into(),
-            Status::Hypothesis => tr("Inferred by the model. It has no direct evidence and nobody confirmed it.").into(),
-            Status::Fact => tr("What the sources say, with direct evidence. Not yet confirmed by you.").into(),
-            Status::Confirmed => tr("Confirmed by a person. Only a person's action creates this state.").into(),
+            Status::Hypothesis => {
+                tr("Inferred by the model. It has no direct evidence and nobody confirmed it.")
+                    .into()
+            }
+            Status::Fact => {
+                tr("What the sources say, with direct evidence. Not yet confirmed by you.").into()
+            }
+            Status::Confirmed => {
+                tr("Confirmed by a person. Only a person's action creates this state.").into()
+            }
             Status::Other(_) => tr("A state this version of the screen does not know.").into(),
         }
     }
@@ -332,7 +368,11 @@ impl Status {
 
 /// The confidence meter: the fill fraction (0..1, clamped; NaN is empty) and the number in the person's format.
 pub fn meter(confidence: f64) -> (f64, String) {
-    let c = if confidence.is_finite() { confidence.clamp(0.0, 1.0) } else { 0.0 };
+    let c = if confidence.is_finite() {
+        confidence.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     (c, format!("{c:.2}").replace('.', ","))
 }
 
@@ -362,6 +402,80 @@ impl NodeKind {
     }
 }
 
+/// One evidence as `show` carries it now (`evidencias_detalhe[]`): the literal excerpt, its hash, its own
+/// provenance, weight and outside-content marks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EvidenceView {
+    /// `path#^block`, `trace:…`, `mail:…`.
+    pub reference: String,
+    /// `nota`, `rastro`, `email`, … (the service's word).
+    pub source_kind: String,
+    pub excerpt: String,
+    /// The first 12 characters of the excerpt's SHA-256.
+    pub hash_short: String,
+    pub provenance: String,
+    pub weight: f64,
+    pub taint: Vec<String>,
+    /// RFC 3339.
+    pub captured_at: String,
+}
+
+/// When the assertion holds in the world and when the engine recorded it (RFC 3339; `None` = open end).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Validity {
+    pub world_from: Option<String>,
+    pub world_to: Option<String>,
+    pub record_from: Option<String>,
+    pub record_to: Option<String>,
+}
+
+/// One version of the chain of an assertion (`versoes[]`): what it replaced, itself, what replaced it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VersionView {
+    pub id: String,
+    pub text: String,
+    /// Record time (RFC 3339).
+    pub from: String,
+    pub to: Option<String>,
+    /// `vigente`, `substituida`, `retratada`, `substitui`.
+    pub why: String,
+}
+
+/// One source in the account of the confidence (`confianca_conta.fontes[]`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AccountSource {
+    pub reference: String,
+    pub prior: f64,
+    pub support: f64,
+    pub decay: f64,
+    pub weight: f64,
+}
+
+/// The account of the confidence: the same function that wrote the number, with its inputs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Account {
+    pub sources: Vec<AccountSource>,
+    pub independent: f64,
+    pub contradiction: f64,
+    pub value: f64,
+    /// The recomputed number equals the stored one.
+    pub matches: bool,
+    pub formula: String,
+}
+
+/// A relation of the assertion (`relacoes[]`): its subject, what it replaced, what derived from it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RelationView {
+    /// `sujeito`, `objeto`, `substitui`, `substituida_por`, `deriva_de`, `origina`.
+    pub kind: String,
+    /// The other end: an id (`ent-…`, `asr-…`) or a node (`unit:12`).
+    pub target: String,
+    pub text: Option<String>,
+    pub status: Option<Status>,
+    pub confidence: Option<f64>,
+    pub taint: Vec<String>,
+}
+
 /// One assertion as `show` carries it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AssertionView {
@@ -370,8 +484,47 @@ pub struct AssertionView {
     pub status: Status,
     pub confidence: f64,
     pub taint: Vec<String>,
-    /// `path#^block`, as the service lists them (it gives no excerpt, hash or provenance per evidence yet).
+    /// `path#^block`, as the service lists them.
     pub evidence: Vec<String>,
+    pub evidence_detail: Vec<EvidenceView>,
+    pub validity: Option<Validity>,
+    pub versions: Vec<VersionView>,
+    pub account: Option<Account>,
+    pub relations: Vec<RelationView>,
+    pub scope: Option<String>,
+    pub sensitivity: Option<String>,
+    pub confirmed_by: Option<String>,
+    pub confirmed_at: Option<String>,
+    /// The pending review that waits on this assertion, if any.
+    pub review: Option<String>,
+    /// The service says the token flow can confirm it (only a fact the person typed, without outside content).
+    pub can_confirm: bool,
+}
+
+impl AssertionView {
+    /// A bare assertion (tests and rows that only carry the essentials).
+    #[cfg(test)]
+    pub fn bare(id: &str, text: &str, status: Status, confidence: f64) -> AssertionView {
+        AssertionView {
+            id: id.into(),
+            text: text.into(),
+            status,
+            confidence,
+            taint: Vec::new(),
+            evidence: Vec::new(),
+            evidence_detail: Vec::new(),
+            validity: None,
+            versions: Vec::new(),
+            account: None,
+            relations: Vec::new(),
+            scope: None,
+            sensitivity: None,
+            confirmed_by: None,
+            confirmed_at: None,
+            review: None,
+            can_confirm: false,
+        }
+    }
 }
 
 /// What `show` says about a node.
@@ -390,12 +543,18 @@ pub struct NodeView {
     pub assertions: Vec<AssertionView>,
     /// Set when the node is itself an assertion.
     pub assertion: Option<AssertionView>,
+    /// The entity's summary and who wrote it (`pessoa` or `modelo`).
+    pub summary: Option<(String, String)>,
 }
 
 fn strings(v: &Value, key: &str) -> Vec<String> {
     v.get(key)
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -403,15 +562,132 @@ fn text(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
+fn num(v: &Value, key: &str) -> f64 {
+    v.get(key).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+fn parse_evidence(v: &Value) -> Option<EvidenceView> {
+    Some(EvidenceView {
+        reference: shown(&text(v, "ref")?),
+        source_kind: text(v, "tipo_fonte").unwrap_or_default(),
+        excerpt: shown(&text(v, "trecho").unwrap_or_default()),
+        hash_short: text(v, "atalho_hash").unwrap_or_default(),
+        provenance: text(v, "procedencia").unwrap_or_default(),
+        weight: num(v, "peso"),
+        taint: strings(v, "taint"),
+        captured_at: text(v, "capturado_em").unwrap_or_default(),
+    })
+}
+
+fn parse_validity(v: &Value) -> Option<Validity> {
+    let v = v.get("validade")?;
+    let at = |a: &str, b: &str| v.get(a).and_then(|x| text(x, b));
+    Some(Validity {
+        world_from: at("mundo", "de"),
+        world_to: at("mundo", "ate"),
+        record_from: at("registro", "de"),
+        record_to: at("registro", "ate"),
+    })
+}
+
+fn parse_account(v: &Value) -> Option<Account> {
+    let a = v.get("confianca_conta")?;
+    Some(Account {
+        sources: a
+            .get("fontes")
+            .and_then(Value::as_array)
+            .map(|l| {
+                l.iter()
+                    .map(|f| AccountSource {
+                        reference: shown(&text(f, "ref").unwrap_or_default()),
+                        prior: num(f, "prior"),
+                        support: num(f, "suporte"),
+                        decay: num(f, "decaimento"),
+                        weight: num(f, "peso"),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        independent: num(a, "independentes"),
+        contradiction: num(a, "contradicao"),
+        value: num(a, "valor"),
+        matches: a.get("confere").and_then(Value::as_bool).unwrap_or(false),
+        formula: text(a, "formula").unwrap_or_default(),
+    })
+}
+
+fn parse_relation(v: &Value) -> Option<RelationView> {
+    Some(RelationView {
+        kind: text(v, "tipo")?,
+        target: text(v, "id").or_else(|| text(v, "no")).unwrap_or_default(),
+        text: text(v, "texto").map(|t| shown(&t)),
+        status: text(v, "estado").map(|k| Status::from_key(&k)),
+        confidence: v.get("confianca").and_then(Value::as_f64),
+        taint: strings(v, "taint"),
+    })
+}
+
 fn parse_assertion(v: &Value) -> Option<AssertionView> {
+    let list = |key: &str| {
+        v.get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
     Some(AssertionView {
         id: text(v, "id")?,
         text: shown(&text(v, "texto")?),
         status: Status::from_key(&text(v, "estado")?),
-        confidence: v.get("confianca").and_then(Value::as_f64).unwrap_or(0.0),
+        confidence: num(v, "confianca"),
         taint: strings(v, "taint"),
         evidence: strings(v, "evidencias").iter().map(|e| shown(e)).collect(),
+        evidence_detail: list("evidencias_detalhe")
+            .iter()
+            .filter_map(parse_evidence)
+            .collect(),
+        validity: parse_validity(v),
+        versions: list("versoes")
+            .iter()
+            .filter_map(|x| {
+                Some(VersionView {
+                    id: text(x, "id")?,
+                    text: shown(&text(x, "texto").unwrap_or_default()),
+                    from: text(x, "de").unwrap_or_default(),
+                    to: text(x, "ate"),
+                    why: text(x, "motivo").unwrap_or_default(),
+                })
+            })
+            .collect(),
+        account: parse_account(v),
+        relations: list("relacoes").iter().filter_map(parse_relation).collect(),
+        scope: text(v, "escopo"),
+        sensitivity: text(v, "sensibilidade"),
+        confirmed_by: text(v, "confirmado_por").filter(|s| !s.is_empty()),
+        confirmed_at: text(v, "confirmado_em"),
+        review: text(v, "revisao"),
+        can_confirm: v
+            .get("pode_confirmar")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
+}
+
+/// A provenance that is a word (a note) or a list (an entity aggregates its own): one line either way.
+fn provenance_text(v: &Value) -> Option<String> {
+    match v.get("procedencia")? {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Array(a) => {
+            let words: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+            (!words.is_empty()).then(|| words.join(", "))
+        }
+        _ => None,
+    }
+}
+
+/// `show` of an assertion as the typed view (the Timeline and "Why" pages read one fact).
+pub fn parse_fact(v: &Value) -> Result<AssertionView, String> {
+    parse_assertion(v)
+        .ok_or_else(|| tr("The answer of the service is not an assertion.").to_owned())
 }
 
 /// `show --json` of `target`. Anything that is not one of the three shapes is a broken answer, not a guess.
@@ -429,12 +705,13 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             kind: NodeKind::Note,
             title: shown(&file_stem(&path)),
             type_word: text(v, "tipo").unwrap_or_default(),
-            provenance: text(v, "procedencia"),
+            provenance: provenance_text(v),
             taint: strings(v, "taint"),
             flags: strings(v, "marcas"),
             aliases: Vec::new(),
             assertions: list(v),
             assertion: None,
+            summary: None,
         })
     } else if v.get("nome").is_some() {
         Ok(NodeView {
@@ -442,12 +719,15 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             kind: NodeKind::Entity,
             title: shown(&text(v, "nome").unwrap_or_default()),
             type_word: text(v, "tipo").unwrap_or_default(),
-            provenance: None,
-            taint: Vec::new(),
+            provenance: provenance_text(v),
+            taint: strings(v, "taint"),
             flags: Vec::new(),
             aliases: strings(v, "aliases").iter().map(|a| shown(a)).collect(),
             assertions: list(v),
             assertion: None,
+            summary: text(v, "resumo")
+                .filter(|r| !r.trim().is_empty())
+                .map(|r| (shown(&r), text(v, "resumo_origem").unwrap_or_default())),
         })
     } else if let Some(a) = parse_assertion(v) {
         Ok(NodeView {
@@ -461,6 +741,7 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             aliases: Vec::new(),
             assertions: Vec::new(),
             assertion: Some(a),
+            summary: None,
         })
     } else {
         Err(tr("The answer of the service is not a note, an entity or an assertion.").into())
@@ -504,7 +785,10 @@ impl NodeView {
 
     /// The count line over the assertions list.
     pub fn assertions_heading(&self) -> String {
-        trf("Assertions · {n}", &[("n", self.assertions.len().to_string())])
+        trf(
+            "Assertions · {n}",
+            &[("n", self.assertions.len().to_string())],
+        )
     }
 }
 
@@ -539,7 +823,14 @@ pub fn chips(n: &NodeView) -> Vec<crate::vm::Chip> {
         out.push(Chip::new(s.label(), s.tone()));
     }
     if let Some(p) = &n.provenance {
-        out.push(Chip::new(provenance_label(p), if n.taint.is_empty() { Tone::Neutral } else { Tone::Error }));
+        out.push(Chip::new(
+            provenance_label(p),
+            if n.taint.is_empty() {
+                Tone::Neutral
+            } else {
+                Tone::Error
+            },
+        ));
     }
     for k in n.taint_kinds() {
         out.push(Chip::new(trf("taint: {kind}", &[("kind", k)]), Tone::Error));
@@ -610,15 +901,25 @@ mod tests {
 
     #[test]
     fn footer_says_the_service_does_not_page_when_the_limit_is_hit() {
-        assert!(results_footer(SEARCH_LIMIT, "bm25").contains("page"));
-        assert!(!results_footer(3, "bm25").contains("page"));
-        assert!(results_footer(3, "recentes").contains("recent"));
+        assert!(results_footer(SEARCH_LIMIT, Some(34), "bm25").contains("of 34"));
+        assert!(!results_footer(3, Some(3), "bm25").contains(" of "));
+        assert!(results_footer(3, None, "recentes").contains("recent"));
     }
 
     #[test]
     fn epistemic_chain_order_tones_and_unknowns() {
-        assert_eq!(Status::CHAIN.iter().position(|s| *s == Status::from_key("confirmed")), Some(3));
-        assert_eq!(Status::CHAIN.iter().position(|s| *s == Status::from_key("record")), Some(0));
+        assert_eq!(
+            Status::CHAIN
+                .iter()
+                .position(|s| *s == Status::from_key("confirmed")),
+            Some(3)
+        );
+        assert_eq!(
+            Status::CHAIN
+                .iter()
+                .position(|s| *s == Status::from_key("record")),
+            Some(0)
+        );
         assert_eq!(Status::from_key("hypothesis").tone(), Tone::Warn);
         assert_eq!(Status::from_key("confirmed").tone(), Tone::Ok);
         let o = Status::from_key("promovido");
@@ -651,7 +952,9 @@ mod tests {
         assert!(n.tainted());
         assert_eq!(n.title, "Recorte");
         let c = chips(&n);
-        assert!(c.iter().any(|c| c.text.contains("web") && c.tone == Tone::Error));
+        assert!(c
+            .iter()
+            .any(|c| c.text.contains("web") && c.tone == Tone::Error));
 
         let asr = serde_json::json!({"id":"asr-9","texto":"X","estado":"hypothesis","confianca":0.4,"taint":["mail"],"evidencias":[]});
         let n = parse_show("asr-9", &asr).unwrap();
@@ -679,7 +982,10 @@ mod tests {
         assert!(shown(&long).chars().count() <= SHOWN_MAX + 1);
         assert_eq!(shown("a\u{1b}[31mb"), "a[31mb");
         // markup-looking text stays text: the screens use plain labels
-        assert_eq!(shown("<b>x</b> & <span foreground='red'>"), "<b>x</b> & <span foreground='red'>");
+        assert_eq!(
+            shown("<b>x</b> & <span foreground='red'>"),
+            "<b>x</b> & <span foreground='red'>"
+        );
     }
 
     #[test]
