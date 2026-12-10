@@ -31,11 +31,14 @@ pub enum Req {
         generation: u64,
         previewed: Previewed,
     },
-    /// `search`: the newest generation wins on the screen; queued searches are coalesced to the newest.
+    /// `search`: one page (`offset`) with the filters' switches. The newest generation wins on the screen; queued
+    /// searches are coalesced to the newest.
     Search {
         generation: u64,
         query: String,
         limit: usize,
+        offset: usize,
+        filters: Vec<String>,
     },
     /// `show` of a node, for the inspector or the detail page (each slot has its own generation).
     Show {
@@ -209,9 +212,11 @@ fn handle(r: Req) -> Resp {
             generation,
             query,
             limit,
+            offset,
+            filters,
         } => Resp::Searched {
             generation,
-            result: on_socket(|s| api::search(s, &query, limit)),
+            result: on_socket(|s| api::search_with(s, &query, limit, offset, &filters)),
             query,
         },
         Req::Show {

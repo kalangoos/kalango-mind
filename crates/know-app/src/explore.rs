@@ -2,9 +2,9 @@
 //! states, epistemic chains and inspector sections. Pure functions, tested without GTK.
 //!
 //! Everything here is DATA from the service: note text and evidence are shown as text and never interpreted
-//! (the screens use plain labels, never markup). Where the P1 does not carry a field (type/state/source/time
-//! filters, paging, the confidence calculation, full validity, per-evidence excerpt/SHA) nothing is invented:
-//! the screens say it plainly and `docs/TELAS-PEDIDOS-SERVICO.md` records the request.
+//! (the screens use plain labels, never markup). The search filters ([`Filters`]) only offer the words the service
+//! takes; what it does not filter on (outside content, the spaces a person may see) is said plainly, never faked,
+//! and `docs/TELAS-PEDIDOS-SERVICO.md` records the request.
 
 use serde_json::Value;
 
@@ -12,7 +12,7 @@ use crate::api::ApiError;
 use crate::i18n::{tr, trf};
 use crate::vm::Tone;
 
-/// How many results one search asks for (the service does not page yet).
+/// How many entities and how many excerpts one page of a search asks for ("Mostrar mais" asks for the next page).
 pub const SEARCH_LIMIT: usize = 20;
 /// The header search waits this long after the last key before asking (docs/TELAS.md §5.2).
 pub const SEARCH_DELAY_MS: u32 = 120;
@@ -56,6 +56,60 @@ pub struct SearchAnswer {
     pub snippets: Vec<Snippet>,
     /// Entities plus excerpts that match (the service counts beyond the page it returns).
     pub total: Option<u64>,
+    #[serde(rename = "total_entidades")]
+    pub total_entities: Option<u64>,
+    #[serde(rename = "total_trechos")]
+    pub total_snippets: Option<u64>,
+    /// The service stopped counting: the totals are "at least".
+    #[serde(rename = "total_aproximado")]
+    pub total_capped: bool,
+    /// Where this page starts and how long it is; the entities and the excerpts are paged side by side.
+    pub offset: usize,
+    pub limit: usize,
+}
+
+impl SearchAnswer {
+    /// Entities and excerpts loaded so far (what the service's totals count).
+    pub fn loaded(&self) -> usize {
+        self.entities.len() + self.snippets.len()
+    }
+
+    /// Where the next page starts.
+    pub fn next_offset(&self) -> usize {
+        self.offset + self.limit
+    }
+
+    /// The service has entities or excerpts beyond the pages loaded (an older service without the per-kind totals
+    /// never offers more).
+    pub fn has_more(&self) -> bool {
+        if self.limit == 0 {
+            return false;
+        }
+        let next = self.next_offset() as u64;
+        self.total_entities.is_some_and(|t| t > next)
+            || self.total_snippets.is_some_and(|t| t > next)
+    }
+
+    /// Adds the next page. An item already loaded is not repeated (the first page and the next ones may tie
+    /// differently); the totals and the position are the newest page's.
+    pub fn append(&mut self, page: SearchAnswer) {
+        for e in page.entities {
+            if !self.entities.iter().any(|x| x.entity_id == e.entity_id) {
+                self.entities.push(e);
+            }
+        }
+        for s in page.snippets {
+            if s.unit_id <= 0 || !self.snippets.iter().any(|x| x.unit_id == s.unit_id) {
+                self.snippets.push(s);
+            }
+        }
+        self.total = page.total;
+        self.total_entities = page.total_entities;
+        self.total_snippets = page.total_snippets;
+        self.total_capped = page.total_capped;
+        self.offset = page.offset;
+        self.limit = page.limit;
+    }
 }
 
 /// What a row stands for.
@@ -270,6 +324,11 @@ pub fn kind_label(kind: &str) -> String {
         "organizacao" | "organização" | "organization" => tr("Organization"),
         "dispositivo" | "device" => tr("Device"),
         "episodio" | "episódio" | "episode" => tr("Episode"),
+        "gerada" => tr("Generated note"),
+        "memoria" | "memória" => tr("Agent memory"),
+        "anexo" => tr("Attachment"),
+        "quadro" | "canvas" => tr("Canvas"),
+        "desenho" | "excalidraw" => tr("Drawing"),
         "" => tr("Item"),
         _ => {
             let w = shown(kind.trim());
@@ -357,6 +416,12 @@ pub enum SearchPhase {
         rows: Vec<ResultRow>,
         ranking: String,
         total: Option<u64>,
+        /// Entities and excerpts loaded (several excerpts of one note fold into one row).
+        loaded: usize,
+        /// The total is "at least".
+        capped: bool,
+        /// The service has a next page.
+        more: bool,
     },
     Failed {
         query: String,
@@ -378,6 +443,9 @@ impl SearchPhase {
                     rows: rows(&a),
                     ranking,
                     total: a.total,
+                    loaded: a.loaded(),
+                    capped: a.total_capped,
+                    more: a.has_more(),
                 }
             }
             Err(error) => SearchPhase::Failed {
@@ -422,30 +490,395 @@ pub fn broken_text() -> &'static str {
     tr("The engine answered something this window cannot read. Nothing was changed; try again.")
 }
 
-/// "Resultados · N" header and the footer line (what the service did, said plainly). `total` is the service's count
-/// of everything that matches.
-pub fn results_footer(rows: usize, total: Option<u64>, ranking: &str) -> String {
+/// The words of a search that found nothing while some filter narrows it.
+pub fn filtered_empty_text(query: &str) -> (String, String) {
+    (
+        tr("Nothing found with these filters").into(),
+        trf(
+            "Nothing matches “{query}” with the filters above. Widen them or clear them.",
+            &[("query", shown(query))],
+        ),
+    )
+}
+
+/// The footer line under the results (what the service did, said plainly): "Mostrando 8 de 14 · por relevância".
+/// `loaded` counts entities and excerpts, as the service's `total` does.
+pub fn results_footer(loaded: usize, total: Option<u64>, capped: bool, ranking: &str) -> String {
     let order = if ranking == "recentes" {
         tr("most recent first (the words are too common to rank)")
     } else {
         tr("by relevance")
     };
-    if total.is_some_and(|t| t > rows as u64) {
-        trf(
-            "Showing the first {n} of {total}, {order}. Refine the search to see the others.",
+    let n = loaded.to_string();
+    match total {
+        Some(t) if capped => trf(
+            "Showing {n} of more than {total} · {order}",
             &[
-                ("n", rows.to_string()),
-                ("total", total.unwrap_or_default().to_string()),
+                ("n", n),
+                ("total", t.to_string()),
                 ("order", order.to_owned()),
             ],
-        )
-    } else if rows == 1 {
-        trf("One found, {order}.", &[("order", order.to_owned())])
-    } else {
-        trf(
-            "{n} found, {order}.",
-            &[("n", rows.to_string()), ("order", order.to_owned())],
-        )
+        ),
+        Some(t) if t > loaded as u64 => trf(
+            "Showing {n} of {total} · {order}",
+            &[
+                ("n", n),
+                ("total", t.to_string()),
+                ("order", order.to_owned()),
+            ],
+        ),
+        _ if loaded == 1 => trf("One found · {order}", &[("order", order.to_owned())]),
+        _ => trf(
+            "{n} found · {order}",
+            &[("n", n), ("order", order.to_owned())],
+        ),
+    }
+}
+
+/// The number in the "Resultados" pill: the service's total when it sent one ("10000+" when it stopped counting),
+/// otherwise the rows on screen.
+pub fn results_count(total: Option<u64>, capped: bool, rows: usize) -> String {
+    match total {
+        Some(t) if capped => format!("{t}+"),
+        Some(t) => t.to_string(),
+        None => rows.to_string(),
+    }
+}
+
+// ---- filters
+
+/// A filter of the Explorer that keeps some words of a fixed list the service takes (`search --kind/--status/
+/// --source/--scope`). Every word on is the same as no filter: nothing is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Facet {
+    Kind,
+    State,
+    Source,
+    Scope,
+}
+
+/// The kinds the engine writes: notes (`nota`, `gerada`), the vault's other files (`anexo`, `quadro`, `desenho`),
+/// the entities of `remember` (`conceito` by default, `pessoa`, `projeto`) and the agent's memory (`memoria`).
+const KIND_WORDS: [&str; 9] = [
+    "nota", "pessoa", "projeto", "conceito", "gerada", "memoria", "anexo", "quadro", "desenho",
+];
+/// The epistemic states (`know_core::Status`).
+const STATE_WORDS: [&str; 4] = ["record", "hypothesis", "fact", "confirmed"];
+/// Every provenance as the service writes it (`know_core::Provenance`).
+const SOURCE_WORDS: [&str; 12] = [
+    "vault:own",
+    "vault:agent",
+    "user",
+    "agent",
+    "tool_local",
+    "external:web",
+    "external:mail",
+    "external:file",
+    "external:tool",
+    "external:paste",
+    "external:unknown",
+    "unknown",
+];
+/// The scopes the window can name. The spaces are not here: no call of the service lists them.
+const SCOPE_WORDS: [&str; 2] = ["pessoal", "compartilhado"];
+
+impl Facet {
+    pub const ALL: [Facet; 4] = [Facet::Kind, Facet::State, Facet::Source, Facet::Scope];
+
+    fn index(self) -> usize {
+        match self {
+            Facet::Kind => 0,
+            Facet::State => 1,
+            Facet::Source => 2,
+            Facet::Scope => 3,
+        }
+    }
+
+    /// The service's words, in the order the menu lists them.
+    pub fn words(self) -> &'static [&'static str] {
+        match self {
+            Facet::Kind => &KIND_WORDS,
+            Facet::State => &STATE_WORDS,
+            Facet::Source => &SOURCE_WORDS,
+            Facet::Scope => &SCOPE_WORDS,
+        }
+    }
+
+    /// The switch of `search` that takes the words.
+    pub fn switch(self) -> &'static str {
+        match self {
+            Facet::Kind => "--kind",
+            Facet::State => "--status",
+            Facet::Source => "--source",
+            Facet::Scope => "--scope",
+        }
+    }
+
+    /// For widget names (`filter-kind`, ...).
+    pub fn key(self) -> &'static str {
+        match self {
+            Facet::Kind => "kind",
+            Facet::State => "state",
+            Facet::Source => "source",
+            Facet::Scope => "scope",
+        }
+    }
+
+    pub fn title(self) -> String {
+        match self {
+            Facet::Kind => tr("Type"),
+            Facet::State => tr("State"),
+            Facet::Source => tr("Source"),
+            Facet::Scope => tr("Scope"),
+        }
+        .to_owned()
+    }
+
+    pub fn icon(self) -> Option<&'static str> {
+        match self {
+            Facet::Kind => Some("filter"),
+            Facet::Scope => Some("lock"),
+            Facet::State | Facet::Source => None,
+        }
+    }
+
+    /// One word in the person's language (the same helpers the rows and the inspector use).
+    pub fn word_label(self, word: &str) -> String {
+        match self {
+            Facet::Kind => kind_label(word),
+            Facet::State => Status::from_key(word).label(),
+            Facet::Source => provenance_label(word),
+            Facet::Scope => scope_label(word),
+        }
+    }
+
+    /// The summary when nothing is narrowed (pt-BR agrees with the noun: "todos", "todas").
+    fn all_label(self) -> String {
+        match self {
+            Facet::Kind => tr("all kinds"),
+            Facet::State => tr("all states"),
+            Facet::Source => tr("all sources"),
+            Facet::Scope => tr("all scopes"),
+        }
+        .to_owned()
+    }
+
+    /// What narrowing by this filter means, said in the menu.
+    pub fn note(self) -> String {
+        match self {
+            Facet::Kind => tr("An excerpt that is in no note (one released from the quarantine, the agent's memory) has no type: narrowing by type leaves it out."),
+            Facet::State => tr("Keeps the notes and entities with an assertion in the checked states."),
+            Facet::Source => tr("An excerpt by its own source; an entity by the source of its note or of an evidence."),
+            Facet::Scope => tr("Keeps what lives in the checked scopes; it never shows more than you may see."),
+        }
+        .to_owned()
+    }
+}
+
+/// When the engine recorded what a search finds: it filters on the moment the engine indexed an excerpt and the
+/// last update of an entity (`--since` / `--until`), not on the note's own date nor on when a fact holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Recorded {
+    #[default]
+    Any,
+    Days7,
+    Days30,
+    Months12,
+    /// Before the last 12 months.
+    Older,
+}
+
+impl Recorded {
+    pub const ALL: [Recorded; 5] = [
+        Recorded::Any,
+        Recorded::Days7,
+        Recorded::Days30,
+        Recorded::Months12,
+        Recorded::Older,
+    ];
+
+    pub fn title() -> String {
+        tr("Recorded").to_owned()
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Recorded::Any => tr("any date"),
+            Recorded::Days7 => tr("last 7 days"),
+            Recorded::Days30 => tr("last 30 days"),
+            Recorded::Months12 => tr("last 12 months"),
+            Recorded::Older => tr("over 12 months ago"),
+        }
+        .to_owned()
+    }
+
+    /// What the filter acts on, said in the menu.
+    pub fn note() -> String {
+        tr("When the engine indexed the excerpt, or last updated the entity. Not the note's own date, nor when a fact holds in the world.").to_owned()
+    }
+
+    /// The switches for `today` (days since 1970-01-01, the service reads the dates at 00:00 UTC). The windows count
+    /// today: 7 days are today and the 6 before; "over 12 months ago" ends where "last 12 months" begins.
+    pub fn args(self, today: i64) -> Vec<String> {
+        let since = |back: i64| vec!["--since".to_owned(), iso_day(today - back)];
+        match self {
+            Recorded::Any => Vec::new(),
+            Recorded::Days7 => since(6),
+            Recorded::Days30 => since(29),
+            Recorded::Months12 => since(364),
+            Recorded::Older => vec!["--until".to_owned(), iso_day(today - 365)],
+        }
+    }
+}
+
+/// Days since 1970-01-01 of a civil date (proleptic Gregorian; H. Hinnant's algorithm, as `know_core::time`).
+#[cfg(test)]
+pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (i64::from(m) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// `YYYY-MM-DD` of a day number (the inverse of [`days_from_civil`]).
+pub fn iso_day(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Today in days since 1970-01-01, UTC (the clock of the machine; the service's day starts at 00:00 UTC too).
+pub fn today() -> i64 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    secs.div_euclid(86_400)
+}
+
+/// The filters of the Explorer. Pure: the screen draws the summaries and sends [`Filters::args`] with the search.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filters {
+    /// Per facet (in [`Facet::ALL`] order), the words switched off; empty means no filter.
+    off: [Vec<&'static str>; 4],
+    recorded: Recorded,
+}
+
+impl Filters {
+    pub fn is_on(&self, f: Facet, word: &str) -> bool {
+        !self.off[f.index()].contains(&word)
+    }
+
+    pub fn on_words(&self, f: Facet) -> Vec<&'static str> {
+        f.words()
+            .iter()
+            .copied()
+            .filter(|w| self.is_on(f, w))
+            .collect()
+    }
+
+    /// Some word of `f` is off: the search is narrowed by it.
+    pub fn narrowed(&self, f: Facet) -> bool {
+        !self.off[f.index()].is_empty()
+    }
+
+    /// Nothing narrows the search.
+    pub fn is_default(&self) -> bool {
+        Facet::ALL.iter().all(|f| !self.narrowed(*f)) && self.recorded == Recorded::Any
+    }
+
+    /// Switches one word on or off; an unknown word, or switching off the last word on (that would hide
+    /// everything), changes nothing. Returns whether something changed.
+    pub fn set(&mut self, f: Facet, word: &str, on: bool) -> bool {
+        let Some(&w) = f.words().iter().find(|x| **x == word) else {
+            return false;
+        };
+        let off = &mut self.off[f.index()];
+        if on {
+            let before = off.len();
+            off.retain(|x| *x != w);
+            off.len() != before
+        } else if off.contains(&w) || off.len() + 1 >= f.words().len() {
+            false
+        } else {
+            off.push(w);
+            true
+        }
+    }
+
+    pub fn recorded(&self) -> Recorded {
+        self.recorded
+    }
+
+    /// Picks the time window. Returns whether something changed.
+    pub fn set_recorded(&mut self, r: Recorded) -> bool {
+        let changed = self.recorded != r;
+        self.recorded = r;
+        changed
+    }
+
+    /// Every word of `f` on again. Returns whether something changed.
+    pub fn clear(&mut self, f: Facet) -> bool {
+        let was = self.narrowed(f);
+        self.off[f.index()].clear();
+        was
+    }
+
+    /// Nothing narrows any more.
+    pub fn clear_all(&mut self) {
+        *self = Filters::default();
+    }
+
+    /// The value on the filter's button: "todos" / "todas", or "3 de 4" (`compact`: nothing, or "3").
+    pub fn summary(&self, f: Facet, compact: bool) -> String {
+        if !self.narrowed(f) {
+            return if compact {
+                String::new()
+            } else {
+                f.all_label()
+            };
+        }
+        let n = self.on_words(f).len().to_string();
+        if compact {
+            n
+        } else {
+            trf(
+                "{n} of {m}",
+                &[("n", n), ("m", f.words().len().to_string())],
+            )
+        }
+    }
+
+    /// The value on the time button (`compact`: nothing when it does not narrow).
+    pub fn recorded_summary(&self, compact: bool) -> String {
+        if compact && self.recorded == Recorded::Any {
+            String::new()
+        } else {
+            self.recorded.label()
+        }
+    }
+
+    /// The switches of `search` (`--kind nota,pessoa --status fact --since 2026-12-04`); nothing for what does not
+    /// narrow.
+    pub fn args(&self, today: i64) -> Vec<String> {
+        let mut a = Vec::new();
+        for f in Facet::ALL {
+            if self.narrowed(f) {
+                a.push(f.switch().to_owned());
+                a.push(self.on_words(f).join(","));
+            }
+        }
+        a.extend(self.recorded.args(today));
+        a
     }
 }
 
@@ -726,6 +1159,21 @@ pub struct NodeView {
     /// The service's scope and sensitivity words, when it sends them.
     pub scope: Option<String>,
     pub sensitivity: Option<String>,
+    /// Set when the node is one text excerpt (`unit:<id>`); its text is in `summary`.
+    pub excerpt: Option<ExcerptInfo>,
+}
+
+/// Where an excerpt lives and what the engine did with it (`show unit:<id>`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExcerptInfo {
+    /// `path#^block` of its note; `None` when it was said to the engine, not read from a note.
+    pub place: Option<String>,
+    /// When the engine indexed it (RFC 3339).
+    pub recorded_at: Option<String>,
+    /// Whether facts may be drawn from it.
+    pub in_facts: Option<bool>,
+    /// The service cut a long text.
+    pub cut: bool,
 }
 
 fn strings(v: &Value, key: &str) -> Vec<String> {
@@ -889,6 +1337,20 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             Some(p) => file_stem(p),
             None => note_title(&text(v, "titulo").unwrap_or_default()),
         };
+        let excerpt = ExcerptInfo {
+            place: place
+                .as_ref()
+                .map(|p| match text(v, "bloco").filter(|b| !b.is_empty()) {
+                    Some(b) => shown(&format!("{p}#^{b}")),
+                    None => shown(p),
+                }),
+            recorded_at: text(v, "criado_em").filter(|t| !t.is_empty()),
+            in_facts: v.get("em_fatos").and_then(Value::as_bool),
+            cut: v
+                .get("trecho_cortado")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        };
         return Ok(NodeView {
             target: target.to_owned(),
             kind: NodeKind::Excerpt,
@@ -905,6 +1367,7 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
                 .map(|t| (shown(&t), String::new())),
             scope,
             sensitivity,
+            excerpt: Some(excerpt),
         });
     }
     if v.get("caminho").is_some() {
@@ -923,6 +1386,7 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             summary: None,
             scope,
             sensitivity,
+            excerpt: None,
         })
     } else if v.get("nome").is_some() {
         Ok(NodeView {
@@ -941,6 +1405,7 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
                 .map(|r| (shown(&r), text(v, "resumo_origem").unwrap_or_default())),
             scope,
             sensitivity,
+            excerpt: None,
         })
     } else if let Some(a) = parse_assertion(v) {
         Ok(NodeView {
@@ -957,6 +1422,7 @@ pub fn parse_show(target: &str, v: &Value) -> Result<NodeView, String> {
             summary: None,
             scope,
             sensitivity,
+            excerpt: None,
         })
     } else {
         Err(tr("The answer of the service is not a note, an entity or an assertion.").into())
@@ -1055,10 +1521,12 @@ pub fn chips(n: &NodeView) -> Vec<crate::vm::Chip> {
         ));
     }
     for k in n.taint_kinds() {
-        out.push(Chip::new(
+        let mut c = Chip::new(
             trf("taint: {kind}", &[("kind", taint_kind_label(&k))]),
             Tone::Error,
-        ));
+        );
+        c.icon = Some("alert");
+        out.push(c);
     }
     // the design's "Trabalho · comum": where it may be read, and how careful to be with it
     if let Some(sc) = &n.scope {
@@ -1140,6 +1608,19 @@ mod tests {
         assert_eq!(n.kind, NodeKind::Excerpt);
         assert_eq!(n.scope.as_deref(), Some("pessoal"));
         assert_eq!(n.summary.as_ref().map(|s| s.0.as_str()), Some("texto"));
+        assert_eq!(n.excerpt.as_ref().and_then(|e| e.place.clone()), None);
+        // an excerpt of a note says where it lives, when it was indexed and whether facts come from it
+        let v = serde_json::json!({"unit_id":86,"trecho":"O resto\u{202E} do post.","caminho":"Projetos/Colado.md",
+            "bloco":"c-1","criado_em":"2026-12-10T18:18:23Z","em_fatos":true,"trecho_cortado":true,
+            "procedencia":"external:web","taint":["web"]});
+        let n = parse_show("unit:86", &v).unwrap();
+        assert_eq!(n.title, "Colado");
+        assert_eq!(n.summary.as_ref().unwrap().0, "O resto do post.");
+        let e = n.excerpt.unwrap();
+        assert_eq!(e.place.as_deref(), Some("Projetos/Colado.md#^c-1"));
+        assert_eq!(e.recorded_at.as_deref(), Some("2026-12-10T18:18:23Z"));
+        assert_eq!(e.in_facts, Some(true));
+        assert!(e.cut);
     }
 
     #[test]
@@ -1192,10 +1673,146 @@ mod tests {
     }
 
     #[test]
-    fn footer_says_the_service_does_not_page_when_the_limit_is_hit() {
-        assert!(results_footer(SEARCH_LIMIT, Some(34), "bm25").contains("of 34"));
-        assert!(!results_footer(3, Some(3), "bm25").contains(" of "));
-        assert!(results_footer(3, None, "recentes").contains("recent"));
+    fn footer_and_pill_say_what_was_loaded_of_the_services_total() {
+        assert_eq!(
+            results_footer(8, Some(14), false, "bm25"),
+            "Showing 8 of 14 · by relevance"
+        );
+        assert!(results_footer(40, Some(10_000), true, "bm25").contains("more than 10000"));
+        assert!(!results_footer(3, Some(3), false, "bm25").contains(" of "));
+        assert!(results_footer(3, None, false, "recentes").contains("recent"));
+        assert_eq!(results_count(Some(14), false, 8), "14");
+        assert_eq!(results_count(Some(10_000), true, 8), "10000+");
+        assert_eq!(results_count(None, false, 8), "8");
+    }
+
+    fn page(json: &str) -> SearchAnswer {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn pages_append_without_repeating_and_stop_at_the_totals() {
+        let mut a = page(
+            r#"{"total":5,"total_entidades":1,"total_trechos":4,"offset":0,"limit":2,
+                "entidades":[{"entity_id":"ent-1","name":"A","kind":"nota"}],
+                "trechos":[{"unit_id":1,"snippet":"a"},{"unit_id":2,"snippet":"b"}]}"#,
+        );
+        assert_eq!(a.loaded(), 3);
+        assert!(a.has_more());
+        assert_eq!(a.next_offset(), 2);
+        // the next page ties differently and repeats unit 2: it is not listed twice
+        a.append(page(
+            r#"{"total":5,"total_entidades":1,"total_trechos":4,"offset":2,"limit":2,
+                "trechos":[{"unit_id":2,"snippet":"b"},{"unit_id":3,"snippet":"c"}]}"#,
+        ));
+        assert_eq!(a.snippets.len(), 3);
+        assert_eq!(a.offset, 2);
+        assert!(
+            !a.has_more(),
+            "4 excerpts and 1 entity fit in offset 2 + limit 2"
+        );
+        let p = SearchPhase::from_answer("x", Ok(a));
+        assert!(matches!(
+            p,
+            SearchPhase::Done {
+                loaded: 4,
+                more: false,
+                total: Some(5),
+                ..
+            }
+        ));
+        // an older service without per-kind totals never offers more
+        assert!(!page(r#"{"total":50,"trechos":[{"unit_id":1}]}"#).has_more());
+    }
+
+    #[test]
+    fn filters_send_nothing_until_they_narrow_and_never_hide_everything() {
+        let mut f = Filters::default();
+        assert!(f.is_default());
+        assert!(f.args(days_from_civil(2026, 12, 10)).is_empty());
+        assert_eq!(f.summary(Facet::Kind, false), "all kinds");
+        assert_eq!(f.summary(Facet::Kind, true), "");
+        assert!(f.set(Facet::State, "record", false));
+        assert!(!f.set(Facet::State, "record", false), "already off");
+        assert!(
+            !f.set(Facet::State, "promovido", false),
+            "not a word of the service"
+        );
+        assert_eq!(f.summary(Facet::State, false), "3 of 4");
+        assert_eq!(f.summary(Facet::State, true), "3");
+        assert_eq!(
+            f.args(0),
+            vec![
+                "--status".to_owned(),
+                "hypothesis,fact,confirmed".to_owned()
+            ]
+        );
+        // switching every word off would hide everything: the last one stays on
+        assert!(f.set(Facet::Scope, "compartilhado", false));
+        assert!(!f.set(Facet::Scope, "pessoal", false));
+        assert_eq!(f.on_words(Facet::Scope), vec!["pessoal"]);
+        // every word on again is no filter at all
+        assert!(f.set(Facet::Scope, "compartilhado", true));
+        assert!(!f.narrowed(Facet::Scope));
+        assert!(f.clear(Facet::State));
+        assert!(f.is_default());
+        f.set(Facet::Source, "external:web", false);
+        assert!(f.set_recorded(Recorded::Days7));
+        assert!(!f.set_recorded(Recorded::Days7));
+        f.clear_all();
+        assert!(f.is_default());
+    }
+
+    #[test]
+    fn every_filter_word_has_words_for_the_person() {
+        for f in Facet::ALL {
+            assert!(!f.title().is_empty());
+            assert!(!f.note().is_empty());
+            for w in f.words() {
+                let l = f.word_label(w);
+                assert!(!l.is_empty() && l != *w, "{f:?} {w} → {l}");
+                assert!(!l.contains("Other"), "{f:?} {w} → {l}");
+            }
+        }
+        assert_eq!(Facet::Kind.word_label("gerada"), "Generated note");
+        assert_eq!(
+            Facet::Source.word_label("external:paste"),
+            "From outside (pasted)"
+        );
+        assert_eq!(Facet::State.word_label("record"), "Record");
+        assert_eq!(Facet::Scope.word_label("compartilhado"), "Shared");
+        for r in Recorded::ALL {
+            assert!(!r.label().is_empty());
+        }
+    }
+
+    #[test]
+    fn time_presets_are_dates_the_service_reads() {
+        let today = days_from_civil(2026, 12, 10);
+        assert_eq!(iso_day(today), "2026-12-10");
+        assert_eq!(iso_day(0), "1970-01-01");
+        assert_eq!(
+            days_from_civil(2024, 3, 1) - days_from_civil(2024, 2, 28),
+            2
+        );
+        assert_eq!(Recorded::Any.args(today), Vec::<String>::new());
+        assert_eq!(Recorded::Days7.args(today), vec!["--since", "2026-12-04"]);
+        assert_eq!(Recorded::Days30.args(today), vec!["--since", "2026-11-11"]);
+        assert_eq!(
+            Recorded::Months12.args(today),
+            vec!["--since", "2025-12-11"]
+        );
+        // "over 12 months ago" ends the day before "last 12 months" begins
+        assert_eq!(Recorded::Older.args(today), vec!["--until", "2025-12-10"]);
+        let mut f = Filters::default();
+        f.set_recorded(Recorded::Days7);
+        f.set(Facet::Kind, "memoria", false);
+        let a = f.args(today);
+        assert_eq!(a[0], "--kind");
+        assert!(!a[1].contains("memoria") && a[1].contains("nota"));
+        assert_eq!(&a[2..], ["--since", "2026-12-04"]);
+        assert_eq!(f.recorded_summary(true), "last 7 days");
+        assert_eq!(Filters::default().recorded_summary(true), "");
     }
 
     #[test]
