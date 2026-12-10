@@ -43,6 +43,36 @@ pub type OpenDetail = Rc<dyn Fn(String, Trail)>;
 /// Below this window width the list column gives way (the cards of the middle tab carry the same rows).
 const COMPACT_BELOW: i32 = 1000;
 
+/// The results column shows beside the graph only: with the "Lista" tab on, its cards are the same rows with more
+/// detail (the line under them keeps the count and the order), and on a narrow or short window it gives way.
+fn results_column_visible(layout: Layout, width: i32, graph_tab: bool) -> bool {
+    layout == Layout::Wide && width >= COMPACT_BELOW && graph_tab
+}
+
+/// A title of the inspector's blocks, in capitals as the design writes them ("AFIRMAÇÕES · 9", "PROCEDÊNCIA").
+fn section_label(text: &str) -> gtk::Label {
+    label(&text.to_uppercase(), &["block-label"])
+}
+
+/// Keys and values in two aligned columns (the design's "Validade": "Tempo do mundo  desde …").
+fn kv_grid(name: &str, rows: &[(String, String)]) -> gtk::Grid {
+    let g = gtk::Grid::new();
+    g.set_widget_name(name);
+    g.set_column_spacing(14);
+    g.set_row_spacing(4);
+    for (i, (k, v)) in rows.iter().enumerate() {
+        let key = label(k, &["kv-key"]);
+        key.set_valign(gtk::Align::Start);
+        g.attach(&key, 0, i as i32, 1, 1);
+        let value = widgets::wrapping(v, &["kv-value"]);
+        value.set_selectable(true);
+        value.set_hexpand(true);
+        value.set_max_width_chars(1);
+        g.attach(&value, 1, i as i32, 1, 1);
+    }
+    g
+}
+
 enum Inspected {
     Nothing,
     Loading,
@@ -89,6 +119,8 @@ pub struct Browse {
     inspector_foot: gtk::Box,
     /// The inspector's buttons ("Por quê?" first), laid out again when the window changes width.
     foot: RefCell<Vec<gtk::Button>>,
+    /// Why "Por que você acredita nisso?" is off for the node in the inspector (written, not only a tooltip).
+    why_note: gtk::Label,
     /// The node in the inspector carries outside content.
     node_tainted: Cell<bool>,
     phase: RefCell<SearchPhase>,
@@ -483,6 +515,11 @@ impl Browse {
         inspector_foot.add_css_class("inspector-foot");
         inspector_foot.set_widget_name("inspector-foot");
         inspector_col.append(&inspector_foot);
+        let why_note = widgets::wrapping("", &["t11", "muted"]);
+        why_note.set_widget_name("why-note");
+        // a long reason wraps inside the column instead of widening it
+        why_note.set_max_width_chars(1);
+        why_note.set_visible(false);
 
         root.append(&list_col);
         root.append(&center);
@@ -508,6 +545,7 @@ impl Browse {
             inspector,
             inspector_foot,
             foot: RefCell::new(Vec::new()),
+            why_note,
             node_tainted: Cell::new(false),
             phase: RefCell::new(SearchPhase::Idle),
             rows: RefCell::new(Vec::new()),
@@ -525,7 +563,20 @@ impl Browse {
         me.render_inspector();
         me.set_layout(Layout::Wide);
         me.render_filters();
+        {
+            // the results column follows the tab: beside the graph, never twice beside the cards of the list
+            let w = Rc::downgrade(&me);
+            me.stack.connect_visible_child_name_notify(move |_| {
+                if let Some(me) = w.upgrade() {
+                    me.set_layout(me.layout.get());
+                }
+            });
+        }
         me
+    }
+
+    fn graph_tab(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("graph")
     }
 
     pub fn set_layout(&self, l: Layout) {
@@ -536,8 +587,11 @@ impl Browse {
         } else {
             gtk::Orientation::Horizontal
         });
-        self.list_col
-            .set_visible(!narrow && self.width.get() >= COMPACT_BELOW);
+        self.list_col.set_visible(results_column_visible(
+            l,
+            self.width.get(),
+            self.graph_tab(),
+        ));
         self.inspector_col.set_hexpand(narrow);
         self.list_col.set_hexpand(false);
         self.inspector_col.set_vexpand(narrow);
@@ -849,6 +903,7 @@ impl Browse {
         self.sync_inspector_frame();
         widgets::clear(&self.inspector);
         self.foot.borrow_mut().clear();
+        self.why_note.set_visible(false);
         self.arrange_foot();
         match &*self.inspected.borrow() {
             Inspected::Nothing => self.inspector.append(&state_block(
@@ -892,7 +947,7 @@ impl Browse {
         head.append(&col);
         self.inspector.append(&head);
 
-        let chips = explore::chips(n);
+        let chips = explore::inspector_chips(n);
         if !chips.is_empty() {
             // chips keep their own width and wrap (a FlowBox would spread them over columns)
             let row = wrap_row(6, 6);
@@ -912,8 +967,7 @@ impl Browse {
             self.excerpt_blocks(n);
         } else if let Some((text, origin)) = &n.summary {
             // an entity's summary (the design's "Resumo" box) and who wrote it
-            self.inspector
-                .append(&label(tr("Summary"), &["block-label"]));
+            self.inspector.append(&section_label(tr("Summary")));
             let b = vbox(8);
             b.add_css_class("state-box");
             b.set_widget_name("inspector-summary");
@@ -929,23 +983,21 @@ impl Browse {
             self.inspector.append(&b);
         }
         if let Some(a) = &n.assertion {
-            self.inspector
-                .append(&label(tr("Summary"), &["block-label"]));
+            self.inspector.append(&section_label(tr("Summary")));
             self.inspector.append(&widgets::wrapping(&a.text, &["t12"]));
             self.inspector.append(&parts::chain(&a.status));
             self.inspector
                 .append(&parts::meter(&a.status, a.confidence));
         }
         if !n.aliases.is_empty() {
-            self.inspector
-                .append(&label(tr("Also called"), &["block-label"]));
+            self.inspector.append(&section_label(tr("Also called")));
             self.inspector
                 .append(&widgets::wrapping(&n.aliases.join(" · "), &["t12"]));
         }
         // an excerpt has no assertions of its own (`show unit:` lists none): no empty "Afirmações · 0" for it
         if n.assertion.is_none() && n.kind != NodeKind::Excerpt {
             self.inspector
-                .append(&label(&n.assertions_heading(), &["block-label"]));
+                .append(&section_label(&n.assertions_heading()));
             if n.assertions.is_empty() {
                 self.inspector.append(&widgets::wrapping(
                     tr("Nothing is asserted about this yet."),
@@ -961,10 +1013,10 @@ impl Browse {
             }
         }
         if let Some(a) = &n.assertion {
-            self.inspector.append(&label(
-                &trf("Evidence · {n}", &[("n", a.evidence.len().to_string())]),
-                &["block-label"],
-            ));
+            self.inspector.append(&section_label(&trf(
+                "Evidence · {n}",
+                &[("n", a.evidence.len().to_string())],
+            )));
             if a.evidence_detail.is_empty() {
                 for (i, e) in a.evidence.iter().enumerate() {
                     self.inspector.append(&parts::evidence_card(i, e));
@@ -975,6 +1027,25 @@ impl Browse {
                 }
             }
         }
+        if let Some(line) = explore::quarantine_line(n) {
+            // the design's "1 trecho foi para a quarentena": the count the service gives, and the way there
+            let q = gtk::Button::new();
+            q.add_css_class("arow");
+            q.set_widget_name("inspector-quarantine");
+            let row = hbox(8);
+            row.append(&icon("shield", 13, &["error-fg"]));
+            let l = widgets::wrapping(&line, &["t12"]);
+            l.set_hexpand(true);
+            l.set_max_width_chars(1);
+            row.append(&l);
+            row.append(&icon("right", 12, &["muted"]));
+            q.set_child(Some(&row));
+            let ctx = self.ctx.clone();
+            q.connect_clicked(move |_| ctx.go(super::Section::Quarantine));
+            self.inspector.append(&q);
+        }
+        self.validity_block(n);
+        self.provenance_block(n);
         let detail = button(tr("Open detail"), Kind::Secondary);
         detail.set_widget_name("btn-detail");
         let target = n.target.clone();
@@ -989,21 +1060,19 @@ impl Browse {
         let mut foot = Vec::new();
         let why = button(tr("Why do you believe this?"), Kind::Primary);
         why.set_widget_name("btn-why");
-        let ctx = self.ctx.clone();
-        let fact = n
-            .assertion
-            .as_ref()
-            .map(|a| a.id.clone())
-            .or_else(|| n.assertions.first().map(|a| a.id.clone()));
-        why.set_sensitive(fact.is_some());
-        if fact.is_none() {
-            why.set_tooltip_text(Some(tr("Nothing is asserted about this yet.")));
-        }
-        why.connect_clicked(move |_| {
-            if let Some(f) = &fact {
-                ctx.open_fact(super::Section::Why, f);
+        // the "why" page is one assertion's: only an assertion opens it (its rows above open their own)
+        match explore::why_target(n) {
+            explore::WhyTarget::Fact(fact) => {
+                let ctx = self.ctx.clone();
+                why.connect_clicked(move |_| ctx.open_fact(super::Section::Why, &fact));
             }
-        });
+            explore::WhyTarget::Off(reason) => {
+                why.set_sensitive(false);
+                why.set_tooltip_text(Some(&reason));
+                self.why_note.set_text(&reason);
+                self.why_note.set_visible(true);
+            }
+        }
         foot.push(why);
         for a in explore::actions(n) {
             foot.push(match a {
@@ -1022,6 +1091,7 @@ impl Browse {
         for b in foot.iter() {
             widgets::detach(b);
         }
+        widgets::detach(&self.why_note);
         widgets::clear(&self.inspector_foot);
         let Some((why, actions)) = foot.split_first() else {
             return;
@@ -1044,10 +1114,13 @@ impl Browse {
         let row = hbox(8);
         row.set_widget_name("inspector-actions");
         row.set_homogeneous(true);
+        // the reason a disabled "Por quê?" is off sits right by it: under it when wide, over the row when narrow
         if narrow {
+            self.inspector_foot.append(&self.why_note);
             row.append(why);
         } else {
             self.inspector_foot.append(why);
+            self.inspector_foot.append(&self.why_note);
         }
         for b in actions {
             row.append(b);
@@ -1055,12 +1128,60 @@ impl Browse {
         self.inspector_foot.append(&row);
     }
 
+    /// "Validade": world time and record time of an assertion. An entity, a note or an excerpt has none in the
+    /// service: the block says so and why, instead of vanishing.
+    fn validity_block(&self, n: &NodeView) {
+        let head = hbox(8);
+        head.set_widget_name("inspector-validity");
+        head.append(&section_label(tr("Validity")));
+        match explore::validity_rows(n) {
+            Ok(rows) => {
+                self.inspector.append(&head);
+                self.inspector
+                    .append(&kv_grid("inspector-validity-rows", &rows));
+            }
+            Err(reason) => {
+                let soon = kit::soon_chip(&reason);
+                soon.set_valign(gtk::Align::Center);
+                head.append(&soon);
+                self.inspector.append(&head);
+                let why = widgets::wrapping(&reason, &["t11", "muted"]);
+                why.set_widget_name("inspector-validity-why");
+                why.set_max_width_chars(1);
+                self.inspector.append(&why);
+            }
+        }
+    }
+
+    /// "Procedência": where the node's content came from, one chip per provenance the service gives (the person's
+    /// vault, an agent, a tool, outside content in coral).
+    fn provenance_block(&self, n: &NodeView) {
+        self.inspector.append(&section_label(tr("Provenance")));
+        let words = n.provenance_words();
+        if words.is_empty() {
+            let l = widgets::wrapping(
+                tr("The service does not say where this came from."),
+                &["t11", "muted"],
+            );
+            l.set_max_width_chars(1);
+            self.inspector.append(&l);
+            return;
+        }
+        let row = wrap_row(6, 6);
+        row.set_widget_name("inspector-provenance");
+        for w in &words {
+            let mut c = parts::provenance_chip(w);
+            c.text = explore::provenance_label(w);
+            row.append(&chip(&c));
+        }
+        self.inspector.append(&row);
+    }
+
     /// The body of an excerpt (`unit:<id>`): its text, where it lives, when the engine indexed it and whether facts
     /// come from it.
     fn excerpt_blocks(&self, n: &NodeView) {
         let info = n.excerpt.clone().unwrap_or_default();
-        self.inspector
-            .append(&label(tr("Excerpt"), &["block-label"]));
+        self.inspector.append(&section_label(tr("Excerpt")));
         let b = vbox(6);
         b.add_css_class("state-box");
         b.set_widget_name("inspector-excerpt");
@@ -1345,5 +1466,22 @@ impl Browse {
             }
         });
         b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_results_column_never_repeats_the_list_cards() {
+        // beside the graph, on a wide window with room for it
+        assert!(results_column_visible(Layout::Wide, 1640, true));
+        // the "Lista" tab: its cards are the same rows, so the column gives way
+        assert!(!results_column_visible(Layout::Wide, 1640, false));
+        // short of room or narrow: never
+        assert!(!results_column_visible(Layout::Wide, 900, true));
+        assert!(!results_column_visible(Layout::Narrow, 480, true));
+        assert!(!results_column_visible(Layout::Narrow, 480, false));
     }
 }

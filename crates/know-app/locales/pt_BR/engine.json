@@ -28,5 +28,7 @@
  "The window does not start the engine as root: open it as your own user.": "A janela não liga o motor como root: abra como o seu próprio usuário.",
  "Try again": "Tentar de novo",
  "Without the engine, the graph does not load": "Sem o motor, o grafo não carrega",
- "What answers at the engine's address is not your own engine (it belongs to another user or runs among the agents), so the window sent it nothing.": "O que atende no endereço do motor não é o seu próprio motor (é de outro usuário ou roda entre os agentes), então a janela não enviou nada a ele."
+ "What answers at the engine's address is not your own engine (it belongs to another user or runs among the agents), so the window sent it nothing.": "O que atende no endereço do motor não é o seu próprio motor (é de outro usuário ou roda entre os agentes), então a janela não enviou nada a ele.",
+ "Starting the engine…": "Ligando o motor…",
+ "It did not start: {reason}": "Não consegui ligar: {reason}"
 }
