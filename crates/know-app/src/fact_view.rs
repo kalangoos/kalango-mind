@@ -110,6 +110,18 @@ pub struct Lanes {
     pub ticks: Vec<(f64, String)>,
 }
 
+impl Lanes {
+    /// Where `t` falls on the axis (0..1).
+    pub fn at(&self, t: i64) -> f64 {
+        frac(t, self.from, self.to)
+    }
+
+    /// The time at a fraction of the axis (a click on it).
+    pub fn time(&self, f: f64) -> i64 {
+        self.from + ((self.to - self.from) as f64 * f.clamp(0.0, 1.0)).round() as i64
+    }
+}
+
 fn frac(t: i64, from: i64, to: i64) -> f64 {
     if to <= from {
         return 0.0;
@@ -317,6 +329,8 @@ mod tests {
         assert!(l.today > l.record[1].start && l.today < 1.0);
         assert!(!l.ticks.is_empty());
         assert!(l.record[1].text.contains("Orla"));
+        let mid = l.time(0.5);
+        assert!((l.at(mid) - 0.5).abs() < 1e-6);
     }
 
     #[test]

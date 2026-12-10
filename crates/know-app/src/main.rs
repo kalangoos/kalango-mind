@@ -1,7 +1,8 @@
 //! Kalango Mind's window: a thin client of the `kalango-knowd` service (it never opens the database; closing the
 //! window stops nothing). See docs/TELAS.md.
 //!
-//! `kalango-mind-app [--section explorer|review|timeline|vault|context|permissions|quarantine|forget|settings]`.
+//! `kalango-mind-app [--section explorer|review|timeline|why|vault|context|permissions|quarantine|forget|settings]
+//! [--fact <asr-…>]` (`--fact` opens that fact: its detail in the Explorer, or the timeline / why pages).
 //! For development and the screenshots: `KALANGO_MIND_TAMANHO=1400x790` (window size), `KALANGO_MIND_TEMA=claro|escuro`,
 //! `KALANGO_MIND_KNOWD` (the `kalango-knowd` to start), `KALANGO_MIND_SONDA_S` (probe period),
 //! `KALANGO_MIND_CAPTURA=<png>` (draw the window to a file and quit), `KALANGO_MIND_DEBUG_WIDTH=1`.
@@ -43,14 +44,22 @@ use gtk::prelude::*;
 fn main() -> gtk::glib::ExitCode {
     let mut args = std::env::args().skip(1);
     let mut section: Option<ui::Section> = None;
+    let mut fact: Option<String> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--section" => {
                 let Some(s) = args.next().and_then(|k| ui::Section::from_key(&k)) else {
-                    eprintln!("kalango-mind-app: --section pede um de: explorer review timeline vault context permissions quarantine forget settings");
+                    eprintln!("kalango-mind-app: --section pede um de: explorer review timeline why vault context permissions quarantine forget settings");
                     return gtk::glib::ExitCode::FAILURE;
                 };
                 section = Some(s);
+            }
+            "--fact" => {
+                let Some(f) = args.next().filter(|f| !f.is_empty() && f.len() <= 200) else {
+                    eprintln!("kalango-mind-app: --fact pede o id de um fato (asr-…)");
+                    return gtk::glib::ExitCode::FAILURE;
+                };
+                fact = Some(f);
             }
             "--comparar" => {
                 let (Some(c), Some(g), Some(m)) = (args.next(), args.next(), args.next()) else {
@@ -74,7 +83,7 @@ fn main() -> gtk::glib::ExitCode {
                 };
             }
             "--help" | "-h" => {
-                println!("kalango-mind-app [--section <seção>]");
+                println!("kalango-mind-app [--section <seção>] [--fact <asr-…>]");
                 return gtk::glib::ExitCode::SUCCESS;
             }
             other => {
@@ -99,7 +108,7 @@ fn main() -> gtk::glib::ExitCode {
             w.present();
             return;
         }
-        let win = ui::build(app, section);
+        let win = ui::build(app, section, fact.clone());
         capture::schedule(&win);
     });
     app.run_with_args::<&str>(&[])

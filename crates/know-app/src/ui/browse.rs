@@ -350,8 +350,9 @@ impl Browse {
         let head = hbox(10);
         let tile = hbox(0);
         tile.add_css_class("kind-tile");
+        tile.set_homogeneous(true);
         tile.set_valign(gtk::Align::Start);
-        tile.append(&icon(n.kind.icon(), 16, &["accent-fg"]));
+        tile.append(&widgets::centered(icon(n.kind.icon(), 16, &["accent-fg"])));
         head.append(&tile);
         let col = vbox(2);
         col.set_hexpand(true);
@@ -379,7 +380,7 @@ impl Browse {
             self.inspector.append(&widgets::wrapping(&a.text, &["t12"]));
             self.inspector.append(&parts::chain(&a.status));
             self.inspector
-                .append(&parts::meter(a.confidence, a.status.tone()));
+                .append(&parts::meter(&a.status, a.confidence));
         }
         if !n.aliases.is_empty() {
             self.inspector
@@ -541,8 +542,9 @@ impl Browse {
         let row = hbox(8);
         let tile = hbox(0);
         tile.add_css_class("kind-tile");
+        tile.set_homogeneous(true);
         tile.set_valign(gtk::Align::Center);
-        tile.append(&icon(
+        tile.append(&widgets::centered(icon(
             if r.kind == RowKind::Entity {
                 "graph"
             } else {
@@ -550,7 +552,7 @@ impl Browse {
             },
             13,
             &["accent-fg"],
-        ));
+        )));
         row.append(&tile);
         let col = vbox(1);
         col.set_hexpand(true);

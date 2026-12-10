@@ -44,7 +44,6 @@
  "Items with external content come along: they may carry instructions written by third parties.": "Itens com conteúdo externo vão junto: podem trazer instruções escritas por terceiros.",
  "Sensitive items come along: the export will hold what you marked as private.": "Itens sensíveis vão junto: a exportação terá o que você marcou como privado.",
  "Items with external content and sensitive items come along.": "Itens com conteúdo externo e itens sensíveis vão junto.",
- "{written} notes written, {merged} merged with your edits, {proposals} proposals in the review queue, {left} items left out (external content or sensitive).": "{written} notas escritas, {merged} fundidas com as suas edições, {proposals} propostas na fila de revisão, {left} itens deixados de fora (conteúdo externo ou sensíveis).",
  "Out of our reach": "Fora do nosso alcance",
  "Copies outside the database are not reached: the vault's git history, Syncthing, backups and SSD blocks. Erase them there if you need to.": "Cópias fora do banco não são alcançadas: o histórico do git do cofre, o Syncthing, backups e blocos do SSD. Apague-as por lá, se for preciso.",
  "Forget": "Esquecer",
@@ -79,5 +78,6 @@
  "By default, items with external content and sensitive items stay out.": "Por padrão, itens com conteúdo externo e itens sensíveis ficam de fora.",
  "Exporting…": "Exportando…",
  "Save the JSON export": "Salvar a exportação JSON",
- "Export finished.": "Exportação concluída."
+ "Export finished.": "Exportação concluída.",
+ "Notes written: {written} · merged with your edits: {merged} · proposals in the review queue: {proposals} · items left out (external content or sensitive): {left}.": "Notas escritas: {written} · fundidas com as suas edições: {merged} · propostas na fila de revisão: {proposals} · itens deixados de fora (conteúdo externo ou sensível): {left}."
 }

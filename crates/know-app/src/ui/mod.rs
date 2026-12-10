@@ -271,7 +271,11 @@ fn probe_interval() -> u32 {
         .unwrap_or(5)
 }
 
-pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::ApplicationWindow {
+pub fn build(
+    app: &gtk::Application,
+    start: Option<Section>,
+    fact: Option<String>,
+) -> gtk::ApplicationWindow {
     let display = gtk::gdk::Display::default().expect("display");
     // pixel comparisons (docs/TELAS.md 8.3): text laid out without hinting, as the design tool draws it
     if std::env::var_os("KALANGO_MIND_SEM_HINTING").is_some() {
@@ -725,7 +729,11 @@ pub fn build(app: &gtk::Application, start: Option<Section>) -> gtk::Application
         });
     }
     shell.apply_layout(ctx.layout.get());
+    *ctx.fact.borrow_mut() = fact.clone();
     shell.navigate(start.unwrap_or(Section::Explorer));
+    if let (Some(f), None | Some(Section::Explorer)) = (&fact, start) {
+        ctx.open_detail(f);
+    }
     // only for the captures and tests: open on the first-use page
     if std::env::var_os("KALANGO_MIND_PRIMEIRO_USO").is_some() {
         shell.show_first_use();

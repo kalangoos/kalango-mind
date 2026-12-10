@@ -20,6 +20,8 @@ use crate::vm::{Chip, EngineState, Tone};
 pub const CSS: &str = r#"
 .sh-panel-title { font-size: 14px; font-weight: 600; }
 .sh-count { background: @k_surface2; border: 1px solid @k_border; border-radius: 4px; padding: 0 6px; font-size: 11px; font-weight: 500; color: @k_text2; }
+.sh-count.warn { border-color: @k_gold; color: @k_gold; background: none; }
+.sh-count.error { border-color: @k_coral; color: @k_coral; background: none; }
 .sh-need-id { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 11px; color: @k_accent_text; }
 .sh-need-cmd { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 11px; color: @k_text2; }
 .sh-th { font-size: 11px; font-weight: 500; color: @k_muted; }

@@ -231,7 +231,6 @@ window.narrow .fu-sub { font-size: 13px; }
 .count-pill { background: @k_surface2; border: 1px solid @k_coral; border-radius: 4px; color: @k_coral; padding: 1px 6px; font-size: 11px; font-weight: 500; }
 .num-pill { background: @k_surface2; border: 1px solid @k_border; border-radius: 4px; color: @k_text2; padding: 1px 6px; font-size: 11px; font-weight: 500; }
 .kind-tile { background: @k_surface2; border-radius: 6px; min-width: 24px; min-height: 24px; padding: 2px; }
-.kind-tile > * { margin: auto; }
 button.card.result-card { padding: 10px 12px; box-shadow: none; text-shadow: none; background-image: none; color: @k_text; }
 button.arow { padding: 8px 10px; min-height: 0; border-radius: 6px; background: @k_bg; background-image: none; border: 1px solid @k_border; box-shadow: none; color: @k_text; }
 button.arow:hover { background: @k_raised; }

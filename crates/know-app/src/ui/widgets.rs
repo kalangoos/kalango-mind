@@ -88,9 +88,14 @@ pub fn icon(name: &'static str, px: i32, classes: &[&str]) -> gtk::DrawingArea {
             f64::from(c.blue()),
             f64::from(c.alpha()),
         );
-        let ox = ((f64::from(width) - ic.width) / 2.0).round();
-        let oy = ((f64::from(height) - ic.height) / 2.0).round();
+        // drawn at its own size, or scaled down to fit a smaller box (a chip's icon)
+        let k = (f64::from(width) / ic.width)
+            .min(f64::from(height) / ic.height)
+            .min(1.0);
+        let ox = ((f64::from(width) - ic.width * k) / 2.0).round();
+        let oy = ((f64::from(height) - ic.height * k) / 2.0).round();
         cr.translate(ox, oy);
+        cr.scale(k, k);
         let mut last: Option<(f64, f64)> = None;
         for s in ic.segments {
             if last != Some((s[0], s[1])) {
@@ -122,7 +127,7 @@ pub fn chip(c: &Chip) -> gtk::Box {
     b.set_valign(gtk::Align::Center);
     b.set_halign(gtk::Align::Start);
     if let Some(i) = c.icon {
-        b.append(&icon(i, 8, &[]));
+        b.append(&icon(i, 10, &[]));
     }
     let l = gtk::Label::new(Some(&c.text));
     b.append(&l);
@@ -211,6 +216,14 @@ pub fn skeleton(rows: usize) -> (gtk::Box, Vec<gtk::Widget>) {
         b.append(&r);
     }
     (b, blocks)
+}
+
+/// Centres a child both ways inside a homogeneous box (GTK CSS has no `margin: auto`; expanding the child would
+/// propagate the expansion to every parent).
+pub fn centered<W: IsA<gtk::Widget>>(w: W) -> W {
+    w.set_halign(gtk::Align::Center);
+    w.set_valign(gtk::Align::Center);
+    w
 }
 
 /// Takes a widget that is reused between renders out of its old parent (a box, or any other).

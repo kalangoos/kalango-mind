@@ -249,6 +249,8 @@ impl Detail {
         side.append(&self.actions_card(n));
         if let Some(a) = &n.assertion {
             let top = widgets::flow(320, 12);
+            // two cards side by side, sharing the width (one under the other when narrow)
+            top.set_max_children_per_line(2);
             widgets::flow_add(&top, &self.state_card(a), 320);
             widgets::flow_add(&top, &self.validity_card(a), 320);
             main.append(&top);
@@ -302,7 +304,7 @@ impl Detail {
         let cl = hbox(8);
         cl.append(&label(tr("Confidence"), &["t12", "muted"]));
         body.append(&cl);
-        body.append(&parts::meter(a.confidence, a.status.tone()));
+        body.append(&parts::meter(&a.status, a.confidence));
         let note = match (&a.confirmed_by, &a.confirmed_at) {
             (Some(who), Some(at)) => trf(
                 "Confirmed by {who} on {date}.",
@@ -323,15 +325,35 @@ impl Detail {
         card.set_widget_name("validity-card");
         card.set_hexpand(true);
         let v = a.validity.clone().unwrap_or_default();
-        body.append(&parts::kv(
-            tr("World time"),
-            &crate::fact_view::span(v.world_from.as_deref(), v.world_to.as_deref()),
+        let spans = vbox(4);
+        for (name, text) in [
+            (
+                tr("World time"),
+                crate::fact_view::span(v.world_from.as_deref(), v.world_to.as_deref()),
+            ),
+            (
+                tr("Record time"),
+                crate::fact_view::span(v.record_from.as_deref(), v.record_to.as_deref()),
+            ),
+        ] {
+            let p = hbox(6);
+            p.append(&label(name, &["xnote"]));
+            p.append(&label(&text, &["t12", "tnum"]));
+            spans.append(&p);
+        }
+        body.append(&spans);
+        // the same two lanes as the timeline, with today marked
+        let now = gtk::glib::DateTime::now_utc()
+            .map(|d| d.to_unix())
+            .unwrap_or_default();
+        let lanes = crate::fact_view::lanes(a, now);
+        body.append(&super::fact::lanes_widget(
+            &lanes,
+            false,
+            lanes.at(now),
+            tr("today"),
+            None,
         ));
-        body.append(&parts::kv(
-            tr("Record time"),
-            &crate::fact_view::span(v.record_from.as_deref(), v.record_to.as_deref()),
-        ));
-        body.append(&parts::kv(tr("Versions"), &a.versions.len().to_string()));
         let open = button(tr("Open the timeline"), Kind::Secondary);
         open.set_widget_name("btn-timeline");
         open.set_halign(gtk::Align::Start);
@@ -402,7 +424,7 @@ impl Detail {
             if let Some(s) = &r.status {
                 meta.append(&widgets::chip(&crate::vm::Chip::new(s.label(), s.tone())));
             }
-            if let Some(c) = r.confidence {
+            if let (Some(c), false) = (r.confidence, r.status == Some(explore::Status::Confirmed)) {
                 meta.append(&label(&explore::meter(c).1, &["tnum", "t11", "warn-fg"]));
             }
             for k in &r.taint {
@@ -598,6 +620,13 @@ fn account_card(a: &explore::AssertionView) -> gtk::Box {
         ));
         return card;
     };
+    if a.status == explore::Status::Confirmed {
+        body.append(&widgets::wrapping(
+            tr("Confirmed by you: your action is the premise, not a sum of sources. It has no number."),
+            &["t12"],
+        ));
+        return card;
+    }
     body.append(&label(
         "peso = prior(procedência) × suporte × decaimento",
         &["mono", "t11", "muted"],

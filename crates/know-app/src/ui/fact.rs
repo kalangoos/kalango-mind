@@ -85,6 +85,8 @@ pub struct FactPage {
     loaded: RefCell<Loaded>,
     shown: RefCell<Option<String>>,
     only_today: Cell<bool>,
+    /// The date picked on the axis (seconds), or today.
+    cursor: Cell<Option<i64>>,
     state: RefCell<EngineState>,
     generation: Cell<u64>,
     approve: Rc<Approve>,
@@ -128,6 +130,7 @@ impl FactPage {
             loaded: RefCell::new(Loaded::Nothing),
             shown: RefCell::new(None),
             only_today: Cell::new(false),
+            cursor: Cell::new(None),
             state: RefCell::new(EngineState::Starting),
             generation: Cell::new(0),
             approve,
@@ -166,6 +169,9 @@ impl FactPage {
             && matches!(&*self.loaded.borrow(), Loaded::Fact(_))
         {
             return;
+        }
+        if want != *self.shown.borrow() {
+            self.cursor.set(None);
         }
         *self.shown.borrow_mut() = want.clone();
         let Some(id) = want else {
@@ -241,14 +247,20 @@ impl FactPage {
     // ---- timeline
 
     fn timeline(&self, a: &AssertionView) {
-        let head = hbox(12);
-        let (h, _, _) = kit::page_header(
-            tr("Timeline of a fact"),
-            &trf(
-                "{text} · {n} versions. Changing a fact does not erase the old one: it ends and stays in the history.",
-                &[("text", a.text.clone()), ("n", a.versions.len().to_string())],
-            ),
-        );
+        let narrow = self.layout.get() == Layout::Narrow;
+        // narrow: the controls go under the title (the design's 480 px screen)
+        let head = if narrow { vbox(10) } else { hbox(12) };
+        let (h, _, _) = kit::page_header(tr("Timeline of a fact"), &{
+            let v = [
+                ("text", a.text.clone()),
+                ("n", a.versions.len().to_string()),
+            ];
+            if a.versions.len() == 1 {
+                trf("{text} · {n} version. Changing a fact does not erase the old one: it ends and stays in the history.", &v)
+            } else {
+                trf("{text} · {n} versions. Changing a fact does not erase the old one: it ends and stays in the history.", &v)
+            }
+        });
         h.set_hexpand(true);
         head.append(&h);
         let me = self.me.clone();
@@ -262,48 +274,101 @@ impl FactPage {
             toggles[1].set_active(true);
         }
         seg.set_valign(gtk::Align::Start);
-        head.append(&seg);
         let open = button(tr("Open detail"), Btn::Secondary);
         open.set_widget_name("btn-open-detail");
         open.set_valign(gtk::Align::Start);
         let c = self.ctx.clone();
         let id = a.id.clone();
         open.connect_clicked(move |_| c.open_detail(&id));
-        head.append(&open);
+        let controls = hbox(12);
+        controls.append(&seg);
+        controls.append(&open);
+        controls.set_halign(gtk::Align::Start);
+        head.append(&controls);
         self.body.append(&head);
 
         let now = gtk::glib::DateTime::now_utc()
             .map(|d| d.to_unix())
             .unwrap_or_default();
         let lanes = view::lanes(a, now);
+        let picked = self.cursor.get();
+        let at = picked.unwrap_or(now);
         let (lc, lb) = kit::section_card("timeline-lanes", tr("World time and record time"), None);
-        lb.append(&lanes_widget(&lanes, self.only_today.get()));
+        let mark = match picked {
+            Some(t) => trf("on {date}", &[("date", crate::dates::month_of(t))]),
+            None => tr("today").to_owned(),
+        };
+        let me = self.me.clone();
+        let pick: Rc<dyn Fn(i64)> = Rc::new(move |t| {
+            if let Some(p) = me.upgrade() {
+                p.cursor.set(Some(t));
+                p.render();
+            }
+        });
+        lb.append(&lanes_widget(
+            &lanes,
+            self.only_today.get(),
+            lanes.at(at),
+            &mark,
+            Some(pick),
+        ));
+        lb.append(&widgets::wrapping(
+            tr("Click the axis to ask about another date."),
+            &["xnote"],
+        ));
         self.body.append(&lc);
 
-        // what was true / what was believed, today
-        let (world, believed) = view::at(a, now);
+        // what was true / what was believed, at the picked date (today by default)
+        let (world, believed) = view::at(a, at);
+        let dated_world = a
+            .validity
+            .as_ref()
+            .is_some_and(|v| v.world_from.is_some() || v.world_to.is_some());
+        let world = world.unwrap_or_else(|| {
+            if dated_world {
+                tr("Not true at that date, by the current version.").to_owned()
+            } else {
+                tr("The service does not say when it was true in the world (T1).").to_owned()
+            }
+        });
+        let believed = believed
+            .unwrap_or_else(|| tr("Nothing about it was recorded at that date.").to_owned());
+        let (q_world, q_record, n_world, n_record) = match picked {
+            None => (
+                tr("What is true today?").to_owned(),
+                tr("What does the system believe today?").to_owned(),
+                tr("By the current version. World time.").to_owned(),
+                tr("What is recorded now. Record time.").to_owned(),
+            ),
+            Some(t) => {
+                let d = [("date", crate::dates::month_of(t))];
+                (
+                    trf("What was true on {date}?", &d),
+                    trf("What did the system believe on {date}?", &d),
+                    tr("By the current version. World time.").to_owned(),
+                    tr("What was recorded then. Record time.").to_owned(),
+                )
+            }
+        };
         let q = widgets::flow(300, 10);
         q.set_max_children_per_line(2);
         for (name, title, value, note) in [
             (
                 "timeline-q-world",
-                tr("What is true today?"),
+                q_world.as_str(),
                 world,
-                tr("By the current version. World time."),
+                n_world.as_str(),
             ),
             (
                 "timeline-q-record",
-                tr("What does the system believe today?"),
+                q_record.as_str(),
                 believed,
-                tr("What is recorded now. Record time."),
+                n_record.as_str(),
             ),
         ] {
             let (c, b) = kit::section_card(name, title, None);
             c.set_hexpand(true);
-            let v = widgets::wrapping(
-                value.as_deref().unwrap_or(tr("The service does not say")),
-                &["t13", "semibold"],
-            );
+            let v = widgets::wrapping(&value, &["t13", "semibold"]);
             v.set_widget_name(&format!("{name}-value"));
             b.append(&v);
             b.append(&widgets::wrapping(note, &["xnote"]));
@@ -319,6 +384,7 @@ impl FactPage {
         for (t, w) in [
             (tr("Version"), 50),
             (tr("Value"), -1),
+            (tr("World time"), 180),
             (tr("Record time"), 200),
             (tr("State"), 130),
             (tr("Who changed it and why"), 220),
@@ -330,7 +396,9 @@ impl FactPage {
             }
             th.append(&l);
         }
-        vb.append(&th);
+        if !narrow {
+            vb.append(&th);
+        }
         let n = a.versions.len();
         let mut shown = 0;
         for (i, v) in a.versions.iter().enumerate() {
@@ -338,6 +406,39 @@ impl FactPage {
                 continue;
             }
             shown += 1;
+            // the service dates the world only for the fact as a whole (T1): the current version carries it
+            let world = match (view::version_state(v), &a.validity) {
+                (view::VersionState::Current, Some(w))
+                    if w.world_from.is_some() || w.world_to.is_some() =>
+                {
+                    view::span(w.world_from.as_deref(), w.world_to.as_deref())
+                }
+                _ => "—".to_owned(),
+            };
+            if narrow {
+                // one card per version (the design's 480 px screen): value and state, then the two times
+                let c = vbox(6);
+                c.add_css_class("tl-row");
+                if view::version_state(v) == view::VersionState::Current {
+                    c.add_css_class("current");
+                }
+                c.set_widget_name(&format!("version-{i}"));
+                let top = hbox(8);
+                top.append(&label(&format!("v{}", i + 1), &["t12", "tnum", "muted"]));
+                let val = widgets::wrapping(&v.text, &["t12", "semibold"]);
+                top.append(&val);
+                let (t, tone) = view::version_label(v);
+                top.append(&chip(&Chip::new(t, tone)));
+                c.append(&top);
+                c.append(&parts::kv(tr("World"), &world));
+                c.append(&parts::kv(
+                    tr("Record"),
+                    &view::span(Some(&v.from), v.to.as_deref()),
+                ));
+                c.append(&widgets::wrapping(&view_reason(v), &["xnote"]));
+                vb.append(&c);
+                continue;
+            }
             let r = hbox(8);
             r.add_css_class("tl-row");
             if view::version_state(v) == view::VersionState::Current {
@@ -349,6 +450,10 @@ impl FactPage {
             r.append(&num);
             let val = widgets::wrapping(&v.text, &["t12"]);
             r.append(&val);
+            let wl = widgets::wrapping(&world, &["t12", "tnum"]);
+            wl.set_hexpand(false);
+            wl.set_size_request(180, -1);
+            r.append(&wl);
             let rec = widgets::wrapping(
                 &view::span(Some(&v.from), v.to.as_deref()),
                 &["t12", "tnum"],
@@ -376,7 +481,11 @@ impl FactPage {
             ));
         }
         vb.append(&widgets::wrapping(
-            &trf("{n} versions in the chain. Who changed each one is not reported by the service yet (T2).", &[("n", n.to_string())]),
+            &if n == 1 {
+                tr("1 version in the chain. Who changed it is not reported by the service yet (T2).").to_owned()
+            } else {
+                trf("{n} versions in the chain. Who changed each one is not reported by the service yet (T2).", &[("n", n.to_string())])
+            },
             &["xnote"],
         ));
         self.body.append(&vc);
@@ -392,28 +501,30 @@ impl FactPage {
         head.set_widget_name("why-head");
         let q = hbox(0);
         q.add_css_class("why-q");
+        q.set_homogeneous(true);
         q.set_valign(gtk::Align::Start);
-        let ql = label("?", &["t13", "semibold", "muted"]);
-        ql.set_hexpand(true);
-        ql.set_xalign(0.5);
-        q.append(&ql);
+        q.set_halign(gtk::Align::Start);
+        q.append(&widgets::centered(label(
+            "?",
+            &["t13", "semibold", "muted"],
+        )));
         head.append(&q);
         let col = vbox(6);
         col.set_hexpand(true);
         col.append(&kit::caps(tr("Why do you believe this?")));
         let t = widgets::wrapping(&a.text, &["xtitle"]);
         t.set_widget_name("why-title");
-        t.set_selectable(true);
         line_height(&t, 26);
         col.append(&t);
         col.append(&widgets::wrapping(&view::why_text(a), &["t12", "muted"]));
         let chips = hbox(8);
         chips.append(&chip(&Chip::new(a.status.label(), a.status.tone())));
         chips.append(&label(
-            &explore::meter(a.confidence).1,
+            &explore::shown_confidence(&a.status, a.confidence).1,
             &["mono", "t12", "warn-fg"],
         ));
-        chips.append(&label(&format!("· {}", view::why_line(a)), &["xnote"]));
+        let line = widgets::wrapping(&format!("· {}", view::why_line(a)), &["xnote"]);
+        chips.append(&line);
         col.append(&chips);
         head.append(&col);
         let back = button(tr("Back to the Explorer"), Btn::Flat);
@@ -421,12 +532,31 @@ impl FactPage {
         back.set_valign(gtk::Align::End);
         let c = self.ctx.clone();
         back.connect_clicked(move |_| c.go(Section::Explorer));
-        head.append(&back);
-        self.body.append(&head);
+        if narrow {
+            back.set_halign(gtk::Align::Start);
+            col.append(&back);
+        } else {
+            head.append(&back);
+        }
 
         let columns = if narrow { vbox(12) } else { hbox(12) };
         let main = vbox(12);
         main.set_hexpand(true);
+        main.append(&head);
+
+        // the highlighted path in the graph: the graph comes in a later version of the window
+        let (gc, gb) = kit::section_card(
+            "why-graph",
+            tr("The path in the graph"),
+            Some(kit::soon_chip(tr(
+                "The graph comes in a later version of this window.",
+            ))),
+        );
+        gb.append(&widgets::wrapping(
+            tr("The steps below are the same path, in order: the source first, the belief last."),
+            &["xnote"],
+        ));
+        main.append(&gc);
 
         // the steps: each piece of evidence leads to the belief (the source first)
         let (sc, sb) = kit::section_card("why-steps", tr("The path, one step at a time"), None);
@@ -478,10 +608,6 @@ impl FactPage {
             widgets::flow_add(&steps, &card, 280);
         }
         sb.append(&steps);
-        sb.append(&widgets::wrapping(
-            tr("The highlighted path in the graph comes with the graph."),
-            &["xnote"],
-        ));
         main.append(&sc);
 
         // the side: what weighed, what would change, the decisions
@@ -490,6 +616,10 @@ impl FactPage {
         side.set_hexpand(narrow);
         let (wc, wb) = kit::section_card("why-weighed", tr("What weighed on the confidence"), None);
         match &a.account {
+            Some(_) if a.status == explore::Status::Confirmed => wb.append(&widgets::wrapping(
+                tr("Confirmed by you: your action is the premise, not a sum of sources. It has no number."),
+                &["t12"],
+            )),
             Some(acc) => {
                 for s in &acc.sources {
                     wb.append(&account_row(s));
@@ -577,7 +707,12 @@ impl FactPage {
         side.append(&ac);
 
         columns.append(&main);
-        columns.append(&side);
+        if narrow {
+            columns.append(&side);
+        } else {
+            // at most 360 px: the wrapping lines of the side must not take the width of the path
+            columns.append(&super::clamp::Clamp::new(360, &side));
+        }
         self.body.append(&columns);
         self.ctx.anims.fade_in(&self.body);
     }
@@ -624,8 +759,15 @@ pub fn account_row(s: &AccountSource) -> gtk::Box {
     b
 }
 
-/// The two lanes on one axis: ticks, bars as widgets with the design's colours, and the "today" line.
-fn lanes_widget(l: &Lanes, only_today: bool) -> gtk::Box {
+/// The two lanes on one axis: ticks, bars as widgets with the design's colours, and the gold line at `mark` (today,
+/// or the date picked) with its chip. A click on the axis calls `pick` with the time under the pointer.
+pub fn lanes_widget(
+    l: &Lanes,
+    only_today: bool,
+    mark: f64,
+    mark_text: &str,
+    pick: Option<Rc<dyn Fn(i64)>>,
+) -> gtk::Box {
     let b = vbox(6);
     b.set_widget_name("timeline-axis");
     let fixed = gtk::Fixed::new();
@@ -683,9 +825,9 @@ fn lanes_widget(l: &Lanes, only_today: bool) -> gtk::Box {
     bars(&l.record, 122, &mut items);
     let today = hbox(0);
     today.add_css_class("tl-today");
-    items.push((today.upcast(), l.today, -2.0, 16, 160));
-    let chip = label(tr("today"), &["tl-today-chip"]);
-    items.push((chip.upcast(), l.today, -3.0, 178, 16));
+    items.push((today.upcast(), mark, -2.0, 16, 160));
+    let chip = label(mark_text, &["tl-today-chip"]);
+    items.push((chip.upcast(), mark, -3.0, 178, 16));
     for (w, ..) in &items {
         fixed.put(w, 0.0, 0.0);
     }
@@ -706,6 +848,18 @@ fn lanes_widget(l: &Lanes, only_today: bool) -> gtk::Box {
         }
         let _ = cr.stroke();
     });
+    if let Some(pick) = pick {
+        let axis = l.clone();
+        let click = gtk::GestureClick::new();
+        let a = area.clone();
+        click.connect_released(move |_, _, x, _| {
+            let w = f64::from(a.width().max(1));
+            let f = x / w;
+            pick(axis.time(f));
+        });
+        overlay.add_controller(click);
+        overlay.set_cursor_from_name(Some("pointer"));
+    }
     let placed = Rc::new(Cell::new(-1));
     area.connect_resize(move |_, w, _| {
         if placed.get() == w {
@@ -727,7 +881,7 @@ fn lanes_widget(l: &Lanes, only_today: bool) -> gtk::Box {
                     child.set_size_request(2, *h);
                     fixed.move_(child, x - 1.0, f64::from(*y));
                 } else if *end == -3.0 {
-                    fixed.move_(child, (x - 18.0).max(0.0), f64::from(*y));
+                    fixed.move_(child, (x - 18.0).min(wf - 80.0).max(0.0), f64::from(*y));
                 } else {
                     fixed.move_(child, (x + 4.0).min(wf - 40.0).max(0.0), f64::from(*y));
                 }

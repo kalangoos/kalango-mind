@@ -507,7 +507,7 @@ pub struct ExportDone {
 impl ExportDone {
     pub fn text(&self) -> String {
         trf(
-            "{written} notes written, {merged} merged with your edits, {proposals} proposals in the review queue, {left} items left out (external content or sensitive).",
+            "Notes written: {written} · merged with your edits: {merged} · proposals in the review queue: {proposals} · items left out (external content or sensitive): {left}.",
             &[
                 ("written", self.written.len().to_string()),
                 ("merged", self.merged.len().to_string()),
@@ -703,7 +703,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             d.text(),
-            "2 notes written, 0 merged with your edits, 1 proposals in the review queue, 4 items left out (external content or sensitive)."
+            "Notes written: 2 · merged with your edits: 0 · proposals in the review queue: 1 · items left out (external content or sensitive): 4."
         );
     }
 

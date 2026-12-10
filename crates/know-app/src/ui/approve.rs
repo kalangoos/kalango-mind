@@ -367,7 +367,9 @@ pub fn decision_bar(buttons: &[&gtk::Button], note: &str) -> gtk::Box {
     row.append(&b);
     let n = widgets::wrapping(note, &["xnote"]);
     n.set_hexpand(false);
-    n.set_max_width_chars(34);
+    // wide enough not to fall into one word per line: the buttons wrap first
+    n.set_width_chars(26);
+    n.set_max_width_chars(44);
     n.set_xalign(1.0);
     n.set_valign(gtk::Align::Center);
     row.append(&n);

@@ -31,6 +31,15 @@ pub fn day_month(rfc: &str) -> String {
         .map_or_else(|| rfc.to_owned(), |s| s.to_string())
 }
 
+/// `03/2025`, a point picked on a time axis (seconds since the epoch), in local time.
+pub fn month_of(epoch: i64) -> String {
+    glib::DateTime::from_unix_local(epoch)
+        .ok()
+        .and_then(|d| d.format("%m/%Y").ok())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
 /// Seconds since the epoch, for ordering and for drawing a time axis.
 pub fn epoch(rfc: &str) -> Option<i64> {
     glib::DateTime::from_iso8601(rfc, None)

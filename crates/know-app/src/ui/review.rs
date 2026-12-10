@@ -28,7 +28,9 @@ pub const KEY: &str = "review";
 
 pub const CSS: &str = r#"
 .rv-row { padding: 9px 10px; border-radius: 6px; }
-.rv-row.sel { background: @k_raised; }
+window.mind button.flat.rv-row.sel { background: @k_raised; }
+window.mind button.flat.rv-held-banner { border: 1px solid alpha(@k_coral, 0.7); border-radius: 6px; padding: 8px 10px; }
+.rv-check { border: 1px solid @k_border; border-radius: 3px; min-width: 12px; min-height: 12px; }
 .rv-row .rv-lock { color: @k_coral; }
 button.rv-tab { padding: 4px 8px; border-radius: 4px; font-size: 12px; color: @k_muted; min-height: 0; background: none; border: none; }
 button.rv-tab.on { background: @k_surface2; color: @k_text; font-weight: 600; }
@@ -51,7 +53,13 @@ pub struct ReviewPage {
     ctx: Rc<Ctx>,
     columns: gtk::Box,
     left: gtk::Box,
+    mid: gtk::Box,
     side: gtk::Box,
+    /// Narrow: "N na quarentena · nunca vão a agentes ›" over the list (the side column is hidden).
+    held_banner: gtk::Button,
+    layout: Cell<Layout>,
+    /// Narrow: the chosen item fills the page (the list comes back with "‹ Fila").
+    focused: Cell<bool>,
     count: gtk::Label,
     tabs: gtk::Box,
     list: gtk::Box,
@@ -92,13 +100,24 @@ impl ReviewPage {
         let t = label(tr("Review queue"), &["sh-panel-title"]);
         line_height(&t, 18);
         head.append(&t);
-        let count = label("—", &["sh-count", "tnum"]);
+        let count = label("—", &["sh-count", "warn", "tnum"]);
         count.set_widget_name("review-count");
         count.set_valign(gtk::Align::Center);
         head.append(&count);
         head.append(&widgets::spacer());
         head.append(&label(tr("oldest first"), &["xnote"]));
         left.append(&head);
+        let held_banner = gtk::Button::new();
+        held_banner.add_css_class("flat");
+        held_banner.add_css_class("rv-held-banner");
+        held_banner.set_widget_name("btn-held-banner");
+        held_banner.set_margin_top(10);
+        held_banner.set_visible(false);
+        {
+            let c = ctx.clone();
+            held_banner.connect_clicked(move |_| c.go(Section::Quarantine));
+        }
+        left.append(&held_banner);
         let tabs = hbox(2);
         tabs.set_margin_top(12);
         tabs.set_widget_name("review-tabs");
@@ -172,6 +191,11 @@ impl ReviewPage {
         bar.append(&approve.status);
         let mid = vbox(10);
         mid.set_hexpand(true);
+        let back = button(tr("‹ Queue"), Btn::Flat);
+        back.set_widget_name("btn-back-to-queue");
+        back.set_halign(gtk::Align::Start);
+        back.set_visible(false);
+        mid.append(&back);
         mid.append(&main_scroll);
         mid.append(&bar);
 
@@ -235,7 +259,11 @@ impl ReviewPage {
             ctx,
             columns,
             left,
+            mid,
             side,
+            held_banner,
+            layout: Cell::new(Layout::Wide),
+            focused: Cell::new(false),
             count,
             tabs,
             list,
@@ -255,6 +283,13 @@ impl ReviewPage {
             gen_detail: Cell::new(0),
             gen_held: Cell::new(0),
             generation: Cell::new(0),
+        });
+        let w = Rc::downgrade(&page);
+        back.connect_clicked(move |_| {
+            if let Some(p) = w.upgrade() {
+                p.focused.set(false);
+                p.arrange();
+            }
         });
         let w = Rc::downgrade(&page);
         page.approve.on_confirmed(move |_| {
@@ -308,6 +343,20 @@ impl ReviewPage {
         extra::submit(&self.ctx, KEY, g, move |sock| queue::pending(sock, offset));
     }
 
+    /// Wide: the three columns. Narrow: the list, or the chosen item with "‹ Fila" (the design's 480 px screen).
+    fn arrange(&self) {
+        let wide = self.layout.get() == Layout::Wide;
+        let focused = !wide && self.focused.get();
+        self.left.set_visible(wide || !focused);
+        self.mid.set_visible(wide || focused);
+        self.side.set_visible(wide);
+        self.held_banner
+            .set_visible(!wide && self.held.borrow().as_ref().is_some_and(|h| h.total > 0));
+        if let Some(b) = self.mid.first_child() {
+            b.set_visible(focused);
+        }
+    }
+
     fn select(self: &Rc<Self>, id: &str) {
         *self.selected.borrow_mut() = Some(id.to_owned());
         *self.detail.borrow_mut() = Detail::Loading;
@@ -322,6 +371,8 @@ impl ReviewPage {
     /// After a decision: the item leaves the list, the next one is chosen, the counts are asked again.
     fn after_decision(self: &Rc<Self>, text: &str) {
         self.ctx.toast(text, Tone::Ok);
+        self.focused.set(false);
+        self.arrange();
         *self.selected.borrow_mut() = None;
         *self.detail.borrow_mut() = Detail::None;
         self.refresh();
@@ -439,10 +490,14 @@ impl ReviewPage {
         }
         b.set_widget_name(&format!("review-row-{i}"));
         let row = hbox(10);
-        let mark = if r.item.taint.is_empty() {
-            icon("check", 12, &["muted-fg"])
+        // the batch selection box (the batch waits for R3), or the lock of what never goes in a batch
+        let mark: gtk::Widget = if r.item.taint.is_empty() {
+            let b = hbox(0);
+            b.add_css_class("rv-check");
+            b.set_sensitive(false);
+            b.upcast()
         } else {
-            icon("lock", 12, &["rv-lock"])
+            icon("lock", 12, &["rv-lock"]).upcast()
         };
         mark.set_valign(gtk::Align::Start);
         mark.set_margin_top(2);
@@ -461,7 +516,7 @@ impl ReviewPage {
         ));
         if let Some(a) = &r.fact {
             meta.append(&label(
-                &crate::explore::meter(a.confidence).1,
+                &crate::explore::shown_confidence(&a.status, a.confidence).1,
                 &["tnum", "t11", "warn-fg"],
             ));
         }
@@ -482,6 +537,11 @@ impl ReviewPage {
         let w = Rc::downgrade(self);
         b.connect_clicked(move |_| {
             if let Some(p) = w.upgrade() {
+                // narrow: a click (not the automatic first choice) opens the item over the list
+                if p.layout.get() == Layout::Narrow {
+                    p.focused.set(true);
+                    p.arrange();
+                }
                 p.select(&id);
             }
         });
@@ -528,8 +588,9 @@ impl ReviewPage {
             .set_target(Some(&d.item.id), decide.reject.clone());
 
         let top = hbox(8);
-        top.append(&parts::chips_row(&queue::detail_chips(d)));
-        top.append(&widgets::spacer());
+        let chips = parts::chips_line(&queue::detail_chips(d));
+        chips.set_hexpand(true);
+        top.append(&chips);
         let when = trf(
             "arrived on {date} · {reason}",
             &[
@@ -581,6 +642,39 @@ impl ReviewPage {
         }
         self.center.append(&sources);
 
+        // a review about the vault (a link, a copy, a merge mark...) has no text that goes to memory: the person
+        // opens the note and decides there, or rejects it here
+        if d.fact.is_none() {
+            let (vc, vb) = kit::section_card("review-vault", tr("What to decide"), None);
+            vb.append(&widgets::wrapping(
+                &trf(
+                    "The vault asks you about this note: {reason}. Nothing goes to memory from here.",
+                    &[("reason", queue::reason_text(&d.item.reason))],
+                ),
+                &["t12"],
+            ));
+            // `doc:<path in the vault>`: the path is what the Explorer opens
+            let reference = d
+                .item
+                .reference
+                .strip_prefix("doc:")
+                .unwrap_or(&d.item.reference);
+            if !reference.is_empty() {
+                vb.append(&parts::kv(tr("Note"), reference));
+                let open = button(tr("Open in the Explorer"), Btn::Secondary);
+                open.set_widget_name("btn-open-reference");
+                open.set_halign(gtk::Align::Start);
+                let c = self.ctx.clone();
+                let r = reference.to_owned();
+                open.connect_clicked(move |_| {
+                    c.go(Section::Explorer);
+                    c.open_detail(&r);
+                });
+                vb.append(&open);
+            }
+            self.center.append(&vc);
+        }
+
         // the text that goes to memory
         let (tc, tb) = kit::section_card(
             "review-text",
@@ -606,7 +700,9 @@ impl ReviewPage {
         widgets::flow_add(&two, &field(tr("Scope"), &scope), 220);
         widgets::flow_add(&two, &field(tr("Sensitivity"), &sens), 220);
         tb.append(&two);
-        self.center.append(&tc);
+        if d.fact.is_some() {
+            self.center.append(&tc);
+        }
 
         if decide.approve.is_ok() {
             let b = banner(
@@ -639,6 +735,23 @@ impl ReviewPage {
                 .map_or_else(|| "—".to_owned(), |h| crate::vault_view::group(h.total)),
         );
         let Some(h) = &*held else { return };
+        self.held_banner.set_child(Some(&{
+            let b = hbox(8);
+            b.append(&icon("shield", 12, &["error-fg"]));
+            let t = widgets::ellipsized(
+                &trf(
+                    "{n} in the quarantine · never go to agents",
+                    &[("n", h.total.to_string())],
+                ),
+                &["t12"],
+            );
+            t.set_hexpand(true);
+            b.append(&t);
+            b.append(&label("›", &["muted"]));
+            b
+        }));
+        self.held_banner
+            .set_visible(self.layout.get() == Layout::Narrow && h.total > 0);
         for item in h.items.iter().take(2) {
             let c = vbox(6);
             c.add_css_class("rv-held");
@@ -748,16 +861,17 @@ impl Page for ReviewPage {
     }
 
     fn set_layout(&self, l: Layout) {
+        self.layout.set(l);
         let wide = l == Layout::Wide;
         self.columns.set_orientation(if wide {
             gtk::Orientation::Horizontal
         } else {
             gtk::Orientation::Vertical
         });
-        self.left
-            .set_size_request(if wide { 420 } else { -1 }, if wide { -1 } else { 320 });
-        self.left.set_vexpand(wide);
+        self.left.set_size_request(if wide { 420 } else { -1 }, -1);
+        self.left.set_vexpand(true);
         self.side.set_size_request(if wide { 330 } else { -1 }, -1);
+        self.arrange();
     }
 
     fn set_state(&self, s: &EngineState) {

@@ -367,6 +367,16 @@ impl Status {
 }
 
 /// The confidence meter: the fill fraction (0..1, clamped; NaN is empty) and the number in the person's format.
+/// The confidence as a screen shows it: a confirmed fact has no number (the person's action is the premise, not a
+/// sum of sources: the bar is full and the number is "—"); the rest is the service's own number.
+pub fn shown_confidence(status: &Status, confidence: f64) -> (f64, String) {
+    if *status == Status::Confirmed {
+        (1.0, "—".to_owned())
+    } else {
+        meter(confidence)
+    }
+}
+
 pub fn meter(confidence: f64) -> (f64, String) {
     let c = if confidence.is_finite() {
         confidence.clamp(0.0, 1.0)
@@ -933,6 +943,8 @@ mod tests {
         assert_eq!(meter(7.0).0, 1.0);
         assert_eq!(meter(-1.0).0, 0.0);
         assert_eq!(meter(f64::NAN).0, 0.0);
+        assert_eq!(shown_confidence(&Status::Confirmed, 0.0), (1.0, "—".into()));
+        assert_eq!(shown_confidence(&Status::Fact, 0.86).1, "0,86");
     }
 
     #[test]

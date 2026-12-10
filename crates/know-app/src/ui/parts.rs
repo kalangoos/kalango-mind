@@ -11,6 +11,16 @@ use crate::i18n::tr;
 use crate::vm::{Chip, Tone};
 
 /// Chips that wrap onto more lines when the space is short.
+/// A few chips on one line (a header's chips: they never wrap under the title).
+pub fn chips_line(chips: &[Chip]) -> gtk::Box {
+    let b = hbox(6);
+    b.set_valign(gtk::Align::Center);
+    for c in chips {
+        b.append(&chip(c));
+    }
+    b
+}
+
 pub fn chips_row(chips: &[Chip]) -> gtk::FlowBox {
     let f = gtk::FlowBox::new();
     f.set_selection_mode(gtk::SelectionMode::None);
@@ -46,10 +56,10 @@ pub fn chain(current: &Status) -> gtk::Box {
     row
 }
 
-/// The confidence meter: bar and number. The number is the service's own; the calculation is not shown because
-/// the service does not carry it (docs/TELAS-PEDIDOS-SERVICO.md).
-pub fn meter(confidence: f64, tone: Tone) -> gtk::Box {
-    let (fraction, text) = explore::meter(confidence);
+/// The confidence meter: bar and number, the service's own number (a confirmed fact has none: full bar, "—").
+pub fn meter(status: &explore::Status, confidence: f64) -> gtk::Box {
+    let (fraction, text) = explore::shown_confidence(status, confidence);
+    let tone = status.tone();
     let row = hbox(10);
     row.set_widget_name("confidence-meter");
     let bar = gtk::ProgressBar::new();
@@ -98,8 +108,9 @@ pub fn evidence_detail_card(i: usize, e: &EvidenceView) -> gtk::Box {
     };
     let tile = hbox(0);
     tile.add_css_class("kind-tile");
+    tile.set_homogeneous(true);
     tile.set_valign(gtk::Align::Start);
-    tile.append(&icon(ic, 13, &["text2"]));
+    tile.append(&widgets::centered(icon(ic, 13, &["text2"])));
     head.append(&tile);
     let col = vbox(2);
     col.set_hexpand(true);
@@ -185,7 +196,7 @@ pub fn assertion_row(i: usize, a: &AssertionView, on_open: Rc<dyn Fn(String)>) -
     let col = vbox(4);
     col.set_hexpand(true);
     col.append(&widgets::wrapping(&a.text, &["t12", "medium"]));
-    let (_, conf) = explore::meter(a.confidence);
+    let (_, conf) = explore::shown_confidence(&a.status, a.confidence);
     let mut chips = vec![Chip::new(a.status.label(), a.status.tone())];
     for k in &a.taint {
         chips.push(Chip::new(

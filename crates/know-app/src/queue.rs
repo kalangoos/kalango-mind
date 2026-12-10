@@ -424,7 +424,12 @@ pub fn held_why(reason: &str) -> String {
 
 /// Where a held excerpt came from, in words, and the note to forget when it came from one.
 pub fn held_source(h: &Held) -> (String, Option<String>) {
-    match h.source.strip_prefix("doc:") {
+    // the service names a note of the vault by its path in the vault (`Notas/Recorte da web.md`), sometimes `doc:…`
+    let note = h.source.strip_prefix("doc:").or_else(|| {
+        (h.source.ends_with(".md") && !h.source.starts_with('/') && !h.source.contains("://"))
+            .then_some(h.source.as_str())
+    });
+    match note {
         Some(path) => (
             trf("note {path}", &[("path", explore::shown(path))]),
             Some(path.to_owned()),
@@ -578,6 +583,14 @@ mod tests {
             )
         );
         assert_eq!(short_hash(&h.sha256), "9a3f…12be");
+        let plain = Held {
+            source: "Notas/Recorte da web.md".into(),
+            ..Held::default()
+        };
+        assert_eq!(
+            held_source(&plain).1.as_deref(),
+            Some("Notas/Recorte da web.md")
+        );
         let pasted = Held {
             source: "colado".into(),
             ..Held::default()

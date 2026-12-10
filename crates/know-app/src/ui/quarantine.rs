@@ -28,7 +28,7 @@ pub const KEY: &str = "quarantine";
 
 pub const CSS: &str = r#"
 .qt-row { padding: 9px 10px; border-radius: 6px; }
-.qt-row.sel { background: @k_raised; }
+window.mind button.flat.qt-row.sel { background: @k_raised; }
 .qt-row .qt-title { color: @k_coral; font-weight: 600; font-size: 12px; }
 .qt-excerpt { background: @k_bg; border: 1px solid @k_coral; border-radius: 6px; padding: 12px 14px; }
 .qt-excerpt label { color: @k_coral; }
@@ -40,6 +40,11 @@ pub struct QuarantinePage {
     ctx: Rc<Ctx>,
     columns: gtk::Box,
     left: gtk::Box,
+    mid: gtk::Box,
+    back: gtk::Button,
+    layout: Cell<Layout>,
+    /// Narrow: the chosen excerpt fills the page (the list comes back with "‹ Quarentena").
+    focused: Cell<bool>,
     count: gtk::Label,
     list: gtk::Box,
     center: gtk::Box,
@@ -68,7 +73,7 @@ impl QuarantinePage {
         let t = label(tr("Quarantine"), &["sh-panel-title"]);
         line_height(&t, 18);
         head.append(&t);
-        let count = label("—", &["sh-count", "tnum"]);
+        let count = label("—", &["sh-count", "error", "tnum"]);
         count.set_widget_name("quarantine-count");
         count.set_valign(gtk::Align::Center);
         head.append(&count);
@@ -114,6 +119,11 @@ impl QuarantinePage {
         );
         let mid = vbox(10);
         mid.set_hexpand(true);
+        let back = button(tr("‹ Quarantine"), Btn::Flat);
+        back.set_widget_name("btn-back-to-quarantine");
+        back.set_halign(gtk::Align::Start);
+        back.set_visible(false);
+        mid.append(&back);
         mid.append(&main_scroll);
         mid.append(&bar);
 
@@ -126,6 +136,10 @@ impl QuarantinePage {
             ctx,
             columns,
             left,
+            mid,
+            back,
+            layout: Cell::new(Layout::Wide),
+            focused: Cell::new(false),
             count,
             list,
             center,
@@ -136,12 +150,21 @@ impl QuarantinePage {
             generation: Cell::new(0),
         });
         let w = Rc::downgrade(&page);
+        page.back.connect_clicked(move |_| {
+            if let Some(p) = w.upgrade() {
+                p.focused.set(false);
+                p.arrange();
+            }
+        });
+        let w = Rc::downgrade(&page);
         page.drop.on_done(move |r| {
             if let Some(p) = w.upgrade() {
                 match r {
                     Ok(()) => {
                         p.ctx.toast(tr("The excerpt was erased."), Tone::Ok);
                         *p.selected.borrow_mut() = None;
+                        p.focused.set(false);
+                        p.arrange();
                         p.refresh();
                         p.ctx.refresh();
                     }
@@ -151,6 +174,15 @@ impl QuarantinePage {
         });
         page.render();
         page
+    }
+
+    /// Wide: list and excerpt side by side. Narrow: the list, or the chosen excerpt with "‹ Quarentena".
+    fn arrange(&self) {
+        let wide = self.layout.get() == Layout::Wide;
+        let focused = !wide && self.focused.get();
+        self.left.set_visible(wide || !focused);
+        self.mid.set_visible(wide || focused);
+        self.back.set_visible(focused);
     }
 
     fn refresh(&self) {
@@ -261,6 +293,10 @@ impl QuarantinePage {
         b.connect_clicked(move |_| {
             if let Some(p) = w.upgrade() {
                 *p.selected.borrow_mut() = Some(id.clone());
+                if p.layout.get() == Layout::Narrow {
+                    p.focused.set(true);
+                    p.arrange();
+                }
                 p.render();
             }
         });
@@ -272,8 +308,9 @@ impl QuarantinePage {
         let top = hbox(8);
         let mut reason = Chip::new(queue::held_title(&h.reason).to_lowercase(), Tone::Error);
         reason.icon = Some("alert");
-        top.append(&parts::chips_row(&[queue::held_chip(), reason]));
-        top.append(&widgets::spacer());
+        let chips = parts::chips_line(&[queue::held_chip(), reason]);
+        chips.set_hexpand(true);
+        top.append(&chips);
         let det = label(
             &trf(
                 "held on {date}",
@@ -359,15 +396,16 @@ impl Page for QuarantinePage {
     }
 
     fn set_layout(&self, l: Layout) {
+        self.layout.set(l);
         let wide = l == Layout::Wide;
         self.columns.set_orientation(if wide {
             gtk::Orientation::Horizontal
         } else {
             gtk::Orientation::Vertical
         });
-        self.left
-            .set_size_request(if wide { 380 } else { -1 }, if wide { -1 } else { 220 });
-        self.left.set_vexpand(wide);
+        self.left.set_size_request(if wide { 380 } else { -1 }, -1);
+        self.left.set_vexpand(true);
+        self.arrange();
     }
 
     fn set_state(&self, s: &EngineState) {
