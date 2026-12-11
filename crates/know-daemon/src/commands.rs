@@ -68,6 +68,12 @@ pub enum Cmd {
         max_edges: usize,
         #[arg(long, default_value_t = 0, help = tr("Skip this many nodes"))]
         offset: usize,
+        #[arg(long, value_delimiter = ',', help = tr("Only edges of these kinds (trabalha_em, usa, …)"))]
+        predicate: Vec<String>,
+        #[arg(long, alias = "state", value_delimiter = ',', help = tr("Only edges in these states: record, hypothesis, fact, confirmed"))]
+        status: Vec<String>,
+        #[arg(long, help = tr("Only edges at least this confident (0 to 1)"))]
+        min_confidence: Option<f64>,
     },
     #[command(about = tr("The vaults: mode, last scan, state and counts"))]
     Vaults,
@@ -729,7 +735,25 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             limit,
             max_edges,
             offset,
+            predicate,
+            status,
+            min_confidence,
         } => {
+            let mut states = Vec::new();
+            for s in status.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                states
+                    .push(know_core::Status::parse(s).ok_or_else(|| {
+                        trf("Unknown state: {value}", &[("value", s.to_owned())])
+                    })?);
+            }
+            if min_confidence.is_some_and(|c| !(0.0..=1.0).contains(&c)) {
+                return Err(tr("The confidence goes from 0 to 1").into());
+            }
+            let predicates: Vec<String> = predicate
+                .iter()
+                .map(|p| p.trim().to_owned())
+                .filter(|p| !p.is_empty())
+                .collect();
             let st = &mut *store;
             let f = person_filter(st)?;
             let node = resolve_target(st, short_target(target)?)?;
@@ -739,6 +763,9 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 limit: *limit,
                 max_edges: *max_edges,
                 offset: *offset,
+                predicates,
+                states,
+                min_confidence: *min_confidence,
             };
             let page = st.neighbors(&start, &q, &f).map_err(err)?;
             if page.start.is_empty() {

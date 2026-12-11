@@ -710,7 +710,8 @@ detalhe por zoom, molas do `kalango-movimento`); integrações com o shell (seç
 referência (**medido**); larga, estreita e clara.
 **Estado (2026-12-10)**: o widget do grafo está feito (`know-app/src/ui/graph.rs`: GSK pelo `snapshot`, layout de
 forças numa thread com teto de 300 passos e Barnes-Hut a partir de 300 nós, nível de detalhe por zoom, teclado e lista
-dos vizinhos) e serve o Explorador e o "Por quê"; o serviço dá a vizinhança (`neighbors`, até 500 nós por página). Medido
+dos vizinhos) e serve o Explorador e o "Por quê"; o serviço dá a vizinhança (`neighbors`, até 500 nós por página, com
+filtros de tipo de aresta, estado e confiança na própria caminhada). Medido
 no Xvfb, sem GPU: 500 nós com o `snapshot` abaixo de 3 ms por quadro e o layout em 0,3 s na thread (`DESEMPENHO.md`).
 Falta medir os 60 qps com 2 mil nós na máquina de referência, com GPU.
 

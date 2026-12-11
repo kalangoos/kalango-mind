@@ -761,6 +761,21 @@ fn the_graph_reads_the_neighbourhood_the_service_walks() {
     // every edge the screen keeps has both ends on screen, and every node but the focus is reached
     assert_eq!(g.edges.len(), hood.edges.len());
     assert!(g.nodes.iter().skip(1).all(|n| n.hop >= 1));
+    // "Estado" goes to the walk: only edges in those states come, and the start is there even with none
+    for (word, state) in [
+        ("fact", crate::explore::Status::Fact),
+        ("hypothesis", crate::explore::Status::Hypothesis),
+    ] {
+        let h = api::neighbors_in(&w.sock, &farol, 2, 50, 0, &[word.to_owned()]).unwrap();
+        assert_eq!(h.start.len(), 1);
+        assert!(h.edges.iter().all(|e| e.state == state), "{word}: {h:?}");
+    }
+    assert!(
+        !api::neighbors_in(&w.sock, &farol, 2, 50, 0, &["fact".to_owned()])
+            .unwrap()
+            .edges
+            .is_empty()
+    );
     // a note path and an assertion start the walk too; the assertion from both of its ends
     let note = rows
         .iter()

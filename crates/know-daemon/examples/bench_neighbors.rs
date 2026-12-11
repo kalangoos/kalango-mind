@@ -7,7 +7,8 @@
 //! The synthetic vault of `know-vault`'s `bench_import` (frontmatter, 3 paragraphs, 5 wikilinks per note, the same
 //! words and seed: the same notes and links), imported once; then the whole command (`neighbors <entity> --json`, parse to JSON text included, as the
 //! service runs it) from random notes, for the requests the app makes: the Explorer's focus (2 hops, 50 nodes), an
-//! expansion (1 hop, 50 nodes), and the largest the service allows (3 hops, 500 nodes).
+//! expansion (1 hop, 50 nodes), the focus with the edge filters (state and confidence), and the largest the service
+//! allows (3 hops, 500 nodes).
 
 use clap::Parser;
 use know_core::Scope;
@@ -153,6 +154,7 @@ fn main() {
             limit: 50,
             max_edges: 2000,
             offset: 0,
+            ..Default::default()
         };
         st.neighbors(&[id], &q, &f).unwrap();
         parts.1.push(t.elapsed().as_secs_f64() * 1e3);
@@ -164,18 +166,20 @@ fn main() {
         pct(&mut parts.1, 0.95)
     );
     let ctx = Ctx::served_person();
-    for (hops, limit, runs) in [
-        (1u8, 50usize, 1000usize),
-        (2, 50, 1000),
-        (2, 500, 300),
-        (3, 500, 300),
+    let filtered: &[&str] = &["--status", "fact,confirmed", "--min-confidence", "0.5"];
+    for (hops, limit, runs, extra) in [
+        (1u8, 50usize, 1000usize, &[][..]),
+        (2, 50, 1000, &[][..]),
+        (2, 50, 1000, filtered),
+        (2, 500, 300, &[][..]),
+        (3, 500, 300, &[][..]),
     ] {
         let mut lat = Vec::new();
         let (mut nodes, mut edges, mut bytes) = (0usize, 0usize, 0usize);
         for _ in 0..runs {
             let id = &ents[(r.next() % ents.len() as u64) as usize];
             let (h, l) = (hops.to_string(), limit.to_string());
-            let cli = Cli::try_parse_from([
+            let mut a = vec![
                 "kalango-mind",
                 "--json",
                 "neighbors",
@@ -186,8 +190,9 @@ fn main() {
                 &l,
                 "--max-edges",
                 "2000",
-            ])
-            .unwrap();
+            ];
+            a.extend_from_slice(extra);
+            let cli = Cli::try_parse_from(a).unwrap();
             let t = Instant::now();
             let o = commands::execute(&cli, &mut st, &ctx);
             lat.push(t.elapsed().as_secs_f64() * 1e3);
@@ -198,7 +203,12 @@ fn main() {
             bytes += o.out.len();
         }
         println!(
-            "neighbors --hops {hops} --limit {limit} x{runs}: p50 {:.2} ms, p95 {:.2} ms, p99 {:.2} ms, max {:.2} ms; mean {:.0} nodes, {:.0} edges, {:.0} KB of JSON",
+            "neighbors --hops {hops} --limit {limit}{} x{runs}: p50 {:.2} ms, p95 {:.2} ms, p99 {:.2} ms, max {:.2} ms; mean {:.0} nodes, {:.0} edges, {:.0} KB of JSON",
+            if extra.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", extra.join(" "))
+            },
             pct(&mut lat, 0.5),
             pct(&mut lat, 0.95),
             pct(&mut lat, 0.99),

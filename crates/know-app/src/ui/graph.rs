@@ -51,6 +51,7 @@ pub const CSS: &str = r#"
 .graph-legend-button { min-height: 24px; padding: 0 8px; border-radius: 4px; background: @k_surface; background-image: none; border: 1px solid @k_border; box-shadow: none; color: @k_text2; font-size: 11px; font-weight: 400; }
 .graph-legend-button:checked { border-color: @k_accent; }
 .graph-list { padding: 10px; }
+.graph-pick { min-height: 34px; padding: 0 6px 0 10px; }
 .graph-list-title { font-size: 12px; font-weight: 600; }
 .graph-list list { background: none; color: @k_text; }
 .graph-list row { border-radius: 4px; padding: 6px 8px; background: none; }
@@ -82,7 +83,7 @@ const WHOLE_FROM: f64 = 0.85;
 pub enum GraphEvent {
     /// A node was selected (the inspector shows it).
     Selected(String),
-    /// Open the node's detail (Enter, the list's button).
+    /// Open the node's detail (Enter, the list's "Abrir detalhe", the "Why" page's picked node).
     Open(String),
     /// Bring the node's neighbours (double click, Space, the list's button): its own first hop the first time, then
     /// the next page of the same walk.
@@ -422,7 +423,8 @@ struct Scene {
     narrow: bool,
     palette: Palette,
     /// Where the step pills were last drawn (world), for a click on one.
-    step_hits: Vec<(Rect, usize)>,
+    /// The steps' words as drawn (world units), their step, and how far each sits from its edge.
+    step_hits: Vec<(Rect, usize, f64)>,
     layout_running: bool,
 }
 
@@ -472,8 +474,8 @@ impl Scene {
             // under the focus bar; clear of the zoom (bottom right) and of "Legenda" (bottom left)
             (Mode::Explorer, true) => (14.0, 58.0, 58.0, 48.0),
             (Mode::Why, false) => (28.0, 28.0, 64.0, 28.0),
-            // the narrow "Why" has no controls over it
-            (Mode::Why, true) => (14.0, 14.0, 14.0, 14.0),
+            // the narrow "Why" has only the list's button over it (bottom right)
+            (Mode::Why, true) => (14.0, 14.0, 14.0, 56.0),
         };
         Rect {
             x: left,
@@ -628,8 +630,13 @@ impl Scene {
             s.translate(&graphene::Point::new(cam.ox as f32, cam.oy as f32));
             s.scale(cam.zoom as f32, cam.zoom as f32);
             let detail = cam.zoom >= 0.45;
-            self.draw_edges(s, &vis, cam.zoom >= 0.6);
+            let steps = self.draw_edges(s, &vis, cam.zoom >= 0.6);
             self.draw_nodes(s, &vis, detail);
+            // the "Why" path's numbers over everything: a step never hides under a node
+            for (e, at, on_edge) in steps {
+                let gap = self.draw_leader(s, on_edge, at, e);
+                self.draw_tag(s, e, at, gap);
+            }
             s.restore();
             if let Some(area) = self.minimap_area(w, h) {
                 self.draw_minimap(s, area, (w, h));
@@ -638,7 +645,9 @@ impl Scene {
         s.pop();
     }
 
-    fn draw_edges(&mut self, s: &gtk::Snapshot, vis: &Rect, labels: bool) {
+    /// The edges and their words; the path's steps come back, with the point of their edge they belong to, to be
+    /// drawn over the nodes.
+    fn draw_edges(&mut self, s: &gtk::Snapshot, vis: &Rect, labels: bool) -> Vec<(usize, P, P)> {
         // one path per style: a few GSK nodes for every edge
         let mut batches: Vec<EdgeBatch> = Vec::new();
         let mut label_list: Vec<(usize, (P, P, P))> = Vec::new();
@@ -718,20 +727,37 @@ impl Scene {
             (0..self.pos.len()).any(|i| Rect::around(self.pos[i], self.looks[i].size).intersects(r))
         };
         let mut placed: Vec<(usize, P)> = Vec::new();
+        let mut steps: Vec<(usize, P, P)> = Vec::new();
         for (e, c) in label_list {
             let Some(size) = self.tags.get(e).and_then(|t| t.as_ref()).map(|t| t.size) else {
                 continue;
             };
             let on_path = self.mode == Mode::Why && self.path.edges.contains_key(&e);
-            let mid = if on_path {
-                // a step's number always shows: off the nodes and the other steps when there is room nearby
-                gm::label_place(&c, size, |r| {
-                    over_node(r) || taken.iter().any(|t| t.intersects(r))
-                })
+            if on_path {
+                // a step's number always shows, on its edge or right beside it: off the nodes and the other
+                // words when there is room, else where it covers least (it is drawn over the nodes)
+                let (at, on_edge, _) = gm::label_place(&c, size, true, |r| {
+                    u32::from(over_node(r))
+                        + 2 * taken.iter().filter(|t| t.intersects(r)).count() as u32
+                });
+                taken.push(Rect::around(at, size));
+                steps.push((e, at, on_edge));
+                continue;
+            }
+            if crowded {
+                continue;
+            }
+            let blocked = |r: &Rect| taken.iter().any(|t| t.intersects(r)) || over_node(r);
+            let mid = if self.edge_style(e).3 >= 1.0 {
+                // a word of the neighbourhood drawn in full: along its edge or right beside it, where it is clear
+                match gm::label_place(&c, size, false, |r| u32::from(blocked(r))) {
+                    (at, _, 0) => at,
+                    _ => continue,
+                }
             } else {
+                // the faded context's: halfway or not at all
                 let mid = gm::curve_mid(&c);
-                let r = Rect::around(mid, size);
-                if crowded || taken.iter().any(|t| t.intersects(&r)) || over_node(&r) {
+                if blocked(&Rect::around(mid, size)) {
                     continue;
                 }
                 mid
@@ -740,11 +766,34 @@ impl Scene {
             placed.push((e, mid));
         }
         for (e, mid) in placed {
-            self.draw_tag(s, e, mid);
+            self.draw_tag(s, e, mid, 0.0);
         }
+        steps
     }
 
-    fn draw_tag(&mut self, s: &gtk::Snapshot, e: usize, mid: P) {
+    /// A step's word set beside its edge is tied to it by a short line, so it reads as that edge's; how long that
+    /// line is (0 on the edge).
+    fn draw_leader(&self, s: &gtk::Snapshot, from: P, to: P, e: usize) -> f64 {
+        let Some(size) = self.tags.get(e).and_then(|t| t.as_ref()).map(|t| t.size) else {
+            return 0.0;
+        };
+        // up to the label's border: the point of its rectangle nearest the edge
+        let r = Rect::around(to, size);
+        let end = (from.0.clamp(r.x, r.x + r.w), from.1.clamp(r.y, r.y + r.h));
+        let gap = ((end.0 - from.0).powi(2) + (end.1 - from.1).powi(2)).sqrt();
+        if gap < 0.5 {
+            return 0.0;
+        }
+        let pb = gsk::PathBuilder::new();
+        pb.move_to(from.0 as f32, from.1 as f32);
+        pb.line_to(end.0 as f32, end.1 as f32);
+        let stroke = gsk::Stroke::new(1.0);
+        stroke.set_line_cap(gsk::LineCap::Round);
+        s.append_stroke(&pb.to_path(), &stroke, &self.palette.accent);
+        gap
+    }
+
+    fn draw_tag(&mut self, s: &gtk::Snapshot, e: usize, mid: P, gap: f64) {
         let steps = (self.mode == Mode::Why)
             .then(|| self.path.edges.get(&e).cloned())
             .flatten();
@@ -850,7 +899,7 @@ impl Scene {
         }
         if let Some(st) = steps {
             if let Some(&first) = st.first() {
-                self.step_hits.push((r, first - 1));
+                self.step_hits.push((r, first - 1, gap));
             }
         }
     }
@@ -1333,6 +1382,22 @@ impl Canvas {
         v
     }
 
+    /// The "Why" path's step words as drawn, for the screen tests: "passo k", where (canvas coordinates) and how far
+    /// from its edge (px).
+    pub fn step_rects(&self) -> Vec<(String, Rect, f64)> {
+        let sc = self.imp().scene.borrow();
+        sc.step_hits
+            .iter()
+            .map(|(r, k, gap)| {
+                (
+                    format!("passo {}", k + 1),
+                    sc.camera.rect_to_screen(r),
+                    gap * sc.camera.zoom,
+                )
+            })
+            .collect()
+    }
+
     fn gestures(&self) {
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
@@ -1402,12 +1467,12 @@ impl Canvas {
             me.imp().pointer.set((x, y));
             let sc = me.imp().scene.borrow();
             let w = sc.camera.to_world((x, y));
-            let over = gm::hit(&sc.pos, &sc.sizes(), w, sc.selected).or_else(|| {
-                sc.step_hits
-                    .iter()
-                    .find(|(r, _)| r.contains(w))
-                    .map(|_| usize::MAX)
-            });
+            let over = sc
+                .step_hits
+                .iter()
+                .find(|(r, _, _)| r.contains(w))
+                .map(|_| usize::MAX)
+                .or_else(|| gm::hit(&sc.pos, &sc.sizes(), w, sc.selected));
             drop(sc);
             me.set_cursor_from_name(Some(if over.is_some() { "pointer" } else { "default" }));
         });
@@ -1472,26 +1537,27 @@ impl Canvas {
     fn pressed(&self, n: i32, at: P) {
         let sc = self.imp().scene.borrow();
         let w = sc.camera.to_world(at);
-        let node = gm::hit(&sc.pos, &sc.sizes(), w, sc.selected);
+        // a step's word is drawn over the nodes, so it takes the click first
         let step = sc
             .step_hits
             .iter()
-            .find(|(r, _)| r.contains(w))
-            .map(|(_, k)| *k);
+            .find(|(r, _, _)| r.contains(w))
+            .map(|(_, k, _)| *k);
+        let node = step
+            .is_none()
+            .then(|| gm::hit(&sc.pos, &sc.sizes(), w, sc.selected))
+            .flatten();
         let ask = node.and_then(|i| sc.graph.ask(i));
         drop(sc);
-        match node {
-            Some(i) => {
+        match (node, step) {
+            (_, Some(k)) => self.emit(GraphEvent::Step(k)),
+            (Some(i), None) => {
                 self.select(Some(i), true);
                 if let (2, Some(a)) = (n, ask) {
                     self.emit(GraphEvent::Expand(a));
                 }
             }
-            None => {
-                if let Some(k) = step {
-                    self.emit(GraphEvent::Step(k));
-                }
-            }
+            (None, None) => {}
         }
     }
 
@@ -1958,8 +2024,11 @@ pub struct GraphView {
     list_title: gtk::Label,
     list: gtk::ListBox,
     list_expand: gtk::Button,
-    /// The controls in their compact places (the narrow design's): a narrow window, or a canvas narrower than
-    /// [`COMPACT_BELOW`] in a wide one.
+    list_open: gtk::Button,
+    /// "Why" (a page with no inspector): the node the person picked, with its way to the detail.
+    pick: gtk::Box,
+    pick_name: gtk::Label,
+    /// The controls in their compact places (the narrow design's): see [`compact_for`].
     narrow: Cell<bool>,
     window_narrow: Cell<bool>,
     /// Everything the service sent (the canvas draws it through `keep`, the page's filters).
@@ -1976,6 +2045,17 @@ pub type Keep = Rc<dyn Fn(&gm::Node) -> bool>;
 /// Below this canvas width the wide design's controls do not fit (the focus bar and the zoom side by side, the legend
 /// beside the minimap): the narrow design's take their place.
 const COMPACT_BELOW: i32 = 560;
+
+/// Below this canvas height the wide Explorer's legend and minimap (150 px at the bottom) would leave the
+/// neighbourhood too little room, and its words would shrink past reading: the narrow design's controls instead.
+const COMPACT_SHORT_BELOW: i32 = 640;
+
+/// The narrow design's controls: a narrow window, a narrow canvas, or a short Explorer canvas.
+fn compact_for(mode: Mode, window_narrow: bool, width: i32, height: i32) -> bool {
+    window_narrow
+        || (width > 0 && width < COMPACT_BELOW)
+        || (mode == Mode::Explorer && height > 0 && height < COMPACT_SHORT_BELOW)
+}
 
 impl GraphView {
     pub fn new(mode: Mode) -> Rc<GraphView> {
@@ -2072,6 +2152,28 @@ impl GraphView {
         tools.append(&list_toggle);
         root.add_overlay(&tools);
 
+        // "Why": the picked node and "Abrir detalhe" (bottom left; the Explorer's inspector does this there)
+        let pick = hbox(8);
+        pick.add_css_class("graph-float");
+        pick.add_css_class("graph-pick");
+        pick.set_widget_name("graph-pick");
+        pick.set_halign(gtk::Align::Start);
+        pick.set_valign(gtk::Align::End);
+        pick.set_margin_start(12);
+        pick.set_margin_bottom(12);
+        pick.set_margin_end(58);
+        let pick_name = label("", &["t12", "semibold"]);
+        pick_name.set_ellipsize(pango::EllipsizeMode::End);
+        pick_name.set_max_width_chars(28);
+        pick_name.set_valign(gtk::Align::Center);
+        pick.append(&pick_name);
+        let pick_open = widgets::button(tr("Open detail"), widgets::Kind::Secondary);
+        pick_open.add_css_class("small");
+        pick_open.set_widget_name("btn-graph-pick-open");
+        pick.append(&pick_open);
+        pick.set_visible(false);
+        root.add_overlay(&pick);
+
         let list_panel = vbox(8);
         list_panel.add_css_class("graph-float");
         list_panel.add_css_class("graph-list");
@@ -2088,8 +2190,13 @@ impl GraphView {
         let list_expand = widgets::button(tr("Bring its neighbours"), widgets::Kind::Secondary);
         list_expand.add_css_class("small");
         list_expand.set_widget_name("btn-graph-expand");
-        list_expand.set_halign(gtk::Align::Start);
-        list_panel.append(&list_expand);
+        let list_open = widgets::button(tr("Open detail"), widgets::Kind::Secondary);
+        list_open.add_css_class("small");
+        list_open.set_widget_name("btn-graph-open");
+        let list_actions = hbox(8);
+        list_actions.append(&list_expand);
+        list_actions.append(&list_open);
+        list_panel.append(&list_actions);
         let list = gtk::ListBox::new();
         list.set_selection_mode(gtk::SelectionMode::None);
         list.set_activate_on_single_click(true);
@@ -2144,6 +2251,9 @@ impl GraphView {
             list_title,
             list,
             list_expand,
+            list_open,
+            pick,
+            pick_name,
             narrow: Cell::new(false),
             window_narrow: Cell::new(false),
             full: RefCell::new(Graph::default()),
@@ -2165,7 +2275,7 @@ impl GraphView {
                     }
                 });
             }
-            let compact = v.window_narrow.get() || width < COMPACT_BELOW;
+            let compact = compact_for(v.mode, v.window_narrow.get(), width, height);
             if compact != v.narrow.get() {
                 // after this allocation: the controls change their size requests
                 let w = v.me.clone();
@@ -2225,6 +2335,19 @@ impl GraphView {
                 v.focus_row(came_from.as_deref());
             }
         });
+        // the list's and the pick's "Abrir detalhe": the node picked (the focus when none is)
+        for b in [&view.list_open, &pick_open] {
+            let c = view.canvas.clone();
+            b.connect_clicked(move |_| {
+                let sc = c.imp().scene.borrow();
+                let Some(i) = sc.selected.or_else(|| sc.graph.focus.first().copied()) else {
+                    return;
+                };
+                let id = sc.graph.nodes[i].id.clone();
+                drop(sc);
+                c.emit(GraphEvent::Open(id));
+            });
+        }
         let c = view.canvas.clone();
         view.list_expand.connect_clicked(move |_| {
             let sc = c.imp().scene.borrow();
@@ -2255,10 +2378,11 @@ impl GraphView {
         let w = self.me.clone();
         let f = Rc::new(f);
         *self.canvas.imp().on_event.borrow_mut() = Some(Rc::new(move |e: GraphEvent| {
-            if let (GraphEvent::Selected(_), Some(v)) = (&e, w.upgrade()) {
+            if let (GraphEvent::Selected(id), Some(v)) = (&e, w.upgrade()) {
                 if v.list_panel.is_visible() {
                     v.render_list();
                 }
+                v.show_pick(Some(id));
             }
             f(e);
         }));
@@ -2269,10 +2393,14 @@ impl GraphView {
         self.arrange();
     }
 
-    /// Compact or wide controls, by the window and the canvas's width.
+    /// Compact or wide controls, by the window and the canvas's size.
     fn arrange(&self) {
-        let width = self.canvas.width();
-        let compact = self.window_narrow.get() || (width > 0 && width < COMPACT_BELOW);
+        let compact = compact_for(
+            self.mode,
+            self.window_narrow.get(),
+            self.canvas.width(),
+            self.canvas.height(),
+        );
         self.narrow.set(compact);
         self.canvas.imp().scene.borrow_mut().narrow = compact;
         self.place_overlays();
@@ -2302,12 +2430,15 @@ impl GraphView {
         self.tools.set_margin_end(if narrow { 8 } else { 10 });
         // under the zoom (wide), above it (narrow)
         self.tools.set_margin_top(12 + 97 + 8);
-        self.tools.set_margin_bottom(23 + 97 + 8);
         // the narrow "Why" is the graph alone (the design): the pager under it walks the steps, and the keys and the
         // fingers still zoom
-        let controls = has && !(narrow && self.mode == Mode::Why);
-        self.zoom.set_visible(controls);
-        self.tools.set_visible(controls);
+        let narrow_why = narrow && self.mode == Mode::Why;
+        self.zoom.set_visible(has && !narrow_why);
+        // the list of neighbours stays (the graph's other way in, for the keyboard and a screen reader): alone at
+        // the bottom right of the narrow "Why"
+        self.tools.set_visible(has);
+        self.tools
+            .set_margin_bottom(if narrow_why { 12 } else { 23 + 97 + 8 });
         // the focus bar everywhere in the Explorer (its "Sair do foco" is the way back to the results on a narrow
         // window); compact, only the name and the button
         self.focus_bar
@@ -2361,6 +2492,7 @@ impl GraphView {
 
     /// Nothing in focus: the canvas empties and says why.
     pub fn clear(&self, title: &str, text: &str) {
+        self.show_pick(None);
         self.canvas.imp().layout_gen.fetch_add(1, Ordering::SeqCst);
         *self.full.borrow_mut() = Graph::default();
         {
@@ -2377,12 +2509,14 @@ impl GraphView {
     }
 
     pub fn set_loading(&self) {
+        self.show_pick(None);
         if self.canvas.imp().scene.borrow().pos.is_empty() {
             self.show_status(Some((tr("Looking around…"), "")));
         }
     }
 
     pub fn set_failed(&self, text: &str) {
+        self.show_pick(None);
         self.clear(tr("Could not draw the graph"), text);
     }
 
@@ -2402,7 +2536,7 @@ impl GraphView {
             return;
         }
         let graph = self.shown();
-        let kept = {
+        let (kept, moved) = {
             let mut sc = self.canvas.imp().scene.borrow_mut();
             let mut places = self.places.borrow_mut();
             for (n, p) in sc.graph.nodes.iter().zip(&sc.pos) {
@@ -2415,14 +2549,18 @@ impl GraphView {
                 .map(id)
                 .collect();
             sc.selected = selected
-                .and_then(|s| graph.index(&s))
+                .as_ref()
+                .and_then(|s| graph.index(s))
                 .or_else(|| graph.focus.first().copied());
+            // a selected node the filter hid: the selection goes back to the focus, and the page hears it
+            let now = sc.selected.map(|i| graph.nodes[i].id.clone());
+            let moved = now.filter(|n| selected.as_ref().is_some_and(|s| s != n));
             sc.pinned = graph.nodes.iter().map(|n| pinned.contains(&n.id)).collect();
             sc.big = graph.focus.iter().copied().collect();
             sc.looks.clear();
             sc.tags.clear();
             sc.graph = graph;
-            places.clone()
+            (places.clone(), moved)
         };
         let hold: HashSet<usize> = {
             let sc = self.canvas.imp().scene.borrow();
@@ -2432,13 +2570,32 @@ impl GraphView {
         };
         self.canvas.relayout(&kept, &hold);
         self.sync_focus_bar();
-        if self.list_panel.is_visible() {
-            self.render_list();
+        match moved {
+            // the page's handler draws the list again with the selection
+            Some(id) => self.canvas.emit(GraphEvent::Selected(id)),
+            None if self.list_panel.is_visible() => self.render_list(),
+            None => {}
+        }
+    }
+
+    /// "Why": the node the person picked (its name and "Abrir detalhe"), or nothing.
+    fn show_pick(&self, id: Option<&str>) {
+        let name = id.filter(|_| self.mode == Mode::Why).and_then(|id| {
+            let sc = self.canvas.imp().scene.borrow();
+            sc.graph.index(id).map(|i| sc.graph.nodes[i].name.clone())
+        });
+        match name {
+            Some(n) => {
+                self.pick_name.set_text(&n);
+                self.pick.set_visible(true);
+            }
+            None => self.pick.set_visible(false),
         }
     }
 
     /// A new focus: the graph of `hood` replaces what was on screen.
     pub fn set_graph(&self, hood: Hood) {
+        self.show_pick(None);
         let full = Graph::new(hood);
         let empty = full.nodes.is_empty();
         *self.full.borrow_mut() = full;
@@ -2512,6 +2669,7 @@ impl GraphView {
     /// The "Why" page: the graph around a belief, its path highlighted (the belief's edge and the steps, in the
     /// page's order).
     pub fn set_why(&self, hood: Hood, belief: &str, steps: &[StepTarget]) {
+        self.show_pick(None);
         *self.full.borrow_mut() = Graph::new(hood);
         self.places.borrow_mut().clear();
         let graph = self.shown();
@@ -2908,6 +3066,19 @@ fn measuring() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_explorer_canvas_takes_the_narrow_controls() {
+        // the wide window's graph (904×799), a 616×543 one under a sheet, a narrow canvas, a narrow window
+        assert!(!compact_for(Mode::Explorer, false, 904, 799));
+        assert!(compact_for(Mode::Explorer, false, 616, 543));
+        assert!(compact_for(Mode::Explorer, false, 540, 800));
+        assert!(compact_for(Mode::Why, true, 1200, 800));
+        // the wide "Why" keeps its zoom on a short canvas (its narrow form has no controls at all)
+        assert!(!compact_for(Mode::Why, false, 616, 543));
+        // not yet allocated: as wide
+        assert!(!compact_for(Mode::Explorer, false, 0, 0));
+    }
 
     #[test]
     fn percentiles_of_frame_times() {

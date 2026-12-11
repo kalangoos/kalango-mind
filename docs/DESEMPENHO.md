@@ -97,6 +97,7 @@ cargo run -p know-daemon --release --example bench_neighbors -- 10000 <pasta>
 |---|---:|---:|---:|---:|---:|---:|
 | `--hops 1 --limit 50` (×1000) | 11 / 10 | 6 KB | 2,1 ms | **2,4 ms** | 3,4 ms | 4,3 ms |
 | `--hops 2 --limit 50` (×1000, o que o Explorador pede) | 50 / 50 | 26 KB | 6,1 ms | **7,3 ms** | 8,7 ms | 12,3 ms |
+| `--hops 2 --limit 50 --status fact,confirmed --min-confidence 0.5` (×1000, o "Estado" do Explorador) | 50 / 50 | 26 KB | 6,1 ms | **7,3 ms** | 8,3 ms | 11,2 ms |
 | `--hops 2 --limit 500` (×300) | 107 / 111 | 57 KB | 6,4 ms | **7,5 ms** | 8,3 ms | 9,6 ms |
 | `--hops 3 --limit 500` (×300, o teto) | 500 / 591 | 283 KB | 33,2 ms | **41,3 ms** | 47,5 ms | 50,7 ms |
 
@@ -108,6 +109,13 @@ migração 6 cria um sobre a expressão `scope || ''` e não sobre a coluna. Com
 passou a escolhê-lo para `subject_id IN (…) AND scope IN (…)` (um escopo parece tão seletivo quanto um sujeito, sem
 estatísticas) e a caminhada foi de 6 para 86 ms; o índice de expressão só é usado por quem escreve a expressão (o
 `all_scopes`). O teste `the_walk_reads_the_edges_by_their_ends_never_by_scope` confere o plano das consultas.
+
+Os filtros de aresta (`--predicate`, `--status`, `--min-confidence`) entram na mesma consulta. Sem cuidado o SQLite
+troca de índice outra vez: com `status IN (…)` ele lia as afirmações pelo índice de estado (todos os fatos do banco)
+em vez de pelas pontas. As condições levam o `+` unário (`+status IN (…)`), que tira a coluna da escolha de índice,
+e o mesmo teste confere o plano com cada filtro. Medido na mesma rodada (as linhas acima são da anterior; nesta,
+sem filtro: 6,0 / 7,1 ms de p50 / p95): o filtro custa o mesmo que a caminhada sem ele, porque os links sintéticos
+são todos fatos e passam.
 
 **Tetos**: até 3 saltos, 500 nós e 2 000 arestas por página (`--offset` pagina o resto, na mesma ordem); a caminhada
 explora no máximo 5 000 nós e lê no máximo 50 000 arestas, e a resposta diz `total_aproximado: true` quando um teto

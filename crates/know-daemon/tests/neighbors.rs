@@ -108,6 +108,7 @@ fn q(hops: u8, limit: usize) -> NeighborQuery {
         limit,
         max_edges: 2_000,
         offset: 0,
+        ..Default::default()
     }
 }
 
@@ -207,6 +208,7 @@ fn pages_add_up_to_the_whole_neighbourhood_and_no_edge_comes_twice() {
                 limit: 7,
                 max_edges: 2_000,
                 offset,
+                ..Default::default()
             },
             &p,
         );
@@ -254,6 +256,7 @@ fn the_limits_are_clamped_and_cut_edges_are_counted() {
             limit: 50,
             max_edges: 10,
             offset: 0,
+            ..Default::default()
         },
         &p,
     );
@@ -266,6 +269,7 @@ fn the_limits_are_clamped_and_cut_edges_are_counted() {
             limit: 0,
             max_edges: 0,
             offset: 0,
+            ..Default::default()
         },
         &p,
     );
@@ -281,6 +285,7 @@ fn the_limits_are_clamped_and_cut_edges_are_counted() {
             limit: 5,
             max_edges: 5,
             offset: 999,
+            ..Default::default()
         },
         &p,
     );
@@ -533,4 +538,94 @@ fn the_persons_scopes_are_every_scope_in_the_database() {
     assert_eq!(got.len(), 5, "{got:?}");
     // an empty database has none
     assert!(Fx::new().st.all_scopes().unwrap().is_empty());
+}
+
+#[test]
+fn the_edge_filters_choose_which_edges_the_walk_follows() {
+    // a —fact 0,9— b —fact 0,3— d —fact 0,9— f, c —hypothesis 0,9— a, c —fact 0,9— e; a → b is "usa"
+    let mut f = chain();
+    f.st.conn()
+        .execute_batch(
+            "UPDATE assertions SET confidence = 0.9;
+             UPDATE assertions SET confidence = 0.3 WHERE subject_id = 'ent-b' AND object_id = 'ent-d';
+             UPDATE assertions SET predicate = 'usa' WHERE subject_id = 'ent-a' AND object_id = 'ent-b';",
+        )
+        .unwrap();
+    let p = f.person();
+    let walk = |f: &Fx, q: NeighborQuery| -> Vec<String> {
+        let mut v: Vec<String> = f
+            .walk("ent-a", &q, &p)
+            .nodes
+            .iter()
+            .map(|n| n.id.clone())
+            .collect();
+        v.sort();
+        v
+    };
+    let all = q(3, 50);
+    assert_eq!(walk(&f, all.clone()).len(), 6);
+    // by state: the hypothesis to c is not followed, so neither c nor e (reached only through it) come
+    let facts = NeighborQuery {
+        states: vec![Status::Fact],
+        ..all.clone()
+    };
+    assert_eq!(walk(&f, facts), ["ent-a", "ent-b", "ent-d", "ent-f"]);
+    // by confidence: b → d is too weak, so the walk stops at b on that side
+    let sure = NeighborQuery {
+        min_confidence: Some(0.5),
+        ..all.clone()
+    };
+    assert_eq!(walk(&f, sure), ["ent-a", "ent-b", "ent-c", "ent-e"]);
+    // by kind: only "usa", which is a → b
+    let uses = NeighborQuery {
+        predicates: vec!["usa".into()],
+        ..all.clone()
+    };
+    let page = f.walk("ent-a", &uses, &p);
+    assert_eq!(ids(&page), ["ent-a", "ent-b"]);
+    assert!(page.edges.iter().all(|e| e.predicate == "usa"));
+    // the start's own state comes from the edges that passed
+    let hyp = NeighborQuery {
+        states: vec![Status::Hypothesis],
+        ..all.clone()
+    };
+    assert_eq!(
+        f.walk("ent-a", &hyp, &p).nodes[0].state,
+        Some(Status::Hypothesis)
+    );
+
+    // the command takes them, says them back, and refuses what is not a state or a confidence
+    let j = f.json(&[
+        "neighbors",
+        "ent-a",
+        "--hops",
+        "3",
+        "--status",
+        "fact,confirmed",
+        "--min-confidence",
+        "0.5",
+        "--predicate",
+        "usa, trabalha_em",
+    ]);
+    assert_eq!(j["estados"], serde_json::json!(["fact", "confirmed"]));
+    assert_eq!(j["predicados"], serde_json::json!(["usa", "trabalha_em"]));
+    assert_eq!(j["confianca_minima"], 0.5);
+    let mut got: Vec<&str> = j["nos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    got.sort();
+    assert_eq!(got, ["ent-a", "ent-b"]);
+    let plain = f.json(&["neighbors", "ent-a"]);
+    assert_eq!(plain["estados"], serde_json::json!([]));
+    assert!(plain["confianca_minima"].is_null());
+    assert!(f
+        .json_err(&["neighbors", "ent-a", "--status", "talvez"])
+        .contains("talvez"));
+    for bad in ["1.5", "-0.1", "NaN"] {
+        let arg = format!("--min-confidence={bad}");
+        assert!(!f.json_err(&["neighbors", "ent-a", &arg]).is_empty());
+    }
 }

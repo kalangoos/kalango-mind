@@ -100,13 +100,12 @@ pub struct Node {
 }
 
 impl Node {
-    /// The confidence written on the node: only for facts and hypotheses (a confirmed node has a check instead, a
-    /// record has no number).
+    /// The number written on the node: only on a hypothesis, where it says how sure the link that reached it is.
+    /// An entity has no confidence of its own (the design's numbers belong to beliefs), so a node reached by a fact
+    /// writes none: every note's link would read the same 0,80. A confirmed node has a check instead.
     pub fn number(&self) -> Option<String> {
         match (&self.state, self.confidence) {
-            (Some(Status::Fact | Status::Hypothesis), Some(c)) if c > 0.0 => {
-                Some(explore::meter(c).1)
-            }
+            (Some(Status::Hypothesis), Some(c)) if c > 0.0 => Some(explore::meter(c).1),
             _ => None,
         }
     }
@@ -697,26 +696,48 @@ pub fn curve_at(c: &(P, P, P), t: f64) -> P {
     )
 }
 
-/// Where a label that must show (a step of the "Why" path) sits on its edge: halfway when that is clear, else
-/// farther along the edge, else beside it (across the edge, either side), so it never covers a node; halfway when
-/// nothing is clear. `blocked` says whether a label's rectangle would cover something.
-pub fn label_place(c: &(P, P, P), size: P, blocked: impl Fn(&Rect) -> bool) -> P {
-    let mid = curve_mid(c);
+/// Where a label that must show (a step of the "Why" path) sits: on its edge, halfway when that is clear, else
+/// farther along it, else right beside it (across the edge, either side, its box just clear of the line). `covers`
+/// says how much a label's rectangle would cover (0: nothing); with no clear place, the one that covers least,
+/// on the edge first. `far` also tries one more label's depth away. Also the point of the edge the label belongs
+/// to (itself when on the edge) and what it covers there.
+pub fn label_place(
+    c: &(P, P, P),
+    size: P,
+    far: bool,
+    covers: impl Fn(&Rect) -> u32,
+) -> (P, P, u32) {
     let (a, b) = (c.0, c.2);
     let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt().max(1e-6);
     let (nx, ny) = (-(b.1 - a.1) / len, (b.0 - a.0) / len);
-    // across the edge: far enough that the label's own box clears the line whatever its slope
-    let reach = |k: f64| k * (size.0 * nx.abs() + size.1 * ny.abs()) / 2.0 + k * 6.0;
-    let along = [0.5, 0.38, 0.62, 0.28, 0.72].map(|t| curve_at(c, t));
-    let across = [1.0, -1.0, 2.0, -2.0].map(|k: f64| {
-        let d = reach(k.abs()) * k.signum();
-        (mid.0 + nx * d, mid.1 + ny * d)
+    // across the edge: far enough that the label's own box clears the line whatever its slope, and no farther
+    let reach = (size.0 * nx.abs() + size.1 * ny.abs()) / 2.0 + 4.0;
+    let along = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74].map(|t| curve_at(c, t));
+    // right beside it first, then one more label's depth away (a line ties it to its edge)
+    let depths: &[f64] = if far {
+        &[1.0, -1.0, 2.0, -2.0]
+    } else {
+        &[1.0, -1.0]
+    };
+    let across = depths.iter().flat_map(|&k: &f64| {
+        [0.5, 0.38, 0.62].map(|t| {
+            let p = curve_at(c, t);
+            let d = reach * k + (k.abs() - 1.0) * 4.0 * k.signum();
+            (p, (p.0 + nx * d, p.1 + ny * d))
+        })
     });
-    along
-        .into_iter()
-        .chain(across)
-        .find(|&p| !blocked(&Rect::around(p, size)))
-        .unwrap_or(mid)
+    let mut best: Option<(u32, P, P)> = None;
+    for (on, at) in along.into_iter().map(|p| (p, p)).chain(across) {
+        let cost = covers(&Rect::around(at, size));
+        if cost == 0 {
+            return (at, on, 0);
+        }
+        if best.is_none_or(|(c, _, _)| cost < c) {
+            best = Some((cost, at, on));
+        }
+    }
+    let mid = curve_mid(c);
+    best.map_or((mid, mid, 0), |(cost, at, on)| (at, on, cost))
 }
 
 /// The node under `p` (world units): the last drawn wins (they are drawn in index order, the selection last).
@@ -1405,20 +1426,39 @@ mod tests {
     fn a_step_label_moves_off_the_nodes_along_or_beside_its_edge() {
         let c = curve((0.0, 0.0), (200.0, 0.0), 0);
         let size = (40.0, 16.0);
-        // nothing in the way: halfway
-        assert_eq!(label_place(&c, size, |_| false), curve_mid(&c));
+        let mid = curve_mid(&c);
+        // nothing in the way: halfway, on the edge
+        assert_eq!(label_place(&c, size, true, |_| 0), (mid, mid, 0));
         // a node over the middle: farther along the edge, clear of it
-        let node = Rect::around(curve_mid(&c), (30.0, 30.0));
-        let p = label_place(&c, size, |r| r.intersects(&node));
+        let node = Rect::around(mid, (30.0, 30.0));
+        let (p, on, _) = label_place(&c, size, false, |r| u32::from(r.intersects(&node)));
         assert!(!Rect::around(p, size).intersects(&node), "{p:?}");
-        // a short edge between two wide nodes: beside the edge
-        let left = Rect::around((40.0, 0.0), (120.0, 30.0));
-        let right = Rect::around((160.0, 0.0), (120.0, 30.0));
-        let p = label_place(&c, size, |r| r.intersects(&left) || r.intersects(&right));
+        assert_eq!(p, on, "still on the edge");
+        // a short edge between two wide nodes: right beside the edge, its box just clear of the line
+        let left = Rect::around((40.0, mid.1), (120.0, 6.0));
+        let right = Rect::around((160.0, mid.1), (120.0, 6.0));
+        let (p, on, cost) = label_place(&c, size, false, |r| {
+            u32::from(r.intersects(&left) || r.intersects(&right))
+        });
+        assert_eq!(cost, 0);
         let r = Rect::around(p, size);
         assert!(!r.intersects(&left) && !r.intersects(&right), "{p:?}");
-        // nowhere clear: halfway, as before
-        assert_eq!(label_place(&c, size, |_| true), curve_mid(&c));
+        assert!(
+            p != on && (p.1 - on.1).abs() <= size.1 / 2.0 + 4.0 + 0.01,
+            "{p:?} {on:?}"
+        );
+        // nowhere clear: where it covers least, on the edge when that ties
+        assert_eq!(label_place(&c, size, true, |_| 1), (mid, mid, 1));
+        let (p, _, cost) = label_place(&c, size, true, |r| u32::from(r.intersects(&node)) * 3 + 1);
+        assert!(
+            !Rect::around(p, size).intersects(&node) && cost == 1,
+            "{p:?}"
+        );
+        // one more depth away only when asked: a wide node right along both sides of the line
+        let band = Rect::around(mid, (400.0, size.1 + 8.0));
+        let near = label_place(&c, size, false, |r| u32::from(r.intersects(&band)));
+        let far = label_place(&c, size, true, |r| u32::from(r.intersects(&band)));
+        assert!(near.2 > 0 && far.2 == 0, "{near:?} {far:?}");
     }
 
     #[test]
@@ -1502,7 +1542,11 @@ mod tests {
         assert_eq!(g.nodes[4].group, Group::Concept);
         assert_eq!(Group::of("organização-inventada"), Group::Place);
         assert_eq!(Group::of("memoria"), Group::Note);
-        assert_eq!(g.nodes[1].number().as_deref(), Some("0,80"));
+        // a fact's node writes no number; a hypothesis's writes how sure its link is
+        assert_eq!(g.nodes[1].number(), None);
+        let mut doubt = g.nodes[1].clone();
+        doubt.state = Some(Status::Hypothesis);
+        assert_eq!(doubt.number().as_deref(), Some("0,80"));
         // a broken answer says what is missing
         assert!(parse_hood(&serde_json::json!({"inicio": []})).is_err());
     }

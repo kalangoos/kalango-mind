@@ -9,6 +9,9 @@
 //! (`offset`, `limit`) is a slice of one list and the pages together are the whole neighbourhood. The edges of a
 //! page are those of the induced subgraph that touch the page and whose other end is on this page or an earlier one,
 //! so no edge comes twice and none is lost (except past `max_edges`, which the answer counts).
+//!
+//! The query may narrow the edges: their kinds (predicates), their states and a floor of confidence. The walk then
+//! only follows the edges that pass, in SQL, so a node reached only through a left-out edge is not in the answer.
 
 use crate::{sens, Result, Store};
 use know_core::{ScopeFilter, Sensitivity, Status, Taint};
@@ -40,6 +43,12 @@ pub struct NeighborQuery {
     pub max_edges: usize,
     /// Nodes of the earlier pages.
     pub offset: usize,
+    /// Only edges of these kinds (`trabalha_em`, …); empty: every kind.
+    pub predicates: Vec<String>,
+    /// Only edges in these states; empty: every state.
+    pub states: Vec<Status>,
+    /// Only edges at least this confident (0 to 1).
+    pub min_confidence: Option<f64>,
 }
 
 impl Default for NeighborQuery {
@@ -49,6 +58,55 @@ impl Default for NeighborQuery {
             limit: 50,
             max_edges: 200,
             offset: 0,
+            predicates: Vec::new(),
+            states: Vec::new(),
+            min_confidence: None,
+        }
+    }
+}
+
+/// The edges a query lets the walk follow, as SQL: the conditions after the caller's visibility, and their values.
+struct EdgeFilter {
+    predicates: Vec<String>,
+    states: Vec<&'static str>,
+    min_confidence: Option<f64>,
+}
+
+impl EdgeFilter {
+    fn of(q: &NeighborQuery) -> Self {
+        let mut states: Vec<&'static str> = q.states.iter().map(|s| s.as_str()).collect();
+        states.dedup();
+        Self {
+            predicates: q.predicates.clone(),
+            states,
+            min_confidence: q.min_confidence.filter(|c| c.is_finite()),
+        }
+    }
+
+    /// The unary `+` keeps the planner off the indexes of these columns: a walk reads the edges by their ends
+    /// (an index on the state would read every fact of the database).
+    fn sql(&self) -> String {
+        let mut out = String::new();
+        if !self.predicates.is_empty() {
+            out.push_str(&format!(
+                " AND +predicate IN ({})",
+                marks(self.predicates.len())
+            ));
+        }
+        if !self.states.is_empty() {
+            out.push_str(&format!(" AND +status IN ({})", marks(self.states.len())));
+        }
+        if self.min_confidence.is_some() {
+            out.push_str(" AND +confidence >= ?");
+        }
+        out
+    }
+
+    fn push(&self, p: &mut Vec<Value>) {
+        p.extend(self.predicates.iter().cloned().map(Value::Text));
+        p.extend(self.states.iter().map(|s| Value::Text((*s).to_owned())));
+        if let Some(c) = self.min_confidence {
+            p.push(Value::Real(c));
         }
     }
 }
@@ -120,13 +178,14 @@ fn stronger(a: &GraphEdge, b: &GraphEdge) -> bool {
         > (rank(b.state), b.confidence, std::cmp::Reverse(&b.id))
 }
 
-/// The edges touching `ids` on one side (`subject_id` or `object_id`), visible to the caller.
-fn edges_sql(side: &str, ids: usize, scopes: usize) -> String {
+/// The edges touching `ids` on one side (`subject_id` or `object_id`), visible to the caller and let through by the
+/// query's filter (`only`: [`EdgeFilter::sql`]).
+fn edges_sql(side: &str, ids: usize, scopes: usize, only: &str) -> String {
     format!(
         "SELECT id, subject_id, object_id, predicate, label, status, confidence, taint
          FROM assertions
          WHERE {side} IN ({}) AND object_id IS NOT NULL AND retracted_ns IS NULL
-           AND superseded_by IS NULL AND scope IN ({}) AND sensitivity <= ?",
+           AND superseded_by IS NULL AND scope IN ({}) AND sensitivity <= ?{only}",
         marks(ids),
         marks(scopes)
     )
@@ -238,16 +297,27 @@ impl Store {
         Ok(())
     }
 
-    /// The edges the caller may see that touch `ids`, each once over the whole walk.
-    fn graph_edges(&self, ids: &[String], v: &Visible, scan: &mut Scan) -> Result<Vec<GraphEdge>> {
+    /// The edges the caller may see that touch `ids` and pass `only`, each once over the whole walk.
+    fn graph_edges(
+        &self,
+        ids: &[String],
+        v: &Visible,
+        only: &EdgeFilter,
+        scan: &mut Scan,
+    ) -> Result<Vec<GraphEdge>> {
         let mut out = Vec::new();
+        let tail = only.sql();
         for chunk in ids.chunks(CHUNK) {
             for side in ["subject_id", "object_id"] {
                 let mut p: Vec<Value> = chunk.iter().cloned().map(Value::Text).collect();
                 v.push(&mut p);
-                let mut st =
-                    self.conn()
-                        .prepare_cached(&edges_sql(side, chunk.len(), v.scopes.len()))?;
+                only.push(&mut p);
+                let mut st = self.conn().prepare_cached(&edges_sql(
+                    side,
+                    chunk.len(),
+                    v.scopes.len(),
+                    &tail,
+                ))?;
                 let rows = st.query_map(rusqlite::params_from_iter(p), |r| {
                     Ok((
                         r.get::<_, String>(0)?,
@@ -342,13 +412,14 @@ impl Store {
         }
 
         let mut scan = Scan::default();
+        let only = EdgeFilter::of(q);
         let mut edges: Vec<GraphEdge> = Vec::new();
         let mut frontier: Vec<String> = page.start.clone();
         for hop in 1..=hops + 1 {
             if frontier.is_empty() || scan.capped {
                 break;
             }
-            let found = self.graph_edges(&frontier, &v, &mut scan)?;
+            let found = self.graph_edges(&frontier, &v, &only, &mut scan)?;
             if hop > hops {
                 // the last layer: only the edges between nodes already found (the induced subgraph)
                 edges.extend(
@@ -508,7 +579,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let st = Store::open(&dir.path().join("k.db")).unwrap();
         for side in ["subject_id", "object_id"] {
-            let p = plan(&st, &edges_sql(side, 3, 1), 3 + 1 + 1);
+            let p = plan(&st, &edges_sql(side, 3, 1, ""), 3 + 1 + 1);
             let index = if side == "subject_id" {
                 "assertions_subject"
             } else {
@@ -516,6 +587,23 @@ mod tests {
             };
             assert!(p.contains(index), "{side}: {p}");
             assert!(!p.contains("scope"), "{side}: {p}");
+            // the edge filter adds conditions, never another way in (each alone too)
+            let only = |predicates: usize, states: usize, floor: bool| EdgeFilter {
+                predicates: vec!["usa".into(); predicates],
+                states: vec!["fact"; states],
+                min_confidence: floor.then_some(0.5),
+            };
+            for f in [
+                only(1, 2, true),
+                only(1, 0, false),
+                only(0, 1, false),
+                only(0, 0, true),
+            ] {
+                let n =
+                    f.predicates.len() + f.states.len() + usize::from(f.min_confidence.is_some());
+                let p = plan(&st, &edges_sql(side, 3, 1, &f.sql()), 3 + 1 + 1 + n);
+                assert!(p.contains(index), "{side}: {p}");
+            }
         }
         // the list of scopes does use its own index, a jump per scope
         let p = plan(

@@ -215,25 +215,38 @@ pub fn neighbors(
     limit: usize,
     offset: u64,
 ) -> Result<crate::graph_model::Hood, ApiError> {
+    neighbors_in(sock, target, hops, limit, offset, &[])
+}
+
+/// [`neighbors`] following only the edges in `states` (`fact`, …; empty: every state).
+pub fn neighbors_in(
+    sock: &Path,
+    target: &str,
+    hops: u32,
+    limit: usize,
+    offset: u64,
+    states: &[String],
+) -> Result<crate::graph_model::Hood, ApiError> {
     // the edges among the nodes: about four per node, as many as the service gives (its ceiling is 2000)
     let edges = (limit * 4).clamp(200, 2000).to_string();
     let (hops, limit, offset) = (hops.to_string(), limit.to_string(), offset.to_string());
-    let v: serde_json::Value = call(
-        sock,
-        &[
-            "neighbors",
-            "--hops",
-            &hops,
-            "--limit",
-            &limit,
-            "--max-edges",
-            &edges,
-            "--offset",
-            &offset,
-            "--",
-            target,
-        ],
-    )?;
+    let states = states.join(",");
+    let mut args = vec![
+        "neighbors",
+        "--hops",
+        &hops,
+        "--limit",
+        &limit,
+        "--max-edges",
+        &edges,
+        "--offset",
+        &offset,
+    ];
+    if !states.is_empty() {
+        args.extend(["--status", &states]);
+    }
+    args.extend(["--", target]);
+    let v: serde_json::Value = call(sock, &args)?;
     crate::graph_model::parse_hood(&v).map_err(ApiError::Broken)
 }
 

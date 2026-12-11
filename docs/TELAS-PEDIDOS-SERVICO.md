@@ -209,9 +209,13 @@ N3. **[falta]** **Relação com uma nota.** `relacoes[]` traz `{"no":"document:8
     document:8` não abre. A linha mostra "nota nº 8 do cofre" sem clique. Pedido: o caminho da nota no lugar do id
     (`show` já abre caminhos) ou `show document:<id>`.
 N7. **[entregue]** **Vizinhança do grafo.** `neighbors <alvo> [--hops 1..3] [--limit ≤500] [--max-edges ≤2000]
-    [--offset N] --json` → `{"nos":[{id, nome, tipo, salto, estado, confianca, via, taint, escopo, sensibilidade,
-    grau}], "arestas":[{id, de, para, predicado, rotulo, estado, confianca, taint}], "total", "total_aproximado",
-    "arestas_cortadas", "proximo", "total_nos"}`. O alvo é uma entidade, uma nota (pelo caminho) ou uma afirmação (as
+    [--offset N] [--predicate trabalha_em,usa] [--status fact,hypothesis] [--min-confidence 0..1] --json` →
+    `{"nos":[{id, nome, tipo, salto, estado, confianca, via, taint, escopo, sensibilidade, grau}], "arestas":[{id, de,
+    para, predicado, rotulo, estado, confianca, taint}], "total", "total_aproximado", "arestas_cortadas", "proximo",
+    "total_nos", "predicados", "estados", "confianca_minima"}`. Os filtros escolhem as arestas que a caminhada segue
+    (no SQL, antes da paginação): um nó que só se alcança por uma aresta de fora não vem, e as páginas seguintes
+    continuam a mesma caminhada filtrada. O "Estado" do Explorador vai para o `--status`. O alvo é uma entidade, uma
+    nota (pelo caminho) ou uma afirmação (as
     duas pontas); a caminhada respeita o escopo e a fronteira de agente e pessoa como o `show`. O app desenha o grafo
     do Explorador (foco por vizinhança, zoom, minimapa, legenda, lista dos vizinhos) e o caminho do "Por quê" com o
     mesmo widget nativo (`ui/graph.rs`); medidas em `DESEMPENHO.md`.

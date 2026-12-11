@@ -60,21 +60,19 @@ fn graph_request() -> (u32, usize) {
     )
 }
 
-/// A graph answer: the focus's (`around` is None) or an expansion around a node.
 /// Below this window width the list column gives way (the cards of the "Lista" tab carry the same rows): beside it
 /// the graph would be narrower than the wide design's controls need (560 px; the column takes 282 and the
 /// inspector 370, so the graph keeps them from 1 340 px up).
 const COMPACT_BELOW: i32 = 1340;
 
-/// The results column shows beside the graph only: with the "Lista" tab on, its cards are the same rows with more
-/// detail (the line under them keeps the count and the order), and on a narrow or short window it gives way.
-/// What the Explorer's filters leave of the graph: "Tipo", "Estado" and "Escopo" hide the nodes they leave out
-/// (a node with no state, or a kind or scope the menus do not list, stays). "Fonte" and "Registro" are about the
-/// results' notes and excerpts; the graph's nodes carry neither, so they do not narrow it.
+/// What the Explorer's filters leave of the graph on screen: "Tipo" and "Escopo" hide the nodes they leave out (a kind
+/// or a scope the menus do not list, a place or a space, stays). "Estado" is the service's: the walk only follows
+/// the edges in those states ([`graph_states`]). "Fonte" and "Registro" are about the results' notes and excerpts;
+/// the graph's nodes carry neither, so they do not narrow it.
 fn graph_filter(f: &Filters) -> Option<super::graph::Keep> {
     let words = |facet: Facet| f.narrowed(facet).then(|| f.on_words(facet));
-    let (kinds, states, scopes) = (words(Facet::Kind), words(Facet::State), words(Facet::Scope));
-    if kinds.is_none() && states.is_none() && scopes.is_none() {
+    let (kinds, scopes) = (words(Facet::Kind), words(Facet::Scope));
+    if kinds.is_none() && scopes.is_none() {
         return None;
     }
     let takes = |on: &Option<Vec<&'static str>>, facet: Facet, word: &str| match on {
@@ -82,12 +80,20 @@ fn graph_filter(f: &Filters) -> Option<super::graph::Keep> {
         None => true,
     };
     Some(Rc::new(move |n: &crate::graph_model::Node| {
-        takes(&kinds, Facet::Kind, &n.kind)
-            && n.state
-                .as_ref()
-                .is_none_or(|s| takes(&states, Facet::State, s.key()))
-            && takes(&scopes, Facet::Scope, &n.scope)
+        takes(&kinds, Facet::Kind, &n.kind) && takes(&scopes, Facet::Scope, &n.scope)
     }))
+}
+
+/// The edge states the graph's walk follows ("Estado" narrowed); empty: every state.
+fn graph_states(f: &Filters) -> Vec<String> {
+    if f.narrowed(Facet::State) {
+        f.on_words(Facet::State)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    } else {
+        Vec::new()
+    }
 }
 
 /// Below this window width the inspector beside the graph would leave the graph under ~540 px, too narrow for a
@@ -100,6 +106,8 @@ fn inspector_under(layout: Layout, width: i32, graph_tab: bool) -> bool {
     layout == Layout::Narrow || (graph_tab && width > 0 && width < INSPECTOR_UNDER_BELOW)
 }
 
+/// The results column shows beside the graph only: with the "Lista" tab on, its cards are the same rows with more
+/// detail (the line under them keeps the count and the order), and on a narrow or short window it gives way.
 fn results_column_visible(layout: Layout, width: i32, graph_tab: bool) -> bool {
     layout == Layout::Wide && width >= COMPACT_BELOW && graph_tab
 }
@@ -180,6 +188,8 @@ pub struct Browse {
     graph: Rc<GraphView>,
     /// The result the graph is focused on.
     focused: RefCell<Option<String>>,
+    /// The edge states the graph on screen was asked with ("Estado"); a change asks for the focus again.
+    graph_asked: RefCell<Vec<String>>,
     graph_gen: Cell<u64>,
     taint: gtk::Box,
     more: gtk::MenuButton,
@@ -607,8 +617,8 @@ impl Browse {
         sw.set_valign(gtk::Align::Center);
         taint.append(&sw);
         taint.append(&label(tr("With taint"), &["t12", "text2"]));
+        // why it is off is the tooltip's: a chip beside it pushed the bar onto a second line on the wide window
         let why = tr("Not available yet: the service has no filter by outside content, so items with taint always show, marked.");
-        taint.append(&kit::soon_chip(why));
         taint.set_tooltip_text(Some(why));
         bar.append(&taint);
         let (more, more_scope) = more_button(why);
@@ -663,6 +673,7 @@ impl Browse {
             graph_before_narrow: Cell::new(false),
             graph,
             focused: RefCell::new(None),
+            graph_asked: RefCell::new(Vec::new()),
             graph_gen: Cell::new(0),
             taint,
             more,
@@ -927,6 +938,10 @@ impl Browse {
                 None => {
                     self.clear_selection();
                     self.leave_focus();
+                    // nothing to pick: the graph says why, as the results do
+                    if let Some((title, text)) = self.empty_text() {
+                        self.graph.clear(&title, &text);
+                    }
                 }
             }
         }
@@ -938,6 +953,13 @@ impl Browse {
     fn filters_changed(self: &Rc<Self>) {
         self.render_filters();
         self.graph.set_filter(graph_filter(&self.filters.borrow()));
+        // "Estado" is the walk's own: the focus is asked again with the new states
+        let focused = self.focused.borrow().clone();
+        if let Some(t) = focused {
+            if graph_states(&self.filters.borrow()) != *self.graph_asked.borrow() {
+                self.focus_graph(&t);
+            }
+        }
         if !self.query.borrow().is_empty() {
             self.run_search(0);
         }
@@ -1480,12 +1502,7 @@ impl Browse {
         }
         self.cards.set_opacity(if loading { 0.6 } else { 1.0 });
         let filtered = !self.filters.borrow().is_default();
-        let empty = match &phase {
-            SearchPhase::Done { rows, query, .. } if rows.is_empty() && filtered => {
-                Some(explore::filtered_empty_text(query))
-            }
-            p => explore::results_empty_text(p),
-        };
+        let empty = self.empty_text();
         if let Some((title, text)) = empty {
             let tone = if matches!(phase, SearchPhase::Failed { .. }) {
                 Tone::Error
@@ -1516,6 +1533,27 @@ impl Browse {
                 b.append(&clear);
             }
             self.cards.append(&b);
+            // the column beside the graph says it too (it was blank on the "Grafo" tab)
+            let col = vbox(6);
+            col.set_widget_name("results-column-state");
+            col.set_margin_top(16);
+            col.set_margin_start(12);
+            col.set_margin_end(12);
+            col.append(&widgets::wrapping(&title, &["t12", "semibold"]));
+            col.append(&widgets::wrapping(&text, &["t11", "muted"]));
+            if filtered && matches!(phase, SearchPhase::Done { .. }) {
+                let clear = button(tr("Clear the filters"), Kind::Secondary);
+                clear.add_css_class("small");
+                clear.set_halign(gtk::Align::Start);
+                let me = Rc::downgrade(self);
+                clear.connect_clicked(move |_| {
+                    if let Some(me) = me.upgrade() {
+                        me.clear_filters();
+                    }
+                });
+                col.append(&clear);
+            }
+            self.list.append(&col);
         }
         let selected = self.selected.borrow().clone();
         for (i, r) in rows.iter().enumerate() {
@@ -1598,17 +1636,30 @@ impl Browse {
         }
         let (hops, limit) = graph_request();
         let target = target.to_owned();
+        let states = graph_states(&self.filters.borrow());
+        *self.graph_asked.borrow_mut() = states.clone();
         super::extra::submit(&self.ctx, "explorer-graph", g, move |sock| {
             Ok(Answer {
                 around: None,
-                hood: crate::api::neighbors(sock, &target, hops, limit, 0),
+                hood: crate::api::neighbors_in(sock, &target, hops, limit, 0, &states),
             })
         });
     }
 
     /// "Sair do foco": the graph empties (on a narrow window the list comes back).
-    fn leave_focus(&self) {
-        *self.focused.borrow_mut() = None;
+    /// What the results say when there are none (the search, or the filters, found nothing; or it failed).
+    fn empty_text(&self) -> Option<(String, String)> {
+        let filtered = !self.filters.borrow().is_default();
+        match &*self.phase.borrow() {
+            SearchPhase::Done { rows, query, .. } if rows.is_empty() && filtered => {
+                Some(explore::filtered_empty_text(query))
+            }
+            p => explore::results_empty_text(p),
+        }
+    }
+
+    fn leave_focus(self: &Rc<Self>) {
+        let from = self.focused.borrow_mut().take();
         self.graph_gen.set(self.graph_gen.get() + 1);
         self.graph.clear(
             tr("Nothing in focus"),
@@ -1616,6 +1667,18 @@ impl Browse {
         );
         if self.layout.get() == Layout::Narrow {
             self.arrange_filters(true);
+        }
+        // the inspector goes back to the result the focus came from, the one marked in the list (it showed the
+        // last node picked in the graph)
+        if let Some(t) = from {
+            let listed = self
+                .rows
+                .borrow()
+                .iter()
+                .any(|r| r.target.as_deref() == Some(t.as_str()));
+            if listed && self.selected.borrow().as_deref() != Some(t.as_str()) {
+                self.select(&t);
+            }
         }
     }
 
@@ -1661,9 +1724,18 @@ impl Browse {
                 } else {
                     graph_request().1
                 };
+                // the same states as the graph on screen
+                let states = self.graph_asked.borrow().clone();
                 super::extra::submit(&self.ctx, "explorer-graph", g, move |sock| {
                     Ok(Answer {
-                        hood: crate::api::neighbors(sock, &ask.target, ask.hops, limit, ask.offset),
+                        hood: crate::api::neighbors_in(
+                            sock,
+                            &ask.target,
+                            ask.hops,
+                            limit,
+                            ask.offset,
+                            &states,
+                        ),
                         around: Some(ask.around),
                     })
                 });
@@ -1786,7 +1858,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_filters_hide_graph_nodes_by_kind_state_and_scope() {
+    fn the_filters_hide_graph_nodes_by_kind_and_scope_and_the_walk_takes_the_states() {
         use crate::explore::Status;
         use crate::graph_model::{Group, Node};
         let node = |kind: &str, state: Option<Status>, scope: &str| Node {
@@ -1803,18 +1875,21 @@ mod tests {
         };
         let mut f = Filters::default();
         assert!(graph_filter(&f).is_none(), "no filter, the whole graph");
-        f.set(Facet::Kind, "nota", false);
+        assert!(graph_states(&f).is_empty());
+        // "Estado" is the walk's (the service follows only those edges), not a filter of the nodes on screen
         f.set(Facet::State, "hypothesis", false);
+        assert!(graph_filter(&f).is_none());
+        assert_eq!(graph_states(&f), ["record", "fact", "confirmed"]);
+        f.set(Facet::Kind, "nota", false);
         f.set(Facet::Scope, "compartilhado", false);
         let keep = graph_filter(&f).unwrap();
         assert!(keep(&node("pessoa", Some(Status::Fact), "pessoal")));
+        assert!(keep(&node("pessoa", Some(Status::Hypothesis), "pessoal")));
         assert!(!keep(&node("nota", Some(Status::Fact), "pessoal")));
-        assert!(!keep(&node("pessoa", Some(Status::Hypothesis), "pessoal")));
         assert!(!keep(&node("pessoa", Some(Status::Fact), "compartilhado")));
-        // what the menus do not name stays: no state, an unknown kind, a space
-        assert!(keep(&node("pessoa", None, "pessoal")));
+        // what the menus do not name stays: an unknown kind, a space
         assert!(keep(&node("lugar", Some(Status::Fact), "pessoal")));
-        assert!(keep(&node("pessoa", Some(Status::Fact), "espaco:casa")));
+        assert!(keep(&node("pessoa", None, "espaco:casa")));
     }
 
     #[test]

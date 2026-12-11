@@ -123,6 +123,13 @@ fn geometry(win: &gtk::ApplicationWindow) -> String {
                             "w": r.w, "h": r.h}),
                     );
                 }
+                // the "Why" steps' words, and how far each sits from its edge
+                for (n, r, gap) in c.step_rects() {
+                    out.entry(n).or_insert_with(|| {
+                        serde_json::json!({"x": f64::from(o.x()) + r.x, "y": f64::from(o.y()) + r.y,
+                            "w": r.w, "h": r.h, "longe": gap})
+                    });
+                }
             }
         }
         if !name.is_empty() && w.is_mapped() && !name.starts_with("Gtk") {

@@ -65,7 +65,7 @@ conhecimento ou pedir… Ctrl K", controles da janela.
 
 | # | Tela | Mostra | Variantes no design | Estados | Comandos e capacidades |
 |---|---|---|---|---|---|
-| 1 | **Explorador** | Busca, abas Grafo/Lista, filtros (Tipo, Estado, Fonte, Tempo, Escopo), lista de resultados à esquerda, grafo no centro (foco "Em Orla · vizinhança de 1 salto · 8 de 1 284 nós", zoom, minimapa, legenda), inspetor do nó à direita (resumo, afirmações, validade, procedência, ações "Por que você acredita nisso?", "Abrir detalhe", "Esquecer…"); chave "Com taint" | larga, estreita, clara larga, clara estreita, **nó com taint** (larga, estreita) | vazio, carregando, sem resultado, nó selecionado, nó com taint, foco ligado | `search` **PARCIAL** (só texto e limite; sem filtros de tipo/estado/fonte/tempo/escopo, sem paginação, sem vetores nem "pedir" = P2); `show` **PARCIAL**; grafo **FEITO** (`neighbors`, widget nativo `ui/graph.rs`, fatia V6) |
+| 1 | **Explorador** | Busca, abas Grafo/Lista, filtros (Tipo, Estado, Fonte, Tempo, Escopo), lista de resultados à esquerda, grafo no centro (foco "Em Orla · vizinhança de 1 salto · 8 de 1 284 nós", zoom, minimapa, legenda), inspetor do nó à direita (resumo, afirmações, validade, procedência, ações "Por que você acredita nisso?", "Abrir detalhe", "Esquecer…"); chave "Com taint" | larga, estreita, clara larga, clara estreita, **nó com taint** (larga, estreita) | vazio, carregando, sem resultado, nó selecionado, nó com taint, foco ligado | `search` **PARCIAL** (texto, filtros de tipo, estado, fonte, tempo e escopo e paginação com `--offset` **TEM**; faltam vetores e "pedir", P2); `show` **PARCIAL**; grafo **FEITO** (`neighbors` com filtros de tipo de aresta, estado e confiança; widget nativo `ui/graph.rs`, fatia V6) |
 | 2 | **Detalhe do fato** | Estado epistêmico (Registro › Hipótese › Fato › Confirmado) com cor e rótulo, medidor de confiança com a conta, validade no tempo, evidências como cartões (fonte, trecho, SHA-256 conferido, procedência, taint), ações Confirmar / Está errado / Esquecer | larga, estreita, clara larga, clara estreita | fato com fonte, hipótese, confirmado, com taint (sem Confirmar) | `show` **PARCIAL**: estado, confiança, taint e referências existem; faltam no JSON o trecho, a procedência por evidência, a validade, escopo, sensibilidade e a **conta da confiança** (a função pura existe em `know-core/confidence.rs`, sem comando); Confirmar **PARCIAL** (seção 6); "Está errado" **FALTA** (não há comando que rejeite/retrate) |
 | 3 | **Por que você acredita nisso?** | Caminho destacado no grafo, passo a passo (passo 1 a 3 no protótipo), cartão de evidência por aresta, o que pesou na confiança | larga, clara larga, passo 2 de 3 estreita e clara | passo N de M | derivação (`derivations` + `evidence`) **FALTA** o comando `why`; conta da confiança **PARCIAL** (função existe); caminho no grafo **FEITO** (`neighbors` da afirmação, o mesmo widget do Explorador) |
 | 4 | **Fila de revisão** | Abas Tudo/Lições/Fatos/Fusões/Conflitos/Cofre, lista com tipo, origem, confiança; painel central com "De onde veio (a fonte primeiro)", texto editável (Quando/Fazer/Porque, escopo, "vale para"), aviso "Onde entra se você aprovar"; ações Aprovar na memória, Editar e aprovar, Manter como hipótese, Rejeitar; "Aprovar em lote…" só com filtro e amostra; itens com taint com cadeado e **nunca em lote**; faixa da quarentena ao lado | larga, estreita, clara larga, clara estreita; "revisar lição" (estreita, clara); "aprovado na memória" (larga, estreita) | vazia, item selecionado, aprovado (voa para a memória), próximo item, lote com amostra | listar e contar por aba (`reviews --kind --state`), `review <id>`, aprovar com a chave (`confirmar --token`, `reissue`) e `reject` **TEM**; conflitos do cofre entram como itens; editar e aprovar, manter como hipótese, lote e fusões **FALTA** (R3, P3) |
@@ -468,24 +468,39 @@ código, saiu daqui):
   - o canvas aparece, com o foco e cada nó desenhado em cheio inteiros dentro dele;
   - nenhum nó fica sobre outro nem sob um controle, e os controles ficam dentro do canvas;
   - o "Sair do foco" aparece em toda largura do Explorador, e o "Passo k de N" do "Por quê" estreito fica sempre
-    visível.
+    visível;
+  - cada número de passo do "Por quê" fica dentro do canvas, fora dos nós e dos controles, sobre a sua aresta ou a
+    até 40 px dela, ligado por um traço.
 
-  Contra o ouro, o zoom, a barra de foco, a legenda e o minimapa ficam à mesma distância das bordas do canvas que no
-  desenho (±1 px). O canvas largo do Explorador
-  começa 29 px abaixo do desenho, porque a chave "Com taint" e o seu "ainda não disponível" não cabem na linha dos
-  filtros e descem para uma segunda linha. O layout de forças não é o do desenho (os nós caem em outros lugares).
+  Contra o ouro, o canvas tem a largura e a altura do desenho, e no Explorador também o topo (no "Por quê" o
+  cabeçalho quebra as palavras do fato, que não são as do desenho, e o canvas sobe ou desce com ele); o zoom, a barra de foco, a legenda e o
+  minimapa ficam à mesma distância das bordas do canvas que no desenho (±1 px). O "ainda não disponível" da chave
+  "Com taint" saiu da linha dos filtros para o tooltip: com ele a linha quebrava e o canvas descia 29 px. O layout de
+  forças não é o do desenho (os nós caem em outros lugares).
 - O grafo se ajusta à largura:
   - num canvas estreito os nós ficam mais juntos (até 55% da distância do desenho, nunca um sobre o outro), e a
     vista inicial mostra os vizinhos diretos inteiros;
-  - abaixo de 560 px de canvas os controles vão para os lugares do desenho estreito, e a barra de foco fica só com o
-    nome e "Sair do foco";
+  - abaixo de 560 px de canvas, ou de 640 px de altura no Explorador, os controles vão para os lugares do desenho
+    estreito, e a barra de foco fica só com o nome e "Sair do foco". A legenda e o minimapa do desenho largo tomam
+    150 px embaixo, e num canvas baixo (o de 700 e 860 px de janela, com o inspetor embaixo) a vizinhança encolhia
+    até o texto ficar com uns 8 px;
   - a coluna de resultados só fica ao lado do grafo a partir de 1 340 px de janela; abaixo disso os resultados estão
     na aba "Lista".
 - Os filtros do Explorador valem para o grafo:
-  - "Tipo", "Estado" e "Escopo" escondem os nós que deixam de fora. O foco fica sempre, e um tipo ou escopo que os
-    menus não listam (um lugar, um espaço) também fica;
+  - "Estado" vai para o serviço (`neighbors --status`): a caminhada só segue as arestas nesses estados, então as
+    páginas seguintes trazem os nós que passam, e não só escondem os da página que já veio;
+  - "Tipo" e "Escopo" escondem os nós que deixam de fora (o serviço filtra arestas, e estes são dos nós). O foco
+    fica sempre, e um tipo ou escopo que os menus não listam (um lugar, um espaço) também fica;
   - "Fonte" e "Registro" falam das notas e trechos dos resultados, e os nós do grafo não têm nem uma nem outro, então
     não mudam o grafo.
+- As palavras das arestas: as do "Por quê" (o número do passo) aparecem sempre, por cima dos nós, sobre a aresta ou
+  logo ao lado dela com um traço. As da vizinhança em cheio procuram um lugar livre ao longo da aresta ou ao lado; as
+  do contexto esmaecido só aparecem no meio da aresta, quando há espaço.
+- O número no nó: o desenho escreve a confiança de crenças (fatos e hipóteses). Os nós do grafo são entidades e
+  notas, que não têm confiança própria, e o número da ligação que chegou a cada um repetia o mesmo 0,80 em todas as
+  notas. Ele só aparece numa hipótese, onde diz quão firme é a ligação.
+- No "Por quê" não há inspetor: o nó escolhido aparece embaixo à esquerda com "Abrir detalhe". A lista de vizinhos
+  tem "Trazer os vizinhos" e "Abrir detalhe", e o botão dela fica também no "Por quê" estreito.
 - A barra de foco diz "vizinhança de 1 salto" como o desenho: em cheio ficam os vizinhos diretos, e esmaecido o
   contexto até os saltos pedidos (o tooltip diz quantos). O total de nós diz "pelo menos" quando a contagem do serviço
   foi cortada, e as ligações que o teto da página deixou de fora aparecem no tooltip e na lista de vizinhos.

@@ -913,17 +913,6 @@ impl Status {
         }
     }
 
-    /// The service's word (the one [`Status::from_key`] reads).
-    pub fn key(&self) -> &str {
-        match self {
-            Status::Record => "record",
-            Status::Hypothesis => "hypothesis",
-            Status::Fact => "fact",
-            Status::Confirmed => "confirmed",
-            Status::Other(w) => w,
-        }
-    }
-
     pub fn label(&self) -> String {
         match self {
             Status::Record => tr("Record").into(),
