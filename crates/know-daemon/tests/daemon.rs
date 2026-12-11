@@ -248,6 +248,14 @@ fn callers_inside_the_agents_slice_are_refused() {
         "{}",
         o.err
     );
+    // the reads of knowledge too: the graph's walk is the person's, agents go through kalangod's tools
+    for args in [
+        &["neighbors", "ent-x", "--json"][..],
+        &["show", "ent-x"][..],
+    ] {
+        let o = e.run(args, false);
+        assert!(!o.ok && o.err.contains("kalangod"), "{args:?}: {o:?}");
+    }
     d.kill().unwrap();
     d.wait().unwrap();
 }

@@ -84,6 +84,7 @@ pub fn css() -> String {
         super::quarantine::CSS,
         super::fact::CSS,
         super::browse::CSS,
+        super::graph::CSS,
     ]
     .concat()
 }

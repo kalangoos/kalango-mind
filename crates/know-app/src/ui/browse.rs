@@ -1,7 +1,8 @@
 //! The Explorador with data (docs/TELAS.md §3.1 item 1): results list on the left, the Grafo / Lista tabs with the
 //! filter bar in the middle and the node inspector on the right (stacked on a narrow window: one line of filters on
-//! top, the list, the inspector below). The graph is another slice: its tab says so. Every call goes through the
-//! worker with a generation, so an old answer never replaces a newer one.
+//! top, the graph or the list, the inspector below). The graph (`ui/graph.rs`) is focused on the result picked:
+//! its neighbourhood of 2 hops (the second faded), more around a node on demand. Every call goes through the worker
+//! with a generation, so an old answer never replaces a newer one.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -9,6 +10,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::forget::banner;
+use super::graph::{Answer, GraphEvent, GraphView, Mode};
 use super::widgets::{self, button, chip, hbox, icon, label, vbox, Kind};
 use super::{kit, parts};
 use super::{Ctx, Layout};
@@ -47,8 +49,82 @@ const INSPECTOR_FLOOR: i32 = 280;
 /// The inspector's height on a narrow window (the design's sheet under the list).
 const NARROW_INSPECTOR_HEIGHT: i32 = 240;
 
-/// Below this window width the list column gives way (the cards of the middle tab carry the same rows).
-const COMPACT_BELOW: i32 = 1000;
+/// The inspector's height under the graph on a window between the narrow design and [`INSPECTOR_UNDER_BELOW`]: the
+/// window is as tall as a wide one, so the node's facts get more than the narrow sheet's few lines; the graph keeps
+/// the rest (about 400 px on a 930 px window).
+const UNDER_INSPECTOR_HEIGHT: i32 = 380;
+
+/// The graph's first answer around a result: 2 hops (the second is the faded context), up to 50 nodes. An expansion
+/// asks 1 hop around the node. `KALANGO_MIND_GRAFO_SALTOS` and `KALANGO_MIND_GRAFO_LIMITE` raise them for the
+/// performance measurement (docs/DESEMPENHO.md), within the service's limits.
+fn graph_request() -> (u32, usize) {
+    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());
+    (
+        env("KALANGO_MIND_GRAFO_SALTOS").map_or(2, |h| h.clamp(1, 3) as u32),
+        env("KALANGO_MIND_GRAFO_LIMITE").map_or(50, |l| l.clamp(1, 500)),
+    )
+}
+
+/// Below this window width the list column gives way (the cards of the "Lista" tab carry the same rows): beside it
+/// the graph would be narrower than the wide design's controls need (560 px; the column takes 282 and the
+/// inspector 370, so the graph keeps them from 1 340 px up).
+const COMPACT_BELOW: i32 = 1340;
+
+/// What the Explorer's filters leave of the graph on screen: "Tipo" and "Escopo" hide the nodes they leave out (a kind
+/// or a scope the menus do not list, a place or a space, stays). "Estado" is the service's: the walk only follows
+/// the edges in those states ([`graph_states`]). "Fonte" and "Registro" are about the results' notes and excerpts;
+/// the graph's nodes carry neither, so they do not narrow it.
+fn graph_filter(f: &Filters) -> Option<super::graph::Keep> {
+    let words = |facet: Facet| f.narrowed(facet).then(|| f.on_words(facet));
+    let (kinds, scopes) = (words(Facet::Kind), words(Facet::Scope));
+    if kinds.is_none() && scopes.is_none() {
+        return None;
+    }
+    let takes = |on: &Option<Vec<&'static str>>, facet: Facet, word: &str| match on {
+        Some(on) => !facet.words().contains(&word) || on.contains(&word),
+        None => true,
+    };
+    Some(Rc::new(move |n: &crate::graph_model::Node| {
+        takes(&kinds, Facet::Kind, &n.kind) && takes(&scopes, Facet::Scope, &n.scope)
+    }))
+}
+
+/// After a search answer, whether the page keeps what is on screen (the graph's focus, its expansions, the node
+/// picked in it). It keeps it on a page appended by "Mostrar mais", while the result in focus is still listed, or
+/// while the picked result is. Otherwise the first result is opened. A node picked in the graph is seldom a result
+/// of the list, so the pick alone does not decide.
+fn keeps_screen(
+    appended: bool,
+    focused: Option<&str>,
+    selected: Option<&str>,
+    targets: &[&str],
+) -> bool {
+    appended
+        || focused.is_some_and(|f| targets.contains(&f))
+        || selected.is_some_and(|s| targets.contains(&s))
+}
+
+/// The edge states the graph's walk follows ("Estado" narrowed); empty: every state.
+fn graph_states(f: &Filters) -> Vec<String> {
+    if f.narrowed(Facet::State) {
+        f.on_words(Facet::State)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Below this window width the inspector beside the graph would leave the graph under ~540 px, too narrow for a
+/// neighbourhood to read: it goes under the graph, as the narrow design's sheet.
+const INSPECTOR_UNDER_BELOW: i32 = 1000;
+
+/// The inspector under the graph (a sheet) rather than beside it: a narrow window, or the graph tab on a window too
+/// narrow for both side by side.
+fn inspector_under(layout: Layout, width: i32, graph_tab: bool) -> bool {
+    layout == Layout::Narrow || (graph_tab && width > 0 && width < INSPECTOR_UNDER_BELOW)
+}
 
 /// The results column shows beside the graph only: with the "Lista" tab on, its cards are the same rows with more
 /// detail (the line under them keeps the count and the order), and on a narrow or short window it gives way.
@@ -126,8 +202,15 @@ pub struct Browse {
     tabs_box: gtk::Box,
     tab_graph: gtk::ToggleButton,
     tab_list: gtk::ToggleButton,
-    /// The graph tab was on when the window narrowed (the narrow page has the list only): back on when it widens.
+    /// The graph tab was on when the window narrowed (the narrow page shows the graph only while a node is in
+    /// focus, the list otherwise): back on when it widens.
     graph_before_narrow: Cell<bool>,
+    graph: Rc<GraphView>,
+    /// The result the graph is focused on.
+    focused: RefCell<Option<String>>,
+    /// The edge states the graph on screen was asked with ("Estado"); a change asks for the focus again.
+    graph_asked: RefCell<Vec<String>>,
+    graph_gen: Cell<u64>,
     taint: gtk::Box,
     more: gtk::MenuButton,
     /// The scope filter's rows inside "Mais" (the same rows as its own menu).
@@ -500,26 +583,19 @@ impl Browse {
         list_page.append(&cards);
         list_page.append(&footer);
         stack.add_named(&scrolled(&list_page), Some("list"));
-        let graph = vbox(0);
-        graph.add_css_class("state-area");
-        graph.set_widget_name("graph-tab");
-        graph.set_vexpand(true);
-        graph.append(&state_block(
-            "graph-big",
-            Tone::Accent,
-            tr("The graph arrives in the next version of this screen"),
-            tr("For now the list and the inspector show what the graph will: the nodes, their assertions and where each one came from."),
-        ));
-        stack.add_named(&graph, Some("graph"));
+        let graph = GraphView::new(Mode::Explorer);
+        graph.root.set_vexpand(true);
+        stack.add_named(&graph.root, Some("graph"));
 
-        // the design's order is Grafo, Lista; the list is the one with data, so it starts on
+        // the design's order is Grafo, Lista, the graph on
         let stack_for_tabs = stack.clone();
         let (tabs_box, tabs) = widgets::segmented(&[tr("Graph"), tr("List")], move |i| {
             stack_for_tabs.set_visible_child_name(if i == 0 { "graph" } else { "list" });
         });
         tabs[0].set_widget_name("tab-graph");
         tabs[1].set_widget_name("tab-list");
-        tabs[1].set_active(true);
+        tabs[0].set_active(true);
+        stack.set_visible_child_name("graph");
         tabs_box.set_halign(gtk::Align::Start);
 
         // the filter bar wraps onto more lines when the middle is narrow (never a fixed row)
@@ -561,8 +637,8 @@ impl Browse {
         sw.set_valign(gtk::Align::Center);
         taint.append(&sw);
         taint.append(&label(tr("With taint"), &["t12", "text2"]));
+        // why it is off is the tooltip's: a chip beside it pushed the bar onto a second line on the wide window
         let why = tr("Not available yet: the service has no filter by outside content, so items with taint always show, marked.");
-        taint.append(&kit::soon_chip(why));
         taint.set_tooltip_text(Some(why));
         bar.append(&taint);
         let (more, more_scope) = more_button(why);
@@ -615,6 +691,10 @@ impl Browse {
             tab_graph: tabs[0].clone(),
             tab_list: tabs[1].clone(),
             graph_before_narrow: Cell::new(false),
+            graph,
+            focused: RefCell::new(None),
+            graph_asked: RefCell::new(Vec::new()),
+            graph_gen: Cell::new(0),
             taint,
             more,
             more_scope,
@@ -642,6 +722,25 @@ impl Browse {
         me.set_layout(Layout::Wide);
         me.render_filters();
         {
+            let w = Rc::downgrade(&me);
+            me.graph.connect(move |e| {
+                if let Some(me) = w.upgrade() {
+                    me.on_graph_event(e);
+                }
+            });
+            let w = Rc::downgrade(&me);
+            me.ctx.on_answer(
+                "explorer-graph",
+                Rc::new(move |generation, payload| {
+                    if let Some(me) = w.upgrade() {
+                        if let Some(r) = super::extra::take::<Answer>(payload) {
+                            me.on_graph(generation, r);
+                        }
+                    }
+                }),
+            );
+        }
+        {
             // the results column follows the tab: beside the graph, never twice beside the cards of the list
             let w = Rc::downgrade(&me);
             me.stack.connect_visible_child_name_notify(move |_| {
@@ -660,7 +759,11 @@ impl Browse {
     pub fn set_layout(&self, l: Layout) {
         self.layout.set(l);
         let narrow = l == Layout::Narrow;
-        self.root.set_orientation(if narrow {
+        // the inspector goes under the graph as the narrow design's sheet when beside it the graph would be too narrow
+        // for its neighbourhood; the rest of the page stays wide
+        let under = inspector_under(l, self.width.get(), self.graph_tab());
+        self.graph.set_narrow(narrow);
+        self.root.set_orientation(if under {
             gtk::Orientation::Vertical
         } else {
             gtk::Orientation::Horizontal
@@ -670,18 +773,23 @@ impl Browse {
             self.width.get(),
             self.graph_tab(),
         ));
-        self.inspector_col.set_hexpand(narrow);
-        self.inspector_holder.set_hexpand(narrow);
-        // narrow: the design's inspector sheet is 240 px tall under the list, which takes the rest
+        self.inspector_col.set_hexpand(under);
+        self.inspector_holder.set_hexpand(under);
+        // narrow: the design's inspector sheet is 240 px tall under the list, which takes the rest; under the graph on
+        // a wider window, taller
         self.inspector_holder.set_vexpand(false);
         self.list_col.set_hexpand(false);
         self.inspector_col.set_vexpand(false);
         parts::set_give_way_height(
             &self.inspector_holder,
-            narrow.then_some(NARROW_INSPECTOR_HEIGHT),
+            under.then_some(if narrow {
+                NARROW_INSPECTOR_HEIGHT
+            } else {
+                UNDER_INSPECTOR_HEIGHT
+            }),
         );
-        self.center.set_spacing(if narrow { 10 } else { 8 });
-        if narrow {
+        self.center.set_spacing(if under { 10 } else { 8 });
+        if under {
             parts::set_give_way(&self.inspector_holder, 0, -1);
         } else {
             parts::set_give_way(&self.inspector_holder, INSPECTOR_FLOOR, INSPECTOR_WIDTH);
@@ -702,10 +810,21 @@ impl Browse {
     /// five filters in the wide design's order and the switch.
     fn arrange_filters(&self, narrow: bool) {
         self.tabs_box.set_visible(!narrow);
-        if narrow && !self.tab_list.is_active() {
-            self.graph_before_narrow.set(true);
-            self.tab_list.set_active(true);
-        } else if !narrow && self.graph_before_narrow.replace(false) {
+        let focused = self.focused.borrow().is_some();
+        if narrow {
+            // the narrow design: the graph of the node in focus, the list when nothing is
+            if self.tab_graph.is_active() {
+                self.graph_before_narrow.set(true);
+            }
+            let want = if focused {
+                &self.tab_graph
+            } else {
+                &self.tab_list
+            };
+            if !want.is_active() {
+                want.set_active(true);
+            }
+        } else if self.graph_before_narrow.replace(false) && !self.tab_graph.is_active() {
             self.tab_graph.set_active(true);
         }
         self.taint.set_visible(!narrow);
@@ -826,19 +945,34 @@ impl Browse {
             self.rows.borrow_mut().clear();
         }
         *self.phase.borrow_mut() = phase;
-        // keep the selection when its row is still there; otherwise open the first row that can be opened
-        let keep = self.selected.borrow().as_ref().is_some_and(|t| {
-            self.rows
-                .borrow()
-                .iter()
-                .any(|r| r.target.as_ref() == Some(t))
-        });
+        // keep the graph and the pick while their result is still there; otherwise open the first row that can be
+        // opened
+        let keep = {
+            let rows = self.rows.borrow();
+            let targets: Vec<&str> = rows.iter().filter_map(|r| r.target.as_deref()).collect();
+            keeps_screen(
+                appended,
+                self.focused.borrow().as_deref(),
+                self.selected.borrow().as_deref(),
+                &targets,
+            )
+        };
         let first = self.rows.borrow().iter().find_map(|r| r.target.clone());
         self.render_results();
         if !keep {
             match first {
-                Some(t) => self.select(&t),
-                None => self.clear_selection(),
+                Some(t) => {
+                    self.select(&t);
+                    self.focus_graph(&t);
+                }
+                None => {
+                    self.clear_selection();
+                    self.leave_focus();
+                    // nothing to pick: the graph says why, as the results do
+                    if let Some((title, text)) = self.empty_text() {
+                        self.graph.clear(&title, &text);
+                    }
+                }
             }
         }
     }
@@ -848,6 +982,14 @@ impl Browse {
     /// A filter changed: the buttons and menus say so and the search runs again from its first page.
     fn filters_changed(self: &Rc<Self>) {
         self.render_filters();
+        self.graph.set_filter(graph_filter(&self.filters.borrow()));
+        // "Estado" is the walk's own: the focus is asked again with the new states
+        let focused = self.focused.borrow().clone();
+        if let Some(t) = focused {
+            if graph_states(&self.filters.borrow()) != *self.graph_asked.borrow() {
+                self.focus_graph(&t);
+            }
+        }
         if !self.query.borrow().is_empty() {
             self.run_search(0);
         }
@@ -1390,12 +1532,7 @@ impl Browse {
         }
         self.cards.set_opacity(if loading { 0.6 } else { 1.0 });
         let filtered = !self.filters.borrow().is_default();
-        let empty = match &phase {
-            SearchPhase::Done { rows, query, .. } if rows.is_empty() && filtered => {
-                Some(explore::filtered_empty_text(query))
-            }
-            p => explore::results_empty_text(p),
-        };
+        let empty = self.empty_text();
         if let Some((title, text)) = empty {
             let tone = if matches!(phase, SearchPhase::Failed { .. }) {
                 Tone::Error
@@ -1426,6 +1563,27 @@ impl Browse {
                 b.append(&clear);
             }
             self.cards.append(&b);
+            // the column beside the graph says it too (it was blank on the "Grafo" tab)
+            let col = vbox(6);
+            col.set_widget_name("results-column-state");
+            col.set_margin_top(16);
+            col.set_margin_start(12);
+            col.set_margin_end(12);
+            col.append(&widgets::wrapping(&title, &["t12", "semibold"]));
+            col.append(&widgets::wrapping(&text, &["t11", "muted"]));
+            if filtered && matches!(phase, SearchPhase::Done { .. }) {
+                let clear = button(tr("Clear the filters"), Kind::Secondary);
+                clear.add_css_class("small");
+                clear.set_halign(gtk::Align::Start);
+                let me = Rc::downgrade(self);
+                clear.connect_clicked(move |_| {
+                    if let Some(me) = me.upgrade() {
+                        me.clear_filters();
+                    }
+                });
+                col.append(&clear);
+            }
+            self.list.append(&col);
         }
         let selected = self.selected.borrow().clone();
         for (i, r) in rows.iter().enumerate() {
@@ -1491,6 +1649,136 @@ impl Browse {
     fn pick(self: &Rc<Self>, r: &ResultRow) {
         if let Some(t) = &r.target {
             self.select(t);
+            self.focus_graph(t);
+        }
+    }
+
+    // ---- the graph
+
+    /// Focuses the graph on a result: its neighbourhood replaces the graph on screen.
+    fn focus_graph(self: &Rc<Self>, target: &str) {
+        *self.focused.borrow_mut() = Some(target.to_owned());
+        let g = self.graph_gen.get() + 1;
+        self.graph_gen.set(g);
+        self.graph.set_loading();
+        if self.layout.get() == Layout::Narrow {
+            self.arrange_filters(true);
+        }
+        let (hops, limit) = graph_request();
+        let target = target.to_owned();
+        let states = graph_states(&self.filters.borrow());
+        *self.graph_asked.borrow_mut() = states.clone();
+        super::extra::submit(&self.ctx, "explorer-graph", g, move |sock| {
+            Ok(Answer {
+                around: None,
+                hood: crate::api::neighbors_in(sock, &target, hops, limit, 0, &states),
+            })
+        });
+    }
+
+    /// What the results say when there are none (the search, or the filters, found nothing; or it failed).
+    fn empty_text(&self) -> Option<(String, String)> {
+        let filtered = !self.filters.borrow().is_default();
+        match &*self.phase.borrow() {
+            SearchPhase::Done { rows, query, .. } if rows.is_empty() && filtered => {
+                Some(explore::filtered_empty_text(query))
+            }
+            p => explore::results_empty_text(p),
+        }
+    }
+
+    /// "Sair do foco": the graph empties (on a narrow window the list comes back).
+    fn leave_focus(self: &Rc<Self>) {
+        let from = self.focused.borrow_mut().take();
+        self.graph_gen.set(self.graph_gen.get() + 1);
+        self.graph.clear(
+            tr("Nothing in focus"),
+            tr("Pick a result to see what is around it."),
+        );
+        if self.layout.get() == Layout::Narrow {
+            self.arrange_filters(true);
+        }
+        // the inspector goes back to the result the focus came from, the one marked in the list (it showed the
+        // last node picked in the graph)
+        if let Some(t) = from {
+            let listed = self
+                .rows
+                .borrow()
+                .iter()
+                .any(|r| r.target.as_deref() == Some(t.as_str()));
+            if listed && self.selected.borrow().as_deref() != Some(t.as_str()) {
+                self.select(&t);
+            }
+        }
+    }
+
+    fn on_graph(self: &Rc<Self>, generation: u64, r: Result<Answer, ApiError>) {
+        if generation != self.graph_gen.get() {
+            return;
+        }
+        let a = match r {
+            Ok(a) => a,
+            // the service could not be reached: the graph on screen (if any) stays, the refusal is a toast
+            Err(e) if self.graph.has_graph() => {
+                return self.ctx.toast(&explore::error_text(&e), Tone::Error);
+            }
+            Err(e) => return self.graph.set_failed(&explore::error_text(&e)),
+        };
+        match (a.around, a.hood) {
+            (None, Ok(hood)) => {
+                self.graph.set_graph(hood);
+                if let Some(s) = self.selected.borrow().clone() {
+                    self.graph.select_id(&s);
+                }
+            }
+            (Some(id), Ok(hood)) => {
+                if let Some(said) = self.graph.merge(hood, &id) {
+                    self.ctx.toast(&said, Tone::Info);
+                }
+            }
+            // a refused expansion keeps the graph on screen: the refusal is a toast
+            (Some(id), Err(e)) => {
+                self.graph.expansion_failed(&id);
+                self.ctx.toast(&explore::error_text(&e), Tone::Error);
+            }
+            (None, Err(e)) if super::graph::nothing_found(&e) => self.graph.clear(
+                tr("Nothing around it"),
+                tr("This item is not linked to other nodes in the graph."),
+            ),
+            (None, Err(e)) => self.graph.set_failed(&explore::error_text(&e)),
+        }
+    }
+
+    fn on_graph_event(self: &Rc<Self>, e: GraphEvent) {
+        match e {
+            GraphEvent::Selected(id) => self.select(&id),
+            GraphEvent::Open(id) => (self.open_detail)(id, Vec::new()),
+            GraphEvent::Expand(ask) => {
+                let g = self.graph_gen.get();
+                // the focus's next page keeps the first answer's size; a node's own neighbours come 50 at a time
+                let limit = if ask.target == ask.around && ask.hops == 1 {
+                    50
+                } else {
+                    graph_request().1
+                };
+                // the same states as the graph on screen
+                let states = self.graph_asked.borrow().clone();
+                super::extra::submit(&self.ctx, "explorer-graph", g, move |sock| {
+                    Ok(Answer {
+                        hood: crate::api::neighbors_in(
+                            sock,
+                            &ask.target,
+                            ask.hops,
+                            limit,
+                            ask.offset,
+                            &states,
+                        ),
+                        around: Some(ask.around),
+                    })
+                });
+            }
+            GraphEvent::Leave => self.leave_focus(),
+            GraphEvent::Step(_) => {}
         }
     }
 
@@ -1607,6 +1895,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_new_answer_keeps_the_graph_while_its_result_is_listed() {
+        let rows = ["nota-a.md", "nota-b.md", "ent-c"];
+        // a node picked in the graph (not a row): the focus decides, and the graph stays
+        assert!(keeps_screen(false, Some("nota-a.md"), Some("ent-x"), &rows));
+        // "Mostrar mais" never moves the focus, whatever it is
+        assert!(keeps_screen(true, Some("nota-z.md"), Some("ent-x"), &[]));
+        // the focused result is gone (a filter left it out) and the pick is not a row: the first result opens
+        assert!(!keeps_screen(
+            false,
+            Some("nota-z.md"),
+            Some("ent-x"),
+            &rows
+        ));
+        // nothing in focus, a row picked: it stays
+        assert!(keeps_screen(false, None, Some("ent-c"), &rows));
+        assert!(!keeps_screen(false, None, None, &rows));
+    }
+
+    #[test]
+    fn the_filters_hide_graph_nodes_by_kind_and_scope_and_the_walk_takes_the_states() {
+        use crate::explore::Status;
+        use crate::graph_model::{Group, Node};
+        let node = |kind: &str, state: Option<Status>, scope: &str| Node {
+            id: kind.into(),
+            name: kind.into(),
+            kind: kind.into(),
+            group: Group::of(kind),
+            hop: 1,
+            state,
+            confidence: None,
+            taint: Vec::new(),
+            degree: 1,
+            scope: scope.into(),
+        };
+        let mut f = Filters::default();
+        assert!(graph_filter(&f).is_none(), "no filter, the whole graph");
+        assert!(graph_states(&f).is_empty());
+        // "Estado" is the walk's (the service follows only those edges), not a filter of the nodes on screen
+        f.set(Facet::State, "hypothesis", false);
+        assert!(graph_filter(&f).is_none());
+        assert_eq!(graph_states(&f), ["record", "fact", "confirmed"]);
+        f.set(Facet::Kind, "nota", false);
+        f.set(Facet::Scope, "compartilhado", false);
+        let keep = graph_filter(&f).unwrap();
+        assert!(keep(&node("pessoa", Some(Status::Fact), "pessoal")));
+        assert!(keep(&node("pessoa", Some(Status::Hypothesis), "pessoal")));
+        assert!(!keep(&node("nota", Some(Status::Fact), "pessoal")));
+        assert!(!keep(&node("pessoa", Some(Status::Fact), "compartilhado")));
+        // what the menus do not name stays: an unknown kind, a space
+        assert!(keep(&node("lugar", Some(Status::Fact), "pessoal")));
+        assert!(keep(&node("pessoa", None, "espaco:casa")));
+    }
+
+    #[test]
     fn the_results_column_never_repeats_the_list_cards() {
         // beside the graph, on a wide window with room for it
         assert!(results_column_visible(Layout::Wide, 1640, true));
@@ -1614,6 +1956,13 @@ mod tests {
         assert!(!results_column_visible(Layout::Wide, 1640, false));
         // short of room or narrow: never
         assert!(!results_column_visible(Layout::Wide, 900, true));
+        assert!(!results_column_visible(Layout::Wide, 1280, true));
+        // the inspector goes under the graph short of room, never under the list's cards on a wide window
+        assert!(inspector_under(Layout::Wide, 860, true));
+        assert!(!inspector_under(Layout::Wide, 860, false));
+        assert!(!inspector_under(Layout::Wide, 1024, true));
+        assert!(inspector_under(Layout::Narrow, 480, false));
+        assert!(results_column_visible(Layout::Wide, 1340, true));
         assert!(!results_column_visible(Layout::Narrow, 480, true));
         assert!(!results_column_visible(Layout::Narrow, 480, false));
     }

@@ -20,6 +20,7 @@
 //! ```
 
 pub mod forget;
+pub mod graph;
 pub mod memory;
 mod records;
 pub mod retention;
@@ -68,6 +69,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         5,
         include_str!("../migrations/0005_review_token_mirror_entity.sql"),
     ),
+    (6, include_str!("../migrations/0006_assertions_scope.sql")),
 ];
 
 /// `$XDG_DATA_HOME/kalango/mind/mind.db` (falls back to `~/.local/share`).

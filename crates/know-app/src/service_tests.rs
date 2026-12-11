@@ -740,6 +740,70 @@ fn the_search_finds_an_entity_and_notes_and_the_rows_are_openable() {
 }
 
 #[test]
+fn the_graph_reads_the_neighbourhood_the_service_walks() {
+    let w = imported_world();
+    let answer = api::search(&w.sock, "Farol", crate::explore::SEARCH_LIMIT).unwrap();
+    let rows = crate::explore::rows(&answer);
+    let farol = rows
+        .iter()
+        .find(|r| r.kind == crate::explore::RowKind::Entity && r.title == "Farol")
+        .and_then(|r| r.target.clone())
+        .expect("the corpus has the entity Farol");
+    let hood = api::neighbors(&w.sock, &farol, 2, 50, 0).unwrap();
+    assert_eq!(hood.start.len(), 1, "{hood:?}");
+    assert_eq!(hood.hops, 2);
+    assert!(hood.nodes.len() > 1 && !hood.edges.is_empty(), "{hood:?}");
+    assert!(hood.graph_total >= hood.nodes.len() as u64);
+    let g = crate::graph_model::Graph::new(hood.clone());
+    assert_eq!(g.focus.len(), 1);
+    assert_eq!(g.nodes[g.focus[0]].name, "Farol");
+    assert_eq!(g.nodes[g.focus[0]].hop, 0);
+    // every edge the screen keeps has both ends on screen, and every node but the focus is reached
+    assert_eq!(g.edges.len(), hood.edges.len());
+    assert!(g.nodes.iter().skip(1).all(|n| n.hop >= 1));
+    // "Estado" goes to the walk: only edges in those states come, and the start is there even with none
+    for (word, state) in [
+        ("fact", crate::explore::Status::Fact),
+        ("hypothesis", crate::explore::Status::Hypothesis),
+    ] {
+        let h = api::neighbors_in(&w.sock, &farol, 2, 50, 0, &[word.to_owned()]).unwrap();
+        assert_eq!(h.start.len(), 1);
+        assert!(h.edges.iter().all(|e| e.state == state), "{word}: {h:?}");
+    }
+    assert!(
+        !api::neighbors_in(&w.sock, &farol, 2, 50, 0, &["fact".to_owned()])
+            .unwrap()
+            .edges
+            .is_empty()
+    );
+    // a note path and an assertion start the walk too; the assertion from both of its ends
+    let note = rows
+        .iter()
+        .find(|r| r.kind == crate::explore::RowKind::Note)
+        .and_then(|r| r.target.clone())
+        .unwrap();
+    assert!(!api::neighbors(&w.sock, &note, 1, 10, 0)
+        .unwrap()
+        .start
+        .is_empty());
+    let node = api::show(&w.sock, &farol).unwrap();
+    let (asr, by_fact) = node
+        .assertions
+        .iter()
+        .find_map(|a| {
+            let h = api::neighbors(&w.sock, &a.id, 1, 30, 0).ok()?;
+            (h.start.len() == 2).then(|| (a.id.clone(), h))
+        })
+        .expect("Farol has an assertion about another entity");
+    assert!(by_fact.edges.iter().any(|e| e.id == asr), "{by_fact:?}");
+    // an unknown target is the service's error, never an empty graph
+    assert!(matches!(
+        api::neighbors(&w.sock, "ent-nobody", 1, 10, 0),
+        Err(crate::api::ApiError::Service(_))
+    ));
+}
+
+#[test]
 fn the_filters_narrow_the_search_for_real_and_the_offset_pages() {
     use crate::explore::{Facet, Filters, Recorded};
     let w = imported_world();

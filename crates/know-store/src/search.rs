@@ -296,8 +296,20 @@ impl Store {
 
     /// Every scope present in the database (the person's own view).
     pub fn all_scopes(&self) -> Result<Vec<Scope>> {
-        let mut st = self.conn().prepare(
-            "SELECT scope FROM units UNION SELECT scope FROM entities UNION SELECT scope FROM assertions",
+        // a skip scan over each table's scope index: one step per distinct scope, never a read of every row (the
+        // assertions' index is on `scope || ''`, see migration 6)
+        let mut st = self.conn().prepare_cached(
+            "WITH RECURSIVE
+               u(v) AS (SELECT (SELECT min(scope) FROM units)
+                        UNION ALL SELECT (SELECT min(scope) FROM units WHERE scope > u.v) FROM u WHERE u.v IS NOT NULL),
+               e(v) AS (SELECT (SELECT min(scope) FROM entities)
+                        UNION ALL SELECT (SELECT min(scope) FROM entities WHERE scope > e.v) FROM e WHERE e.v IS NOT NULL),
+               a(v) AS (SELECT (SELECT min(scope || '') FROM assertions)
+                        UNION ALL SELECT (SELECT min(scope || '') FROM assertions WHERE scope || '' > a.v)
+                        FROM a WHERE a.v IS NOT NULL)
+             SELECT v FROM u WHERE v IS NOT NULL
+             UNION SELECT v FROM e WHERE v IS NOT NULL
+             UNION SELECT v FROM a WHERE v IS NOT NULL",
         )?;
         let v = st
             .query_map([], |r| r.get::<_, String>(0))?

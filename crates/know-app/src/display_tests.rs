@@ -10,7 +10,8 @@
 //!
 //! Two checks:
 //! - **auto-adjust**: at every width the window keeps the size it was given (no content forces it wider or taller)
-//!   and no named widget sticks out of it sideways;
+//!   and no named widget sticks out of it sideways; the graph (the Explorer's, focused on "Farol", and the "Why"
+//!   page's) is on screen with its nodes apart from each other and from the controls over it;
 //! - **geometry, ±1 px**: the named widgets that stand for nodes of the design's frame ([`WIDE_ANCHORS`],
 //!   [`NARROW_ANCHORS`], [`COLUMNS`]) sit where the golden's node sits. The design draws a 1 px window border the
 //!   app leaves to the compositor, so a node held to the left or top edge is 1 px further in on the golden, and one
@@ -76,12 +77,10 @@ const NARROW_ANCHORS: [(&str, &str, Edge, Edge); 3] = [
 
 /// Columns whose width the design fixes, per wide golden: `(golden, widget name, golden node name)`. Only the width
 /// is held (the column's place follows the rail and the page's margins, already held above).
-/// The Explorer's results column ("Resultados", 272 px) is not here: the golden draws it beside the graph, which
-/// comes later (pedido N7), and the app opens on the List tab, where that column steps aside so the list is not shown
-/// twice.
-const COLUMNS: [(&str, &str, &str); 6] = [
+const COLUMNS: [(&str, &str, &str); 7] = [
     ("fila-de-revisao-largo", "review-list", "Fila"),
     ("quarentena-largo", "quarantine-list", "Quarentena"),
+    ("explorador-largo", "results-panel", "Resultados"),
     ("explorador-largo", "inspector-panel", "Inspetor do nó"),
     ("permissoes-por-agente-largo", "agents-list", "Agentes"),
     ("inspetor-de-contexto-largo", "tasks-list", "Tarefas"),
@@ -112,7 +111,13 @@ fn screens(fact: &str) -> Vec<Screen> {
         },
         Screen {
             name: "explorer",
-            args: section("explorer"),
+            // focused on a node, as the design draws it: the graph of "Farol" beside the results
+            args: vec![
+                "--section".to_owned(),
+                "explorer".to_owned(),
+                "--search".to_owned(),
+                "Farol".to_owned(),
+            ],
             wide: "explorador-largo",
             narrow: "explorador-estreito-480",
         },
@@ -335,6 +340,10 @@ fn fit_problems(shot: &Shot, width: u32, height: u32) -> Vec<String> {
     }
     let right = f64::from(width) + 1.0;
     for (name, v) in &shot.geometry {
+        // the graph's nodes are drawn inside its canvas, clipped by it: the context may run past its edges
+        if name.starts_with("nó") || name == "minimapa" {
+            continue;
+        }
         let Some(r) = Rect::of(v) else { continue };
         if r.w > 0.0 && (r.x < -1.0 || r.x + r.w > right) {
             out.push(format!(
@@ -426,6 +435,275 @@ fn geometry_problems(
                 "{widget} is {} px wide, the design's “{design}” {} px",
                 a.w, n.w
             ));
+        }
+    }
+    out
+}
+
+/// Which side of the canvas a control over the graph is held to (its distance from that side is the design's).
+#[derive(Clone, Copy)]
+enum Side {
+    Start,
+    End,
+}
+
+/// The controls over the graph, per golden: `(widget name, golden node name, horizontal side, vertical side, size
+/// held)`, placed relative to the canvas ([`GRAPH_CANVASES`]), so a page whose header is taller still has them where
+/// the design has them over its canvas. The focus bar's width follows its text (the node's name), so only its height.
+const GRAPH_CONTROLS: [(&str, &str, &str, Side, Side, bool); 7] = [
+    (
+        "explorador-largo",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "explorador-largo",
+        "graph-focus-bar",
+        "barra de foco",
+        Side::Start,
+        Side::Start,
+        false,
+    ),
+    (
+        "explorador-largo",
+        "legenda",
+        "legenda",
+        Side::Start,
+        Side::End,
+        true,
+    ),
+    (
+        "explorador-largo",
+        "minimapa",
+        "minimapa",
+        Side::End,
+        Side::End,
+        true,
+    ),
+    (
+        "explorador-estreito-480",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::End,
+        true,
+    ),
+    (
+        "explorador-estreito-480",
+        "graph-legend-button",
+        "legenda",
+        Side::Start,
+        Side::End,
+        true,
+    ),
+    (
+        "por-que-voce-acredita-nisso-largo",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+];
+
+/// The graph's canvas in each golden that has one, and whether what sits above it is fixed chrome (the Explorer's
+/// bars) or depends on the data (the "Why" head wraps the fact's own words, which are not the design's).
+const GRAPH_CANVASES: [(&str, &str, bool); 4] = [
+    ("explorador-largo", "Grafo (canvas nativo, GSK)", true),
+    (
+        "explorador-estreito-480",
+        "Grafo (canvas nativo, GSK)",
+        true,
+    ),
+    (
+        "por-que-voce-acredita-nisso-largo",
+        "Grafo · caminho do porquê",
+        false,
+    ),
+    (
+        "por-que-passo-2-de-3-estreito-480",
+        "Grafo · caminho do porquê",
+        false,
+    ),
+];
+
+/// The graph against its golden: the canvas as wide and as tall as the design's, at its top where that is fixed (2 px
+/// of the window's border), and every control
+/// over it at the design's distance from the canvas's sides, with the design's size.
+fn graph_frame_problems(shot: &Shot, golden: &str) -> Vec<String> {
+    let Some((_, design, fixed_top)) = GRAPH_CANVASES.iter().find(|(g, _, _)| *g == golden) else {
+        return Vec::new();
+    };
+    let (_, nodes) = golden_nodes(golden);
+    let node = |n: &str| nodes.iter().find(|(name, _)| name == n).map(|(_, r)| *r);
+    let mut out = Vec::new();
+    let (Some(gc), Some(c)) = (
+        node(design),
+        shot.geometry.get("graph-canvas").and_then(Rect::of),
+    ) else {
+        return vec![format!(
+            "the graph canvas or the design's “{design}” is missing"
+        )];
+    };
+    if (c.w - gc.w).abs() > 2.0 {
+        out.push(format!(
+            "the graph is {} px wide, the design's {} px",
+            c.w, gc.w
+        ));
+    }
+    // and where the design puts it: its height, and its top when what is above it does not depend on the data (the
+    // filter bar on one line)
+    if (*fixed_top && (c.y - (gc.y - 1.0)).abs() > 2.0) || (c.h - gc.h).abs() > 3.0 {
+        out.push(format!(
+            "the graph starts at y {} and is {} px tall, the design's at {} and {} px",
+            c.y, c.h, gc.y, gc.h
+        ));
+    }
+    for (_, widget, design, h, v, size) in GRAPH_CONTROLS.iter().filter(|c| c.0 == golden) {
+        let (Some(g), Some(a)) = (node(design), shot.geometry.get(*widget).and_then(Rect::of))
+        else {
+            out.push(format!("{widget} or the design's “{design}” is missing"));
+            continue;
+        };
+        let gap = |side: Side, a0: f64, a1: f64, c0: f64, c1: f64| match side {
+            Side::Start => a0 - c0,
+            Side::End => c1 - a1,
+        };
+        let (ax, gx) = (
+            gap(*h, a.x, a.x + a.w, c.x, c.x + c.w),
+            gap(*h, g.x, g.x + g.w, gc.x, gc.x + gc.w),
+        );
+        let (ay, gy) = (
+            gap(*v, a.y, a.y + a.h, c.y, c.y + c.h),
+            gap(*v, g.y, g.y + g.h, gc.y, gc.y + gc.h),
+        );
+        let sized = close(a.h, g.h) && (!size || close(a.w, g.w));
+        if !(close(ax, gx) && close(ay, gy) && sized) {
+            out.push(format!(
+                "{widget} is {a:?}, {ax} and {ay} px from the canvas's sides; the design's “{design}” is {g:?}, {gx} and {gy} px"
+            ));
+        }
+    }
+    out
+}
+
+/// The graph at any width: on screen, with nodes (the Explorer's focus among them), the ones drawn in full wholly
+/// inside the canvas, none over another and none under a control; every control inside the canvas. The Explorer
+/// (a focus) keeps "Sair do foco", its way back to the results, at every width.
+fn graph_problems(shot: &Shot, focus: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(c) = shot.geometry.get("graph-canvas").and_then(Rect::of) else {
+        return vec!["the graph is not on screen".to_owned()];
+    };
+    if c.w < 200.0 || c.h < 200.0 {
+        out.push(format!("the graph is only {}×{} px", c.w, c.h));
+    }
+    let nodes: Vec<(&String, Rect)> = shot
+        .geometry
+        .iter()
+        .filter(|(n, _)| n.starts_with("nó · "))
+        .filter_map(|(n, v)| Some((n, Rect::of(v)?)))
+        .collect();
+    if nodes.len() < 2 {
+        out.push(format!("only {} node(s) drawn in full", nodes.len()));
+    }
+    if let Some(f) = focus {
+        if !nodes.iter().any(|(n, _)| n.as_str() == format!("nó · {f}")) {
+            out.push(format!("the focus “{f}” is not drawn in full"));
+        }
+        match shot.geometry.get("btn-leave-focus").and_then(Rect::of) {
+            Some(b) if b.x >= c.x - 1.0 && b.x + b.w <= c.x + c.w + 1.0 => {}
+            _ => out
+                .push("no “Leave the focus” over the graph: no way back to the results".to_owned()),
+        }
+    }
+    for (n, a) in &nodes {
+        if a.x < c.x - 1.0
+            || a.y < c.y - 1.0
+            || a.x + a.w > c.x + c.w + 1.0
+            || a.y + a.h > c.y + c.h + 1.0
+        {
+            out.push(format!("{n} {a:?} is cut by the edge of the graph {c:?}"));
+        }
+    }
+    let over = |a: &Rect, b: &Rect| {
+        a.x + 1.0 < b.x + b.w
+            && b.x + 1.0 < a.x + a.w
+            && a.y + 1.0 < b.y + b.h
+            && b.y + 1.0 < a.y + a.h
+    };
+    for (i, (n, a)) in nodes.iter().enumerate() {
+        for (m, b) in &nodes[i + 1..] {
+            if over(a, b) {
+                out.push(format!("{n} and {m} overlap"));
+            }
+        }
+    }
+    for control in [
+        "zoom",
+        "graph-list-toggle",
+        "graph-focus-bar",
+        "legenda",
+        "minimapa",
+        "graph-legend-button",
+    ] {
+        let Some(r) = shot.geometry.get(control).and_then(Rect::of) else {
+            continue;
+        };
+        if r.x < c.x - 1.0
+            || r.y < c.y - 1.0
+            || r.x + r.w > c.x + c.w + 1.0
+            || r.y + r.h > c.y + c.h + 1.0
+        {
+            out.push(format!("{control} {r:?} sticks out of the graph {c:?}"));
+        }
+        for (n, a) in &nodes {
+            if over(a, &r) {
+                out.push(format!("{n} is under {control}"));
+            }
+        }
+    }
+    // the "Why" path's steps: every number in the graph, off the near nodes and the controls, on its edge or tied
+    // to it by a short line
+    for (n, v) in shot
+        .geometry
+        .iter()
+        .filter(|(n, _)| n.starts_with("passo "))
+    {
+        let Some(a) = Rect::of(v) else { continue };
+        if a.x < c.x - 1.0
+            || a.y < c.y - 1.0
+            || a.x + a.w > c.x + c.w + 1.0
+            || a.y + a.h > c.y + c.h + 1.0
+        {
+            out.push(format!("{n} {a:?} is cut by the edge of the graph {c:?}"));
+        }
+        for (m, b) in &nodes {
+            if over(&a, b) {
+                out.push(format!("{n} covers {m}"));
+            }
+        }
+        for control in [
+            "zoom",
+            "graph-list-toggle",
+            "legenda",
+            "graph-legend-button",
+        ] {
+            if let Some(r) = shot.geometry.get(control).and_then(Rect::of) {
+                if over(&a, &r) {
+                    out.push(format!("{n} is under {control}"));
+                }
+            }
+        }
+        let far = v
+            .get("longe")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        if far > 40.0 {
+            out.push(format!("{n} is {far:.0} px from its edge"));
         }
     }
     out
@@ -589,6 +867,25 @@ fn display_every_screen_keeps_its_window_at_every_width() {
                     .into_iter()
                     .map(|p| format!("{name}: {p}")),
             );
+            let graph = match s.name {
+                "explorer" => Some(Some("Farol")),
+                "why" => Some(None),
+                _ => None,
+            };
+            if let Some(focus) = graph {
+                problems.extend(
+                    graph_problems(&shot, focus)
+                        .into_iter()
+                        .map(|p| format!("{name}: {p}")),
+                );
+            }
+            // the narrow "Why" walks its steps from the foot of the window: always in view
+            if s.name == "why" && width < 700 {
+                match shot.geometry.get("why-pager").and_then(Rect::of) {
+                    Some(r) if r.y + r.h <= f64::from(height) + 1.0 && r.y >= 0.0 => {}
+                    r => problems.push(format!("{name}: the steps' pager is out of view ({r:?})")),
+                }
+            }
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -610,6 +907,7 @@ fn display_the_frame_of_every_screen_matches_its_golden_within_one_pixel() {
             problems.extend(
                 geometry_problems(&shot, golden, anchors)
                     .into_iter()
+                    .chain(graph_frame_problems(&shot, golden))
                     .map(|p| format!("{name}: {p}")),
             );
             let (note, problem) = note_pixels(&name, &shot, golden, &limits);
@@ -698,6 +996,113 @@ fn a_grown_window_and_a_widget_out_of_it_are_caught() {
     let out = shot_of(480, 860, &[("panel", 200.0, 0.0, 300.0, 10.0)]);
     let p = fit_problems(&out, 480, 860);
     assert!(p.len() == 1 && p[0].starts_with("panel"), "{p:?}");
+}
+
+#[test]
+fn a_graph_with_nodes_over_each_other_or_under_a_control_is_caught() {
+    let fine = shot_of(
+        1640,
+        930,
+        &[
+            ("graph-canvas", 356.0, 121.0, 904.0, 799.0),
+            ("zoom", 1214.0, 133.0, 36.0, 97.0),
+            ("btn-leave-focus", 700.0, 140.0, 90.0, 24.0),
+            ("nó · Farol", 700.0, 400.0, 90.0, 30.0),
+            ("nó · Orla", 820.0, 400.0, 90.0, 30.0),
+            ("nó de contexto · Recife", 1200.0, 140.0, 90.0, 30.0),
+        ],
+    );
+    assert!(graph_problems(&fine, Some("Farol")).is_empty());
+    assert_eq!(graph_problems(&fine, Some("Maré")).len(), 1);
+    let piled = shot_of(
+        1640,
+        930,
+        &[
+            ("graph-canvas", 356.0, 121.0, 904.0, 799.0),
+            ("zoom", 1214.0, 133.0, 36.0, 97.0),
+            ("nó · Farol", 700.0, 400.0, 90.0, 30.0),
+            ("nó · Orla", 760.0, 410.0, 90.0, 30.0),
+            ("nó · Maré", 1160.0, 150.0, 90.0, 30.0),
+        ],
+    );
+    let p = graph_problems(&piled, None);
+    assert_eq!(p.len(), 2, "{p:?}");
+    // the Explorer without its way back, and a node drawn in full cut by the canvas's edge
+    let stuck = shot_of(
+        1640,
+        930,
+        &[
+            ("graph-canvas", 356.0, 121.0, 904.0, 799.0),
+            ("nó · Farol", 700.0, 400.0, 90.0, 30.0),
+            ("nó · Orla", 1220.0, 400.0, 90.0, 30.0),
+        ],
+    );
+    let p = graph_problems(&stuck, Some("Farol"));
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert!(
+        p[0].contains("no way back") && p[1].contains("cut by the edge"),
+        "{p:?}"
+    );
+    assert!(graph_problems(&shot_of(480, 860, &[]), None)[0].contains("not on screen"));
+    // a step's number over a node, or far from its edge
+    let mut steps = shot_of(
+        1640,
+        930,
+        &[
+            ("graph-canvas", 356.0, 121.0, 904.0, 799.0),
+            ("nó · Farol", 700.0, 400.0, 90.0, 30.0),
+            ("nó · Orla", 900.0, 400.0, 90.0, 30.0),
+            ("passo 1", 800.0, 405.0, 60.0, 20.0),
+            ("passo 2", 760.0, 420.0, 60.0, 20.0),
+        ],
+    );
+    let p = graph_problems(&steps, None);
+    assert!(p.len() == 1 && p[0] == "passo 2 covers nó · Farol", "{p:?}");
+    steps.geometry["passo 1"]["longe"] = serde_json::json!(55.0);
+    let p = graph_problems(&steps, None);
+    assert!(
+        p.iter().any(|m| m == "passo 1 is 55 px from its edge"),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn the_graph_controls_are_held_to_the_canvas_sides_of_the_design() {
+    // the design's canvas: x 357, y 92, 902×827 (the window's border moves its sides by a pixel)
+    let shot = || {
+        shot_of(
+            1640,
+            930,
+            &[
+                ("graph-canvas", 356.0, 91.0, 904.0, 829.0),
+                ("zoom", 1214.0, 103.0, 36.0, 97.0),
+                ("graph-focus-bar", 368.0, 103.0, 443.0, 36.0),
+                ("legenda", 368.0, 788.0, 300.0, 130.0),
+                ("minimapa", 1098.0, 812.0, 150.0, 96.0),
+            ],
+        )
+    };
+    let p = graph_frame_problems(&shot(), "explorador-largo");
+    assert!(p.is_empty(), "{p:?}");
+    let mut moved = shot();
+    moved.geometry.insert(
+        "zoom".to_owned(),
+        serde_json::json!({"x": 1200.0, "y": 103.0, "w": 36.0, "h": 99.0}),
+    );
+    assert_eq!(graph_frame_problems(&moved, "explorador-largo").len(), 1);
+    // the filter bar on two lines: the canvas 29 px lower and shorter, its controls still at their sides
+    let mut lower = shot();
+    for (k, dy) in [
+        ("graph-canvas", 29.0),
+        ("zoom", 29.0),
+        ("graph-focus-bar", 29.0),
+    ] {
+        let v = lower.geometry.get_mut(k).unwrap();
+        v["y"] = serde_json::json!(v["y"].as_f64().unwrap() + dy);
+    }
+    lower.geometry["graph-canvas"]["h"] = serde_json::json!(800.0);
+    let p = graph_frame_problems(&lower, "explorador-largo");
+    assert!(p.len() == 1 && p[0].contains("starts at y 120"), "{p:?}");
 }
 
 #[test]

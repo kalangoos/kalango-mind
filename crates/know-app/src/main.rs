@@ -18,6 +18,7 @@ mod explore;
 mod fact_view;
 mod first_use;
 mod forget;
+mod graph_model;
 mod i18n;
 #[rustfmt::skip]
 mod icon_data;

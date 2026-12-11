@@ -411,3 +411,104 @@ pub fn show_text(j: &Value) -> String {
         asr_line(j)
     }
 }
+
+/// The nodes a neighbourhood starts from (see [`Store::graph_start`]), only when the caller may see what was named.
+pub fn graph_start(st: &Store, node: &NodeRef, filter: &ScopeFilter) -> Res<Vec<String>> {
+    let nothing = || -> String { know_core::i18n::tr("Nothing found").into() };
+    if !st.node_visible(node, filter).map_err(err)? {
+        return Err(nothing());
+    }
+    let ids = st.graph_start(node).map_err(err)?;
+    if ids.is_empty() {
+        return Err(nothing());
+    }
+    Ok(ids)
+}
+
+/// `neighbors --json`: one page of the neighbourhood (docs/TELAS-PEDIDOS-SERVICO.md, N7).
+pub fn neighbors_json(
+    target: &str,
+    q: &know_store::graph::NeighborQuery,
+    p: &know_store::graph::NeighborPage,
+) -> Value {
+    let nodes: Vec<Value> = p
+        .nodes
+        .iter()
+        .map(|n| {
+            json!({
+                "id": n.id, "nome": n.name, "tipo": n.kind, "salto": n.hops,
+                "estado": n.state.map(Status::as_str), "confianca": n.confidence, "via": n.via,
+                "taint": n.taint.names(), "escopo": n.scope, "sensibilidade": n.sensitivity.as_str(),
+                "grau": n.degree,
+            })
+        })
+        .collect();
+    let edges: Vec<Value> = p
+        .edges
+        .iter()
+        .map(|e| {
+            json!({
+                "id": e.id, "de": e.from, "para": e.to, "predicado": e.predicate, "rotulo": e.label,
+                "estado": e.state.as_str(), "confianca": e.confidence, "taint": e.taint.names(),
+            })
+        })
+        .collect();
+    json!({
+        "api": API,
+        "alvo": target,
+        "inicio": p.start,
+        "saltos": q.hops.clamp(1, know_store::graph::MAX_HOPS),
+        "offset": q.offset.min(know_store::view::MAX_OFFSET),
+        "limit": q.limit.clamp(1, know_store::graph::MAX_NODES),
+        "max_arestas": q.max_edges.min(know_store::graph::MAX_EDGES),
+        "predicados": q.predicates,
+        "estados": q.states.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        "confianca_minima": q.min_confidence,
+        "nos": nodes,
+        "arestas": edges,
+        "total": p.total,
+        "total_aproximado": p.total_capped,
+        "arestas_cortadas": p.edges_cut,
+        "arestas_incompletas": p.edges_unread,
+        "proximo": p.next_offset,
+        "total_nos": p.graph_total,
+    })
+}
+
+/// The text of `neighbors` for a terminal: each node indented by its hop, then each edge by name.
+pub fn neighbors_text(p: &know_store::graph::NeighborPage) -> String {
+    let mut out = String::new();
+    let name = |id: &str| {
+        p.nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map_or_else(|| id.to_owned(), |n| n.name.clone())
+    };
+    for n in &p.nodes {
+        out.push_str(&format!(
+            "{}● {} ({}) {}\n",
+            "  ".repeat(usize::from(n.hops)),
+            n.name,
+            n.kind,
+            n.id
+        ));
+    }
+    for e in &p.edges {
+        let what = e.label.clone().unwrap_or_else(|| e.predicate.clone());
+        out.push_str(&format!(
+            "{} —{what}→ {} [{} {:.2}]\n",
+            name(&e.from),
+            name(&e.to),
+            e.state.as_str(),
+            e.confidence
+        ));
+    }
+    out.push_str(&know_core::i18n::trf(
+        "{shown} of {total} nodes nearby",
+        &[
+            ("shown", p.nodes.len().to_string()),
+            ("total", p.total.to_string()),
+        ],
+    ));
+    out
+}

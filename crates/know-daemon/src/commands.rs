@@ -57,6 +57,24 @@ pub enum Cmd {
     },
     #[command(about = tr("Show a note, an entity, an assertion or an excerpt (unit:<id>)"))]
     Show { target: String },
+    #[command(about = tr("The nodes near an entity, a note or an assertion, and the edges between them"))]
+    Neighbors {
+        target: String,
+        #[arg(long, default_value_t = 1, help = tr("How many hops away (1 to 3)"))]
+        hops: u8,
+        #[arg(long, default_value_t = 50, help = tr("Maximum number of nodes on this page (up to 500)"))]
+        limit: usize,
+        #[arg(long, default_value_t = 200, help = tr("Maximum number of edges on this page (up to 2000)"))]
+        max_edges: usize,
+        #[arg(long, default_value_t = 0, help = tr("Skip this many nodes"))]
+        offset: usize,
+        #[arg(long, value_delimiter = ',', help = tr("Only edges of these kinds (trabalha_em, usa, …)"))]
+        predicate: Vec<String>,
+        #[arg(long, alias = "state", value_delimiter = ',', help = tr("Only edges in these states: record, hypothesis, fact, confirmed"))]
+        status: Vec<String>,
+        #[arg(long, help = tr("Only edges at least this confident (0 to 1)"))]
+        min_confidence: Option<f64>,
+    },
     #[command(about = tr("The vaults: mode, last scan, state and counts"))]
     Vaults,
     #[command(about = tr("The review queue (only you)"))]
@@ -340,6 +358,14 @@ fn resolve_target(st: &Store, t: &str) -> Res<NodeRef> {
 /// A short argument (an id, a kind): bounded, no control characters.
 fn short(s: &str) -> Res<&str> {
     if s.is_empty() || s.len() > 128 || s.chars().any(char::is_control) {
+        return Err(tr("Nothing found").into());
+    }
+    Ok(s)
+}
+
+/// A target as typed (an id or a vault path): bounded like a path, no control characters.
+fn short_target(s: &str) -> Res<&str> {
+    if s.is_empty() || s.len() > 4096 || s.chars().any(char::is_control) {
         return Err(tr("Nothing found").into());
     }
     Ok(s)
@@ -634,6 +660,9 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             scope,
             offset,
         } => {
+            // an agent reaches knowledge through kalangod's tools (with its own scope), never through the person's
+            // reads: run directly inside the agents' slice, these refuse
+            require_person(ctx)?;
             let st = &mut *store;
             let f = person_filter(st)?;
             let raw = RawFilters {
@@ -696,12 +725,62 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             );
         }
         Cmd::Show { target } => {
+            require_person(ctx)?;
             let st = &mut *store;
             let f = person_filter(st)?;
             let node = resolve_target(st, target)?;
             let json = show(st, &node, &f)?;
             let text = crate::views::show_text(&json);
             print(cli, json, text);
+        }
+        Cmd::Neighbors {
+            target,
+            hops,
+            limit,
+            max_edges,
+            offset,
+            predicate,
+            status,
+            min_confidence,
+        } => {
+            require_person(ctx)?;
+            let mut states = Vec::new();
+            for s in status.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                states
+                    .push(know_core::Status::parse(s).ok_or_else(|| {
+                        trf("Unknown state: {value}", &[("value", s.to_owned())])
+                    })?);
+            }
+            if min_confidence.is_some_and(|c| !(0.0..=1.0).contains(&c)) {
+                return Err(tr("The confidence goes from 0 to 1").into());
+            }
+            let predicates: Vec<String> = predicate
+                .iter()
+                .map(|p| p.trim().to_owned())
+                .filter(|p| !p.is_empty())
+                .collect();
+            let st = &mut *store;
+            let f = person_filter(st)?;
+            let node = resolve_target(st, short_target(target)?)?;
+            let start = crate::views::graph_start(st, &node, &f)?;
+            let q = know_store::graph::NeighborQuery {
+                hops: *hops,
+                limit: *limit,
+                max_edges: *max_edges,
+                offset: *offset,
+                predicates,
+                states,
+                min_confidence: *min_confidence,
+            };
+            let page = st.neighbors(&start, &q, &f).map_err(err)?;
+            if page.start.is_empty() {
+                return Err(tr("Nothing found").into());
+            }
+            print(
+                cli,
+                crate::views::neighbors_json(target, &q, &page),
+                crate::views::neighbors_text(&page),
+            );
         }
         Cmd::Vaults => {
             require_person(ctx)?;

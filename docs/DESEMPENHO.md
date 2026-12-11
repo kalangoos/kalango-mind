@@ -82,6 +82,92 @@ serviço. Testes: `a_forget_of_a_hostile_note_does_not_hold_the_service`,
 `an_import_of_many_hostile_notes_does_not_hold_the_service` e
 `writes_run_one_at_a_time_in_arrival_order_while_reads_are_served`.
 
+## Vizinhança do grafo (`neighbors`)
+
+Medido em 2026-12-10, mesma máquina e mesmos limites (`kalango-limitado --max 8G nice -n 10`), com outros builds
+rodando ao lado (carga média 8 a 10). Cofre sintético igual ao de `bench_import` (10 000 notas, 49 982 links entre
+elas, que viram afirmações `liga_a`), importado; depois o comando inteiro como o serviço o roda (escopo da pessoa,
+resolução do alvo, caminhada e JSON), a partir de notas sorteadas com semente fixa. Para repetir:
+
+```sh
+cargo run -p know-daemon --release --example bench_neighbors -- 10000 <pasta>
+```
+
+| Pedido | Nós / arestas devolvidos | JSON | p50 | p95 | p99 | máx. |
+|---|---:|---:|---:|---:|---:|---:|
+| `--hops 1 --limit 50` (×1000) | 11 / 10 | 6 KB | 2,1 ms | **2,4 ms** | 3,4 ms | 4,3 ms |
+| `--hops 2 --limit 50` (×1000, o que o Explorador pede) | 50 / 50 | 26 KB | 6,1 ms | **7,3 ms** | 8,7 ms | 12,3 ms |
+| `--hops 2 --limit 50 --status fact,confirmed --min-confidence 0.5` (×1000, o "Estado" do Explorador) | 50 / 50 | 26 KB | 6,1 ms | **7,3 ms** | 8,3 ms | 11,2 ms |
+| `--hops 2 --limit 500` (×300) | 107 / 111 | 57 KB | 6,4 ms | **7,5 ms** | 8,3 ms | 9,6 ms |
+| `--hops 3 --limit 500` (×300, o teto) | 500 / 591 | 283 KB | 33,2 ms | **41,3 ms** | 47,5 ms | 50,7 ms |
+
+Antes da migração 6 (mesma carga): 14,8 / 18,4 / 18,9 / 46,9 ms de p50. Quase tudo era o filtro da pessoa:
+`Store::all_scopes` lia todas as unidades, entidades e afirmações (`UNION` de três varreduras) para listar os escopos,
+**11,9 ms** em cada leitura (`search`, `show` e `neighbors` pagavam o mesmo). Agora ele salta de um escopo ao próximo
+pelos índices (`min(scope) … WHERE scope > ?`, recursivo): **0,06 ms**. As afirmações não tinham índice de escopo; a
+migração 6 cria um sobre a expressão `scope || ''` e não sobre a coluna. Com o índice na coluna o planejador do SQLite
+passou a escolhê-lo para `subject_id IN (…) AND scope IN (…)` (um escopo parece tão seletivo quanto um sujeito, sem
+estatísticas) e a caminhada foi de 6 para 86 ms; o índice de expressão só é usado por quem escreve a expressão (o
+`all_scopes`). O teste `the_walk_reads_the_edges_by_their_ends_never_by_scope` confere o plano das consultas.
+
+Os filtros de aresta (`--predicate`, `--status`, `--min-confidence`) entram na mesma consulta. Sem cuidado o SQLite
+troca de índice outra vez: com `status IN (…)` ele lia as afirmações pelo índice de estado (todos os fatos do banco)
+em vez de pelas pontas. As condições levam o `+` unário (`+status IN (…)`), que tira a coluna da escolha de índice,
+e o mesmo teste confere o plano com cada filtro. Medido na mesma rodada (as linhas acima são da anterior; nesta,
+sem filtro: 6,0 / 7,1 ms de p50 / p95): o filtro custa o mesmo que a caminhada sem ele, porque os links sintéticos
+são todos fatos e passam.
+
+**Tetos**: até 3 saltos, 500 nós e 2 000 arestas por página (`--offset` pagina o resto, na mesma ordem); a caminhada
+explora no máximo 5 000 nós e lê no máximo 50 000 arestas, e a resposta diz `total_aproximado: true` quando um teto
+cortou a conta. Um nó que o chamador não vê nunca é atravessado (o caminho por ele não existe para quem chama).
+
+## O grafo do app (widget nativo)
+
+O grafo do Explorador e do "Por quê" é um widget GTK 4 que desenha pelo `snapshot` (GSK: caminhos, preenchimentos e
+textos do Pango; nada de webview nem imagem). O layout de forças roda numa thread própria e para em 300 passos
+(Barnes-Hut a partir de 300 nós); a thread da interface só mede os textos (cada nó e cada rótulo uma vez: uma
+expansão mede só os nós novos) e desenha. Medido com o
+binário de release no Xvfb :98 (1640×930, sem GPU: o GTK desenha por software), contra o banco do corpus sintético de
+10 mil notas acima (`bench_neighbors 10000 <pasta> manter`), foco em "Nota 4242" com `KALANGO_MIND_GRAFO_SALTOS=3
+KALANGO_MIND_GRAFO_LIMITE=500`: **500 nós e 566 arestas**. `KALANGO_MIND_GRAFO_MEDIR=<arquivo>` grava os números;
+`KALANGO_MIND_GRAFO_EXERCICIO=6` faz zoom e arrasto sozinho por 6 s depois do layout. Desde 11/12, a segunda
+metade é perto, em volta do zoom 1, onde os rótulos das arestas aparecem: são os quadros mais caros.
+
+| medida (500 nós, 566 arestas) | 10/12 (3 rodadas, vista inicial) | 11/12, no código do PR (3 rodadas, metade perto, com rótulos) |
+| --- | --- | --- |
+| medir os textos (thread da interface, uma vez) | 13,3–16,8 ms | 8,9–10,5 ms |
+| layout na thread (300 passos, só o fim, como nas capturas) | 274–287 ms | 257–284 ms (5 rodadas; uma sexta, logo depois de uma compilação, com carga 10, deu 426 ms) |
+| layout animado (um quadro a cada 6 passos) | 867–1 021 ms | 772–821 ms |
+| `snapshot` do grafo por quadro, zoom e arrasto | p50 0,41 ms, p95 0,97 ms, máx. 2,86 ms (≈150 quadros) | p50 0,53–0,56 ms, p95 0,84–1,03 ms, máx. 1,08–2,36 ms (123–130 quadros) |
+| intervalo entre quadros, zoom e arrasto | p50 33 ms, p95 67–83 ms, máx. 100 ms | p50 33 ms, p95 100–117 ms, máx. 133–167 ms |
+| quadros com intervalo acima de 25 ms (abaixo de 40 qps) | 121–131 de 149–159 (80–88 %) | 104–108 de 123–130 (80–87 %) |
+| o mesmo com 13 nós (base do Xvfb) | p50 16,7 ms, p95 50 ms, máx. 150 ms; 89 de 237 quadros acima de 25 ms (38 %) | — |
+
+**No Xvfb, a maior parte dos quadros com 500 nós passa de 25 ms.** "Não trava" quer dizer que a interface segue
+respondendo (o pior intervalo é 167 ms, e o layout nunca roda na thread dela), não que seja fluida: a meta de 60 qps
+com 2 mil nós (P6 do `PLANO.md`) segue **sem prova** até a medida numa tela com GPU. Os números brutos estão em
+`~/.cache/noite-grafo/perf/c8-ex-*.json` (exercício) e `c8-layout-*.json` (layout sozinho), fora do repositório; nas
+rodadas do exercício a máquina tinha carga média de 5 a 10. O layout mudou depois de 10/12 (a repulsão acompanha o
+espalhamento do canvas, e um nó arrastado fica preso enquanto ele roda), e o tempo dele, medido de novo, ficou igual.
+A segunda metade do exercício é perto, em volta do zoom 1, com os rótulos das arestas na tela. O `snapshot` continua
+abaixo de 2,4 ms. O intervalo sobe porque, perto, o GTK rasteriza mais texto por software. Sem a metade perto
+(`v3-ex-*.json`, de 11/12, antes das correções dos críticos), o intervalo deu p50 33 ms, p95 50 ms e máximo de 67 ms,
+com 134 a 138 de 181 a 183 quadros acima de 25 ms. Desde 11/12, cada vizinho é desenhado no seu `save`/`scale` para
+ficar com pelo menos 75% na tela. Numa rodada anterior, com carga 12 (outras compilações), um quadro levou 366 ms.
+
+O `snapshot` do grafo (o trabalho do app em cada quadro) fica abaixo de 3 ms com 500 nós. O resto do intervalo está
+fora dele: no Xvfb o GTK rasteriza por software, sem GPU, e com 13 nós a base já tem p95 de 50 ms; o renderizador
+cairo dá p50 33 ms e p95 50 ms. Não medimos numa tela com GPU, então o intervalo numa máquina real ainda está por
+medir. Nas rodadas de 10/12, a máquina tinha carga média de 7 a 27 (outras compilações). A interface nunca espera o
+layout: arrastar, dar zoom e trocar de foco seguem respondendo enquanto ele roda. Um layout novo (outro foco, uma
+expansão, um filtro, o canvas muito mais estreito ou largo) para o antigo no passo seguinte, mesmo quando o antigo
+não manda quadros (captura, movimento reduzido). Os limites do desenho:
+- no contexto esmaecido, o ícone, o nome e o taint só aparecem com zoom de 45% ou mais;
+- os nós em cheio nunca ficam menores que 75% na tela;
+- os rótulos das arestas só aparecem com 60% ou mais, e nunca por cima de outro rótulo ou de um nó;
+- a exceção são os números de passo do "Por quê": eles sempre aparecem e, quando falta lugar, ficam por cima dos nós;
+- só o que está na tela é desenhado.
+
 ## Esquecer
 
 Esquecer um documento de 10 unidades (uma transação + reescrita do índice FTS + `wal_checkpoint(TRUNCATE)`):
@@ -376,8 +462,10 @@ código antigo passava nela; por isso os tamanhos e o limite mudaram.)
 
 ## O que continua fora (e por quê)
 
-- **As unidades do serviço no pacote do KalangoOS** (`PATCH-KALANGOOS.md`, item 3): a lista protegida já foi
-  mesclada (#70 e #71, 27/11); as unidades do systemd ainda não estão no pacote, e o portão ainda não foi provado numa VM.
+- **Os limites da unidade na imagem do KalangoOS**: as unidades estão no pacote e o portão foi provado numa VM pelo #77
+  do KalangoOS (`b8b1de1`, 11/12; `PATCH-KALANGOOS.md`). Lá, o `IOWeight`, a classe de disco `idle` e o
+  `ManagedOOMMemoryPressure` não valem: o gerenciador de usuário não recebe o controlador `io` e a imagem não traz o
+  `systemd-oomd`. O escopo próprio do trabalho de fundo (seção 15 do `PLANO.md`) o serviço ainda não cria.
 - **Restaurar a versão da pessoa na janela entre a conferência e o `rename`** (§8): o observador existe, mas ligar
   um evento àquela janela de microssegundos não foi feito; os bytes lidos são devolvidos ao chamador para isso.
 - **Registro de escritas de agentes do `kalangod`** (procedência `vault:agent`): o tipo existe, a fonte não (depende
@@ -387,6 +475,6 @@ código antigo passava nela; por isso os tamanhos e o limite mudaram.)
   processo do mesmo usuário consegue trocar); lembrar cria item pendente e confirmar exige o código de uso único de
   `mind-confirm/`. A tela da pessoa que mostra o item e usa o código é da P6 (o app GTK); até lá o código é lido do
   arquivo. A caixa de areia que nega essa pasta aos agentes é o patch do `kalangod`, mesclado no KalangoOS em 27/11
-  (https://github.com/kalangoos/kalangoos/pull/70 e #71; falta a prova na VM, `DEFESA.md`).
+  (https://github.com/kalangoos/kalangoos/pull/70 e #71) e provado numa VM pelo #77 (`DEFESA.md`).
 - Os crates compartilhados `kalango-procedencia` e `kalango-privacidade`: o redator e as regras de ordens escondidas
   são cópias das regras do Train e do `kalango-agente` (ver NOTICE), a mudar para lá.

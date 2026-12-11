@@ -4,8 +4,33 @@
 27/11** por https://github.com/kalangoos/kalangoos/pull/70 (mescla `0ab9a2b`) e https://github.com/kalangoos/kalangoos/pull/71
 (mescla `e482483`): a lista é `MIND_PROTECTED` em `crates/kalangod/src/policy.rs`. Ainda não estão numa versão publicada (a 0.1.2
 é de 26/11). O item 2 de `/sys/fs/cgroup`, D-Bus e `systemd-run` já era negado pelo Landlock e pelo seccomp e agora tem teste.
-Não foram feitos: os binários `kalango-knowd`/`kalango-mind` na lista (o `/usr/bin` é do root e `~/.local/bin` já passa pelo portão de
-arquivos de partida) e o item 3 (unidades no pacote, **pendente**). Falta provar o portão numa VM. Um `/etc/kalango/kalangod.toml` antigo substitui a lista padrão: o `kalangod`
+Os binários `kalango-knowd`/`kalango-mind` não entraram na lista (o `/usr/bin` é do root e `~/.local/bin` já passa pelo
+portão de arquivos de partida).
+
+**O item 3 e a prova na VM estão FEITOS** pelo https://github.com/kalangoos/kalangoos/pull/77 (mescla `b8b1de1`, 11/12):
+o Mind entra na ISO num commit fixo (`MIND_REF` 8f47ad4 no `release.yml`), com os três programas em `/usr/bin`, as
+unidades deste repositório em `/usr/lib/systemd/user/` e o soquete ligado só nas contas de gente. Na VM (kernel
+7.3.4-kalango, eBPF LSM ativo; a execução 48712044406 da esteira da release, no c26fbef, citada na descrição do #77, com `imagem/testar-iso.sh instalar`) passaram 70
+conferências, 35 delas do Mind: o serviço só liga pelo soquete (parado até o
+primeiro pedido, em `app.slice`, com os limites valendo no kernel); um agente não lê o código de confirmação nem o
+banco, não alcança o serviço e não grava nas pastas do banco e do código; o item segue pendente até a pessoa o
+confirmar com o código; e o portal e o app abrem (`docs/ISO-CONTEUDO.md` do KalangoOS, seção 6.2).
+
+O que segue aberto (seção 6.3 de lá):
+- a guarda eBPF não é uma fronteira: quem fecha as pastas do Mind para os agentes é o Landlock e o seccomp do
+  `kalangod`;
+- o peso de disco (`IOWeight`, classe `idle`) e o `ManagedOOMMemoryPressure` da unidade não valem na imagem: o
+  gerenciador de usuário não recebe o controlador `io` e a imagem não traz o `systemd-oomd`;
+- o Remote e o Audio não foram testados no novo ambiente da sessão (a VM só exercitou o Mind);
+- o `AppChooser` do portal do shell e o botão "Abrir o Kalango Mind" nas Configurações precisam de desenho antes do
+  código;
+- quatro pendências do próprio Mind na imagem: "Ver o registro" não acha o log (na imagem o serviço sobe pelo soquete e
+  escreve no diário do systemd, e o app diz que ainda não há registro); "Salvar a exportação" pelo portal não foi
+  testado; ao subir, fica um aviso no diário do portal (o primeiro pedido de `Settings` chega antes de o shell
+  oferecer o backend); e o serviço ainda não cria o escopo próprio do trabalho de fundo, que a seção 6.3 lista com os
+  limites de disco e do oomd.
+
+Um `/etc/kalango/kalangod.toml` antigo substitui a lista padrão: o `kalangod`
 acrescenta sempre `~/.local/share/kalango/mind` e `%t/kalango/mind-confirm` ao carregá-lo (com aviso no log); para tê-las no arquivo,
 acrescentar essas duas linhas a `protected_paths`. `DEFESA.md` diz o que fica aberto.
 
@@ -64,7 +89,7 @@ areia, por isso o kalangod precisa negar aos processos de `kalango-agentes.slice
 Testes a acrescentar no kalangod: uma ferramenta de agente que tenta ler um arquivo de `mind-confirm/`, escrever em
 `cgroup.procs`, chamar `StartTransientUnit` pelo D-Bus ou rodar `systemd-run --user` é recusada.
 
-## 3. Unidades do serviço
+## 3. Unidades do serviço (feito no #77)
 
 `dist/systemd/kalango-knowd.socket` e `kalango-knowd.service` deste repositório vão para
 `/usr/lib/systemd/user/` no pacote (o `ExecStart` é `/usr/bin/kalango-knowd`), com `systemctl --user enable kalango-knowd.socket` na preparação da sessão

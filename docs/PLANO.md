@@ -1,8 +1,9 @@
 # Kalango Mind — plano
 
-Estado (2026-12-10): **P0 e P1 feitas** (seção 18; a P1 com três pendências), P6 parcial no ramo `mind-app`, P2 a P5
-e P7 não começadas. O que vai além da P1 é o que o código **será escrito para fazer**. A seção 19 lista o que não foi
-verificado; leia-a antes de confiar em qualquer número ou promessa daqui. A compatibilidade com o Obsidian tem documento próprio: [`OBSIDIAN.md`](OBSIDIAN.md).
+Estado (2026-12-11): **P0 e P1 feitas** (seção 18; a P1 com uma pendência, o Obsidian real), P6 parcial no ramo
+`mind-app`, P2 a P5 e P7 não começadas. O que vai além da P1 é o que o código **será escrito para fazer**. A seção 19
+lista o que não foi verificado; leia-a antes de confiar em qualquer número ou promessa daqui. A compatibilidade com o
+Obsidian tem documento próprio: [`OBSIDIAN.md`](OBSIDIAN.md).
 
 Fontes lidas (2026-11-25): os README e a documentação pública de getzep/graphiti (`b8ea9c5`), obra/knowledge-graph
 (`1d2481e`, README, `package.json`, lista de `src/`), microsoft/graphrag (`bc7c828`, README, `docs/query/overview.md`,
@@ -568,7 +569,7 @@ também no tema claro:
 | 14.7 | Dados pessoais | Dados de terceiros (contatos, endereços) chegam a um agente de trabalho, à exportação ou ao cofre | Sensibilidade por item; concessões com teto de sensibilidade; exportação e escrita no cofre sem `sensivel` por padrão; detectores do Train | Detectores acham padrões; nomes livres só a revisão pega |
 | 14.8 | Segredos | Senha colada numa nota ou dita na conversa | Detector antes de gravar (descarta o trecho, conta); spans `result_secret` do Train nunca lidos; o cofre do `kalangod` nunca é fonte | Segredos sem padrão conhecido (frase-senha) passam; a interface ensina a usar o cofre |
 | 14.9 | **Garantias de apagamento** | O que foi esquecido sobra no WAL, nas páginas livres, no FTS, nos vetores, no cofre, no Train, em cópias | `PRAGMA secure_delete=ON`, FTS5 `secure-delete`, vetores na mesma transação, `wal_checkpoint(TRUNCATE)` depois de esquecer, cópias de segurança próprias com expiração e regravação, nota gerada no cofre apagada, oferta de apagar os rastros no Train, lápide sem conteúdo para não reaprender; teste: procurar a frase esquecida nos bytes do banco e do WAL depois do checkpoint | O que está fora do nosso alcance: git do cofre, Syncthing/backup da pessoa, blocos remapeados do SSD. A tela diz isso com todas as letras |
-| 14.10 | Adulteração do banco e confirmação forjada | Um processo de agente escreve no SQLite, ou fala com o socket do serviço dizendo "a pessoa digitou" | Pasta em `KALANGO_PROTECTED` (Landlock/eBPF do `kalangod`); arquivos 0600, pasta 0700; o socket confere uid e cgroup do par, mas o cgroup é só **dica** (um processo do mesmo usuário sai de `kalango-agentes.slice` criando uma pasta em `/sys/fs/cgroup/.../app.slice` e escrevendo o próprio pid em `cgroup.procs`, sem root); por isso **nada que o chamador diz confirma**: nem um campo do pedido, nem `isatty` (fingível com `script`). Lembrar cria item pendente e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/` (0700/0600) que só a sessão da pessoa (shell, app) lê; a caixa de areia dos agentes nega essa pasta, escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run` (`docs/PATCH-KALANGOOS.md`) | **Fechado pelo patch do `kalangod`, mesclado no `main` do KalangoOS em 27/11 (https://github.com/kalangoos/kalangoos/pull/70 e #71; `MIND_PROTECTED` em `crates/kalangod/src/policy.rs`; ainda em nenhuma versão publicada, e num sistema sem ele a porta segue aberta)**: com ele a caixa de areia dos agentes (tarefas, conectores, ferramentas de arquivo) nega `%t/kalango/mind-confirm/` (lista protegida: ferramentas de arquivo, Landlock com `/run` recortado, guarda eBPF por inode), a escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run`; as três últimas já eram negadas e agora têm teste que executa a tentativa. **Continua aberto**: um processo do mesmo usuário fora de toda caixa de areia é a própria pessoa para o sistema; a janela de até 1 s até a guarda eBPF conhecer a pasta recém-criada (Landlock e ferramentas de arquivo valem pelo lugar); com a guarda eBPF desligada os nomes (ids de revisão) ainda se listam; a prova com eBPF e Landlock reais e o `/run/user/UID` de verdade fica para a VM. Detalhe e testes em `DEFESA.md` |
+| 14.10 | Adulteração do banco e confirmação forjada | Um processo de agente escreve no SQLite, ou fala com o socket do serviço dizendo "a pessoa digitou" | Pasta em `KALANGO_PROTECTED` (Landlock/eBPF do `kalangod`); arquivos 0600, pasta 0700; o socket confere uid e cgroup do par, mas o cgroup é só **dica** (um processo do mesmo usuário sai de `kalango-agentes.slice` criando uma pasta em `/sys/fs/cgroup/.../app.slice` e escrevendo o próprio pid em `cgroup.procs`, sem root); por isso **nada que o chamador diz confirma**: nem um campo do pedido, nem `isatty` (fingível com `script`). Lembrar cria item pendente e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/` (0700/0600) que só a sessão da pessoa (shell, app) lê; a caixa de areia dos agentes nega essa pasta, escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run` (`docs/PATCH-KALANGOOS.md`) | **Fechado pelo patch do `kalangod`, mesclado no `main` do KalangoOS em 27/11 (https://github.com/kalangoos/kalangoos/pull/70 e #71; `MIND_PROTECTED` em `crates/kalangod/src/policy.rs`; ainda em nenhuma versão publicada, e num sistema sem ele a porta segue aberta)**: com ele a caixa de areia dos agentes (tarefas, conectores, ferramentas de arquivo) nega `%t/kalango/mind-confirm/` (lista protegida: ferramentas de arquivo, Landlock com `/run` recortado, guarda eBPF por inode), a escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run`; as três últimas já eram negadas e agora têm teste que executa a tentativa. **Continua aberto**: um processo do mesmo usuário fora de toda caixa de areia é a própria pessoa para o sistema; a janela de até 1 s até a guarda eBPF conhecer a pasta recém-criada (Landlock e ferramentas de arquivo valem pelo lugar); com a guarda eBPF desligada os nomes (ids de revisão) ainda se listam; a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp). A prova com eBPF e Landlock reais e o `/run/user/UID` de verdade foi **feita** na VM do #77 do KalangoOS (`b8b1de1`, 11/12: o agente não lê o código nem o banco, não alcança o serviço e não grava nas pastas). Detalhe e testes em `DEFESA.md` |
 | 14.11 | Notas que chegam por sincronização | Syncthing/Obsidian Sync traz notas escritas em outra máquina | Escritor desconhecido = `vault:own` com marca "sincronizado"; arquivos de conflito de sincronização ficam fora dos fatos até resolvidos | Outra máquina comprometida é outra pessoa escrevendo |
 | 14.12 | Alucinação na extração | O LFM3 inventa um fato | Trecho literal obrigatório; sem trecho = hipótese; esquema restrito; d1 para suporte; amostragem na avaliação de extração (16.4) | Inferências erradas existem: são hipóteses e aparecem como "talvez" |
 | 14.13 | Lembrar pelo modelo o que veio de fora | O modelo chama `lembrar` com texto de uma página | A regra de hoje do `memoria.lembrar` (pedido com conteúdo externo ou argumento com taint é recusado) vale para `conhecimento.lembrar` | — |
@@ -673,10 +674,18 @@ cofre, buscar, esquecer, estatísticas), serviço com socket e `SO_PEERCRED` + c
 bytes do banco passa; busca de texto p95 < 20 ms em 10 mil notas sintéticas e RAM em repouso **medidas** e escritas
 em `docs/DESEMPENHO.md`.
 **Feita** no `main`: os números medidos estão em `docs/DESEMPENHO.md`, e a pasta protegida entrou no KalangoOS pelos
-PRs #70 e #71 (27/11). **Três pendências**: (1) conferir o corpus num Obsidian real (`OBSIDIAN.md`;
-`conferido_no_obsidian` segue `false`); (2) colocar as unidades do systemd (`kalango-knowd.socket` e
-`kalango-knowd.service`) no pacote do KalangoOS (`PATCH-KALANGOOS.md`, item 3); (3) provar o portão de confirmação
-numa VM, com eBPF e Landlock reais e o `/run/user/UID` de verdade (`DEFESA.md`, "Portão de confirmação").
+PRs #70 e #71 (27/11). As unidades no pacote e a prova do portão numa VM estão **FEITAS** pelo #77 do KalangoOS
+(https://github.com/kalangoos/kalangoos/pull/77, mescla `b8b1de1`, 11/12): o Mind entra na ISO com o serviço ligado
+só pelo soquete, e na VM, com eBPF e Landlock reais e o `/run/user/UID` de verdade, passaram 70 conferências, 35 do
+Mind (a execução 48712044406 da esteira da release, no c26fbef, citada na descrição do #77). O serviço só sobe pelo soquete; o agente não lê o código de confirmação nem o banco e não grava nas pastas; o
+portal e o app abrem (`PATCH-KALANGOOS.md`). **Pendência da P1**: conferir o corpus num Obsidian real
+(`OBSIDIAN.md`; `conferido_no_obsidian` segue `false`). **Aberto do lado do KalangoOS** (seção 6.3 do
+`ISO-CONTEUDO.md` de lá): a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp do `kalangod`); o
+peso de disco e o oomd da unidade não valem na imagem; o Remote e o Audio não foram testados no novo ambiente da
+sessão; o `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. **Quatro pendências do
+próprio Mind na imagem**: "Ver o registro" não acha o log (o serviço escreve no diário do systemd); "Salvar a exportação" pelo
+portal não foi testado; ao subir, fica um aviso no diário do portal; e o serviço ainda não cria o escopo próprio do
+trabalho de fundo.
 
 ### P2 — Vetores, busca híbrida e ferramentas MCP
 `know-embed` (LFM2.5-Embedding no `llama-server --embeddings`, prefixos `query: `/`document: `, fila na GPU),
@@ -708,6 +717,14 @@ dentro do orçamento; nenhuma regressão na suíte de segurança. Se não ganhar
 detalhe por zoom, molas do `kalango-movimento`); integrações com o shell (seção 13, item 14).
 **Saída**: telas comparadas lado a lado com o FigCraft, ampliadas; grafo a 60 qps com 2 mil nós visíveis na máquina de
 referência (**medido**); larga, estreita e clara.
+**Estado (2026-12-11)**: o widget do grafo está feito (`know-app/src/ui/graph.rs`: GSK pelo `snapshot`, layout de
+forças numa thread com teto de 300 passos e Barnes-Hut a partir de 300 nós, nível de detalhe por zoom, teclado e lista
+dos vizinhos) e serve o Explorador e o "Por quê"; o serviço dá a vizinhança (`neighbors`, até 500 nós por página, com
+filtros de tipo de aresta, estado e confiança na própria caminhada). Medido
+no Xvfb, sem GPU: 500 nós com o `snapshot` abaixo de 3 ms por quadro e o layout na thread em 0,26 a 0,28 s sozinho,
+ou em 0,8 s quando anima na tela, quadro a quadro; mas, no Xvfb, 80 a 87 % dos intervalos entre quadros passam de
+25 ms (p95 de 100 a 117 ms), porque o GTK rasteriza por software (`DESEMPENHO.md`).
+Falta medir os 60 qps com 2 mil nós na máquina de referência, com GPU.
 
 ### P7 — Comunidades e perguntas globais
 Leiden (implementação própria, a partir do artigo de Traag et al., 2019) por conjunto de escopos, resumos de
@@ -732,7 +749,7 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
   instant-distance só monta em lote: lido de memória.
 - **Comportamentos do Obsidian** (regras de etiquetas, ids de bloco, resolução de links, propriedades): escritos a
   partir da documentação pública conhecida e de cofres comuns, **não conferidos contra a ajuda oficial atual nem
-  contra o app**; abrir o corpus num Obsidian real é uma das três pendências da P1 (ver `OBSIDIAN.md`).
+  contra o app**; abrir o corpus num Obsidian real é a pendência que resta da P1 (ver `OBSIDIAN.md`).
 - **Contrato com o Train** (`/v1/episodes`, `/v1/deleted`, `kalango.knowledge.items`): proposta; o Train ainda não tem.
 - **Registro de escritas de agentes no `kalangod`** (14.3): o `kalangod` tem a linha do tempo com as ações; não foi
   conferido se ela guarda o hash do conteúdo escrito.

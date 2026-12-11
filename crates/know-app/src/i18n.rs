@@ -24,6 +24,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("settings", include_str!("../locales/pt_BR/settings.json")),
     ("shells", include_str!("../locales/pt_BR/shells.json")),
     ("queue", include_str!("../locales/pt_BR/queue.json")),
+    ("graph", include_str!("../locales/pt_BR/graph.json")),
 ];
 
 const LOCALES: &[&str] = &["pt_BR"];

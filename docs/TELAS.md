@@ -65,9 +65,9 @@ conhecimento ou pedir… Ctrl K", controles da janela.
 
 | # | Tela | Mostra | Variantes no design | Estados | Comandos e capacidades |
 |---|---|---|---|---|---|
-| 1 | **Explorador** | Busca, abas Grafo/Lista, filtros (Tipo, Estado, Fonte, Tempo, Escopo), lista de resultados à esquerda, grafo no centro (foco "Em Orla · vizinhança de 1 salto · 8 de 1 284 nós", zoom, minimapa, legenda), inspetor do nó à direita (resumo, afirmações, validade, procedência, ações "Por que você acredita nisso?", "Abrir detalhe", "Esquecer…"); chave "Com taint" | larga, estreita, clara larga, clara estreita, **nó com taint** (larga, estreita) | vazio, carregando, sem resultado, nó selecionado, nó com taint, foco ligado | `search` **PARCIAL** (só texto e limite; sem filtros de tipo/estado/fonte/tempo/escopo, sem paginação, sem vetores nem "pedir" = P2); `show` **PARCIAL**; grafo **FALTA** (3.2, fatia V6) |
+| 1 | **Explorador** | Busca, abas Grafo/Lista, filtros (Tipo, Estado, Fonte, Tempo, Escopo), lista de resultados à esquerda, grafo no centro (foco "Em Orla · vizinhança de 1 salto · 8 de 1 284 nós", zoom, minimapa, legenda), inspetor do nó à direita (resumo, afirmações, validade, procedência, ações "Por que você acredita nisso?", "Abrir detalhe", "Esquecer…"); chave "Com taint" | larga, estreita, clara larga, clara estreita, **nó com taint** (larga, estreita) | vazio, carregando, sem resultado, nó selecionado, nó com taint, foco ligado | `search` **PARCIAL** (texto, filtros de tipo, estado, fonte, tempo e escopo e paginação com `--offset` **TEM**; faltam vetores e "pedir", P2); `show` **PARCIAL**; grafo **FEITO** (`neighbors` com filtros de tipo de aresta, estado e confiança; widget nativo `ui/graph.rs`, fatia V6) |
 | 2 | **Detalhe do fato** | Estado epistêmico (Registro › Hipótese › Fato › Confirmado) com cor e rótulo, medidor de confiança com a conta, validade no tempo, evidências como cartões (fonte, trecho, SHA-256 conferido, procedência, taint), ações Confirmar / Está errado / Esquecer | larga, estreita, clara larga, clara estreita | fato com fonte, hipótese, confirmado, com taint (sem Confirmar) | `show` **PARCIAL**: estado, confiança, taint e referências existem; faltam no JSON o trecho, a procedência por evidência, a validade, escopo, sensibilidade e a **conta da confiança** (a função pura existe em `know-core/confidence.rs`, sem comando); Confirmar **PARCIAL** (seção 6); "Está errado" **FALTA** (não há comando que rejeite/retrate) |
-| 3 | **Por que você acredita nisso?** | Caminho destacado no grafo, passo a passo (passo 1 a 3 no protótipo), cartão de evidência por aresta, o que pesou na confiança | larga, clara larga, passo 2 de 3 estreita e clara | passo N de M | derivação (`derivations` + `evidence`) **FALTA** o comando `why`; conta da confiança **PARCIAL** (função existe) |
+| 3 | **Por que você acredita nisso?** | Caminho destacado no grafo, passo a passo (passo 1 a 3 no protótipo), cartão de evidência por aresta, o que pesou na confiança | larga, clara larga, passo 2 de 3 estreita e clara | passo N de M | derivação (`derivations` + `evidence`) **FALTA** o comando `why`; conta da confiança **PARCIAL** (função existe); caminho no grafo **FEITO** (`neighbors` da afirmação, o mesmo widget do Explorador) |
 | 4 | **Fila de revisão** | Abas Tudo/Lições/Fatos/Fusões/Conflitos/Cofre, lista com tipo, origem, confiança; painel central com "De onde veio (a fonte primeiro)", texto editável (Quando/Fazer/Porque, escopo, "vale para"), aviso "Onde entra se você aprovar"; ações Aprovar na memória, Editar e aprovar, Manter como hipótese, Rejeitar; "Aprovar em lote…" só com filtro e amostra; itens com taint com cadeado e **nunca em lote**; faixa da quarentena ao lado | larga, estreita, clara larga, clara estreita; "revisar lição" (estreita, clara); "aprovado na memória" (larga, estreita) | vazia, item selecionado, aprovado (voa para a memória), próximo item, lote com amostra | listar e contar por aba (`reviews --kind --state`), `review <id>`, aprovar com a chave (`confirmar --token`, `reissue`) e `reject` **TEM**; conflitos do cofre entram como itens; editar e aprovar, manter como hipótese, lote e fusões **FALTA** (R3, P3) |
 | 5 | **Linha do tempo de um fato** | Tempo do mundo e tempo do registro, versões, quem mudou e por quê; marcador "hoje" | larga, clara larga, estreita | com uma versão, com várias, retratado | `show` traz `versoes[]` e `validade` (**PARCIAL**); falta o tempo do mundo por versão e "quem mudou e por quê" (T1, T2) |
 | 6 | **Sincronização do cofre** | Pasta, estado (lendo, em dia, pausado), notas novas/alteradas, conflitos com diff, o que o motor escreveu | larga, clara larga, estreita | em dia, lendo, pausado, com conflito | `vault import/sync/export` **TEM** (resultado só no fim, sem progresso); listar cofres e estado **FALTA** (`Store::vaults()` existe, sem comando); conflitos com diff **FALTA** (fusão em três vias existe em `know-vault/merge.rs`, sem lista); "o que o motor escreveu" **PARCIAL** (`vault_writes`, sem comando) |
@@ -91,7 +91,7 @@ Os nove quadros de "Fluxo 1/2/3" são protótipos (Por quê, Aprovar, Esquecer):
 |---|---|---|
 | Resultado tipado (não texto) | PARCIAL | `--json` existe, mas o contrato é "a saída da CLI". Falta um conjunto de respostas JSON versionadas (`api: 1`) com os campos das telas |
 | Busca com filtros e paginação | TEM (parcial) | `search --kind --status --source --since --until --scope --offset` e `total`: a barra de filtros e o "Mostrar mais" usam; faltam filtro de taint, validade no mundo e `facets` (pedido 2); busca vetorial/híbrida e "pedir" = P2 |
-| Vizinhança / grafo | FALTA | comando `neighbors <nó> --depth ≤2 --max 50` (consulta SQL sobre `assertions.subject_id/object_id`, `links` e `derivations`; o crate `know-graph` não existe). Meta do PLANO P6 (2 mil nós visíveis) exige o grafo em memória (P6) |
+| Vizinhança / grafo | FEITO | `neighbors <alvo> --hops ≤3 --limit ≤500 --max-edges ≤2000 --offset N` (caminhada em largura pelas afirmações, pelos índices de sujeito e objeto; pedido N7). A meta do PLANO P6 (2 mil nós a 60 qps) ainda não foi medida na máquina de referência |
 | Caminho / "por quê" | PARCIAL | `show` traz as evidências, a conta da confiança (`conta`) e as relações `deriva_de` (a tela "Por quê" usa isso); falta `why <afirmação>` (árvore de derivação, W1) e `path <a> <b>` (P6) |
 | Linha do tempo de um fato | PARCIAL | `show` traz `versoes[]` e `validade` (mundo e registro); falta o tempo do mundo por versão e quem mudou (T1, T2) |
 | Fila de revisão | TEM (parcial) | `reviews --kind --state --limit --offset` (cada aba carrega e conta pelo serviço), `review <id>`, `reject <id>`, `confirmar --token -- <id>` (token só pelo soquete, lido no clique); faltam `approve --edited`, `keep-hypothesis` e o lote (R3). Itens com taint nunca são confirmados |
@@ -272,11 +272,12 @@ precisam sobe para `widgets.rs` pelo integrador, não por quem o inventou.
 |---|---|---|---|
 | 1 | **V1 Primeiro uso + Estados** (vazio, motor desligado, erro; "indexando" e "modelo ausente" só a casca) — **V2 Esquecer e exportar** | `init`, `vault import`, `memoria importar`, `status`, `stats`, `forget --preview/--yes`, `vault export` (**TEM**) | F0 |
 | 2 | **V3 Cofre** (pasta, importar, sincronizar, exportar; estado e conflitos só quando a trilha S entregar `vaults`) — **V4 Explorador: busca, lista e inspetor + Detalhe do fato** (sem grafo) | `search`, `show` (**PARCIAL**), `vault sync`; S1: `search` com filtros/offset, `show` completo, `vaults` | F0; S1 |
-| 3 | **V5 Fila de revisão + Quarentena + confirmar** — **V6 Grafo** (widget + foco por vizinhança, filtros, minimapa; **adiado**: fica para quando o serviço der a vizinhança, pedido N7) | S2: `reviews`, `reject`, `reissue`, `quarantine`; S3: `neighbors` | V4 (inspetor); S2; S3 |
+| 3 | **V5 Fila de revisão + Quarentena + confirmar** — **V6 Grafo** (widget + foco por vizinhança, filtros, minimapa; **feito**: `neighbors` no serviço, pedido N7) | S2: `reviews`, `reject`, `reissue`, `quarantine`; S3: `neighbors` | V4 (inspetor); S2; S3 |
 | 4 | **V7 Por quê + Linha do tempo** — **V8 Permissões + Ajustes** | S4: `why`, `timeline`, `grants`; retenção | V4, V6; S4 |
 | 5 | **V9 Inspetor de contexto** (P5) — **V10 Integração com o sistema** (patches no KalangoOS: botão, chip, aviso, ilha; app único e esquemas) | `context_log` (P5); PR no KalangoOS | P5; V5 |
 
-O que fica **para depois do P1** (e não é construído pelas ondas 1 a 2 além da casca): grafo de verdade, "pedir"
+O que fica **para depois do P1** (e não é construído pelas ondas 1 a 2 além da casca; o grafo entrou depois, com o
+`neighbors`): "pedir"
 (pergunta em linguagem natural), busca vetorial e híbrida (P2), extração, fusões e conflitos (P3), episódios do Train
 (P4), inspetor de contexto com dados (P5), comunidades e mapas (P7), e os aviso/ilha/chip do shell. Cada tela entregue
 mostra o **estado vazio verdadeiro** do que ainda não tem dado, nunca dado inventado (o design do inspetor com
@@ -339,9 +340,15 @@ Duas fontes de captura, a mesma comparação:
    Esta é a verificação que pega desalinhamento de ícone e de coluna, a que o PNG sozinho esconde.
 2. Pixel: diferença por pixel em RGB, depois de **reduzir os dois a metade com filtro de caixa** (para absorver a
    suavização de texto, que o FigCraft e o Pango desenham diferente). Falha se **mais de 1,5 %** dos pixels
-   diferirem mais de **12/255** em algum canal, ou se algum bloco de 32 × 32 px passar de **8 %**. Dentro do
-   canvas do grafo a tolerância é de **4 %** dos pixels (as posições dos nós vêm da geometria do design no teste, com
-   semente fixa; o resto é texto antialiasado).
+   diferirem mais de **12/255** em algum canal, ou se algum bloco de 32 × 32 px passar de **8 %**. O canvas do
+   grafo não tem tolerância própria: o cofre de teste tem outros nós que o mock do design (outros nomes, outra
+   vizinhança), e as posições saem do layout de forças, que é determinístico (mesma semente, mesma ordem), mas não
+   têm por que cair nas do mock. Por isso as telas com grafo têm limites próprios na seção `[frozen]` de
+   `crates/know-app/tests/pixel.toml` (o medido com uma pequena folga), cada uma com a nota "com o grafo (N7)", e não os
+   limites gerais. O que é conferido no canvas:
+   - os controles (zoom, foco, legenda, minimapa, "Legenda") ficam a ±1 px dos lados do canvas do design;
+   - os nós desenhados em cheio ficam inteiros dentro do canvas, sem sobrepor outro nó e sem ficar sob um controle;
+   - o foco do Explorador está entre eles, e o botão "Sair do foco" aparece em toda largura.
 3. Estas são **tolerâncias iniciais**: a F0 calibra uma vez numa tela que já foi aprovada a olho (o Train tem as
    suas comparações em `docs/capturas/comparacao`), congela os números em `tests/pixel.toml` e **qualquer
    aumento por tela precisa de uma nota no commit** explicando o motivo (texto, fonte).
@@ -458,6 +465,92 @@ código, saiu daqui):
   KalangoOS (§10, item 6: regra no portão do niri ou gesto extra).
 - O aviso do motor parado diz "Os agentes seguem sem ele. Nada foi perdido." e não repete o "dizem isso no inspetor
   de contexto" do desenho: o inspetor ainda não mostra o estado dos agentes (V9, `context_log`).
-- Os orçamentos de desempenho (8.4) não foram medidos para o app.
+- O grafo (Explorador e "Por quê") está no teste de tela. Em 8 larguras ele confere:
+  - o canvas aparece, com o foco e cada nó desenhado em cheio inteiros dentro dele;
+  - nenhum nó fica sobre outro nem sob um controle, e os controles ficam dentro do canvas;
+  - o "Sair do foco" aparece em toda largura do Explorador, e o "Passo k de N" do "Por quê" estreito fica sempre
+    visível;
+  - cada número de passo do "Por quê" fica dentro do canvas, fora dos nós e dos controles, sobre a sua aresta ou a
+    até 40 px dela, ligado por um traço.
+
+  Contra o ouro, o canvas tem a largura e a altura do desenho, e no Explorador também o topo (no "Por quê" o
+  cabeçalho quebra as palavras do fato, que não são as do desenho, e o canvas sobe ou desce com ele); o zoom, a barra de foco, a legenda e o
+  minimapa ficam à mesma distância das bordas do canvas que no desenho (±1 px). O "ainda não disponível" da chave
+  "Com taint" saiu da linha dos filtros para o tooltip: com ele a linha quebrava e o canvas descia 29 px. O layout de
+  forças não é o do desenho (os nós caem em outros lugares).
+- O grafo se ajusta à largura:
+  - num canvas estreito os nós ficam mais juntos (até 55% da distância do desenho, nunca um sobre o outro), e a
+    vista inicial mostra os vizinhos diretos inteiros;
+  - abaixo de 560 px de canvas, ou de 640 px de altura no Explorador, os controles vão para os lugares do desenho
+    estreito, e a barra de foco fica só com o nome e "Sair do foco". A legenda e o minimapa do desenho largo tomam
+    150 px embaixo, e num canvas baixo (o de 700 e 860 px de janela, com o inspetor embaixo) a vizinhança encolhia
+    até o texto ficar com uns 8 px. O zoom só some no "Por quê" da janela estreita (o desenho de 480 px); num canvas
+    estreito de janela mais larga ele fica, no lugar do desenho estreito;
+  - a coluna de resultados só fica ao lado do grafo a partir de 1 340 px de janela. Abaixo disso os resultados estão
+    na aba "Lista": ao lado da coluna (282 px) e do inspetor (370 px), o grafo ficaria com menos de 560 px, o
+    mínimo dos controles do desenho largo. O desenho só tem as larguras de 1 640 e 480 px, então esta é uma regra
+    de ajuste, não um ouro;
+  - entre 700 e 1 000 px de janela o inspetor vai para baixo do grafo com 380 px de altura (no estreito, a folha do
+    desenho tem 240 px), e o grafo fica com o resto (uns 400 px numa janela de 930);
+  - num grafo grande (centenas de nós empurram os vizinhos para longe), a vista inicial afasta até 20% para mostrar
+    os vizinhos diretos. Os nós em cheio nunca ficam menores que 75% na tela, com o nome a 9 px ou mais, e as
+    arestas deles ficam com 1 px ou mais. Só o contexto esmaecido encolhe com o zoom (abaixo de 45%, vira pontos). No
+    minimapa, os pontos do contexto diminuem com o número de nós e ficam mais apagados, e os nós em cheio ficam por
+    cima deles.
+- Os filtros do Explorador valem para o grafo:
+  - "Estado" vai para o serviço (`neighbors --status`): a caminhada só segue as arestas nesses estados, então as
+    páginas seguintes trazem os nós que passam, e não só escondem os da página que já veio;
+  - "Tipo" e "Escopo" escondem os nós que deixam de fora (o serviço filtra arestas, e estes são dos nós). O foco
+    fica sempre, e um tipo ou escopo que os menus não listam (um lugar, um espaço) também fica;
+  - "Fonte" e "Registro" falam das notas e trechos dos resultados, e os nós do grafo não têm nem uma nem outro, então
+    não mudam o grafo;
+  - uma nova resposta da busca (um filtro, "Mostrar mais") mantém o foco, as expansões e o nó escolhido no grafo
+    enquanto o resultado em foco segue na lista. Só quando ele sai da lista o primeiro resultado é aberto.
+- O teclado: as setas levam ao nó mais perto na direção da seta, dentro de 45° dela (fora disso, só quando não há
+  nenhum nó nesse cone). Espaço ou duplo clique expandem o nó. Os vizinhos de um vizinho que já vieram como contexto
+  esmaecido passam a aparecer em cheio, e isso conta como novidade. Um aviso só aparece quando nada muda na tela (os
+  vizinhos já estavam em cheio) ou quando os filtros escondem tudo o que veio. Enquanto a expansão de um nó não volta,
+  outro pedido para o mesmo nó não é mandado. A lista de vizinhos tem uma linha por vizinho, com as ligações juntas
+  ("→ liga a, ← responsável"). Arrastar um nó enquanto o layout roda segura o nó ali, e o resto se
+  acomoda em volta; um filtro ou uma expansão nesse meio tempo segura só os nós arrastados, e o resto segue o layout.
+  Ao andar pelo teclado, o nó escolhido vem para a parte do canvas que a lista de vizinhos aberta deixa livre. O
+  canvas é um grupo para o leitor de tela (o nome dele diz a vizinhança e a escolha), e cada escolha nova é dita na hora.
+- O clique pega o nó que está desenhado por cima: a escolha, os vizinhos em cheio e só então o contexto esmaecido
+  (abaixo de 45%, só o ponto dele). Um clique no minimapa não chega aos nós de baixo dele. Um nó do contexto esmaecido
+  que fica mais da metade sob o que flutua (barra de foco, zoom, lista, minimapa) não é desenhado nem clicado, para
+  não sobrar uma ponta cortada dele na borda. O "+" e o "−" do teclado aproximam em volta do nó escolhido (os botões,
+  em volta do centro).
+- As palavras das arestas: as do "Por quê" (o número do passo) aparecem sempre, por cima dos nós, sobre a aresta ou
+  logo ao lado dela com um traço. As da vizinhança em cheio procuram um lugar livre ao longo da aresta ou ao lado; as
+  do contexto esmaecido só aparecem no meio da aresta, quando há espaço.
+- O número no nó: o desenho escreve a confiança de crenças (fatos e hipóteses). Os nós do grafo são entidades e
+  notas, que não têm confiança própria, e o número da ligação que chegou a cada um repetia o mesmo 0,80 em todas as
+  notas. Ele só aparece numa hipótese, onde diz quão firme é a ligação.
+- No "Por quê" não há inspetor: o nó escolhido aparece embaixo à esquerda com "Abrir detalhe". A lista de vizinhos
+  tem "Trazer os vizinhos" e "Abrir detalhe", e o botão dela fica também no "Por quê" estreito. Com a lista aberta, outra
+  crença no "Por quê" troca as linhas dela. No "Por quê" largo, um número de passo clicado no grafo traz o cartão desse
+  passo para a vista e o contorna por um instante (no estreito, ele mostra o passo, como no desenho).
+- **Sem desenho (dívida com o FigCraft)**: estas peças do grafo não estão em nenhum ouro e foram feitas com as peças
+  vizinhas do próprio desenho (a superfície flutuante, os botões pequenos):
+  - o botão e o painel da lista de vizinhos (a alternativa ao canvas para o teclado e o leitor de tela);
+  - o cartão do nó escolhido com "Abrir detalhe" no "Por quê";
+  - a barra de foco no Explorador de 480 px (o nome e "Sair do foco": sem ela não há volta aos resultados);
+  - o traço que liga um número de passo à sua aresta;
+  - o contorno do cartão do passo clicado no "Por quê" largo;
+  - o canvas depois de "Sair do foco": vazio, com "Nada em foco" (o desenho mostra o grafo em volta de um foco, com
+    "8 de 1 284 nós"; a V1 só tem o foco por vizinhança, e sem foco não há grafo a mostrar).
+
+  Precisam ser desenhadas no FigCraft e virar ouro antes de mudar.
+- Arestas nos dois sentidos entre os mesmos nós (A → B e B → A) ficam em curvas de lados opostos, e as que dizem a
+  mesma coisa levam uma palavra só. Ao abrir a lista de vizinhos ao lado do canvas, a vizinhança vai para o espaço à
+  direita dela. As palavras das arestas não ficam sob o que flutua por cima (barra de foco, zoom, legenda, lista,
+  minimapa).
+- A barra de foco diz "vizinhança de 1 salto" como o desenho: em cheio ficam os vizinhos diretos, e esmaecido o
+  contexto até os saltos pedidos (o tooltip diz quantos). Depois de expandir um nó, ela diz até quantos saltos vão os
+  nós em cheio ("vizinhança de 2 saltos"). O total de nós diz "pelo menos" quando a contagem do serviço foi cortada, e
+  as ligações que o teto da página deixou de fora aparecem no tooltip e na lista de vizinhos. Quando o teto de leitura
+  do serviço parou a caminhada no meio, os dois dizem também que algumas ligações entre esses nós não foram lidas.
+- Os orçamentos de desempenho (8.4) não foram medidos para o app, exceto o grafo (`DESEMPENHO.md`, medido no Xvfb, sem
+  GPU).
 - Nada foi testado no KalangoOS de verdade (diálogos do sistema, portal, Editor): o §5.4 diz o que a sessão faz, lido
   dos arquivos do KalangoOS.

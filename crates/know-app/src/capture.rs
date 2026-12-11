@@ -18,20 +18,46 @@ pub fn schedule(window: &gtk::ApplicationWindow) {
     let win = window.clone();
     glib::timeout_add_local_once(
         std::time::Duration::from_millis(u64::from(after)),
-        move || {
-            if let Err(e) = capture(&win, std::path::Path::new(&png)) {
-                eprintln!("kalango-mind-app: captura falhou: {e}");
-            }
-            if let Some(json) = std::env::var_os("KALANGO_MIND_GEOMETRIA") {
-                if let Err(e) = std::fs::write(&json, geometry(&win)) {
-                    eprintln!("kalango-mind-app: geometria falhou: {e}");
-                }
-            }
-            if let Some(app) = win.application() {
-                app.quit();
-            }
-        },
+        move || take(&win, std::path::PathBuf::from(png), 40),
     );
+}
+
+const EMPTY: &str = "janela sem conteúdo";
+
+/// Captures, writes the geometry and quits. A redraw asked since the last frame (a layout ending, an animation)
+/// leaves the window without a drawing until the next frame: then the capture waits for that frame, up to `tries`
+/// frames.
+fn take(win: &gtk::ApplicationWindow, png: std::path::PathBuf, tries: u32) {
+    match capture(win, &png) {
+        Err(e) if e == EMPTY && tries > 0 => {
+            if let Some(clock) = win.frame_clock() {
+                let handler: std::rc::Rc<std::cell::RefCell<Option<glib::SignalHandlerId>>> =
+                    std::rc::Rc::default();
+                let (w, h) = (win.clone(), handler.clone());
+                let id = clock.connect_after_paint(move |c| {
+                    if let Some(id) = h.borrow_mut().take() {
+                        c.disconnect(id);
+                    }
+                    let (w, png) = (w.clone(), png.clone());
+                    glib::idle_add_local_once(move || take(&w, png, tries - 1));
+                });
+                *handler.borrow_mut() = Some(id);
+                win.queue_draw();
+                return;
+            }
+            eprintln!("kalango-mind-app: captura falhou: {e}");
+        }
+        Err(e) => eprintln!("kalango-mind-app: captura falhou: {e}"),
+        Ok(()) => {}
+    }
+    if let Some(json) = std::env::var_os("KALANGO_MIND_GEOMETRIA") {
+        if let Err(e) = std::fs::write(&json, geometry(win)) {
+            eprintln!("kalango-mind-app: geometria falhou: {e}");
+        }
+    }
+    if let Some(app) = win.application() {
+        app.quit();
+    }
 }
 
 /// `KALANGO_MIND_GEOMETRIA_VIVA=<file.json>`: the rectangles of the named widgets, rewritten every 250 ms, so a
@@ -55,7 +81,7 @@ fn capture(win: &gtk::ApplicationWindow, path: &std::path::Path) -> Result<(), S
     let paintable = gtk::WidgetPaintable::new(Some(win));
     let snapshot = gtk::Snapshot::new();
     paintable.snapshot(&snapshot, f64::from(w), f64::from(h));
-    let node = snapshot.to_node().ok_or("janela sem conteúdo")?;
+    let node = snapshot.to_node().ok_or(EMPTY)?;
     let renderer = win
         .native()
         .and_then(|n| n.renderer())
@@ -75,6 +101,37 @@ fn geometry(win: &gtk::ApplicationWindow) -> String {
         out: &mut serde_json::Map<String, serde_json::Value>,
     ) {
         let name = w.widget_name();
+        if let (Some(c), true) = (w.downcast_ref::<crate::ui::graph::Canvas>(), w.is_mapped()) {
+            // the graph's nodes are drawn, not widgets: their rectangles come from the canvas (every one that
+            // shows, even in part), in the canvas's own coordinates: from its content's corner, inside its border;
+            // two nodes of the same name are "nó · X" and "nó · X #2"
+            if let Some(o) = w.compute_point(root, &gtk::graphene::Point::new(0.0, 0.0)) {
+                let (cw, ch) = (f64::from(w.width()), f64::from(w.height()));
+                for (n, r) in c.node_rects() {
+                    if r.x + r.w <= 0.0 || r.y + r.h <= 0.0 || r.x >= cw || r.y >= ch {
+                        continue;
+                    }
+                    let mut key = n.clone();
+                    let mut k = 1;
+                    while out.contains_key(&key) {
+                        k += 1;
+                        key = format!("{n} #{k}");
+                    }
+                    out.insert(
+                        key,
+                        serde_json::json!({"x": f64::from(o.x()) + r.x, "y": f64::from(o.y()) + r.y,
+                            "w": r.w, "h": r.h}),
+                    );
+                }
+                // the "Why" steps' words, and how far each sits from its edge
+                for (n, r, gap) in c.step_rects() {
+                    out.entry(n).or_insert_with(|| {
+                        serde_json::json!({"x": f64::from(o.x()) + r.x, "y": f64::from(o.y()) + r.y,
+                            "w": r.w, "h": r.h, "longe": gap})
+                    });
+                }
+            }
+        }
         if !name.is_empty() && w.is_mapped() && !name.starts_with("Gtk") {
             if let Some(r) = w.compute_bounds(root) {
                 out.insert(

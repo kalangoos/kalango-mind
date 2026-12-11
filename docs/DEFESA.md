@@ -749,7 +749,8 @@ e só quem o lê confirma; o serviço confere contra o hash que guardou, não co
 a caixa de areia do `kalangod`. O patch foi **mesclado no `main` do KalangoOS em 27/11**:
 https://github.com/kalangoos/kalangoos/pull/70 (mescla `0ab9a2b`) e https://github.com/kalangoos/kalangoos/pull/71 (mescla
 `e482483`, testes sem host da lista protegida no Landlock e o conector com `/run` cortado); a lista é `MIND_PROTECTED` em
-`crates/kalangod/src/policy.rs`. Ainda não está numa versão publicada (a 0.1.2 é de 26/11) e falta a prova na VM (abaixo).
+`crates/kalangod/src/policy.rs`. A prova na VM foi **feita** pelo https://github.com/kalangoos/kalangoos/pull/77 (mescla
+`b8b1de1`, 11/12; abaixo).
 
 ### Fechado (por teste que executa a tentativa, com controle de que o acesso existia)
 
@@ -762,6 +763,17 @@ https://github.com/kalangoos/kalangoos/pull/70 (mescla `0ab9a2b`) e https://gith
 | `StartTransientUnit` pelo D-Bus de usuário, `systemctl --user`, `systemd-run` | Landlock ABI 9 (`ResolveUnix`, soquetes abstratos) ou seccomp sem `AF_UNIX` | `a_command_cannot_ask_the_user_manager_to_start_a_unit` |
 | achar no `kalangod` uma ferramenta que confirme | não existe; as `conhecimento.*` (P2) não terão `confirmar` | `kalangod_exposes_no_path_for_an_agent_to_confirm_the_mind` |
 
+**Provado numa VM** pelo #77 do KalangoOS (`b8b1de1`, 11/12): kernel 7.3.4-kalango com eBPF LSM, o
+`/run/user/UID/kalango/mind-confirm` de verdade e o Mind real criando o código. Das 70 conferências (a execução 48712044406 da esteira da release, no c26fbef, citada na descrição do #77), 35 são do Mind:
+- o serviço só sobe pelo soquete;
+- pelo `kalangod`, `arquivos.ler` e `tarefas.executar` não leem o código;
+- a linha de comando não abre o banco nem alcança o serviço;
+- um comando não grava nas pastas do banco e do código nem sai pelo systemd da pessoa;
+- na fatia dos agentes um processo não abre o código nem o banco, e o serviço o recusa;
+- o item segue pendente até a pessoa confirmar com o código.
+
+Detalhe em `docs/ISO-CONTEUDO.md` do KalangoOS, seção 6.2.
+
 ### Continua aberto
 
 - O `/etc/kalango/kalangod.toml` substitui a lista padrão e o pacote não o atualiza: o `kalangod` acrescenta sempre as duas entradas do Mind ao carregá-lo (aviso no log; teste `an_old_configuration_file_still_protects_the_mind_folders`); as demais linhas novas dependem de o arquivo as ter.
@@ -773,5 +785,7 @@ https://github.com/kalangoos/kalangoos/pull/70 (mescla `0ab9a2b`) e https://gith
 - Janela de até 1 s entre a pasta nascer e a guarda eBPF conhecê-la (Landlock e ferramentas de arquivo valem pelo lugar).
 - Com a guarda eBPF desligada, os nomes na pasta (ids de revisão, não códigos) ainda se listam por comando.
 - `/etc` segue concedido inteiro para leitura; os binários `kalango-knowd` e `kalango-mind` não estão na lista protegida.
-- **Falta a prova na VM** (o patch foi testado só com Landlock e seccomp reais e a pasta movida por `KALANGOD_RUNTIME_BASE`):
-  eBPF com `/run/user/UID/kalango/mind-confirm` de verdade e o Mind real criando o token; a sessão da pessoa lendo o token.
+- **A guarda eBPF não é uma fronteira**: ela confere a abertura pelo caminho protegido e vale por cgroup; uma abertura
+  recusada que criaria um arquivo deixa o arquivo vazio na pasta, porque ele é criado antes da abertura que ela
+  confere. Quem fecha a pasta do Mind para os agentes é o Landlock e o seccomp do `kalangod` (`docs/ISO-CONTEUDO.md`
+  do KalangoOS, seção 6.3).
