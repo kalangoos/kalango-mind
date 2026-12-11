@@ -1088,6 +1088,9 @@ fn display_see_the_log_shows_the_journal_or_the_windows_file_and_says_when_there
                 ("XDG_RUNTIME_DIR", off.clone().into()),
                 ("KALANGO_MIND_KNOWD", base.join("sem-motor").into()),
                 ("KALANGO_MIND_TEST_CLICK", "btn-log".into()),
+                // (the click, the worker, up to two journalctl runs and the viewer, before the capture: room for a
+                // loaded machine, and still within the toast's 4 s, which starts after the window does)
+                ("KALANGO_MIND_CAPTURA_MS", "3500".into()),
             ],
         );
         // the app the launcher started may write a moment after the window closed

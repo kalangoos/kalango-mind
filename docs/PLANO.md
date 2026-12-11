@@ -601,7 +601,9 @@ também no tema claro:
   terminar (um escritor por banco, mesmo se o serviço cair antes; quem roda `--background-job` à mão só consegue a
   trava com o serviço parado, como o `kalango-mind` direto, e só é a pessoa fora da fatia dos agentes); termina junto
   com o serviço, e não herda o soquete de escuta que o systemd passa ao serviço. Sem o systemd da pessoa, o processo
-  roda sem o escopo, dentro dos limites do serviço; sem processo, o trabalho roda no serviço, como antes
+  roda sem o escopo, dentro dos limites do serviço (o motor que a janela liga, "Ligar o motor", quando o soquete não o
+  sobe — no laboratório ou com a unidade quebrada —, não é uma unidade: nem ele nem os trabalhos dele têm escopo ou
+  limites, e rodam no cgroup do app); sem processo, o trabalho roda no serviço, como antes
   (`KALANGO_KNOWD_JOBS=0` força isso: uma saída num sistema em que os processos falham, e o jeito de medir o custo
   deles; é uma opção de quem administra a unidade, como o tempo ocioso, e cada queda dessas fica no registro). Um
   processo que o sistema encerra vira um erro na resposta e não é refeito; o que ele ainda não tinha gravado se perde

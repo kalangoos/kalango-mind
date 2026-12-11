@@ -345,17 +345,20 @@ fn old_log_path() -> Option<PathBuf> {
 }
 
 /// The log of an older version, outside the engine's folder, moved into it (or dropped when there is one there
-/// already), and its folder removed when nothing else is left in it.
+/// already), and its folder removed when nothing else is left in it. A log that could not be moved (the folder is not
+/// usable, the disk is full) stays where it is, for the next start to try again.
 fn move_old_log(old: &Path, new: &Path) {
     let Ok(meta) = std::fs::symlink_metadata(old) else {
         return;
     };
-    if meta.is_file() && !new.exists() && new.parent().is_some_and(|d| private_dir(d).is_ok()) {
-        let moved = std::fs::rename(old, new).is_ok() || copy_keeping_time(old, new, &meta);
-        if moved {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o600));
+    if meta.is_file() && !new.exists() {
+        let moved = new.parent().is_some_and(|d| private_dir(d).is_ok())
+            && (std::fs::rename(old, new).is_ok() || copy_keeping_time(old, new, &meta));
+        if !moved {
+            return;
         }
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o600));
     }
     let _ = std::fs::remove_file(old);
     if let Some(dir) = old.parent() {
@@ -926,6 +929,12 @@ mod tests {
             std::fs::metadata(&copy).unwrap().modified().unwrap(),
             earlier
         );
+        // a log that cannot be moved (the engine's log folder is a file here) is kept where it was
+        let blocked = d.path().join("data2/kalango/mind/logs");
+        std::fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+        std::fs::write(&blocked, "não é uma pasta").unwrap();
+        move_old_log(&old, &blocked.join("knowd.log"));
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "--- copiado\n");
     }
 
     /// A start of the window that fails (here an engine that finds the database taken and exits) leaves its lines in
