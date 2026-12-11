@@ -91,7 +91,7 @@ Os nove quadros de "Fluxo 1/2/3" são protótipos (Por quê, Aprovar, Esquecer):
 |---|---|---|
 | Resultado tipado (não texto) | PARCIAL | `--json` existe, mas o contrato é "a saída da CLI". Falta um conjunto de respostas JSON versionadas (`api: 1`) com os campos das telas |
 | Busca com filtros e paginação | TEM (parcial) | `search --kind --status --source --since --until --scope --offset` e `total`: a barra de filtros e o "Mostrar mais" usam; faltam filtro de taint, validade no mundo e `facets` (pedido 2); busca vetorial/híbrida e "pedir" = P2 |
-| Vizinhança / grafo | FEITO | `neighbors <alvo> --hops ≤3 --limit ≤500 --max-edges ≤2000 --offset N` (caminhada em largura pelas afirmações, pelos índices de sujeito e objeto; pedido N7). A meta do PLANO P6 (2 mil nós a 60 qps) ainda não foi medida na máquina de referência |
+| Vizinhança / grafo | FEITO | `neighbors <alvo> --hops ≤3 --limit ≤500 --max-edges ≤2000 --offset N` (caminhada em largura pelas afirmações, pelos índices de sujeito e objeto; pedido N7). A meta do PLANO P6 (2 mil nós a 60 qps) foi medida numa tela com GPU em 11/12, sem vsync. No renderizador padrão (ngl), o layout, o arrasto, o zoom e o arrasto perto passam de 16,7 ms em 0 a 8,9 % dos quadros. A vista densa (zoom 0,5) ainda não cabe: de 6,7 a 37 % dos quadros passam de 16,7 ms. Com vsync, num monitor de 50 Hz, o app ficou em cerca de 33 ms por quadro até com 12 nós, um limite fora do grafo (`DESEMPENHO.md`) |
 | Caminho / "por quê" | PARCIAL | `show` traz as evidências, a conta da confiança (`conta`) e as relações `deriva_de` (a tela "Por quê" usa isso); falta `why <afirmação>` (árvore de derivação, W1) e `path <a> <b>` (P6) |
 | Linha do tempo de um fato | PARCIAL | `show` traz `versoes[]` e `validade` (mundo e registro); falta o tempo do mundo por versão e quem mudou (T1, T2) |
 | Fila de revisão | TEM (parcial) | `reviews --kind --state --limit --offset` (cada aba carrega e conta pelo serviço), `review <id>`, `reject <id>`, `confirmar --token -- <id>` (token só pelo soquete, lido no clique); faltam `approve --edited`, `keep-hypothesis` e o lote (R3). Itens com taint nunca são confirmados |
@@ -405,9 +405,10 @@ Orçamentos a medir e escrever em `docs/DESEMPENHO.md` (antes e depois, números
   a busca demora.
 - **Grafo**: começa pelo caso de uso do design (foco por vizinhança, ≤ 50 nós por pedido, ≤ 300 visíveis) com o
   `gtk::Snapshot` (nós de renderização GSK, GPU quando o renderizador for GL/Vulkan, cairo como queda); texto do nó em
-  `pango::Layout` em cache; só desenha o que está na área visível; layout de forças incremental (Barnes-Hut a partir
-  de ~500 nós) numa thread, posições devolvidas por canal, com orçamento de 4 ms por quadro. Meta da P6 do plano:
-  **2 mil nós a 60 qps**, a medir na máquina de referência com um teste `#[ignore]`; a versão 1 só promete 300.
+  `pango::Layout` em cache; só desenha o que está na área visível; layout de forças incremental (Barnes-Hut a partir de
+  ~500 nós) numa thread, posições devolvidas por canal, com orçamento de 4 ms por quadro. Meta da P6 do plano: **2 mil
+  nós a 60 qps**, medida numa tela com GPU em 11/12 (`DESEMPENHO.md`; a vista densa e o vsync ainda não chegam lá); a
+  versão 1 só promete 300.
 - **Arranque e repouso**: a janela abre antes do primeiro dado (esqueleto do design) e a primeira busca não bloqueia;
   o app não sonda enquanto está oculto; RSS em repouso com a janela aberta e vazia a medir (alvo declarado só depois da
   medida, sem número inventado).
