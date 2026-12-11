@@ -1,6 +1,6 @@
 # Kalango Mind — plano
 
-Estado (2026-12-10): **P0 e P1 feitas** (seção 18; a P1 com três pendências), P6 parcial no ramo `mind-app`, P2 a P5
+Estado (2026-12-10): **P0 e P1 feitas** (seção 18; a P1 com uma pendência, o Obsidian real), P6 parcial no ramo `mind-app`, P2 a P5
 e P7 não começadas. O que vai além da P1 é o que o código **será escrito para fazer**. A seção 19 lista o que não foi
 verificado; leia-a antes de confiar em qualquer número ou promessa daqui. A compatibilidade com o Obsidian tem documento próprio: [`OBSIDIAN.md`](OBSIDIAN.md).
 
@@ -681,9 +681,10 @@ portal e o app abrem (`PATCH-KALANGOOS.md`). **Pendência da P1**: conferir o co
 (`OBSIDIAN.md`; `conferido_no_obsidian` segue `false`). **Aberto do lado do KalangoOS** (seção 6.3 do
 `ISO-CONTEUDO.md` de lá): a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp do `kalangod`); o
 peso de disco e o oomd da unidade não valem na imagem; o Remote e o Audio não foram testados no novo ambiente da
-sessão; o `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. **Três pendências do
+sessão; o `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. **Quatro pendências do
 próprio Mind na imagem**: "Ver o registro" não acha o log (o serviço escreve no diário do systemd); "Salvar a exportação" pelo
-portal não foi testado; e, ao subir, fica um aviso no diário do portal.
+portal não foi testado; ao subir, fica um aviso no diário do portal; e o serviço ainda não cria o escopo próprio do
+trabalho de fundo.
 
 ### P2 — Vetores, busca híbrida e ferramentas MCP
 `know-embed` (LFM2.5-Embedding no `llama-server --embeddings`, prefixos `query: `/`document: `, fila na GPU),
@@ -746,7 +747,7 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
   instant-distance só monta em lote: lido de memória.
 - **Comportamentos do Obsidian** (regras de etiquetas, ids de bloco, resolução de links, propriedades): escritos a
   partir da documentação pública conhecida e de cofres comuns, **não conferidos contra a ajuda oficial atual nem
-  contra o app**; abrir o corpus num Obsidian real é uma das três pendências da P1 (ver `OBSIDIAN.md`).
+  contra o app**; abrir o corpus num Obsidian real é a pendência que resta da P1 (ver `OBSIDIAN.md`).
 - **Contrato com o Train** (`/v1/episodes`, `/v1/deleted`, `kalango.knowledge.items`): proposta; o Train ainda não tem.
 - **Registro de escritas de agentes no `kalangod`** (14.3): o `kalangod` tem a linha do tempo com as ações; não foi
   conferido se ela guarda o hash do conteúdo escrito.
