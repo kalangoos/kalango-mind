@@ -94,6 +94,25 @@ fn stored_links(
     Ok(v)
 }
 
+/// Whether every link the database keeps for an unchanged file still resolves as it did. Not equality: the links of a
+/// paragraph she forgot are not kept (`Tx::put_document`), and the file with them in it unchanged is not read again.
+fn links_still_as_stored(
+    stored: &[(String, String, Option<String>)],
+    now: &[(String, String, Option<String>)],
+) -> bool {
+    let mut left: HashMap<&(String, String, Option<String>), usize> = HashMap::new();
+    for l in now {
+        *left.entry(l).or_default() += 1;
+    }
+    stored.iter().all(|l| match left.get_mut(l) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    })
+}
+
 /// Body links, property links and inline-field links, with the key for the last two.
 fn all_links(a: &Analysis) -> impl Iterator<Item = (Option<&str>, &ResolvedLink)> {
     a.links
@@ -103,12 +122,22 @@ fn all_links(a: &Analysis) -> impl Iterator<Item = (Option<&str>, &ResolvedLink)
         .chain(a.field_links.iter().map(|(k, l)| (Some(k.as_str()), l)))
 }
 
-/// `claims`: for a generated mirror of this installation, the taint of each claim it may show (by `^c-` id).
+/// What a mirror of this installation may show: each claim's taint and sensitivity (by `^c-` id), and its entity's
+/// sensitivity, the least of the whole note (its name, its heading, each of its lines; sensitive when the entity is
+/// gone, forgotten: a mirror she edited stays hers). A fact kept sensitive (by its
+/// own words, by the person or bounded by its entity) and mirrored with `--include-sensitive` is read back as sensitive
+/// as the database keeps it, never as its words alone say.
+struct MirrorOf {
+    claims: HashMap<String, (know_core::Taint, Sensitivity)>,
+    entity: Sensitivity,
+}
+
+/// `mirror`: for a generated mirror of this installation, what it may show ([`MirrorOf`]).
 fn to_document(
     a: &Analysis,
     vault_id: i64,
     scope: &Scope,
-    claims: Option<&HashMap<String, know_core::Taint>>,
+    mirror: Option<&MirrorOf>,
 ) -> NewDocument {
     let fm = a.frontmatter.as_ref();
     NewDocument {
@@ -128,7 +157,7 @@ fn to_document(
         writer: a.writer.clone(),
         taint: a.taint,
         scope: scope.clone(),
-        sensitivity: a.sensitivity,
+        sensitivity: mirror.map_or(a.sensitivity, |m| a.sensitivity.max(m.entity)),
         flags: a.flags.clone(),
         in_facts: a.kind != FileKind::ConflictCopy,
         properties: fm
@@ -184,17 +213,17 @@ fn to_document(
             .units
             .iter()
             .filter_map(|u| {
-                // a mirror's claim line carries its claim's taint; a claim id the database does not know is not
-                // indexed (it could be anything, written by anyone)
-                let taint = match (claims, u.block_ref.as_deref()) {
-                    (Some(m), Some(b)) if b.starts_with("c-") => *m.get(b)?,
-                    _ => know_core::Taint::NONE,
+                // a mirror's claim line carries its claim's taint and sensitivity; a claim id the database does not
+                // know is not indexed (it could be anything, written by anyone)
+                let (taint, level) = match (mirror, u.block_ref.as_deref()) {
+                    (Some(m), Some(b)) if b.starts_with("c-") => *m.claims.get(b)?,
+                    _ => (know_core::Taint::NONE, Sensitivity::Common),
                 };
                 Some(NewUnit {
                     block_ref: u.block_ref.clone(),
                     title: u.title.clone(),
                     body: u.body.clone(),
-                    sensitivity: u.sensitivity,
+                    sensitivity: u.sensitivity.max(level),
                     span: u.span,
                     taint,
                     foreign: foreign_claim(a, u.block_ref.as_deref()),
@@ -321,7 +350,11 @@ pub fn import(
     opts: &ImportOptions,
 ) -> Result<ImportReport, StoreError> {
     let root = scan.root.to_string_lossy().into_owned();
-    let config_json = serde_json::to_string(&scan.config).unwrap_or_else(|_| "{}".into());
+    // (without secrets, as every stored text: `types` names her properties, a secret in a name too)
+    let config_json = know_core::privacy::clean_for_storage(
+        &serde_json::to_string(&scan.config).unwrap_or_else(|_| "{}".into()),
+    )
+    .0;
     let existing_vault = store.vault_by_root(&root)?;
     let mut rep = ImportReport {
         ignored: scan.ignored.len(),
@@ -357,7 +390,10 @@ pub fn import(
         match existing.get(&a.path) {
             Some(d)
                 if d.sha256 == store.file_key(&a.sha256)?
-                    && stored_links(store, d.id)? == links_fingerprint(a) =>
+                    && links_still_as_stored(
+                        &stored_links(store, d.id)?,
+                        &links_fingerprint(a),
+                    ) =>
             {
                 rep.unchanged += 1
             }
@@ -385,8 +421,8 @@ pub fn import(
             }
         }
     }
-    // mirrors of this installation: the taint of every claim their entity has
-    let mut claim_taints: HashMap<String, HashMap<String, know_core::Taint>> = HashMap::new();
+    // mirrors of this installation: the taint and sensitivity of every claim their entity has, and the entity's
+    let mut mirrors_of: HashMap<String, MirrorOf> = HashMap::new();
     for a in &todo {
         let Some(k) = a
             .generated
@@ -396,13 +432,18 @@ pub fn import(
         else {
             continue;
         };
-        let mut m = HashMap::new();
+        let mut claims = HashMap::new();
         for aid in store.assertions_about(&k)? {
             if let Ok(x) = store.assertion(&aid) {
-                m.insert(crate::export::claim_id(&x.id), x.taint);
+                claims.insert(crate::export::claim_id(&x.id), (x.taint, x.sensitivity));
             }
         }
-        claim_taints.insert(a.path.clone(), m);
+        // (a mirror she edited, of an entity she forgot, is hers: read as her note, but only she sees it, its name and
+        // heading being of the entity she forgot, whatever she named the file)
+        let entity = store
+            .entity(&k)?
+            .map_or(Sensitivity::Sensitive, |e| e.sensitivity);
+        mirrors_of.insert(a.path.clone(), MirrorOf { claims, entity });
     }
     let root_path = scan.root.clone();
     store.tx(|tx| {
@@ -431,7 +472,7 @@ pub fn import(
                     [old.to_string()],
                 )?;
             }
-            let id = tx.put_document(&to_document(a, vault_id, &opts.scope, claim_taints.get(&a.path)))?;
+            let id = tx.put_document(&to_document(a, vault_id, &opts.scope, mirrors_of.get(&a.path)))?;
             doc_ids.insert(a.path.as_str(), id);
             rep.quarantined += a.quarantine.len();
             // (a name she forgot, as a name or as an alias, comes back neither way)

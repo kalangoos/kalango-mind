@@ -2103,25 +2103,31 @@ fn a_merged_mirror_keeps_no_secret_she_typed_in_the_database() {
         base.contains("porto"),
         "control: the base is what was written: {base}"
     );
+    // (the base is the engine's own text, what it generated: its hash, keyed)
     let sha = f.st.vault_write_sha(vid, &rel).unwrap().unwrap();
     assert_ne!(
         sha,
-        know_core::sha256_hex(&disk),
-        "the merge base's hash is the file's plain hash"
+        know_core::sha256_hex(base.as_bytes()),
+        "the merge base's hash is the plain hash of what the engine wrote"
     );
-    assert_eq!(sha, f.st.file_key(&know_core::sha256_hex(&disk)).unwrap());
-    // the file still as the engine wrote it is the engine's to rewrite (the keyed hash tells it so, the base without
-    // the secret could not): a new fact goes in, with no conflict
+    assert_eq!(
+        sha,
+        f.st.file_key(&know_core::sha256_hex(base.as_bytes()))
+            .unwrap()
+    );
+    // the next export merges again: the new fact goes in, with no conflict, and her text stays
     age(&path);
     f.person(&["remember", "Ana nada no mar", "--about", "Ana"]);
     let e = f.person(&["vault", "export", v.path().to_str().unwrap()]);
     assert!(
         e["proposals"].as_array().is_none_or(Vec::is_empty),
-        "a file as the engine wrote it is held as a conflict: {e}"
+        "a merged file is held as a conflict: {e}"
     );
-    assert!(std::fs::read_to_string(&path)
-        .unwrap()
-        .contains("nada no mar"));
+    let disk = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        disk.contains("nada no mar") && disk.contains(secret),
+        "{disk}"
+    );
 }
 
 #[test]
@@ -2319,4 +2325,955 @@ fn forgetting_a_fact_takes_the_requests_about_her_edit_of_its_line() {
         0,
         "a request about the forgotten fact's line stays"
     );
+}
+
+fn reopen(f: &mut Fx) {
+    let db = f.db();
+    drop(std::mem::replace(&mut f.st, Store::open(&db).unwrap()));
+}
+
+/// What an earlier version left, as the next open finds it: the one-time sweep runs again.
+fn upgrade(f: &mut Fx) {
+    f.st.conn()
+        .execute("DELETE FROM meta WHERE key = 'earlier_versions_swept'", [])
+        .unwrap();
+    reopen(f);
+}
+
+fn total(f: &mut Fx, w: &str) -> i64 {
+    f.agent("b", &["search", w])["total"].as_i64().unwrap()
+}
+
+/// A mirror the engine merged with her edit (a paragraph she typed under the heading): its path.
+fn merged_mirror(f: &mut Fx, v: &Path, typed: &str) -> String {
+    f.import(v);
+    f.person(&["remember", "Ana mora em Olinda", "--about", "Ana"]);
+    let e = f.person(&["vault", "export", v.to_str().unwrap()]);
+    let rel = e["written"][0].as_str().unwrap().to_owned();
+    let path = v.join(&rel);
+    let old = std::fs::read_to_string(&path).unwrap();
+    let edited = old.replacen("# Ana\n\n", &format!("# Ana\n\n{typed}\n\n"), 1);
+    assert_ne!(edited, old, "control: the edit applies");
+    std::fs::write(&path, &edited).unwrap();
+    age(&path);
+    f.person(&["remember", "Ana trabalha no porto", "--about", "Ana"]);
+    let e = f.person(&["vault", "export", v.to_str().unwrap()]);
+    assert!(
+        e["merged"].as_array().is_some_and(|m| !m.is_empty()),
+        "control: merged: {e}"
+    );
+    f.person(&["vault", "sync"]);
+    rel
+}
+
+/// The line of a fact forgotten while its mirror was open stayed indexed under an earlier version (it took the fact, not
+/// its line): the upgrade takes it out, and the next sync does not read it back from the file.
+#[test]
+fn a_facts_line_an_earlier_version_left_indexed_goes_at_the_upgrade() {
+    let mut f = Fx::new();
+    let v = tempfile::tempdir().unwrap();
+    f.import(v.path());
+    let text = "Ana gosta de chá de hibisco";
+    let fact = f.person(&["remember", text, "--about", "Ana"])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.person(&["remember", "Ana mora em Olinda", "--about", "Ana"]);
+    let e = f.person(&["vault", "export", v.path().to_str().unwrap()]);
+    let rel = e["written"][0].as_str().unwrap().to_owned();
+    f.person(&["vault", "sync"]);
+    assert!(total(&mut f, "hibisco") >= 1, "control: in reach before");
+    // what the earlier forget did with the mirror open: the fact, its key, its reviews and derivations; not its line
+    let key = std::fs::read(format!("{}.tombkey", f.db().display())).unwrap();
+    let k = know_core::hmac_sha256_hex(
+        &key,
+        format!("assertion:{}", know_core::norm(text)).as_bytes(),
+    );
+    let c = f.st.conn();
+    c.execute(
+        "INSERT INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, 'assertion', 1)",
+        [k],
+    )
+    .unwrap();
+    c.execute("DELETE FROM reviews WHERE ref = ?1", [&fact])
+        .unwrap();
+    c.execute(
+        "DELETE FROM derivations WHERE child_id = ?1 OR parent_id = ?1",
+        [&fact],
+    )
+    .unwrap();
+    c.execute("DELETE FROM assertions WHERE id = ?1", [&fact])
+        .unwrap();
+    assert!(
+        total(&mut f, "hibisco") >= 1,
+        "control: the line stays in reach as the earlier version left it"
+    );
+    // (and no merge base: the line's key comes from the line indexed, not only from a base)
+    f.st.conn().execute("DELETE FROM vault_writes", []).unwrap();
+    let claim = know_vault::export::claim_id(&fact);
+    assert!(!f.st.claim_forgotten(&claim).unwrap(), "control");
+    upgrade(&mut f);
+    assert!(
+        f.st.claim_forgotten(&claim).unwrap(),
+        "the line leaves no key: the next merge keeps it in the file"
+    );
+    f.person(&["vault", "sync"]);
+    assert!(
+        std::fs::read_to_string(v.path().join(&rel))
+            .unwrap()
+            .contains("hibisco"),
+        "control: the file as it was left"
+    );
+    assert_eq!(
+        (
+            total(&mut f, "hibisco"),
+            f.count("SELECT count(*) FROM units WHERE body LIKE '%hibisco%'")
+        ),
+        (0, 0),
+        "after the upgrade an agent still finds the fact she forgot (agent hits, units)"
+    );
+    assert!(
+        total(&mut f, "Olinda") >= 1,
+        "the line of a fact still there stays"
+    );
+    // she edits the mirror later: the line, read again, is still of a fact she forgot
+    let path = v.path().join(&rel);
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{text}\nUma anotação nova.\n")).unwrap();
+    age(&path);
+    f.person(&["vault", "sync"]);
+    assert!(total(&mut f, "anotação") >= 1, "control: read again");
+    assert_eq!(
+        total(&mut f, "hibisco"),
+        0,
+        "the line of the fact she forgot is read back"
+    );
+}
+
+/// A merged mirror's `kalango-hash` is the plain SHA-256 of the body as the file has it, a secret she typed included: it
+/// is never stored (one guess per PIN would find it), and the upgrade takes out one an earlier version kept.
+#[test]
+fn a_merged_mirrors_hash_never_tests_a_secret_she_typed() {
+    let mut f = Fx::new();
+    let v = tempfile::tempdir().unwrap();
+    let pin = "4821";
+    let rel = merged_mirror(&mut f, v.path(), &format!("A senha do cofre dela é {pin}."));
+    let path = v.path().join(&rel);
+    assert_eq!(
+        f.count(&format!(
+            "SELECT count(*) FROM units WHERE body LIKE '%{pin}%'"
+        )),
+        0,
+        "control: redacted"
+    );
+    let disk = std::fs::read_to_string(&path).unwrap();
+    assert!(disk.contains("kalango-hash:"), "control: the file has it");
+    let stored: Vec<String> =
+        f.st.conn()
+            .prepare("SELECT value_json FROM properties")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+    let close = disk.find("\n---\n").expect("frontmatter") + 5;
+    let recovered: Vec<String> = (0..10_000)
+        .map(|n| format!("{n:04}"))
+        .filter(|g| {
+            [&disk[close..], &disk[close - 1..]].iter().any(|body| {
+                let h = know_core::sha256_hex(body.replacen(pin, g, 1).as_bytes());
+                stored.iter().any(|p| p.contains(&h))
+            })
+        })
+        .collect();
+    assert!(
+        recovered.is_empty(),
+        "the database recovers the secret she typed: {recovered:?}"
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM properties WHERE key = 'kalango-hash'"),
+        0
+    );
+    // one an earlier version kept goes at the upgrade
+    let doc = f.count(&format!("SELECT id FROM documents WHERE path = '{rel}'"));
+    f.st.conn()
+        .execute(
+            "INSERT INTO properties(document_id, key, ord, type, value_json, span_start, span_end)
+             VALUES (?1, 'kalango-hash', 999, 'texto', '\"abc\"', 0, 0)",
+            [doc],
+        )
+        .unwrap();
+    upgrade(&mut f);
+    assert_eq!(
+        f.count("SELECT count(*) FROM properties WHERE key = 'kalango-hash'"),
+        0
+    );
+}
+
+/// With `--include-sensitive` the mirror carries a fact the database keeps sensitive (bounded by its entity, sensitive
+/// since a CPF was said about it): the sync reads its line back as sensitive as the fact, and the note as its entity.
+#[test]
+fn a_fact_kept_sensitive_never_reaches_an_agent_through_its_mirror() {
+    let mut f = Fx::new();
+    let v = tempfile::tempdir().unwrap();
+    f.import(v.path());
+    let cpf = f.person(&[
+        "remember",
+        &format!("O CPF da Ana é {CPF}"),
+        "--about",
+        "Ana",
+    ])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.person(&["remember", "Ana gosta de café coado", "--about", "Ana"]);
+    let lvl = |f: &Fx| f.count("SELECT sensitivity FROM assertions WHERE text LIKE '%coado%'");
+    assert_eq!(
+        lvl(&f),
+        Sensitivity::Sensitive.level(),
+        "control: sensitive as its entity"
+    );
+    f.person(&["forget", &cpf, "--yes"]);
+    let e = f.person(&[
+        "vault",
+        "export",
+        v.path().to_str().unwrap(),
+        "--include-sensitive",
+    ]);
+    assert!(
+        e["written"].as_array().is_some_and(|w| !w.is_empty()),
+        "control: mirrored: {e}"
+    );
+    f.person(&["vault", "sync"]);
+    assert_eq!(
+        lvl(&f),
+        Sensitivity::Sensitive.level(),
+        "control: still sensitive"
+    );
+    assert!(
+        f.count("SELECT count(*) FROM units WHERE body LIKE '%coado%'") >= 1,
+        "control: the line is indexed"
+    );
+    let rel = e["written"][0].as_str().unwrap().to_owned();
+    assert!(
+        f.person(&["show", &rel])["caminho"].is_string(),
+        "control: she sees it"
+    );
+    let o = f.run_as(&Ctx::served_agent("b"), &["show", &rel]);
+    assert!(
+        !o.ok,
+        "an agent sees the note of a sensitive entity: {}",
+        o.out
+    );
+    for w in ["coado", "Ana"] {
+        let seen = f.agent("b", &["search", w]);
+        assert_eq!(
+            seen["total"].as_i64(),
+            Some(0),
+            "an agent reads, through the mirror, what is sensitive: {w}: {seen}"
+        );
+    }
+    // a fact kept sensitive on its own (its entity is not): its line, as sensitive as the fact
+    f.person(&["remember", "Bia gosta de chá verde", "--about", "Bia"]);
+    f.person(&["remember", "Bia toca sanfona", "--about", "Bia"]);
+    f.st.conn()
+        .execute(
+            "UPDATE assertions SET sensitivity = 2 WHERE text LIKE '%sanfona%'",
+            [],
+        )
+        .unwrap();
+    f.person(&[
+        "vault",
+        "export",
+        v.path().to_str().unwrap(),
+        "--include-sensitive",
+    ]);
+    f.person(&["vault", "sync"]);
+    assert!(
+        f.count("SELECT count(*) FROM units WHERE body LIKE '%sanfona%'") >= 1,
+        "control: the line is indexed"
+    );
+    assert!(total(&mut f, "verde") >= 1, "control: the note is in reach");
+    assert_eq!(
+        total(&mut f, "sanfona"),
+        0,
+        "an agent reads, through the mirror, a fact kept sensitive"
+    );
+}
+
+/// A merge base is the engine's own text: a paragraph she typed into a mirror never goes into it, kept in her file at
+/// every merge. One an earlier version wrote into a base (it kept the merged file as the base) and she forgot
+/// (`forget unit:N`) leaves it; and one still there after the upgrade goes at the upgrade.
+#[test]
+fn a_paragraph_she_forgot_never_stays_in_a_merge_base() {
+    let mut f = Fx::new();
+    let v = tempfile::tempdir().unwrap();
+    let typed = "Lembrete meu sobre o maracujá azul.";
+    let rel = merged_mirror(&mut f, v.path(), typed);
+    let path = v.path().join(&rel);
+    let unit = f.count("SELECT id FROM units WHERE body LIKE '%maracujá azul%'");
+    let vid = f.count("SELECT vault_id FROM vault_writes");
+    let base =
+        |f: &Fx| String::from_utf8(f.st.vault_write_base(vid, &rel).unwrap().unwrap()).unwrap();
+    let ours = base(&f);
+    assert!(
+        !ours.contains("maracujá azul") && ours.contains("porto"),
+        "the merge base keeps her paragraph:\n{ours}"
+    );
+    // as an earlier version wrote it: the merged file as the base
+    let kept = std::fs::read_to_string(&path).unwrap();
+    assert!(kept.contains("maracujá azul"), "control: her file");
+    let set_base = |f: &Fx, text: &str| {
+        f.st.conn()
+            .execute(
+                "UPDATE vault_writes SET base_blob = ?1",
+                [zstd::encode_all(text.as_bytes(), 3).unwrap()],
+            )
+            .unwrap();
+    };
+    set_base(&f, &kept);
+    f.person(&["forget", &format!("unit:{unit}"), "--yes"]);
+    assert_eq!(
+        f.count("SELECT count(*) FROM units WHERE body LIKE '%maracujá azul%'"),
+        0,
+        "control: forgotten"
+    );
+    let after = base(&f);
+    assert!(
+        !after.contains("maracujá azul"),
+        "the merge base keeps the paragraph she forgot:\n{after}"
+    );
+    assert!(
+        after.contains("Olinda") && after.contains("# Ana"),
+        "the rest of the base stays:\n{after}"
+    );
+    // still there after the upgrade (forgotten under an earlier version): it goes at the upgrade
+    set_base(&f, &kept);
+    upgrade(&mut f);
+    let swept = base(&f);
+    assert!(
+        !swept.contains("maracujá azul") && swept.contains("Olinda"),
+        "the upgrade keeps it:\n{swept}"
+    );
+}
+
+/// A mirror the engine merged with her lines stays hers: the next export merges again (her lines kept, the new fact in),
+/// an export with nothing new leaves the file alone, and forgetting the entity keeps her file. The engine took the
+/// merged file as its own text: the next export overwrote her lines, and forgetting the entity deleted the file.
+#[test]
+fn a_merged_mirror_keeps_her_lines_at_every_export_and_when_its_entity_is_forgotten() {
+    let mut f = Fx::new();
+    let v = tempfile::tempdir().unwrap();
+    let typed = "Minha observação sobre a jangada.";
+    let rel = merged_mirror(&mut f, v.path(), typed);
+    let path = v.path().join(&rel);
+    let read = || std::fs::read_to_string(&path).unwrap();
+    assert!(read().contains("jangada"), "control: merged into her file");
+    age(&path);
+    f.person(&["remember", "Ana nada no mar", "--about", "Ana"]);
+    let e = f.person(&["vault", "export", v.path().to_str().unwrap()]);
+    let disk = read();
+    assert!(
+        disk.contains("jangada") && disk.contains("nada no mar"),
+        "the next export overwrites her lines: {e}\n{disk}"
+    );
+    assert_eq!(e["merged"][0], rel.as_str(), "{e}");
+    age(&path);
+    let e = f.person(&["vault", "export", v.path().to_str().unwrap()]);
+    assert_eq!(
+        (
+            e["unchanged"].as_i64(),
+            e["merged"].as_array().map(Vec::len)
+        ),
+        (Some(1), Some(0)),
+        "an export with nothing new writes her file again: {e}"
+    );
+    assert_eq!(read(), disk);
+    f.person(&["forget", &person_entity("Ana"), "--yes"]);
+    assert!(
+        path.exists() && read().contains("jangada"),
+        "forgetting the entity deletes her file"
+    );
+}
+
+/// A mirror she edited stays hers when she forgets its entity: the next sync reads her lines as hers, but only she sees
+/// the note (its name and heading are of the entity she forgot), never an agent. And one an earlier version read again
+/// in every agent's reach leaves it at the upgrade.
+#[test]
+fn a_forgotten_name_never_comes_back_through_a_mirror_she_edited() {
+    let mut f = Fx::new();
+    let v = tempfile::tempdir().unwrap();
+    f.import(v.path());
+    f.person(&["remember", "Zuleica mora em Olinda", "--about", "Zuleica"]);
+    let e = f.person(&["vault", "export", v.path().to_str().unwrap()]);
+    let rel = e["written"][0].as_str().unwrap().to_owned();
+    let path = v.path().join(&rel);
+    f.person(&["vault", "sync"]);
+    let old = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{old}\nUma anotação dela sobre o farol.\n")).unwrap();
+    age(&path);
+    f.person(&["forget", &person_entity("Zuleica"), "--yes"]);
+    assert!(
+        path.exists(),
+        "control: her edited mirror stays in the vault"
+    );
+    assert!(
+        f.st.name_forgotten("Zuleica").unwrap(),
+        "control: forgotten"
+    );
+    f.person(&["vault", "sync"]);
+    assert_eq!(
+        total(&mut f, "Zuleica"),
+        0,
+        "the forgotten name is back in an agent's reach"
+    );
+    assert_eq!(total(&mut f, "farol"), 0, "the note is in an agent's reach");
+    let hers = f.person(&["search", "farol"]);
+    assert_eq!(hers["total_trechos"], 1, "her own line is read: {hers}");
+    // as an earlier version left it: the mirror read again as a note in every agent's reach
+    f.st.conn()
+        .execute_batch(
+            "UPDATE documents SET sensitivity = 0 WHERE kind = 'gerada';
+             UPDATE units SET sensitivity = 0 WHERE document_id IN (SELECT id FROM documents WHERE kind = 'gerada');",
+        )
+        .unwrap();
+    assert!(
+        total(&mut f, "Zuleica") > 0,
+        "control: in reach as the earlier version left it"
+    );
+    upgrade(&mut f);
+    assert_eq!(total(&mut f, "Zuleica"), 0, "the upgrade leaves it");
+    f.person(&["vault", "sync"]);
+    assert_eq!(total(&mut f, "Zuleica"), 0, "the next sync brings it back");
+    assert_eq!(
+        f.person(&["search", "farol"])["total_trechos"],
+        1,
+        "hers still"
+    );
+    assert!(path.exists(), "her file stays");
+    // one she renamed: the file name no longer says whose it was, its heading and lines still do
+    f.person(&[
+        "remember",
+        "Bertolina mora em Natal",
+        "--about",
+        "Bertolina",
+    ]);
+    let e = f.person(&["vault", "export", v.path().to_str().unwrap()]);
+    let rel = e["written"][0].as_str().unwrap().to_owned();
+    let old = v.path().join(&rel);
+    let new = old.with_file_name("Rascunho.md");
+    let text = std::fs::read_to_string(&old).unwrap();
+    std::fs::remove_file(&old).unwrap();
+    std::fs::write(&new, format!("{text}\nUma anotação dela sobre a duna.\n")).unwrap();
+    age(&new);
+    f.person(&["vault", "sync"]);
+    assert!(total(&mut f, "duna") >= 1, "control: read as her note");
+    f.person(&["forget", &person_entity("Bertolina"), "--yes"]);
+    f.person(&["vault", "sync"]);
+    assert!(new.exists(), "control: her file stays");
+    assert_eq!(
+        (total(&mut f, "Bertolina"), total(&mut f, "duna")),
+        (0, 0),
+        "a mirror she renamed brings the forgotten name back"
+    );
+    f.st.conn()
+        .execute_batch(
+            "UPDATE documents SET sensitivity = 0 WHERE kind = 'gerada';
+             UPDATE units SET sensitivity = 0 WHERE document_id IN (SELECT id FROM documents WHERE kind = 'gerada');",
+        )
+        .unwrap();
+    assert!(
+        total(&mut f, "duna") > 0,
+        "control: as an earlier version left it"
+    );
+    upgrade(&mut f);
+    assert_eq!(
+        total(&mut f, "duna"),
+        0,
+        "the upgrade leaves the renamed one"
+    );
+}
+
+/// A property's name is stored as any text is (a secret in it is taken out), and one an earlier version kept as typed is
+/// cleaned at the upgrade.
+#[test]
+fn a_secret_in_a_property_name_is_never_stored() {
+    let mut f = Fx::new();
+    let v = tempfile::tempdir().unwrap();
+    let secret = "sk-abcdefghijklmnopqrstuvwx";
+    std::fs::write(
+        v.path().join("Cofre.md"),
+        format!("---\n{secret}: sim\n---\n# Cofre\n\nNada aqui.\n"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(v.path().join(".obsidian")).unwrap();
+    std::fs::write(
+        v.path().join(".obsidian/types.json"),
+        serde_json::json!({ "types": { secret: "text" } }).to_string(),
+    )
+    .unwrap();
+    f.import(v.path());
+    assert!(
+        f.count("SELECT count(*) FROM properties") >= 1,
+        "control: indexed"
+    );
+    let settings = format!("SELECT count(*) FROM vaults WHERE config_json LIKE '%{secret}%'");
+    assert_eq!(
+        f.count(&settings),
+        0,
+        "the vault's settings keep the secret"
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM vaults WHERE json_valid(config_json) AND config_json LIKE '%types%'"),
+        1,
+        "control: the settings are kept"
+    );
+    let raw = format!(
+        "SELECT count(*) FROM properties WHERE key LIKE '%{secret}%' OR value_json LIKE '%{secret}%'"
+    );
+    assert_eq!(f.count(&raw), 0, "a secret in a property's name is kept");
+    let doc = f.count("SELECT id FROM documents WHERE path = 'Cofre.md'");
+    f.st.conn()
+        .execute(
+            "INSERT INTO properties(document_id, key, ord, type, value_json, span_start, span_end)
+             VALUES (?1, ?2, 999, 'texto', '\"sim\"', 0, 0)",
+            (doc, secret),
+        )
+        .unwrap();
+    assert_eq!(f.count(&raw), 1, "control");
+    f.st.conn()
+        .execute(
+            "UPDATE vaults SET config_json = json_set(config_json, '$.types', json_object(?1, 'text'))",
+            [secret],
+        )
+        .unwrap();
+    assert_eq!(f.count(&settings), 1, "control");
+    upgrade(&mut f);
+    assert_eq!(
+        (f.count(&raw), f.count(&settings)),
+        (0, 0),
+        "the upgrade keeps it"
+    );
+}
+
+/// A forgotten paragraph leaves no piece in the other tables (its link, raw and as shown, its tag, its block), nor does a
+/// forgotten note's name stay in the vault's stored settings (the notes open in Obsidian are never stored); the note
+/// with the paragraph still in the file is not read again at each sync; and what an earlier version left goes at the
+/// upgrade.
+#[test]
+fn a_forgotten_paragraph_or_note_leaves_no_piece_in_other_tables() {
+    let mut f = Fx::new();
+    let v = tempfile::tempdir().unwrap();
+    std::fs::write(
+        v.path().join("Agenda.md"),
+        "# Agenda\n\nVer [[Exame|o laudo do maracujá]] e #tagmaracuja amanhã.\n\nOutra linha qualquer.\n",
+    )
+    .unwrap();
+    std::fs::write(v.path().join("Exame.md"), "# Exame\n\nem jejum\n").unwrap();
+    std::fs::write(
+        v.path().join("Zuleica Prado.md"),
+        "# Zuleica Prado\n\nnada\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(v.path().join(".obsidian")).unwrap();
+    std::fs::write(
+        v.path().join(".obsidian/workspace.json"),
+        serde_json::json!({ "lastOpenFiles": ["Zuleica Prado.md"] }).to_string(),
+    )
+    .unwrap();
+    f.import(v.path());
+    assert_eq!(
+        f.count("SELECT count(*) FROM vaults WHERE config_json LIKE '%Zuleica%'"),
+        0,
+        "the notes open in Obsidian are stored"
+    );
+    let unit = f.count("SELECT id FROM units WHERE body LIKE '%maracujá%'");
+    type Link = (
+        i64,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        i64,
+        i64,
+    );
+    let link: Link = f
+        .st
+        .conn()
+        .query_row(
+            "SELECT from_document, raw, kind, target_path, display, state, span_start, span_end FROM links
+             WHERE raw LIKE '%maracujá%'",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            },
+        )
+        .unwrap();
+    let (bkind, bstart, bend): (String, i64, i64) =
+        f.st.conn()
+            .query_row(
+                "SELECT kind, span_start, span_end FROM blocks
+             WHERE document_id = ?1 AND span_start <= ?2 AND span_end >= ?3",
+                [link.0, link.6, link.7],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+    f.person(&["forget", &format!("unit:{unit}"), "--yes"]);
+    f.person(&["forget", "Zuleica Prado.md", "--yes"]);
+    assert_eq!(
+        f.count("SELECT count(*) FROM units WHERE body LIKE '%maracujá%' OR body LIKE '%Zuleica%'"),
+        0,
+        "control: forgotten"
+    );
+    let block = format!(
+        "SELECT count(*) FROM blocks b JOIN documents d ON d.id = b.document_id
+         WHERE d.path = 'Agenda.md' AND b.span_start = {bstart}"
+    );
+    let left = |f: &Fx| {
+        [
+            (
+                "links",
+                "SELECT count(*) FROM links WHERE raw LIKE '%maracujá%' OR display LIKE '%maracujá%'",
+            ),
+            ("tags", "SELECT count(*) FROM tags WHERE tag LIKE '%maracuja%'"),
+            ("blocks", block.as_str()),
+            (
+                "vaults.config_json",
+                "SELECT count(*) FROM vaults WHERE config_json LIKE '%Zuleica%'",
+            ),
+        ]
+        .iter()
+        .map(|(t, q)| (*t, f.count(q)))
+        .filter(|(_, n)| *n > 0)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(left(&f), vec![], "pieces of what she forgot stay");
+    let shown = f.agent("b", &["show", "Agenda.md"]).to_string();
+    assert!(!shown.contains("maracuj"), "agent show: {shown}");
+    // the note, its paragraph still in the file, is not read again at every sync
+    f.person(&["vault", "sync"]);
+    let again = f.person(&["vault", "sync"]);
+    assert!(
+        again.to_string().contains("\"changed\":0"),
+        "read again at every sync: {again}"
+    );
+    assert_eq!(left(&f), vec![], "a sync brings pieces back");
+    // read again (she changed another line): what the parse finds in the forgotten paragraph is not kept again
+    let agenda = v.path().join("Agenda.md");
+    let text = std::fs::read_to_string(&agenda).unwrap();
+    std::fs::write(&agenda, format!("{text}\nNova linha pelicanada.\n")).unwrap();
+    age(&agenda);
+    f.person(&["vault", "sync"]);
+    assert!(total(&mut f, "pelicanada") >= 1, "control: read again");
+    assert_eq!(
+        left(&f),
+        vec![],
+        "reading the note again brings pieces back"
+    );
+    // as an earlier version left them
+    let doc = f.count("SELECT id FROM documents WHERE path = 'Agenda.md'");
+    let c = f.st.conn();
+    c.execute(
+        "INSERT INTO links(from_document, raw, kind, target_path, display, state, span_start, span_end)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        (&doc, &link.1, &link.2, &link.3, &link.4, &link.5, &link.6, &link.7),
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO tags(document_id, tag, tag_norm, source, span_start)
+         VALUES (?1, 'tagmaracuja', 'tagmaracuja', 'inline', ?2)",
+        [doc, link.7 + 3],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO blocks(document_id, block_ref, heading_path, kind, span_start, span_end, sha256)
+         VALUES (?1, NULL, 'Agenda', ?2, ?3, ?4, '')",
+        (doc, &bkind, bstart, bend),
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE vaults SET config_json = json_set(config_json, '$.open_files', json_array('Zuleica Prado.md'))",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        left(&f).len(),
+        4,
+        "control: as an earlier version left them"
+    );
+    upgrade(&mut f);
+    assert_eq!(left(&f), vec![], "the upgrade keeps them");
+    assert!(total(&mut f, "Outra") >= 1, "the rest of the note stays");
+}
+
+fn plain_unit(f: &mut Fx, body: &str, scope: Scope, s: Sensitivity) -> i64 {
+    f.st.tx(|tx| {
+        tx.insert_unit(
+            &know_store::NewUnit {
+                block_ref: None,
+                title: "nota".into(),
+                body: body.into(),
+                sensitivity: s,
+                span: None,
+                taint: Taint::NONE,
+                foreign: false,
+            },
+            &scope,
+            know_core::Provenance::VaultOwn,
+            Taint::NONE,
+        )
+    })
+    .unwrap()
+}
+
+/// What an agent searches is kept as the excerpts change: one that turns sensitive, or leaves the person's scope, leaves
+/// its reach; one that comes back is found again; an agent's own scope is found; and the index stays sound.
+#[test]
+fn an_agents_search_index_follows_every_change_of_an_excerpt() {
+    let mut f = Fx::new();
+    let mine = plain_unit(
+        &mut f,
+        "registro do pelicanomeu",
+        Scope::Personal,
+        Sensitivity::Personal,
+    );
+    plain_unit(
+        &mut f,
+        "registro do pelicanoproprio",
+        Scope::Agent("b".into()),
+        Sensitivity::Common,
+    );
+    plain_unit(
+        &mut f,
+        "registro do pelicanoalheio",
+        Scope::Agent("c".into()),
+        Sensitivity::Common,
+    );
+    plain_unit(
+        &mut f,
+        "registro do pelicanooculto",
+        Scope::Personal,
+        Sensitivity::Sensitive,
+    );
+    assert_eq!(total(&mut f, "pelicanomeu"), 1);
+    assert_eq!(total(&mut f, "pelicanoproprio"), 1, "its own scope");
+    assert_eq!(
+        (
+            total(&mut f, "pelicanoalheio"),
+            total(&mut f, "pelicanooculto")
+        ),
+        (0, 0)
+    );
+    assert_eq!(
+        f.agent("b", &["search", "registro"])["total_trechos"],
+        2,
+        "both, by one word"
+    );
+    let set = |f: &Fx, sql: &str| {
+        f.st.conn().execute(sql, [mine]).unwrap();
+    };
+    // (what the index itself holds, whatever a search checks after it)
+    let indexed = |f: &Fx, w: &str| {
+        f.count(&format!(
+            "SELECT count(*) FROM reach_fts WHERE reach_fts MATCH '{w}'"
+        ))
+    };
+    assert_eq!(
+        (
+            indexed(&f, "pelicanomeu"),
+            indexed(&f, "pelicanoproprio"),
+            indexed(&f, "pelicanooculto")
+        ),
+        (1, 0, 0)
+    );
+    set(&f, "UPDATE units SET sensitivity = 2 WHERE id = ?1");
+    assert_eq!(
+        (total(&mut f, "pelicanomeu"), indexed(&f, "pelicanomeu")),
+        (0, 0),
+        "turned sensitive"
+    );
+    set(&f, "UPDATE units SET sensitivity = 1 WHERE id = ?1");
+    assert_eq!(
+        (total(&mut f, "pelicanomeu"), indexed(&f, "pelicanomeu")),
+        (1, 1),
+        "back"
+    );
+    set(&f, "UPDATE units SET scope = 'pendente' WHERE id = ?1");
+    assert_eq!(
+        (total(&mut f, "pelicanomeu"), indexed(&f, "pelicanomeu")),
+        (0, 0),
+        "out of her scope"
+    );
+    set(
+        &f,
+        "UPDATE units SET scope = 'pessoal', body = 'registro do pelicanonovo' WHERE id = ?1",
+    );
+    assert_eq!(
+        (total(&mut f, "pelicanomeu"), total(&mut f, "pelicanonovo")),
+        (0, 1),
+        "its new words"
+    );
+    set(&f, "DELETE FROM units WHERE id = ?1");
+    assert_eq!(
+        (total(&mut f, "pelicanonovo"), indexed(&f, "pelicanonovo")),
+        (0, 0),
+        "gone"
+    );
+    f.st.conn()
+        .execute(
+            // (internally: an index of part of the excerpts never agrees with all of them)
+            "INSERT INTO reach_fts(reach_fts) VALUES ('integrity-check')",
+            [],
+        )
+        .expect("the index agrees with the excerpts");
+}
+
+/// An agent's search takes the same time whether hidden excerpts and names hold its word or nothing does: sensitive
+/// ones, and another agent's, are never gone through.
+#[test]
+fn an_agents_search_time_never_depends_on_what_it_may_not_see() {
+    let mut f = Fx::new();
+    let n = 30_000;
+    f.st.tx(|tx| {
+        for i in 0..n {
+            for (scope, s) in [
+                (Scope::Personal, Sensitivity::Sensitive),
+                (Scope::Agent("c".into()), Sensitivity::Common),
+            ] {
+                tx.insert_unit(
+                    &know_store::NewUnit {
+                        block_ref: None,
+                        title: "nota".into(),
+                        body: format!("registro {i} do zebraoculta"),
+                        sensitivity: s,
+                        span: None,
+                        taint: Taint::NONE,
+                        foreign: false,
+                    },
+                    &scope,
+                    know_core::Provenance::VaultOwn,
+                    Taint::NONE,
+                )?;
+            }
+        }
+        for i in 0..n / 3 {
+            tx.upsert_entity(
+                &format!("ent-z{i}"),
+                &NewEntity {
+                    kind: "pessoa".into(),
+                    name: format!("Zebraoculta {i}"),
+                    aliases: vec![],
+                    scope: Scope::Personal,
+                    sensitivity: Sensitivity::Sensitive,
+                    taint: Taint::NONE,
+                    prov_rank: 0,
+                },
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let time = |f: &mut Fx, w: &str| {
+        let mut v: Vec<u128> = (0..7)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                let o = f.run_as(&Ctx::served_agent("b"), &["search", w]);
+                let el = t.elapsed().as_micros();
+                assert!(o.ok, "{}", o.err);
+                el
+            })
+            .collect();
+        v.sort();
+        v[3]
+    };
+    let hidden = time(&mut f, "zebraoculta");
+    let absent = time(&mut f, "girafaausente");
+    // (and the store's own search, as anyone but the person gets it)
+    let grant = know_core::ScopeFilter::agent_default("b");
+    let store_time = |f: &Fx, w: &str| {
+        let mut v: Vec<u128> = (0..7)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                assert!(f.st.search(w, &grant, 10).unwrap().is_empty());
+                t.elapsed().as_micros()
+            })
+            .collect();
+        v.sort();
+        v[3]
+    };
+    let (s_hidden, s_absent) = (
+        store_time(&f, "zebraoculta"),
+        store_time(&f, "girafaausente"),
+    );
+    assert!(
+        s_hidden < s_absent * 3 + 3_000,
+        "the store's search tells how many hidden excerpts hold the word: {s_hidden} µs vs {s_absent} µs"
+    );
+    eprintln!(
+        "an agent's search, median: a word only hidden text holds {hidden} µs, a word nothing holds {absent} µs"
+    );
+    assert!(
+        hidden < absent * 3 + 3_000,
+        "the time of an agent's search tells how many hidden excerpts hold the word: {hidden} µs vs {absent} µs"
+    );
+    assert_eq!(
+        total(&mut f, "zebraoculta"),
+        0,
+        "control: nothing of it in reach"
+    );
+}
+
+/// A mirror still as the engine wrote it is rewritten, not merged: nothing of hers is in it.
+#[test]
+fn a_mirror_as_the_engine_wrote_it_is_rewritten_not_merged() {
+    let mut f = Fx::new();
+    let v = tempfile::tempdir().unwrap();
+    f.import(v.path());
+    f.person(&["remember", "Ana mora em Olinda", "--about", "Ana"]);
+    let e = f.person(&["vault", "export", v.path().to_str().unwrap()]);
+    let rel = e["written"][0].as_str().unwrap().to_owned();
+    age(&v.path().join(&rel));
+    f.person(&["remember", "Ana trabalha no porto", "--about", "Ana"]);
+    let e = f.person(&["vault", "export", v.path().to_str().unwrap()]);
+    assert_eq!(
+        (
+            e["written"][0].as_str(),
+            e["merged"].as_array().map(Vec::len)
+        ),
+        (Some(rel.as_str()), Some(0)),
+        "{e}"
+    );
+}
+
+/// What the store keeps as a merge base has no secret, whatever it is given (the engine's text has none today: the
+/// store does not count on it).
+#[test]
+fn a_merge_base_is_stored_without_secrets_whatever_it_is_given() {
+    let mut f = Fx::new();
+    let v = tempfile::tempdir().unwrap();
+    f.import(v.path());
+    let vid = f.count("SELECT id FROM vaults");
+    let secret = "sk-abcdefghijklmnopqrstuvwx";
+    f.st.tx(|tx| {
+        tx.record_vault_write(
+            vid,
+            "Kalango/X.md",
+            format!("# X\n\nA chave é {secret}.\n").as_bytes(),
+        )
+    })
+    .unwrap();
+    let base = f.st.vault_write_base(vid, "Kalango/X.md").unwrap().unwrap();
+    let base = String::from_utf8(base).unwrap();
+    assert!(base.contains("A chave é"), "control: {base}");
+    assert!(!base.contains(secret), "{base}");
 }

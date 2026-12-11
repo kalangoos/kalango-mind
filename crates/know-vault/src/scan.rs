@@ -702,7 +702,7 @@ fn analyze(
         let instance = fm.text("kalango-instancia");
         let own = instance.as_deref() == Some(opts.instance_id.as_str());
         let body_sha = know_core::sha256_hex(&bytes[fm.body_start..]);
-        let hash_ok = fm.text("kalango-hash").as_deref() == Some(body_sha.as_str());
+        let hash_ok = fm.text(know_store::GENERATED_HASH).as_deref() == Some(body_sha.as_str());
         if !own {
             a.flags.push("sincronizado".into());
             a.writer = "sincronizado".into();
@@ -777,7 +777,12 @@ fn analyze(
     if excalidraw || too_big {
         // only the name and the properties are read: in external content, those are checked too
         let mut props: Vec<String> = Vec::new();
-        for p in &fm.props {
+        // (but not the engine's check of a note it wrote: `know_store::GENERATED_HASH` is never stored)
+        for p in fm
+            .props
+            .iter()
+            .filter(|p| p.key != know_store::GENERATED_HASH)
+        {
             let line = format!("{}: {}", p.key, p.value);
             if gives_orders(&line) {
                 a.quarantine.push(("ordem_escondida", line));

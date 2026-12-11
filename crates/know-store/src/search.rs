@@ -109,6 +109,55 @@ fn make_snippet(body: &str, terms: &std::collections::HashSet<String>) -> String
     out.replace('\n', " ")
 }
 
+/// The excerpts that match `m` that a caller who does not see everything may see (`scopes`, its effective ones), as a
+/// subquery of unit ids (`id`) and its parameters. Its time never depends on what the caller may not see, so it never
+/// tells how many hidden excerpts hold a word: the person's own scope, not sensitive (what every agent's grant
+/// reaches), is searched in an index that holds only that (`reach_fts`); any other scope of the grant (an agent's own)
+/// is gone through one excerpt of it at a time, looked up by id in the whole index. A hidden excerpt is never read.
+pub(crate) fn reachable(filter: &ScopeFilter, scopes: &[String], m: &str) -> (String, Vec<Value>) {
+    let level = filter.max_sensitivity();
+    let personal = Scope::Personal.to_string();
+    let mut parts = Vec::new();
+    let mut p = Vec::new();
+    let mut rest: Vec<&String> = scopes.iter().collect();
+    if level == Sensitivity::Personal && rest.contains(&&personal) {
+        parts.push("SELECT rowid AS id FROM reach_fts WHERE reach_fts MATCH ?".to_owned());
+        p.push(Value::Text(m.to_owned()));
+        rest.retain(|s| **s != personal);
+    }
+    if !rest.is_empty() {
+        parts.push(format!(
+            "SELECT x.id AS id FROM units x WHERE x.scope IN ({}) AND x.sensitivity <= ? \
+             AND EXISTS (SELECT 1 FROM text_fts WHERE text_fts MATCH ? AND text_fts.rowid = x.id)",
+            vec!["?"; rest.len()].join(", ")
+        ));
+        p.extend(rest.iter().map(|s| Value::Text((*s).clone())));
+        p.push(Value::Integer(level.level()));
+        p.push(Value::Text(m.to_owned()));
+    }
+    if parts.is_empty() {
+        return ("SELECT NULL AS id WHERE 0".to_owned(), Vec::new());
+    }
+    (parts.join(" UNION ALL "), p)
+}
+
+/// Where a name search reads its names and how it matches them (`?`: the trigram query): the person goes through the
+/// name index; anyone else starts at the entities it may see (the conditions on `e` come first) and looks each one's
+/// names up by id, so the time never tells how many hidden names hold the letters.
+pub(crate) fn name_source(whole: bool) -> (&'static str, &'static str) {
+    if whole {
+        (
+            "FROM name_fts CROSS JOIN entity_names n ON n.rowid = name_fts.rowid JOIN entities e ON e.id = n.entity_id",
+            "name_fts MATCH ?",
+        )
+    } else {
+        (
+            "FROM entities e CROSS JOIN entity_names n ON n.entity_id = e.id",
+            "EXISTS (SELECT 1 FROM name_fts WHERE name_fts MATCH ? AND name_fts.rowid = n.rowid)",
+        )
+    }
+}
+
 /// Turns free text into an FTS5 query of quoted terms (AND), so the person's text is never FTS syntax.
 pub fn fts_query(q: &str) -> Option<String> {
     let terms: Vec<String> = q
@@ -329,11 +378,12 @@ impl Store {
             return Ok(Vec::new());
         }
         let (ph, scopes) = scope_params(filter, 4);
+        let (from, matching) = name_source(filter.sees_everything());
         let sql = format!(
-            "SELECT e.id, e.name, e.kind FROM name_fts CROSS JOIN entity_names n ON n.rowid = name_fts.rowid
-             JOIN entities e ON e.id = n.entity_id
-             WHERE name_fts MATCH ?1 AND e.sensitivity <= ?2 AND e.scope IN ({ph})
+            "SELECT e.id, e.name, e.kind {from}
+             WHERE e.sensitivity <= ?2 AND e.scope IN ({ph}) AND {}
              ORDER BY {order} LIMIT ?3",
+            matching.replace('?', "?1"),
             // (the trigram rank counts every name: whoever does not see everything gets the shorter names first)
             order = if filter.sees_everything() {
                 "rank"
@@ -451,6 +501,22 @@ impl Store {
         limit: usize,
         ranking: Ranking,
     ) -> Result<Vec<(i64, f64)>> {
+        if !filter.sees_everything() {
+            // (newest first, external content after: what `Ranking::Recent` orders, over what it may see only)
+            let scopes: Vec<String> = filter.scopes().iter().map(Scope::to_string).collect();
+            let (sub, mut params) = reachable(filter, &scopes, m);
+            params.push(Value::Integer(limit as i64));
+            let mut st = self.conn().prepare_cached(&format!(
+                "SELECT u.id, 0.0 FROM ({sub}) AS c CROSS JOIN units u ON u.id = c.id
+                 ORDER BY (u.taint <> 0), u.id DESC LIMIT ?"
+            ))?;
+            let v = st
+                .query_map(rusqlite::params_from_iter(params), |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            return Ok(v);
+        }
         let fetch = (limit * 8).max(64);
         let (top_sql, order) = match ranking {
             Ranking::Bm25 => (

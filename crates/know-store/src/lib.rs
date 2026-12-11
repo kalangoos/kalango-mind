@@ -73,6 +73,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (6, include_str!("../migrations/0006_assertions_scope.sql")),
     (7, include_str!("../migrations/0007_memoria_pending.sql")),
     (8, include_str!("../migrations/0008_review_vault.sql")),
+    (9, include_str!("../migrations/0009_reach_fts.sql")),
 ];
 
 /// `$XDG_DATA_HOME/kalango/mind/mind.db` (falls back to `~/.local/share`).
@@ -718,6 +719,10 @@ pub const NAME_TOMBSTONES: &[&str] = &["entity", "alias"];
 /// quarantined excerpt (`forget::tombstone_for`, `forget::cascade`). [`text_forgotten_in`] tests them all.
 pub const TEXT_TOMBSTONES: &[&str] = &["assertion", "unit", "quarantine"];
 
+/// The property a note the engine writes carries with the SHA-256 of its body as written (`know_vault::generate`): how
+/// the engine tells whether she edited it. Read from the file, never stored ([`Tx::put_document`]).
+pub const GENERATED_HASH: &str = "kalango-hash";
+
 /// Whether `name` (folded) is a name the person forgot, as an entity's name or as an alias.
 pub(crate) fn name_forgotten_in(conn: &Connection, name: &str) -> Result<bool> {
     forgotten_as(conn, NAME_TOMBSTONES, name)
@@ -890,7 +895,15 @@ fn key_file_hashes(conn: &Connection) -> Result<()> {
 ///   line out of the file too);
 /// - a fusion proposal or a person-edit request kept the line of a fact no longer there;
 /// - a link fact's evidence kept the quote of a paragraph forgotten with `forget unit:N` (an earlier forget did not
-///   follow quotes): a quote of a forgotten text goes, and so does a clipped quote no excerpt has any more.
+///   follow quotes): a quote of a forgotten text goes, and so does a clipped quote no excerpt has any more;
+/// - a mirror she had edited (or renamed), of an entity forgotten since, was read again by the next sync as a note of
+///   its own (its name, its heading, her lines) in every agent's reach: only she sees it now;
+/// - the line of a fact forgotten while its mirror was open stayed indexed (only the fact went): a claim line of a
+///   mirror whose fact is gone goes, and its id leaves a key;
+/// - a merge base kept a paragraph forgotten since, and a forgotten paragraph's links, tags and block stayed;
+/// - a mirror's `kalango-hash` (a plain hash of the body she may have typed a secret into) and a property's name with
+///   a secret in it were kept as typed, and the vault's settings kept the notes open in Obsidian (a forgotten one too)
+///   and a secret in a property's name (Obsidian's `types.json`).
 fn sweep_earlier_versions(conn: &Connection) -> Result<()> {
     let live: HashSet<String> = conn
         .prepare("SELECT id FROM assertions")?
@@ -898,6 +911,92 @@ fn sweep_earlier_versions(conn: &Connection) -> Result<()> {
         .map(|a| a.map(|a| forget::claim_id(&a)))
         .collect::<std::result::Result<_, _>>()?;
     let now = now_ns();
+    let tomb = |kind: &str, key: &str| -> Result<()> {
+        conn.execute(
+            "INSERT OR IGNORE INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, ?2, ?3)",
+            params![tombstone_key(conn, kind, key)?, kind, now],
+        )?;
+        Ok(())
+    };
+    // (only she sees it from now on: the mirror is hers, but its name and heading are of an entity she forgot. Which
+    // entity a mirror shows is its `kalango-id`, whatever the file is named)
+    let mirrors: Vec<i64> = conn
+        .prepare(
+            "SELECT d.id FROM documents d JOIN properties p ON p.document_id = d.id AND p.key = 'kalango-id'
+             WHERE d.kind = 'gerada' AND d.writer = 'agente:kalango-mind'
+               AND NOT EXISTS (SELECT 1 FROM entities e
+                               WHERE e.id = CASE WHEN json_valid(p.value_json) THEN json_extract(p.value_json, '$') END)",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for id in mirrors {
+        conn.execute("UPDATE documents SET sensitivity = 2 WHERE id = ?1", [id])?;
+        conn.execute(
+            "UPDATE units SET sensitivity = 2 WHERE document_id = ?1",
+            [id],
+        )?;
+    }
+    let mut gone: Vec<NodeRef> = Vec::new();
+    let lines: Vec<(i64, String)> = conn
+        .prepare(
+            "SELECT u.id, u.block_ref FROM units u JOIN documents d ON d.id = u.document_id
+             WHERE d.kind = 'gerada' AND d.writer = 'agente:kalango-mind' AND u.block_ref LIKE 'c-%'",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (id, claim) in lines {
+        if !live.contains(&claim) {
+            tomb("claim", &claim)?;
+            gone.push(NodeRef::Unit(id));
+        }
+    }
+    if !gone.is_empty() {
+        forget::cascade(conn, &gone, false, &[])?;
+    }
+    let orphans: Vec<(i64, i64, i64)> = conn
+        .prepare(
+            "SELECT b.document_id, b.span_start, b.span_end FROM blocks b
+             WHERE b.kind NOT IN ('cabecalho', 'comentario')
+               AND NOT EXISTS (SELECT 1 FROM units u WHERE u.document_id = b.document_id AND u.span_start = b.span_start)
+               AND NOT EXISTS (SELECT 1 FROM units u WHERE u.document_id = b.document_id AND u.span_start IS NULL
+                               AND u.body <> '')",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (doc, start, end) in orphans {
+        forget::drop_parse_of(conn, doc, start, end)?;
+    }
+    conn.execute("DELETE FROM properties WHERE key = ?1", [GENERATED_HASH])?;
+    let keys: Vec<String> = conn
+        .prepare("SELECT DISTINCT key FROM properties")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for key in keys {
+        let (clean, n) = know_core::privacy::clean_for_storage(&key);
+        if n > 0 {
+            conn.execute(
+                "UPDATE properties SET key = ?2 WHERE key = ?1",
+                params![key, clean],
+            )?;
+        }
+    }
+    conn.execute(
+        "UPDATE vaults SET config_json = json_remove(config_json, '$.open_files') WHERE json_valid(config_json)",
+        [],
+    )?;
+    let settings: Vec<(i64, String)> = conn
+        .prepare("SELECT id, config_json FROM vaults")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (vault, json) in settings {
+        let (clean, n) = know_core::privacy::clean_for_storage(&json);
+        if n > 0 {
+            conn.execute(
+                "UPDATE vaults SET config_json = ?2 WHERE id = ?1",
+                params![vault, clean],
+            )?;
+        }
+    }
     let bases: Vec<(i64, String, String, Vec<u8>)> = conn
         .prepare("SELECT vault_id, path, base_sha256, base_blob FROM vault_writes")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
@@ -907,8 +1006,7 @@ fn sweep_earlier_versions(conn: &Connection) -> Result<()> {
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default();
         let mut kept = String::with_capacity(text.len());
-        for line in know_core::privacy::clean_for_storage(&text)
-            .0
+        for line in without_forgotten(conn, &know_core::privacy::clean_for_storage(&text).0)?
             .split_inclusive('\n')
         {
             match forget::claim_of_line(line) {
@@ -966,6 +1064,38 @@ fn sweep_earlier_versions(conn: &Connection) -> Result<()> {
         forget::cascade(conn, &gone, false, &[])?;
     }
     Ok(())
+}
+
+/// `text` without its paragraphs (between blank lines) and lines whose text was forgotten ([`text_forgotten_in`]).
+fn without_forgotten(conn: &Connection, text: &str) -> Result<String> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].trim().is_empty() {
+            out.push_str(lines[i]);
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < lines.len() && !lines[j].trim().is_empty() {
+            j += 1;
+        }
+        if text_forgotten_in(conn, lines[i..j].concat().trim())? {
+            // (and the blank line after it)
+            if j < lines.len() {
+                j += 1;
+            }
+        } else {
+            for l in &lines[i..j] {
+                if j - i == 1 || !text_forgotten_in(conn, l.trim())? {
+                    out.push_str(l);
+                }
+            }
+        }
+        i = j;
+    }
+    Ok(out)
 }
 
 /// A text as a tombstone keeps it: as it was stored (secrets taken out, `clean_for_storage`) and folded. What forgetting
@@ -1231,20 +1361,40 @@ impl Tx<'_> {
             )?;
         }
         for p in &d.properties {
+            // (the engine's check of a note it wrote, `kalango-hash`, is read from the file itself: never stored. It is
+            // the plain SHA-256 of the body as the file has it, her edits of a merged mirror included, so stored it would
+            // test a guess of a secret she typed, that every stored text has taken out)
+            if p.key == GENERATED_HASH {
+                continue;
+            }
             self.conn().execute(
                 "INSERT INTO properties(document_id, key, ord, type, value_json, span_start, span_end)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id, p.key, p.ord as i64, p.ptype, self.clean(&p.value_json)?, p.span.0 as i64, p.span.1 as i64],
+                params![id, self.clean(&p.key)?, p.ord as i64, p.ptype, self.clean(&p.value_json)?, p.span.0 as i64, p.span.1 as i64],
             )?;
         }
-        for b in &d.blocks {
+        // the paragraphs she forgot are not indexed again, nor is what the parse found in them (a link, a tag, a block)
+        let mut forgotten: Vec<(usize, usize)> = Vec::new();
+        for u in &d.units {
+            if let Some(span) = u.span {
+                if !u.body.trim().is_empty() && self.is_tombstoned("unit", &stored_form(&u.body))? {
+                    forgotten.push(span);
+                }
+            }
+        }
+        let in_forgotten = |s: usize, e: usize| forgotten.iter().any(|f| f.0 <= s && e <= f.1);
+        for b in d
+            .blocks
+            .iter()
+            .filter(|b| !in_forgotten(b.span.0, b.span.1))
+        {
             self.conn().execute(
                 "INSERT INTO blocks(document_id, block_ref, heading_path, kind, span_start, span_end, sha256)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![id, self.clean_opt(&b.block_ref)?, self.clean(&b.heading_path)?, b.kind, b.span.0 as i64, b.span.1 as i64, file_key_in(self.conn(), &b.sha256)?],
             )?;
         }
-        for l in &d.links {
+        for l in d.links.iter().filter(|l| !in_forgotten(l.span.0, l.span.1)) {
             self.conn().execute(
                 "INSERT INTO links(from_document, raw, kind, target_path, heading, block_ref, display, state,
                     span_start, span_end) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -1262,7 +1412,11 @@ impl Tx<'_> {
                 ],
             )?;
         }
-        for t in &d.tags {
+        for t in d
+            .tags
+            .iter()
+            .filter(|t| !t.span_start.is_some_and(|s| in_forgotten(s, s)))
+        {
             self.conn().execute(
                 "INSERT INTO tags(document_id, tag, tag_norm, source, span_start) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![id, self.clean(&t.tag)?, self.clean(&t.tag_norm)?, t.source, t.span_start.map(|x| x as i64)],

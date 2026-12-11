@@ -133,14 +133,29 @@ impl Store {
                     crate::search::Ranking::Recent
                 };
                 let (cond, cparams) = unit_conditions(q, filter, &scopes);
+                // whoever does not see everything searches only what it may see (`search::reachable`): the time a
+                // search takes never tells how many hidden excerpts hold the words
+                let (source, mut dparams, matching, id) = if whole {
+                    ("text_fts".to_owned(), vec![], "text_fts MATCH ? AND ", "text_fts.rowid")
+                } else {
+                    let (sub, p) = crate::search::reachable(filter, &scopes, &m);
+                    (format!("({sub}) AS c"), p, "", "u.id")
+                };
+                let on = if whole { "text_fts.rowid" } else { "c.id" };
                 // the excerpt's note only when the caller may see it: its kind and its entity link (the filters
                 // below) never answer for a note it may not see
                 let from = format!(
-                    "FROM text_fts CROSS JOIN units u ON u.id = text_fts.rowid
+                    "FROM {source} CROSS JOIN units u ON u.id = {on}
                      LEFT JOIN documents d ON d.id = u.document_id AND d.sensitivity <= ? AND d.scope IN ({})",
                     marks(scopes.len())
                 );
-                let mut dparams = vec![Value::Integer(filter.max_sensitivity().level())];
+                let mine = Value::Text(m.clone());
+                let matched_by = |p: &mut Vec<Value>| {
+                    if whole {
+                        p.push(mine.clone());
+                    }
+                };
+                dparams.push(Value::Integer(filter.max_sensitivity().level()));
                 dparams.extend(texts(&scopes));
                 if limit == 0 {
                     // only the totals were asked for
@@ -162,15 +177,17 @@ impl Store {
                         } else {
                             vec![]
                         };
+                        // (each term looked up for the excerpt itself, by its id: never a pass over every excerpt
+                        // that holds it)
                         let matched = terms
                             .iter()
-                            .map(|_| "(text_fts.rowid IN (SELECT rowid FROM text_fts WHERE text_fts MATCH ?))")
+                            .map(|_| "EXISTS (SELECT 1 FROM text_fts WHERE text_fts MATCH ? AND text_fts.rowid = u.id)")
                             .collect::<Vec<_>>()
                             .join(" + ");
                         let order = if terms.is_empty() {
-                            "(u.taint <> 0), text_fts.rowid DESC".to_owned()
+                            "(u.taint <> 0), u.id DESC".to_owned()
                         } else {
-                            format!("({matched}) DESC, (u.taint <> 0), text_fts.rowid DESC")
+                            format!("({matched}) DESC, (u.taint <> 0), u.id DESC")
                         };
                         (
                             "0.0".to_owned(),
@@ -179,13 +196,13 @@ impl Store {
                         )
                     };
                     let mut p = dparams.clone();
-                    p.push(Value::Text(m.clone()));
+                    matched_by(&mut p);
                     p.extend(cparams.clone());
                     p.extend(oparams);
                     p.push(Value::Integer(limit as i64));
                     p.push(Value::Integer(offset as i64));
                     let sql = format!(
-                        "SELECT text_fts.rowid, {score} AS s {from} WHERE text_fts MATCH ? AND {cond}
+                        "SELECT {id}, {score} AS s {from} WHERE {matching}{cond}
                          ORDER BY {order} LIMIT ? OFFSET ?"
                     );
                     let ranked = self
@@ -198,13 +215,13 @@ impl Store {
                     page.hits = self.hits_for(ranked, &q.text, ranking, filter, deadline)?;
                 }
                 let mut p = dparams;
-                p.push(Value::Text(m));
+                matched_by(&mut p);
                 p.extend(cparams);
                 p.push(Value::Integer(COUNT_CAP as i64 + 1));
                 let n: i64 = self
                     .conn()
                     .prepare_cached(&format!(
-                        "SELECT count(*) FROM (SELECT 1 {from} WHERE text_fts MATCH ? AND {cond} LIMIT ?)"
+                        "SELECT count(*) FROM (SELECT 1 {from} WHERE {matching}{cond} LIMIT ?)"
                     ))?
                     .query_row(rusqlite::params_from_iter(p), |r| r.get(0))?;
                 capped |= n as usize > COUNT_CAP;
@@ -213,11 +230,11 @@ impl Store {
             let name = q.text.trim();
             if name.chars().count() >= 3 {
                 let (cond, cparams) = entity_conditions(q, filter, &scopes);
-                let from = "FROM name_fts CROSS JOIN entity_names n ON n.rowid = name_fts.rowid
-                            JOIN entities e ON e.id = n.entity_id";
+                // (whoever does not see everything starts at the entities it may see: `search::name_source`)
+                let (from, matching) = crate::search::name_source(whole);
                 let m = format!("\"{}\"", name.replace('"', "\"\""));
-                let mut p = vec![Value::Text(m.clone())];
-                p.extend(cparams.clone());
+                let mut p = cparams.clone();
+                p.push(Value::Text(m.clone()));
                 p.push(Value::Integer(limit as i64));
                 p.push(Value::Integer(offset as i64));
                 // (the trigram rank counts every name: whoever does not see everything gets the shorter names first)
@@ -229,7 +246,7 @@ impl Store {
                 page.entities = self
                     .conn()
                     .prepare_cached(&format!(
-                        "SELECT e.id, e.name, e.kind {from} WHERE name_fts MATCH ? AND {cond}
+                        "SELECT e.id, e.name, e.kind {from} WHERE {cond} AND {matching}
                          ORDER BY {order} LIMIT ? OFFSET ?"
                     ))?
                     .query_map(rusqlite::params_from_iter(p), |r| {
@@ -240,13 +257,13 @@ impl Store {
                         })
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
-                let mut p = vec![Value::Text(m)];
-                p.extend(cparams);
+                let mut p = cparams;
+                p.push(Value::Text(m));
                 p.push(Value::Integer(COUNT_CAP as i64 + 1));
                 let n: i64 = self
                     .conn()
                     .prepare_cached(&format!(
-                        "SELECT count(*) FROM (SELECT 1 {from} WHERE name_fts MATCH ? AND {cond} LIMIT ?)"
+                        "SELECT count(*) FROM (SELECT 1 {from} WHERE {cond} AND {matching} LIMIT ?)"
                     ))?
                     .query_row(rusqlite::params_from_iter(p), |r| r.get(0))?;
                 capped |= n as usize > COUNT_CAP;

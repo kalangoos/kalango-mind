@@ -215,7 +215,7 @@ pub fn set_kalango_property(text: &str, key: &str, value: &str) -> Result<String
 pub fn rehash(text: &str) -> Result<String, EditError> {
     let fm = frontmatter::parse(text, 0, &Default::default());
     let h = know_core::sha256_hex(&text.as_bytes()[fm.body_start..]);
-    set_kalango_property(text, "kalango-hash", &h)
+    set_kalango_property(text, know_store::GENERATED_HASH, &h)
 }
 
 /// Opening marker of the delimited section (an Obsidian comment, hidden in reading view).

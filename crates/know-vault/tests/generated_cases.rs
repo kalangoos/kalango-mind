@@ -297,3 +297,35 @@ fn person_creates_a_note_named_like_our_generated_note() {
     let l = &s.file("Projetos/Mapa.md").unwrap().links[0];
     assert_eq!(l.res.target.as_deref(), Some("Projetos/Farol.md"));
 }
+
+/// A note the engine wrote, read by its name and properties only (too big): the engine's check of it (`kalango-hash`, a
+/// plain hash of the body she may have typed a secret into) is not one of the properties read.
+#[test]
+fn a_big_generated_note_keeps_no_hash_of_its_body() {
+    let (_d, root) = vault();
+    std::fs::create_dir_all(root.join("Kalango")).unwrap();
+    let body = "# Ana\n\nA senha do cofre dela é 4821.\n";
+    let note = format!(
+        "---\nkalango-id: ent-ana\nkalango-gerado: true\nkalango-hash: {}\nkalango-instancia: {INSTANCE}\n---\n{body}",
+        know_core::sha256_hex(body.as_bytes())
+    );
+    std::fs::write(root.join("Kalango/Ana.md"), &note).unwrap();
+    let mut o = opts();
+    o.max_note_bytes = 16;
+    let s = know_vault::scan(&root, &o).unwrap();
+    let a = s.file("Kalango/Ana.md").unwrap();
+    assert!(
+        a.flags.iter().any(|f| f == "grande_demais"),
+        "control: read by its properties"
+    );
+    assert!(
+        a.units.iter().any(|u| u.body.contains("kalango-id")),
+        "control: the properties are read: {:?}",
+        a.units
+    );
+    assert!(
+        a.units.iter().all(|u| !u.body.contains("kalango-hash")),
+        "{:?}",
+        a.units
+    );
+}

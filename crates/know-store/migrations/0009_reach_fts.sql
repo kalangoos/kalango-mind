@@ -1,0 +1,29 @@
+-- Schema 9: what every agent may search, in an index of its own. An agent's search went through every excerpt that
+-- held its words and only then dropped what it may not see: the time it took told how many hidden excerpts held them.
+-- `reach_fts` holds only the excerpts in the person's own scope that are not sensitive (what every agent's grant
+-- reaches); an agent searches there, and the rest of its grant (its own scope) one excerpt at a time
+-- (`search::reachable`). Kept by triggers, as `text_fts` is, and wiped as it is when something is forgotten.
+CREATE VIRTUAL TABLE reach_fts USING fts5(
+    title, body,
+    content = 'units', content_rowid = 'id',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+INSERT INTO reach_fts(reach_fts, rank) VALUES ('secure-delete', 1);
+INSERT INTO reach_fts(rowid, title, body)
+    SELECT id, title, body FROM units WHERE scope = 'pessoal' AND sensitivity <= 1;
+
+CREATE TRIGGER units_reach_ai AFTER INSERT ON units WHEN new.scope = 'pessoal' AND new.sensitivity <= 1 BEGIN
+    INSERT INTO reach_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
+END;
+CREATE TRIGGER units_reach_ad AFTER DELETE ON units WHEN old.scope = 'pessoal' AND old.sensitivity <= 1 BEGIN
+    INSERT INTO reach_fts(reach_fts, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
+END;
+CREATE TRIGGER units_reach_au AFTER UPDATE ON units BEGIN
+    INSERT INTO reach_fts(reach_fts, rowid, title, body)
+        SELECT 'delete', old.id, old.title, old.body WHERE old.scope = 'pessoal' AND old.sensitivity <= 1;
+    INSERT INTO reach_fts(rowid, title, body)
+        SELECT new.id, new.title, new.body WHERE new.scope = 'pessoal' AND new.sensitivity <= 1;
+END;
+
+-- (an agent's search of names starts at the entities it may see and reaches their names by this)
+CREATE INDEX IF NOT EXISTS entity_names_entity ON entity_names(entity_id);

@@ -528,6 +528,95 @@ fn strip_claim_lines(conn: &Connection, assertions: &HashSet<String>) -> Result<
     Ok(())
 }
 
+/// Deletes the links, the inline tags and the block the parse of a note found in a paragraph (`start..end` of
+/// document `doc`).
+pub(crate) fn drop_parse_of(conn: &Connection, doc: i64, start: i64, end: i64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM links WHERE from_document = ?1 AND span_start >= ?2 AND span_end <= ?3",
+        params![doc, start, end],
+    )?;
+    conn.execute(
+        "DELETE FROM tags WHERE document_id = ?1 AND source = 'inline' AND span_start >= ?2 AND span_start < ?3",
+        params![doc, start, end],
+    )?;
+    conn.execute(
+        "DELETE FROM blocks WHERE document_id = ?1 AND span_start >= ?2 AND span_end <= ?3",
+        params![doc, start, end],
+    )?;
+    Ok(())
+}
+
+/// `text` without each of `paragraphs` where it stands on lines of its own (with its line end and the blank line
+/// after it).
+pub(crate) fn without_paragraphs(text: &str, paragraphs: &[String]) -> String {
+    let mut text = text.to_owned();
+    for p in paragraphs {
+        let p = p.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(i) = rest.match_indices(p).map(|(i, _)| i).find(|&i| {
+            let end = i + p.len();
+            (i == 0 || rest[..i].ends_with('\n'))
+                && (end == rest.len()
+                    || rest[end..].starts_with('\n')
+                    || rest[end..].starts_with("\r\n"))
+        }) {
+            out.push_str(&rest[..i]);
+            let mut end = i + p.len();
+            for line_end in 0..2 {
+                let after = &rest[end..];
+                if after.starts_with("\r\n") {
+                    end += 2;
+                } else if after.starts_with('\n') {
+                    end += 1;
+                } else {
+                    break;
+                }
+                // (only one blank line after it, and only when the paragraph ended its line)
+                if line_end == 0
+                    && !(rest[end..].starts_with('\n') || rest[end..].starts_with("\r\n"))
+                {
+                    break;
+                }
+            }
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        text = out;
+    }
+    text
+}
+
+/// Takes the paragraphs that went (`paragraphs`, as stored) out of every merge base (what the engine last wrote to a
+/// mirror, kept for the next three-way merge): a paragraph she typed into a mirror the engine merged, then forgot, keeps
+/// no copy in the database. The file is hers and stays as it is.
+fn strip_paragraphs(conn: &Connection, paragraphs: &[String]) -> Result<()> {
+    if paragraphs.iter().all(|p| p.trim().is_empty()) {
+        return Ok(());
+    }
+    let rows: Vec<(i64, String, Vec<u8>)> = conn
+        .prepare("SELECT vault_id, path, base_blob FROM vault_writes")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (vault, path, blob) in rows {
+        let Ok(bytes) = zstd::decode_all(&blob[..]) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let kept = without_paragraphs(&text, paragraphs);
+        if kept != text {
+            conn.execute(
+                "UPDATE vault_writes SET base_blob = ?3 WHERE vault_id = ?1 AND path = ?2",
+                params![vault, path, zstd::encode_all(kept.as_bytes(), 3)?],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Deletes `roots` and their closure inside the current transaction. `extra_tombstones` are `(kind, key)` pairs
 /// to record as well (for example a vault path the person asked never to read again).
 pub fn cascade(
@@ -652,6 +741,22 @@ pub fn cascade(
             }
         }
     }
+    // her paragraphs that go, as stored: out of the merge bases too (`strip_paragraphs`)
+    let mut paragraphs: Vec<String> = Vec::new();
+    if tombstone {
+        for n in &removed {
+            if let NodeRef::Unit(u) = n {
+                if let Some(b) = conn
+                    .query_row("SELECT body FROM units WHERE id = ?1", [u], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .optional()?
+                {
+                    paragraphs.push(b);
+                }
+            }
+        }
+    }
     let removed_assertions: HashSet<String> = removed
         .iter()
         .filter_map(|n| match n {
@@ -678,6 +783,22 @@ pub fn cascade(
                 rep.evidence += conn.execute("DELETE FROM evidence WHERE id = ?1", [e])?;
             }
             NodeRef::Unit(u) => {
+                // what the parse of the paragraph kept beside it (its links, raw and as shown, its tags, its block)
+                // goes with it, as for a quarantined one (`know_vault::scan`)
+                if let Some((doc, start, end)) = conn
+                    .query_row(
+                        "SELECT document_id, span_start, span_end FROM units
+                         WHERE id = ?1 AND document_id IS NOT NULL AND span_start IS NOT NULL AND span_end IS NOT NULL",
+                        [u],
+                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+                    )
+                    .optional()?
+                {
+                    // (a note that goes whole takes them all with it)
+                    if !removed.contains(&NodeRef::Document(doc)) {
+                        drop_parse_of(conn, doc, start, end)?;
+                    }
+                }
                 rep.units += conn.execute("DELETE FROM units WHERE id = ?1", [u])?
             }
             NodeRef::Quarantine(q) => {
@@ -720,6 +841,7 @@ pub fn cascade(
     // forgotten line in the database, and the line's id leaves a key so the next merge takes it out of the file too
     if tombstone {
         strip_claim_lines(conn, &removed_assertions)?;
+        strip_paragraphs(conn, &paragraphs)?;
     }
     for a in &removed_assertions {
         rep.assertions += conn.execute("DELETE FROM assertions WHERE id = ?1", [a])?;
@@ -823,6 +945,9 @@ impl Store {
                 "INSERT INTO text_fts(rowid, title, body) VALUES (-1, '', 'kalangoreescrita');
                  INSERT INTO text_fts(text_fts) VALUES ('optimize');
                  INSERT INTO text_fts(text_fts, rowid, title, body) VALUES ('delete', -1, '', 'kalangoreescrita');
+                 INSERT INTO reach_fts(rowid, title, body) VALUES (-1, '', 'kalangoreescrita');
+                 INSERT INTO reach_fts(reach_fts) VALUES ('optimize');
+                 INSERT INTO reach_fts(reach_fts, rowid, title, body) VALUES ('delete', -1, '', 'kalangoreescrita');
                  INSERT INTO name_fts(rowid, names) VALUES (-1, 'kalangoreescrita');
                  INSERT INTO name_fts(name_fts) VALUES ('optimize');
                  INSERT INTO name_fts(name_fts, rowid, names) VALUES ('delete', -1, 'kalangoreescrita');",
@@ -858,5 +983,47 @@ impl Store {
     /// A cleanup left pending by an earlier forget.
     pub fn cleanup_pending(&self) -> Result<bool> {
         Ok(self.meta("cleanup_pending")?.as_deref() == Some("1"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_paragraphs;
+
+    #[test]
+    fn a_forgotten_paragraph_leaves_a_base_with_its_line_end_and_one_blank_line() {
+        let base = "# Ana\n\nLembrete do maracujá.\n\nAna mora em Olinda ^c-1a2b3c\n";
+        let gone = vec!["Lembrete do maracujá.".to_owned()];
+        assert_eq!(
+            without_paragraphs(base, &gone),
+            "# Ana\n\nAna mora em Olinda ^c-1a2b3c\n"
+        );
+        // CRLF, at the end, with no line end after it
+        assert_eq!(
+            without_paragraphs("# Ana\r\n\r\nLembrete do maracujá.\r\n", &gone),
+            "# Ana\r\n\r\n"
+        );
+        assert_eq!(
+            without_paragraphs("# Ana\n\nLembrete do maracujá.", &gone),
+            "# Ana\n\n"
+        );
+        // every copy, never a piece of another line
+        assert_eq!(
+            without_paragraphs(
+                "Lembrete do maracujá.\nVer: Lembrete do maracujá.\nLembrete do maracujá.\n",
+                &gone
+            ),
+            "Ver: Lembrete do maracujá.\n"
+        );
+        assert_eq!(
+            without_paragraphs("Lembrete do maracujá. E mais.\n", &gone),
+            "Lembrete do maracujá. E mais.\n"
+        );
+        // a paragraph of two lines; an empty one changes nothing
+        let two = vec!["linha um\nlinha dois".to_owned(), "  ".to_owned()];
+        assert_eq!(
+            without_paragraphs("a\n\nlinha um\nlinha dois\n\nb\n", &two),
+            "a\n\nb\n"
+        );
     }
 }

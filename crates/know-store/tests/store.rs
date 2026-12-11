@@ -26,15 +26,15 @@ fn folder_0700_files_0600_and_migrations_once() {
         let p = std::path::PathBuf::from(format!("{}{f}", db.display()));
         assert_eq!(mode(&p), 0o600, "{}", p.display());
     }
-    assert_eq!(s.schema_version().unwrap(), 8);
+    assert_eq!(s.schema_version().unwrap(), 9);
     drop(s);
     let s = Store::open(&db).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 8);
+    assert_eq!(s.schema_version().unwrap(), 9);
     let n: i64 = s
         .conn()
         .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 8);
+    assert_eq!(n, 9);
     let sd: i64 = s
         .conn()
         .query_row("PRAGMA secure_delete", [], |r| r.get(0))
@@ -297,7 +297,7 @@ fn a_schema_1_database_is_migrated_in_place() {
         .unwrap();
     }
     let mut s = Store::open(&db).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 8);
+    assert_eq!(s.schema_version().unwrap(), 9);
     let f = ScopeFilter::person(vec![Scope::Personal]);
     assert_eq!(
         s.search_entities("perativ", &f, 5).unwrap()[0].entity_id,
