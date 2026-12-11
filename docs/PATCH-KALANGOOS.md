@@ -10,7 +10,8 @@ portão de arquivos de partida).
 **O item 3 e a prova na VM estão FEITOS** pelo https://github.com/kalangoos/kalangoos/pull/77 (mescla `b8b1de1`, 11/12):
 o Mind entra na ISO num commit fixo (`MIND_REF` 8f47ad4 no `release.yml`), com os três programas em `/usr/bin`, as
 unidades deste repositório em `/usr/lib/systemd/user/` e o soquete ligado só nas contas de gente. Na VM (kernel
-7.3.4-kalango, eBPF LSM ativo) passaram 70 conferências, 35 delas do Mind: o serviço só liga pelo soquete (parado até o
+7.3.4-kalango, eBPF LSM ativo; a execução 48712044406 da esteira da release, no c26fbef, citada na descrição do #77, com `imagem/testar-iso.sh instalar`) passaram 70
+conferências, 35 delas do Mind: o serviço só liga pelo soquete (parado até o
 primeiro pedido, em `app.slice`, com os limites valendo no kernel); um agente não lê o código de confirmação nem o
 banco, não alcança o serviço e não grava nas pastas do banco e do código; o item segue pendente até a pessoa o
 confirmar com o código; e o portal e o app abrem (`docs/ISO-CONTEUDO.md` do KalangoOS, seção 6.2).

@@ -764,7 +764,7 @@ https://github.com/kalangoos/kalangoos/pull/70 (mescla `0ab9a2b`) e https://gith
 | achar no `kalangod` uma ferramenta que confirme | não existe; as `conhecimento.*` (P2) não terão `confirmar` | `kalangod_exposes_no_path_for_an_agent_to_confirm_the_mind` |
 
 **Provado numa VM** pelo #77 do KalangoOS (`b8b1de1`, 11/12): kernel 7.3.4-kalango com eBPF LSM, o
-`/run/user/UID/kalango/mind-confirm` de verdade e o Mind real criando o código. Das 70 conferências, 35 são do Mind:
+`/run/user/UID/kalango/mind-confirm` de verdade e o Mind real criando o código. Das 70 conferências (a execução 48712044406 da esteira da release, no c26fbef, citada na descrição do #77), 35 são do Mind:
 - o serviço só sobe pelo soquete;
 - pelo `kalangod`, `arquivos.ler` e `tarefas.executar` não leem o código;
 - a linha de comando não abre o banco nem alcança o serviço;
