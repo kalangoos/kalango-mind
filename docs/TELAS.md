@@ -343,8 +343,9 @@ Duas fontes de captura, a mesma comparação:
    diferirem mais de **12/255** em algum canal, ou se algum bloco de 32 × 32 px passar de **8 %**. O canvas do
    grafo não tem tolerância própria: o cofre de teste tem outros nós que o mock do design (outros nomes, outra
    vizinhança), e as posições saem do layout de forças, que é determinístico (mesma semente, mesma ordem), mas não
-   têm por que cair nas do mock. Por isso as telas com grafo ficam nos limites gerais de `tests/pixel.toml`, com a
-   nota "com o grafo (N7)". O que é conferido no canvas:
+   têm por que cair nas do mock. Por isso as telas com grafo têm limites próprios na seção `[frozen]` de
+   `crates/know-app/tests/pixel.toml` (o medido com uma pequena folga), cada uma com a nota "com o grafo (N7)", e não os
+   limites gerais. O que é conferido no canvas:
    - os controles (zoom, foco, legenda, minimapa, "Legenda") ficam a ±1 px dos lados do canvas do design;
    - os nós desenhados em cheio ficam inteiros dentro do canvas, sem sobrepor outro nó e sem ficar sob um controle;
    - o foco do Explorador está entre eles, e o botão "Sair do foco" aparece em toda largura.
@@ -511,7 +512,11 @@ código, saiu daqui):
   vizinhos já estavam em cheio) ou quando os filtros escondem tudo o que veio. Enquanto a expansão de um nó não volta,
   outro pedido para o mesmo nó não é mandado. A lista de vizinhos tem uma linha por vizinho, com as ligações juntas
   ("→ liga a, ← responsável"). Arrastar um nó enquanto o layout roda segura o nó ali, e o resto se
-  acomoda em volta.
+  acomoda em volta; um filtro ou uma expansão nesse meio tempo segura só os nós arrastados, e o resto segue o layout.
+  Ao andar pelo teclado, o nó escolhido vem para a parte do canvas que a lista de vizinhos aberta deixa livre. O
+  canvas é um grupo para o leitor de tela (o nome dele diz a vizinhança e a escolha), e cada escolha nova é dita na hora.
+- O clique pega o nó que está desenhado por cima: a escolha, os vizinhos em cheio e só então o contexto esmaecido
+  (abaixo de 45%, só o ponto dele). Um clique no minimapa não chega aos nós de baixo dele.
 - As palavras das arestas: as do "Por quê" (o número do passo) aparecem sempre, por cima dos nós, sobre a aresta ou
   logo ao lado dela com um traço. As da vizinhança em cheio procuram um lugar livre ao longo da aresta ou ao lado; as
   do contexto esmaecido só aparecem no meio da aresta, quando há espaço.
@@ -519,13 +524,16 @@ código, saiu daqui):
   notas, que não têm confiança própria, e o número da ligação que chegou a cada um repetia o mesmo 0,80 em todas as
   notas. Ele só aparece numa hipótese, onde diz quão firme é a ligação.
 - No "Por quê" não há inspetor: o nó escolhido aparece embaixo à esquerda com "Abrir detalhe". A lista de vizinhos
-  tem "Trazer os vizinhos" e "Abrir detalhe", e o botão dela fica também no "Por quê" estreito.
+  tem "Trazer os vizinhos" e "Abrir detalhe", e o botão dela fica também no "Por quê" estreito. Com a lista aberta, outra
+  crença no "Por quê" troca as linhas dela. No "Por quê" largo, um número de passo clicado no grafo traz o cartão desse
+  passo para a vista e o contorna por um instante (no estreito, ele mostra o passo, como no desenho).
 - **Sem desenho (dívida com o FigCraft)**: estas peças do grafo não estão em nenhum ouro e foram feitas com as peças
   vizinhas do próprio desenho (a superfície flutuante, os botões pequenos):
   - o botão e o painel da lista de vizinhos (a alternativa ao canvas para o teclado e o leitor de tela);
   - o cartão do nó escolhido com "Abrir detalhe" no "Por quê";
   - a barra de foco no Explorador de 480 px (o nome e "Sair do foco": sem ela não há volta aos resultados);
-  - o traço que liga um número de passo à sua aresta.
+  - o traço que liga um número de passo à sua aresta;
+  - o contorno do cartão do passo clicado no "Por quê" largo.
 
   Precisam ser desenhadas no FigCraft e virar ouro antes de mudar.
 - Arestas nos dois sentidos entre os mesmos nós (A → B e B → A) ficam em curvas de lados opostos, e as que dizem a

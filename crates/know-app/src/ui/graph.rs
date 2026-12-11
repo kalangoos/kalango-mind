@@ -499,14 +499,32 @@ impl Scene {
         Rect::around(self.pos[i], (w * k, h * k))
     }
 
-    /// The nodes' sizes as drawn, for a click or a hover.
-    fn drawn_sizes(&self) -> Vec<P> {
-        (0..self.looks.len())
+    /// The node under the canvas point `at`, as drawn: the selected one on top, then the nodes drawn in full,
+    /// then the faded context (its dot only, when far out). Nothing over the minimap, which is drawn over them.
+    fn node_at(&self, at: P, (w, h): (f64, f64)) -> Option<usize> {
+        if self.minimap_area(w, h).is_some_and(|m| m.contains(at)) {
+            return None;
+        }
+        let far = |i: usize| self.faded.get(i).copied().unwrap_or(false);
+        let dots = self.camera.zoom < NAMES_FROM;
+        let rects: Vec<Rect> = (0..self.pos.len())
             .map(|i| {
-                let r = self.node_rect(i);
-                (r.w, r.h)
+                if far(i) && dots {
+                    let r = self.looks[i].d / 2.0 + 3.0;
+                    Rect::around(self.pos[i], (2.0 * r, 2.0 * r))
+                } else {
+                    self.node_rect(i)
+                }
             })
-            .collect()
+            .collect();
+        // `draw_nodes`' layers: the faded ones, the rest, the ones drawn larger than the zoom, the selection
+        let layer = |i: usize| match (far(i), self.node_scale(i) > 1.0) {
+            (true, _) => 0,
+            (false, false) => 1,
+            (false, true) => 2,
+        };
+        let order = gm::top_down(self.pos.len(), self.selected, layer);
+        gm::hit_first(&rects, order, self.camera.to_world(at))
     }
 
     fn recompute_faded(&mut self) {
@@ -1449,7 +1467,9 @@ mod imp {
         type ParentType = gtk::Widget;
 
         fn class_init(klass: &mut Self::Class) {
-            klass.set_accessible_role(gtk::AccessibleRole::Application);
+            // a group the reader names and describes (its label says the graph and the selection), not an
+            // "application" that would take the reader's own keys away
+            klass.set_accessible_role(gtk::AccessibleRole::Group);
         }
     }
 
@@ -1499,6 +1519,26 @@ mod imp {
 glib::wrapper! {
     pub struct Canvas(ObjectSubclass<imp::Canvas>)
         @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+/// The reader's words for the selected node: its name, kind, state and edges.
+fn selected_words(sc: &Scene) -> Option<String> {
+    let i = sc.selected?;
+    let n = sc.graph.nodes.get(i)?;
+    Some(trf(
+        "Selected: {name} ({kind}, {state}), {edges} edges.",
+        &[
+            ("name", n.name.clone()),
+            ("kind", n.group.label().to_owned()),
+            (
+                "state",
+                n.state
+                    .as_ref()
+                    .map_or_else(|| tr("no state").to_owned(), Status::label),
+            ),
+            ("edges", sc.graph.edges_of(i).len().to_string()),
+        ],
+    ))
 }
 
 impl Canvas {
@@ -1617,8 +1657,7 @@ impl Canvas {
         drag.connect_drag_begin(move |_, x, y| {
             let Some(me) = me.upgrade() else { return };
             let sc = me.imp().scene.borrow();
-            let w = sc.camera.to_world((x, y));
-            let node = gm::hit(&sc.pos, &sc.drawn_sizes(), w, sc.selected);
+            let node = sc.node_at((x, y), me.size());
             let start = node.map_or((x, y), |i| sc.pos[i]);
             let cam = sc.camera;
             drop(sc);
@@ -1682,7 +1721,7 @@ impl Canvas {
                 .iter()
                 .find(|(r, _, _)| r.contains(w))
                 .map(|_| usize::MAX)
-                .or_else(|| gm::hit(&sc.pos, &sc.drawn_sizes(), w, sc.selected));
+                .or_else(|| sc.node_at((x, y), me.size()));
             drop(sc);
             me.set_cursor_from_name(Some(if over.is_some() { "pointer" } else { "default" }));
         });
@@ -1755,7 +1794,7 @@ impl Canvas {
             .map(|(_, k, _)| *k);
         let node = step
             .is_none()
-            .then(|| gm::hit(&sc.pos, &sc.drawn_sizes(), w, sc.selected))
+            .then(|| sc.node_at(at, self.size()))
             .flatten();
         let ask = node.and_then(|i| sc.graph.ask(i));
         drop(sc);
@@ -1853,6 +1892,11 @@ impl Canvas {
         self.queue_draw();
         self.announce();
         if let (true, Some(id)) = (user, id) {
+            // the label changed, but a reader only says it on focus: the new selection is said now
+            if let Some(words) = selected_words(&self.imp().scene.borrow()) {
+                self.upcast_ref::<gtk::Accessible>()
+                    .announce(&words, gtk::AccessibleAnnouncementPriority::Medium);
+            }
             self.emit(GraphEvent::Selected(id));
         }
     }
@@ -1862,8 +1906,11 @@ impl Canvas {
         let (w, h) = self.size();
         let mut sc = self.imp().scene.borrow_mut();
         let r = sc.screen_rect(i);
-        let area = sc.fit_area(w, h);
-        if r.x >= area.x
+        let covers = self.covers();
+        let area = gm::free_area(sc.fit_area(w, h), &covers);
+        let hidden = covers.iter().any(|c| c.intersects(&r));
+        if !hidden
+            && r.x >= area.x
             && r.y >= area.y
             && r.x + r.w <= area.x + area.w
             && r.y + r.h <= area.y + area.h
@@ -1894,23 +1941,9 @@ impl Canvas {
         );
         text.push(' ');
         text.push_str(&walk_words(&sc.graph));
-        if let Some(i) = sc.selected {
-            let n = &sc.graph.nodes[i];
+        if let Some(words) = selected_words(&sc) {
             text.push(' ');
-            text.push_str(&trf(
-                "Selected: {name} ({kind}, {state}), {edges} edges.",
-                &[
-                    ("name", n.name.clone()),
-                    ("kind", n.group.label().to_owned()),
-                    (
-                        "state",
-                        n.state
-                            .as_ref()
-                            .map_or_else(|| tr("no state").to_owned(), Status::label),
-                    ),
-                    ("edges", sc.graph.edges_of(i).len().to_string()),
-                ],
-            ));
+            text.push_str(&words);
         }
         drop(sc);
         self.update_property(&[
@@ -2862,11 +2895,17 @@ impl GraphView {
             sc.graph = graph;
             (places.clone(), moved)
         };
+        // the nodes on screen stay put; while the layout still runs their places are halfway, so they only seed the
+        // new one (the nodes the person dragged stay anyway)
         let hold: HashSet<usize> = {
             let sc = self.canvas.imp().scene.borrow();
-            (0..sc.graph.nodes.len())
-                .filter(|&i| kept.contains_key(&sc.graph.nodes[i].id))
-                .collect()
+            if sc.layout_running {
+                HashSet::new()
+            } else {
+                (0..sc.graph.nodes.len())
+                    .filter(|&i| kept.contains_key(&sc.graph.nodes[i].id))
+                    .collect()
+            }
         };
         self.canvas.relayout(&kept, &hold);
         self.sync_focus_bar();
@@ -2951,7 +2990,12 @@ impl GraphView {
                 .zip(&sc.pos)
                 .map(|(n, p)| (n.id.clone(), *p))
                 .collect();
-            let hold: HashSet<usize> = (0..sc.graph.nodes.len()).collect();
+            // as in `set_filter`: a layout still running is not frozen halfway
+            let hold: HashSet<usize> = if sc.layout_running {
+                HashSet::new()
+            } else {
+                (0..sc.graph.nodes.len()).collect()
+            };
             self.full.borrow_mut().merge(hood, i);
             // the filtered graph keeps its order: the page only appends to it, so the old nodes keep their words
             let before = std::mem::replace(&mut sc.graph, self.shown());
@@ -3024,6 +3068,10 @@ impl GraphView {
         self.show_status(None);
         self.canvas.relayout(&HashMap::new(), &HashSet::new());
         self.place_overlays();
+        // the page moved to another belief: an open list names the new graph's nodes
+        if self.list_panel.is_visible() {
+            self.render_list();
+        }
     }
 
     /// The narrow "Why" page's current step (from 0); `None` shows the whole path alike.

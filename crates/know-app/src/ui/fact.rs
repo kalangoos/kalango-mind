@@ -54,6 +54,7 @@ pub const CSS: &str = r#"
 .tl-row.current, .tl-cell.current { background: @k_raised; }
 .why-q { background: @k_surface2; border-radius: 6px; min-width: 32px; min-height: 32px; }
 .why-pager-step { min-width: 30px; min-height: 30px; padding: 0; border-radius: 6px; background: @k_control; background-image: none; border: none; box-shadow: none; color: @k_text2; }
+.why-step-picked { outline: 1px solid @k_accent; outline-offset: 3px; border-radius: 8px; }
 .why-step { background: @k_accent; color: @k_bg; border-radius: 9px; min-width: 18px; min-height: 18px; font-size: 10px; font-weight: 700; }
 .ev-quote { background: @k_bg; border: 1px solid @k_border; border-radius: 4px; padding: 8px 10px; }
 .card.ev-tainted { border-color: alpha(@k_coral, 0.7); }
@@ -88,6 +89,9 @@ pub struct FactPage {
     which: Which,
     root: gtk::Box,
     body: gtk::Box,
+    scroll: gtk::ScrolledWindow,
+    /// Wide "Why": the step cards, for a step picked on the graph (brought into view and marked).
+    step_cards: RefCell<Vec<gtk::Box>>,
     /// Under the scrolled body, always in view: the narrow "Why" page's "Passo k de N" (the design's foot).
     footer: gtk::Box,
     ctx: Rc<Ctx>,
@@ -149,6 +153,8 @@ impl FactPage {
             which,
             root,
             body,
+            scroll,
+            step_cards: RefCell::new(Vec::new()),
             footer,
             ctx,
             layout: Cell::new(Layout::Wide),
@@ -705,6 +711,30 @@ impl FactPage {
     }
 
     /// Asks the belief's neighbourhood (1 hop around both of its ends) once per fact.
+    /// Wide "Why": the step `k` picked on the graph scrolls into view, marked for a moment.
+    fn point_at_step(&self, k: usize) {
+        let Some(card) = self.step_cards.borrow().get(k).cloned() else {
+            return;
+        };
+        if let Some(b) = card.compute_bounds(&self.body) {
+            let adj = self.scroll.vadjustment();
+            let (top, bottom) = (b.y() as f64, (b.y() + b.height()) as f64);
+            let (at, page) = (adj.value(), adj.page_size());
+            if top < at || bottom > at + page {
+                adj.set_value(
+                    (top - 12.0).clamp(adj.lower(), (adj.upper() - page).max(adj.lower())),
+                );
+            }
+        }
+        card.add_css_class("why-step-picked");
+        let gone = card.downgrade();
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1600), move || {
+            if let Some(c) = gone.upgrade() {
+                c.remove_css_class("why-step-picked");
+            }
+        });
+    }
+
     fn ask_graph(&self, a: &AssertionView) {
         let Some(g) = &self.graph else { return };
         *self.steps.borrow_mut() = Self::why_steps(a);
@@ -737,10 +767,12 @@ impl FactPage {
                 });
             }
             GraphEvent::Step(k) => {
-                // a step pill picked: the narrow page shows that step's card
+                // a step pill picked: the narrow page shows that step's card; the wide one brings it into view
                 if self.layout.get() == Layout::Narrow {
                     self.step.set(k);
                     self.render();
+                } else {
+                    self.point_at_step(k);
                 }
             }
             GraphEvent::Selected(_) | GraphEvent::Leave => {}
@@ -838,6 +870,7 @@ impl FactPage {
         }
         let mut cards: Vec<gtk::Box> = Vec::new();
         self.names.borrow_mut().clear();
+        self.step_cards.borrow_mut().clear();
         let mut n = 0;
         for e in &a.evidence_detail {
             n += 1;
@@ -966,6 +999,7 @@ impl FactPage {
             self.footer.append(&pager);
             self.footer.set_visible(true);
         } else if !cards.is_empty() {
+            *self.step_cards.borrow_mut() = cards.clone();
             let steps = widgets::flow(280, 10);
             steps.set_homogeneous(false);
             for c in &cards {

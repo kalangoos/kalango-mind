@@ -787,16 +787,45 @@ pub fn label_place(
     best.map_or((mid, mid, 0), |(cost, at, on)| (at, on, cost))
 }
 
-/// The node under `p` (world units): the last drawn wins (they are drawn in index order, the selection last).
-pub fn hit(pos: &[P], sizes: &[P], p: P, on_top: Option<usize>) -> Option<usize> {
-    if let Some(t) = on_top {
-        if t < pos.len() && Rect::around(pos[t], sizes[t]).contains(p) {
-            return Some(t);
+/// `area` less the tall panels over its sides (the neighbour list): what stays in view of a node brought to it.
+/// Short covers (buttons, the focus bar) do not shrink it; a panel that would leave too little is ignored.
+pub fn free_area(area: Rect, covers: &[Rect]) -> Rect {
+    let mut out = area;
+    for c in covers
+        .iter()
+        .filter(|c| c.h >= area.h * 0.6 && c.intersects(&area))
+    {
+        let (left, right) = (out.x, out.x + out.w);
+        let (l, r) = if c.x + c.w / 2.0 > area.x + area.w / 2.0 {
+            (left, right.min(c.x - 8.0))
+        } else {
+            (left.max(c.x + c.w + 8.0), right)
+        };
+        if r - l >= 120.0 {
+            out.x = l;
+            out.w = r - l;
         }
     }
-    (0..pos.len())
-        .rev()
-        .find(|&i| Rect::around(pos[i], sizes[i]).contains(p))
+    out
+}
+
+/// The nodes from the top of the drawing down: the selected one, then by layer (the higher drawn later, over the
+/// lower) and, in a layer, the last drawn first.
+pub fn top_down(n: usize, selected: Option<usize>, layer: impl Fn(usize) -> u8) -> Vec<usize> {
+    let mut rest: Vec<usize> = (0..n).filter(|&i| Some(i) != selected).collect();
+    rest.sort_by_key(|&i| std::cmp::Reverse((layer(i), i)));
+    selected
+        .filter(|&s| s < n)
+        .into_iter()
+        .chain(rest)
+        .collect()
+}
+
+/// The node under `p` (world units): the first of `order` (the drawing's order from the top) whose rect holds it.
+pub fn hit_first(rects: &[Rect], order: impl IntoIterator<Item = usize>, p: P) -> Option<usize> {
+    order
+        .into_iter()
+        .find(|&i| rects.get(i).is_some_and(|r| r.contains(p)))
 }
 
 /// What an expansion changed on screen.
@@ -1999,8 +2028,54 @@ mod tests {
     fn hits_curves_and_arrow_keys() {
         let pos = vec![(0.0, 0.0), (200.0, 0.0), (0.0, 200.0), (190.0, -150.0)];
         let sizes = vec![(100.0, 33.0); 4];
-        assert_eq!(hit(&pos, &sizes, (40.0, 10.0), None), Some(0));
-        assert_eq!(hit(&pos, &sizes, (100.0, 100.0), None), None);
+        let rects: Vec<Rect> = pos
+            .iter()
+            .zip(&sizes)
+            .map(|(p, s)| Rect::around(*p, *s))
+            .collect();
+        assert_eq!(hit_first(&rects, 0..4, (40.0, 10.0)), Some(0));
+        assert_eq!(hit_first(&rects, 0..4, (100.0, 100.0)), None);
+        // a tall panel on the right takes its width out of the area; a button does not
+        let area = Rect {
+            x: 14.0,
+            y: 14.0,
+            w: 800.0,
+            h: 500.0,
+        };
+        let list = Rect {
+            x: 534.0,
+            y: 0.0,
+            w: 280.0,
+            h: 528.0,
+        };
+        let button = Rect {
+            x: 770.0,
+            y: 20.0,
+            w: 32.0,
+            h: 32.0,
+        };
+        let free = free_area(area, &[list, button]);
+        assert_eq!((free.x, free.w), (14.0, 512.0));
+        assert_eq!(free_area(area, &[button]).w, 800.0);
+        // the drawing from the top: the selection, the larger layer, then the faded one under all, the later first
+        let layer = |i: usize| [0u8, 1, 2, 0, 1][i];
+        assert_eq!(top_down(5, Some(3), layer), vec![3, 2, 4, 1, 0]);
+        assert_eq!(top_down(3, None, |_| 1), vec![2, 1, 0]);
+        // a neighbour's edge over a faded context node: the neighbour (drawn over it) takes the click, though the
+        // faded one has the higher index
+        let near_and_far = vec![
+            Rect::around((0.0, 0.0), (100.0, 33.0)),
+            Rect::around((60.0, 0.0), (100.0, 33.0)),
+        ];
+        let order = top_down(2, None, |i| if i == 1 { 0 } else { 2 });
+        assert_eq!(hit_first(&near_and_far, order, (40.0, 0.0)), Some(0));
+        // two nodes over each other: the order (the drawing's, from the top) decides, not the index
+        let over = vec![
+            Rect::around((0.0, 0.0), (100.0, 33.0)),
+            Rect::around((30.0, 0.0), (100.0, 33.0)),
+        ];
+        assert_eq!(hit_first(&over, [0, 1], (40.0, 0.0)), Some(0));
+        assert_eq!(hit_first(&over, [1, 0], (40.0, 0.0)), Some(1));
         // right of the first: the one straight to the right, not the one up and right
         let all = |_| true;
         assert_eq!(step_towards(&pos, 0, (1.0, 0.0), &all), Some(1));

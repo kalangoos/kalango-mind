@@ -719,7 +719,8 @@ referência (**medido**); larga, estreita e clara.
 forças numa thread com teto de 300 passos e Barnes-Hut a partir de 300 nós, nível de detalhe por zoom, teclado e lista
 dos vizinhos) e serve o Explorador e o "Por quê"; o serviço dá a vizinhança (`neighbors`, até 500 nós por página, com
 filtros de tipo de aresta, estado e confiança na própria caminhada). Medido
-no Xvfb, sem GPU: 500 nós com o `snapshot` abaixo de 3 ms por quadro e o layout em 0,3 s na thread (`DESEMPENHO.md`).
+no Xvfb, sem GPU: 500 nós com o `snapshot` abaixo de 3 ms por quadro e o layout na thread em 0,27 a 0,29 s sozinho,
+ou em 0,8 a 1,0 s quando anima na tela, quadro a quadro (`DESEMPENHO.md`).
 Falta medir os 60 qps com 2 mil nós na máquina de referência, com GPU.
 
 ### P7 — Comunidades e perguntas globais
