@@ -161,6 +161,9 @@ pub struct NeighborPage {
     pub total_capped: bool,
     /// Edges of this page left out by `max_edges`.
     pub edges_cut: usize,
+    /// The read ceiling (`SCAN_CAP`) stopped the walk inside a layer: edges among the nodes found may be missing,
+    /// and `edges_cut` does not count them.
+    pub edges_unread: bool,
     /// The offset of the next page, when there is one.
     pub next_offset: Option<usize>,
     /// Entities the caller may see in the whole database ("8 de 1 284 nós").
@@ -212,11 +215,12 @@ impl Visible {
     }
 }
 
-/// What the walk has read: the edges already seen (each is read once) and how many.
+/// What the walk has read: the edges already seen (each is read once) and how many, up to `cap`.
 #[derive(Default)]
 struct Scan {
     seen: HashSet<String>,
     scanned: usize,
+    cap: usize,
     capped: bool,
 }
 
@@ -340,7 +344,7 @@ impl Store {
                         continue;
                     }
                     scan.scanned += 1;
-                    if scan.scanned > SCAN_CAP {
+                    if scan.scanned > scan.cap {
                         scan.capped = true;
                         return Ok(out);
                     }
@@ -370,6 +374,17 @@ impl Store {
         start: &[String],
         q: &NeighborQuery,
         filter: &ScopeFilter,
+    ) -> Result<NeighborPage> {
+        self.walk_neighbors(start, q, filter, SCAN_CAP)
+    }
+
+    /// `neighbors`, reading at most `read_cap` edges.
+    fn walk_neighbors(
+        &self,
+        start: &[String],
+        q: &NeighborQuery,
+        filter: &ScopeFilter,
+        read_cap: usize,
     ) -> Result<NeighborPage> {
         let hops = q.hops.clamp(1, MAX_HOPS);
         let limit = q.limit.clamp(1, MAX_NODES);
@@ -415,7 +430,10 @@ impl Store {
             return Ok(page);
         }
 
-        let mut scan = Scan::default();
+        let mut scan = Scan {
+            cap: read_cap,
+            ..Scan::default()
+        };
         let only = EdgeFilter::of(q);
         let mut edges: Vec<GraphEdge> = Vec::new();
         let mut frontier: Vec<String> = page.start.clone();
@@ -526,6 +544,7 @@ impl Store {
 
         page.total = nodes.len();
         page.total_capped = scan.capped || full;
+        page.edges_unread = scan.capped;
         let end = (offset + limit).min(nodes.len());
         if offset < end {
             // the edges of this page: inside the prefix up to the page's end, touching the page
@@ -618,5 +637,67 @@ mod tests {
             1,
         );
         assert!(p.contains("assertions_scope_key"), "{p}");
+    }
+
+    #[test]
+    fn a_walk_stopped_by_the_read_ceiling_says_its_edges_are_incomplete() {
+        use know_core::model::{NewAssertion, NewEntity, Object, Predicate};
+        use know_core::{AssertionKind, Scope, Unconfirmed, Validity};
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = Store::open(&dir.path().join("k.db")).unwrap();
+        let ent = |name: String| NewEntity {
+            kind: "pessoa".into(),
+            name,
+            aliases: vec![],
+            scope: Scope::Personal,
+            sensitivity: Sensitivity::Common,
+            taint: Taint::NONE,
+            prov_rank: 1,
+        };
+        let link = |from: &str, to: &str| NewAssertion {
+            subject_id: from.into(),
+            predicate: Predicate::WorksOn,
+            label: None,
+            object: Object::Entity(to.into()),
+            text: format!("{from} → {to}"),
+            status: Unconfirmed::Fact,
+            kind: AssertionKind::Fact,
+            validity: Validity::recorded_now(),
+            scope: Scope::Personal,
+            sensitivity: Sensitivity::Common,
+            taint: Taint::NONE,
+        };
+        // a hub with 10 neighbours, and an edge between two of them
+        st.tx(|tx| {
+            tx.upsert_entity("ent-hub", &ent("Hub".into()))?;
+            for i in 0..10 {
+                let id = format!("ent-{i:02}");
+                tx.upsert_entity(&id, &ent(format!("N{i:02}")))?;
+                tx.insert_assertion(&link("ent-hub", &id), &[], &[])?;
+            }
+            tx.insert_assertion(&link("ent-00", "ent-01"), &[], &[])?;
+            Ok(())
+        })
+        .unwrap();
+        let filter = ScopeFilter::person(st.all_scopes().unwrap());
+        let q = NeighborQuery {
+            hops: 1,
+            limit: 50,
+            max_edges: 2_000,
+            ..Default::default()
+        };
+        let start = ["ent-hub".to_owned()];
+        // the whole walk reads 11 edges: under that ceiling, the page says so
+        let all = st.walk_neighbors(&start, &q, &filter, 100).unwrap();
+        assert!(!all.edges_unread && !all.total_capped);
+        assert_eq!(all.edges.len(), 11);
+        let cut = st.walk_neighbors(&start, &q, &filter, 5).unwrap();
+        assert!(
+            cut.edges_unread,
+            "the ceiling stopped the walk inside the first layer"
+        );
+        assert!(cut.total_capped);
+        assert!(cut.edges.len() < 11);
+        assert_eq!(cut.edges_cut, 0, "the page's own ceiling cut nothing");
     }
 }

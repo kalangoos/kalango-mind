@@ -469,6 +469,7 @@ pub fn neighbors_json(
         "total": p.total,
         "total_aproximado": p.total_capped,
         "arestas_cortadas": p.edges_cut,
+        "arestas_incompletas": p.edges_unread,
         "proximo": p.next_offset,
         "total_nos": p.graph_total,
     })

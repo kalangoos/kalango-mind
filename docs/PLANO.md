@@ -1,8 +1,9 @@
 # Kalango Mind — plano
 
-Estado (2026-12-10): **P0 e P1 feitas** (seção 18; a P1 com uma pendência, o Obsidian real), P6 parcial no ramo `mind-app`, P2 a P5
-e P7 não começadas. O que vai além da P1 é o que o código **será escrito para fazer**. A seção 19 lista o que não foi
-verificado; leia-a antes de confiar em qualquer número ou promessa daqui. A compatibilidade com o Obsidian tem documento próprio: [`OBSIDIAN.md`](OBSIDIAN.md).
+Estado (2026-12-11): **P0 e P1 feitas** (seção 18; a P1 com uma pendência, o Obsidian real), P6 parcial no ramo
+`mind-app`, P2 a P5 e P7 não começadas. O que vai além da P1 é o que o código **será escrito para fazer**. A seção 19
+lista o que não foi verificado; leia-a antes de confiar em qualquer número ou promessa daqui. A compatibilidade com o
+Obsidian tem documento próprio: [`OBSIDIAN.md`](OBSIDIAN.md).
 
 Fontes lidas (2026-11-25): os README e a documentação pública de getzep/graphiti (`b8ea9c5`), obra/knowledge-graph
 (`1d2481e`, README, `package.json`, lista de `src/`), microsoft/graphrag (`bc7c828`, README, `docs/query/overview.md`,
@@ -716,12 +717,13 @@ dentro do orçamento; nenhuma regressão na suíte de segurança. Se não ganhar
 detalhe por zoom, molas do `kalango-movimento`); integrações com o shell (seção 13, item 14).
 **Saída**: telas comparadas lado a lado com o FigCraft, ampliadas; grafo a 60 qps com 2 mil nós visíveis na máquina de
 referência (**medido**); larga, estreita e clara.
-**Estado (2026-12-10)**: o widget do grafo está feito (`know-app/src/ui/graph.rs`: GSK pelo `snapshot`, layout de
+**Estado (2026-12-11)**: o widget do grafo está feito (`know-app/src/ui/graph.rs`: GSK pelo `snapshot`, layout de
 forças numa thread com teto de 300 passos e Barnes-Hut a partir de 300 nós, nível de detalhe por zoom, teclado e lista
 dos vizinhos) e serve o Explorador e o "Por quê"; o serviço dá a vizinhança (`neighbors`, até 500 nós por página, com
 filtros de tipo de aresta, estado e confiança na própria caminhada). Medido
-no Xvfb, sem GPU: 500 nós com o `snapshot` abaixo de 3 ms por quadro e o layout na thread em 0,27 a 0,29 s sozinho,
-ou em 0,8 a 1,0 s quando anima na tela, quadro a quadro (`DESEMPENHO.md`).
+no Xvfb, sem GPU: 500 nós com o `snapshot` abaixo de 3 ms por quadro e o layout na thread em 0,26 a 0,29 s sozinho,
+ou em 0,8 s quando anima na tela, quadro a quadro; mas, no Xvfb, 80 a 87 % dos intervalos entre quadros passam de
+25 ms (p95 de 100 a 117 ms), porque o GTK rasteriza por software (`DESEMPENHO.md`).
 Falta medir os 60 qps com 2 mil nós na máquina de referência, com GPU.
 
 ### P7 — Comunidades e perguntas globais

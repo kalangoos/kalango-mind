@@ -33,6 +33,7 @@
  "At least {n} nodes around it; {total} in the whole graph.": "Pelo menos {n} nós em volta; {total} no grafo inteiro.",
  "{n} nodes around it; {total} in the whole graph.": "{n} nós em volta; {total} no grafo inteiro.",
  "{n} links did not come (the page's ceiling).": "{n} ligações não vieram (o teto da página).",
+ "Some links among these nodes were not read (the service's reading ceiling).": "Algumas ligações entre estes nós não foram lidas (o teto de leitura do serviço).",
  "{shown} of its {n} links are in the graph.": "{shown} das suas {n} ligações estão no grafo.",
  "{n} links": "{n} ligações",
  "Previous step": "Passo anterior",

@@ -160,6 +160,8 @@ pub struct Hood {
     pub total: u64,
     pub approx: bool,
     pub edges_cut: u64,
+    /// The service's read ceiling stopped the walk: links among these nodes may be missing (not in `edges_cut`).
+    pub edges_unread: bool,
     /// The offset of the next page, when there is one.
     pub next: Option<u64>,
     /// Nodes the caller sees in the whole database (the design's "de 1 284 nós").
@@ -245,6 +247,10 @@ pub fn parse_hood(v: &serde_json::Value) -> Result<Hood, String> {
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
         edges_cut: u("arestas_cortadas"),
+        edges_unread: v
+            .get("arestas_incompletas")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false),
         next: v.get("proximo").and_then(|x| x.as_u64()),
         graph_total: u("total_nos"),
     })
@@ -298,6 +304,8 @@ pub struct Graph {
     pub graph_total: u64,
     /// Edges the pages left out (the page's ceiling of edges).
     pub edges_cut: u64,
+    /// A page whose walk the service's read ceiling stopped: links among its nodes may be missing.
+    pub edges_unread: bool,
     /// The focus's walk: its hops, and the nodes in its whole neighbourhood (a floor when `around_approx`).
     pub hops: u32,
     pub around_total: u64,
@@ -349,6 +357,7 @@ impl Graph {
     /// Adds a page; a node already there keeps its place and takes the nearer hop. Returns the new nodes' indices.
     fn add(&mut self, h: Hood, base: u32) -> Vec<usize> {
         self.edges_cut += h.edges_cut;
+        self.edges_unread |= h.edges_unread;
         let mut fresh = Vec::new();
         for mut n in h.nodes {
             let hop = base + n.hop;
@@ -418,6 +427,7 @@ impl Graph {
         let mut g = Graph {
             graph_total: self.graph_total,
             edges_cut: self.edges_cut,
+            edges_unread: self.edges_unread,
             hops: self.hops,
             around_total: self.around_total,
             around_approx: self.around_approx,
@@ -785,6 +795,23 @@ pub fn label_place(
     }
     let mid = curve_mid(c);
     best.map_or((mid, mid, 0), |(cost, at, on)| (at, on, cost))
+}
+
+/// The share of `r` (0 to 1) under `covers` (each counted alone: the covers do not overlap each other).
+pub fn covered_share(r: &Rect, covers: &[Rect]) -> f64 {
+    let area = r.w * r.h;
+    if area <= 0.0 {
+        return 0.0;
+    }
+    let under: f64 = covers
+        .iter()
+        .map(|c| {
+            let w = (r.x + r.w).min(c.x + c.w) - r.x.max(c.x);
+            let h = (r.y + r.h).min(c.y + c.h) - r.y.max(c.y);
+            w.max(0.0) * h.max(0.0)
+        })
+        .sum();
+    (under / area).min(1.0)
 }
 
 /// `area` less the tall panels over its sides (the neighbour list): what stays in view of a node brought to it.
@@ -1536,6 +1563,21 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn a_page_the_read_ceiling_stopped_marks_the_graph_and_its_filtered_copy() {
+        let mut v = serde_json::json!({"api": 1, "alvo": "a", "inicio": ["a"], "saltos": 1, "offset": 0,
+            "limit": 50, "max_arestas": 200, "nos": [node("a", 0, "projeto")], "arestas": [], "total": 1,
+            "total_aproximado": true, "arestas_cortadas": 0, "proximo": null, "total_nos": 1284});
+        assert!(
+            !Graph::new(parse_hood(&v).unwrap()).edges_unread,
+            "absent: nothing said"
+        );
+        v["arestas_incompletas"] = serde_json::json!(true);
+        let g = Graph::new(parse_hood(&v).unwrap());
+        assert!(g.edges_unread);
+        assert!(g.filtered(|_| true).edges_unread);
+    }
+
     fn star() -> Graph {
         // a ─ b, c, d; b ─ e (hop 2); e ─ f (hop 3 after expanding e)
         Graph::new(hood(
@@ -2035,6 +2077,32 @@ mod tests {
             .collect();
         assert_eq!(hit_first(&rects, 0..4, (40.0, 10.0)), Some(0));
         assert_eq!(hit_first(&rects, 0..4, (100.0, 100.0)), None);
+        // a pill four fifths under the focus bar, and one clear of it
+        let bar = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 400.0,
+            h: 36.0,
+        };
+        let pill = Rect {
+            x: 300.0,
+            y: 4.0,
+            w: 125.0,
+            h: 26.0,
+        };
+        assert!((covered_share(&pill, &[bar]) - 0.8).abs() < 1e-9);
+        assert_eq!(
+            covered_share(
+                &Rect {
+                    x: 0.0,
+                    y: 50.0,
+                    w: 10.0,
+                    h: 10.0
+                },
+                &[bar]
+            ),
+            0.0
+        );
         // a tall panel on the right takes its width out of the area; a button does not
         let area = Rect {
             x: 14.0,

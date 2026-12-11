@@ -523,7 +523,9 @@ impl Scene {
             (false, false) => 1,
             (false, true) => 2,
         };
-        let order = gm::top_down(self.pos.len(), self.selected, layer);
+        let order = gm::top_down(self.pos.len(), self.selected, layer)
+            .into_iter()
+            .filter(|&i| !self.tucked(i));
         gm::hit_first(&rects, order, self.camera.to_world(at))
     }
 
@@ -643,6 +645,14 @@ impl Scene {
     /// A node's place on the screen (relative to the canvas).
     fn screen_rect(&self, i: usize) -> Rect {
         self.camera.rect_to_screen(&self.node_rect(i))
+    }
+
+    /// A faded context node mostly under what floats over the canvas (focus bar, zoom, list, minimap): not drawn
+    /// and not clicked, so no cut end of it shows past the float's edge. The selection is always drawn.
+    fn tucked(&self, i: usize) -> bool {
+        self.faded.get(i).copied().unwrap_or(false)
+            && self.selected != Some(i)
+            && gm::covered_share(&self.screen_rect(i), &self.covers) > 0.5
     }
 
     fn edge_style(&self, e: usize) -> (gdk::RGBA, f64, &'static [f32], f64) {
@@ -1037,7 +1047,7 @@ impl Scene {
             if top.contains(&i) {
                 continue;
             }
-            if !self.node_rect(i).intersects(vis) {
+            if !self.node_rect(i).intersects(vis) || self.tucked(i) {
                 continue;
             }
             if self.node_scale(i) > 1.0 {
@@ -1852,12 +1862,13 @@ impl Canvas {
                 }
                 glib::Propagation::Stop
             }
+            // the keyboard's zoom keeps the chosen node where it is (the buttons zoom about the centre)
             gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => {
-                self.zoom_by(Camera::STEP, None, true);
+                self.zoom_by(Camera::STEP, self.selected_on_screen(), true);
                 glib::Propagation::Stop
             }
             gdk::Key::minus | gdk::Key::KP_Subtract => {
-                self.zoom_by(1.0 / Camera::STEP, None, true);
+                self.zoom_by(1.0 / Camera::STEP, self.selected_on_screen(), true);
                 glib::Propagation::Stop
             }
             gdk::Key::_0 | gdk::Key::KP_0 => {
@@ -1952,6 +1963,14 @@ impl Canvas {
                 "Arrows move between the nodes, Enter opens the node, Space brings its neighbours, plus and minus zoom, 0 fits the graph.",
             )),
         ]);
+    }
+
+    /// Where the chosen node is on the canvas, once the camera's easing ends (`None` without a choice).
+    fn selected_on_screen(&self) -> Option<P> {
+        let sc = self.imp().scene.borrow();
+        let i = sc.selected?;
+        let cam = sc.easing.map_or(sc.camera, |(_, to, _)| to);
+        sc.pos.get(i).map(|&p| cam.to_screen(p))
     }
 
     fn zoom_by(&self, factor: f64, at: Option<P>, eased: bool) {
@@ -3452,6 +3471,12 @@ fn walk_words(g: &Graph) -> String {
         text.push_str(&trf(
             "{n} links did not come (the page's ceiling).",
             &[("n", g.edges_cut.to_string())],
+        ));
+    }
+    if g.edges_unread {
+        text.push(' ');
+        text.push_str(tr(
+            "Some links among these nodes were not read (the service's reading ceiling).",
         ));
     }
     text

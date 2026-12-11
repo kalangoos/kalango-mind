@@ -133,22 +133,27 @@ KALANGO_MIND_GRAFO_LIMITE=500`: **500 nós e 566 arestas**. `KALANGO_MIND_GRAFO_
 `KALANGO_MIND_GRAFO_EXERCICIO=6` faz zoom e arrasto sozinho por 6 s depois do layout. Desde 11/12, a segunda
 metade é perto, em volta do zoom 1, onde os rótulos das arestas aparecem: são os quadros mais caros.
 
-| medida (500 nós, 566 arestas) | 10/12 (3 rodadas, vista inicial) | 11/12 (3 rodadas, metade perto, com rótulos) |
+| medida (500 nós, 566 arestas) | 10/12 (3 rodadas, vista inicial) | 11/12, no código do PR (3 rodadas, metade perto, com rótulos) |
 | --- | --- | --- |
-| medir os textos (thread da interface, uma vez) | 13,3–16,8 ms | 9,2–16,6 ms |
-| layout na thread (300 passos, só o fim, como nas capturas) | 274–287 ms | não medido de novo (o layout não mudou) |
-| layout animado (um quadro a cada 6 passos) | 867–1 021 ms | 806–968 ms |
-| `snapshot` do grafo por quadro, zoom e arrasto | p50 0,41 ms, p95 0,97 ms, máx. 2,86 ms (≈150 quadros) | p50 0,55–0,61 ms, p95 0,83–0,94 ms, máx. 1,18–1,29 ms (121–132 quadros) |
-| intervalo entre quadros, zoom e arrasto | p50 33 ms, p95 67–83 ms, máx. 100 ms | p50 33–50 ms, p95 100–117 ms, máx. 133–167 ms |
-| o mesmo com 13 nós (base do Xvfb) | p50 16,7 ms, p95 50 ms, máx. 150 ms | — |
+| medir os textos (thread da interface, uma vez) | 13,3–16,8 ms | 8,9–10,5 ms |
+| layout na thread (300 passos, só o fim, como nas capturas) | 274–287 ms | 257–284 ms (5 rodadas; uma sexta, logo depois de uma compilação, com carga 10, deu 426 ms) |
+| layout animado (um quadro a cada 6 passos) | 867–1 021 ms | 772–821 ms |
+| `snapshot` do grafo por quadro, zoom e arrasto | p50 0,41 ms, p95 0,97 ms, máx. 2,86 ms (≈150 quadros) | p50 0,53–0,56 ms, p95 0,84–1,03 ms, máx. 1,08–2,36 ms (123–130 quadros) |
+| intervalo entre quadros, zoom e arrasto | p50 33 ms, p95 67–83 ms, máx. 100 ms | p50 33 ms, p95 100–117 ms, máx. 133–167 ms |
+| quadros com intervalo acima de 25 ms (abaixo de 40 qps) | 121–131 de 149–159 (80–88 %) | 104–108 de 123–130 (80–87 %) |
+| o mesmo com 13 nós (base do Xvfb) | p50 16,7 ms, p95 50 ms, máx. 150 ms; 89 de 237 quadros acima de 25 ms (38 %) | — |
 
-Nas rodadas de 11/12, a máquina tinha carga média de 2 a 4,3. Os números brutos estão em
-`~/.cache/noite-grafo/perf/v4-ex-*.json`, fora do repositório. Nessas rodadas, a segunda metade do exercício é perto,
-em volta do zoom 1, com os rótulos das arestas na tela. O `snapshot` continua abaixo de 1,3 ms. O intervalo sobe
-porque, perto, o GTK rasteriza mais texto por software. Sem a metade perto (`v3-ex-*.json`, também de 11/12), o
-intervalo deu p50 33 ms, p95 50 ms e máximo de 67 ms. Desde 11/12, cada vizinho é desenhado no seu
-`save`/`scale` para ficar com pelo menos 75% na tela. Numa rodada anterior, com carga 12 (outras compilações), um
-quadro levou 366 ms.
+**No Xvfb, a maior parte dos quadros com 500 nós passa de 25 ms.** "Não trava" quer dizer que a interface segue
+respondendo (o pior intervalo é 167 ms, e o layout nunca roda na thread dela), não que seja fluida: a meta de 60 qps
+com 2 mil nós (P6 do `PLANO.md`) segue **sem prova** até a medida numa tela com GPU. Os números brutos estão em
+`~/.cache/noite-grafo/perf/c8-ex-*.json` (exercício) e `c8-layout-*.json` (layout sozinho), fora do repositório; nas
+rodadas do exercício a máquina tinha carga média de 5 a 10. O layout mudou depois de 10/12 (a repulsão acompanha o
+espalhamento do canvas, e um nó arrastado fica preso enquanto ele roda), e o tempo dele, medido de novo, ficou igual.
+A segunda metade do exercício é perto, em volta do zoom 1, com os rótulos das arestas na tela. O `snapshot` continua
+abaixo de 2,4 ms. O intervalo sobe porque, perto, o GTK rasteriza mais texto por software. Sem a metade perto
+(`v3-ex-*.json`, de 11/12, antes das correções dos críticos), o intervalo deu p50 33 ms, p95 50 ms e máximo de 67 ms,
+com 134 a 138 de 181 a 183 quadros acima de 25 ms. Desde 11/12, cada vizinho é desenhado no seu `save`/`scale` para
+ficar com pelo menos 75% na tela. Numa rodada anterior, com carga 12 (outras compilações), um quadro levou 366 ms.
 
 O `snapshot` do grafo (o trabalho do app em cada quadro) fica abaixo de 3 ms com 500 nós. O resto do intervalo está
 fora dele: no Xvfb o GTK rasteriza por software, sem GPU, e com 13 nós a base já tem p95 de 50 ms; o renderizador

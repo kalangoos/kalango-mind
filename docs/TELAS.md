@@ -516,7 +516,10 @@ código, saiu daqui):
   Ao andar pelo teclado, o nó escolhido vem para a parte do canvas que a lista de vizinhos aberta deixa livre. O
   canvas é um grupo para o leitor de tela (o nome dele diz a vizinhança e a escolha), e cada escolha nova é dita na hora.
 - O clique pega o nó que está desenhado por cima: a escolha, os vizinhos em cheio e só então o contexto esmaecido
-  (abaixo de 45%, só o ponto dele). Um clique no minimapa não chega aos nós de baixo dele.
+  (abaixo de 45%, só o ponto dele). Um clique no minimapa não chega aos nós de baixo dele. Um nó do contexto esmaecido
+  que fica mais da metade sob o que flutua (barra de foco, zoom, lista, minimapa) não é desenhado nem clicado, para
+  não sobrar uma ponta cortada dele na borda. O "+" e o "−" do teclado aproximam em volta do nó escolhido (os botões,
+  em volta do centro).
 - As palavras das arestas: as do "Por quê" (o número do passo) aparecem sempre, por cima dos nós, sobre a aresta ou
   logo ao lado dela com um traço. As da vizinhança em cheio procuram um lugar livre ao longo da aresta ou ao lado; as
   do contexto esmaecido só aparecem no meio da aresta, quando há espaço.
@@ -533,7 +536,9 @@ código, saiu daqui):
   - o cartão do nó escolhido com "Abrir detalhe" no "Por quê";
   - a barra de foco no Explorador de 480 px (o nome e "Sair do foco": sem ela não há volta aos resultados);
   - o traço que liga um número de passo à sua aresta;
-  - o contorno do cartão do passo clicado no "Por quê" largo.
+  - o contorno do cartão do passo clicado no "Por quê" largo;
+  - o canvas depois de "Sair do foco": vazio, com "Nada em foco" (o desenho mostra o grafo em volta de um foco, com
+    "8 de 1 284 nós"; a V1 só tem o foco por vizinhança, e sem foco não há grafo a mostrar).
 
   Precisam ser desenhadas no FigCraft e virar ouro antes de mudar.
 - Arestas nos dois sentidos entre os mesmos nós (A → B e B → A) ficam em curvas de lados opostos, e as que dizem a
@@ -543,7 +548,8 @@ código, saiu daqui):
 - A barra de foco diz "vizinhança de 1 salto" como o desenho: em cheio ficam os vizinhos diretos, e esmaecido o
   contexto até os saltos pedidos (o tooltip diz quantos). Depois de expandir um nó, ela diz até quantos saltos vão os
   nós em cheio ("vizinhança de 2 saltos"). O total de nós diz "pelo menos" quando a contagem do serviço foi cortada, e
-  as ligações que o teto da página deixou de fora aparecem no tooltip e na lista de vizinhos.
+  as ligações que o teto da página deixou de fora aparecem no tooltip e na lista de vizinhos. Quando o teto de leitura
+  do serviço parou a caminhada no meio, os dois dizem também que algumas ligações entre esses nós não foram lidas.
 - Os orçamentos de desempenho (8.4) não foram medidos para o app, exceto o grafo (`DESEMPENHO.md`, medido no Xvfb, sem
   GPU).
 - Nada foi testado no KalangoOS de verdade (diálogos do sistema, portal, Editor): o §5.4 diz o que a sessão faz, lido
