@@ -16,6 +16,7 @@ use gtk::prelude::*;
 use super::approve::{Act, Approve};
 use super::extra::{self, Page};
 use super::forget::banner;
+use super::graph::{GraphEvent, GraphView, Mode};
 use super::kit;
 use super::parts;
 use super::widgets::{self, button, chip, detach, hbox, label, line_height, vbox, Kind as Btn};
@@ -100,7 +101,21 @@ pub struct FactPage {
     generation: Cell<u64>,
     approve: Rc<Approve>,
     wrong: Rc<Act>,
+    /// "Why": the belief's graph (the same widget as the Explorer's), the fact it shows and the page's steps.
+    graph: Option<Rc<GraphView>>,
+    graph_for: RefCell<Option<String>>,
+    graph_gen: Cell<u64>,
+    steps: RefCell<Vec<crate::graph_model::StepTarget>>,
 }
+
+/// A graph answer of the "Why" page: the belief's neighbourhood, or more around a node.
+struct WhyGraph {
+    around: Option<String>,
+    hood: crate::graph_model::Hood,
+}
+
+/// The "Why" graph's height: the design's ("Grafo · caminho do porquê", 600 px wide and 489 narrow).
+const WHY_GRAPH_HEIGHT: (i32, i32) = (600, 489);
 
 impl FactPage {
     pub fn build(ctx: Rc<Ctx>, which: Which) -> Rc<dyn Page> {
@@ -144,7 +159,43 @@ impl FactPage {
             generation: Cell::new(0),
             approve,
             wrong,
+            graph: (which == Which::Why).then(|| GraphView::new(Mode::Why)),
+            graph_for: RefCell::new(None),
+            graph_gen: Cell::new(0),
+            steps: RefCell::new(Vec::new()),
         });
+        if let Some(g) = &page.graph {
+            let w = Rc::downgrade(&page);
+            g.connect(move |e| {
+                if let Some(p) = w.upgrade() {
+                    p.on_graph_event(e);
+                }
+            });
+            let w = Rc::downgrade(&page);
+            page.ctx.on_answer(
+                "why-graph",
+                Rc::new(move |generation, payload| {
+                    let Some(p) = w.upgrade() else { return };
+                    if generation != p.graph_gen.get() {
+                        return;
+                    }
+                    let (Some(g), Some(r)) = (&p.graph, extra::take::<WhyGraph>(payload)) else {
+                        return;
+                    };
+                    match r {
+                        Ok(WhyGraph { around: None, hood }) => {
+                            let belief = p.graph_for.borrow().clone().unwrap_or_default();
+                            g.set_why(hood, &belief, &p.steps.borrow());
+                        }
+                        Ok(WhyGraph {
+                            around: Some(id),
+                            hood,
+                        }) => g.merge(hood, &id),
+                        Err(e) => g.set_failed(&explore::error_text(&e)),
+                    }
+                }),
+            );
+        }
         let w = Rc::downgrade(&page);
         page.ctx.on_answer(
             "why-names",
@@ -204,6 +255,9 @@ impl FactPage {
             self.step.set(0);
         }
         *self.shown.borrow_mut() = want.clone();
+        if force {
+            *self.graph_for.borrow_mut() = None;
+        }
         let Some(id) = want else {
             *self.loaded.borrow_mut() = Loaded::Nothing;
             self.render();
@@ -598,6 +652,65 @@ impl FactPage {
         });
     }
 
+    /// The page's steps as places in the graph, in the cards' order: each excerpt leads to the belief's edge; a
+    /// derivation to the assertion's edge or to the entity it names (a note: the belief's edge).
+    fn why_steps(a: &AssertionView) -> Vec<crate::graph_model::StepTarget> {
+        use crate::graph_model::StepTarget;
+        let mut v: Vec<StepTarget> = a
+            .evidence_detail
+            .iter()
+            .map(|_| StepTarget::Belief)
+            .collect();
+        for r in a.relations.iter().filter(|r| r.kind == "deriva_de") {
+            v.push(match view::openable(&r.target) {
+                Some(id) if id.starts_with("asr-") => StepTarget::Edge(id.to_owned()),
+                Some(id) if id.starts_with("ent-") => StepTarget::Node(id.to_owned()),
+                _ => StepTarget::Belief,
+            });
+        }
+        v
+    }
+
+    /// Asks the belief's neighbourhood (1 hop around both of its ends) once per fact.
+    fn ask_graph(&self, a: &AssertionView) {
+        let Some(g) = &self.graph else { return };
+        *self.steps.borrow_mut() = Self::why_steps(a);
+        if self.graph_for.borrow().as_deref() == Some(a.id.as_str()) {
+            return;
+        }
+        *self.graph_for.borrow_mut() = Some(a.id.clone());
+        let gen = self.graph_gen.get() + 1;
+        self.graph_gen.set(gen);
+        g.set_loading();
+        let id = a.id.clone();
+        extra::submit(&self.ctx, "why-graph", gen, move |sock| {
+            crate::api::neighbors(sock, &id, 1, 30, 0).map(|hood| WhyGraph { around: None, hood })
+        });
+    }
+
+    fn on_graph_event(&self, e: GraphEvent) {
+        match e {
+            GraphEvent::Open(id) => self.ctx.open_detail(&id),
+            GraphEvent::Expand(id, offset) => {
+                let gen = self.graph_gen.get();
+                extra::submit(&self.ctx, "why-graph", gen, move |sock| {
+                    crate::api::neighbors(sock, &id, 1, 30, offset).map(|hood| WhyGraph {
+                        around: Some(id),
+                        hood,
+                    })
+                });
+            }
+            GraphEvent::Step(k) => {
+                // a step pill picked: the narrow page shows that step's card
+                if self.layout.get() == Layout::Narrow {
+                    self.step.set(k);
+                    self.render();
+                }
+            }
+            GraphEvent::Selected(_) | GraphEvent::Leave => {}
+        }
+    }
+
     fn why(&self, a: &AssertionView) {
         let narrow = self.layout.get() == Layout::Narrow;
         let head = hbox(12);
@@ -656,19 +769,23 @@ impl FactPage {
         main.set_hexpand(true);
         main.append(&head);
 
-        // the highlighted path in the graph: the graph comes in a later version of the window
-        let (gc, gb) = kit::section_card(
-            "why-graph",
-            tr("The path in the graph"),
-            Some(kit::soon_chip(tr(
-                "The graph comes in a later version of this window.",
-            ))),
-        );
-        gb.append(&widgets::wrapping(
-            tr("The steps below are the same path, in order: the source first, the belief last."),
-            &["xnote"],
-        ));
-        main.append(&gc);
+        // the highlighted path in the graph (the steps below are the same path, in order)
+        let holder = vbox(0);
+        holder.set_widget_name("why-graph");
+        if let Some(g) = &self.graph {
+            detach(&g.root);
+            g.set_narrow(narrow);
+            g.root.set_size_request(
+                -1,
+                if narrow {
+                    WHY_GRAPH_HEIGHT.1
+                } else {
+                    WHY_GRAPH_HEIGHT.0
+                },
+            );
+            holder.append(&g.root);
+        }
+        main.append(&holder);
 
         // the steps: each piece of evidence leads to the belief (the source first)
         let (sc, sb) = kit::section_card("why-steps", tr("The path, one step at a time"), None);
@@ -737,6 +854,10 @@ impl FactPage {
             cards.push(card);
         }
         self.ask_names();
+        self.ask_graph(a);
+        if let Some(g) = &self.graph {
+            g.set_step((narrow && cards.len() > 1).then(|| self.step.get().min(cards.len() - 1)));
+        }
         if narrow && cards.len() > 1 {
             // the design's 480 px screen: one step at a time, with "Passo k de N"
             let total = cards.len();

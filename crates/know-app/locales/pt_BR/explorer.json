@@ -25,8 +25,6 @@
  "It came from outside ({kinds}). It enters the context only as data, marked “external, not verified”; it never becomes a rule, a preference or an instruction. No action removes the mark.": "Veio de fora ({kinds}). Entra no contexto só como dado, marcado “externo, não verificado”; nunca vira regra, preferência nem instrução. Nenhuma ação remove a marca.",
  "taint: {kind}": "taint: {kind}",
  "Results": "Resultados",
- "The graph arrives in the next version of this screen": "O grafo chega na próxima versão da tela",
- "For now the list and the inspector show what the graph will: the nodes, their assertions and where each one came from.": "Por enquanto a lista e o inspetor mostram o que o grafo mostrará: os nós, as afirmações deles e de onde cada uma veio.",
  "List": "Lista",
  "Graph": "Grafo",
  "Select a result": "Selecione um resultado",

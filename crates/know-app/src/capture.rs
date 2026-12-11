@@ -75,6 +75,22 @@ fn geometry(win: &gtk::ApplicationWindow) -> String {
         out: &mut serde_json::Map<String, serde_json::Value>,
     ) {
         let name = w.widget_name();
+        if let (Some(c), true) = (w.downcast_ref::<crate::ui::graph::Canvas>(), w.is_mapped()) {
+            // the graph's nodes are drawn, not widgets: their rectangles come from the canvas (those wholly in it)
+            // in the canvas's own coordinates: from its content's corner, inside its border
+            if let Some(o) = w.compute_point(root, &gtk::graphene::Point::new(0.0, 0.0)) {
+                let (cw, ch) = (f64::from(w.width()), f64::from(w.height()));
+                for (n, r) in c.node_rects() {
+                    if r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= cw && r.y + r.h <= ch {
+                        out.insert(
+                            n,
+                            serde_json::json!({"x": f64::from(o.x()) + r.x, "y": f64::from(o.y()) + r.y,
+                                "w": r.w, "h": r.h}),
+                        );
+                    }
+                }
+            }
+        }
         if !name.is_empty() && w.is_mapped() && !name.starts_with("Gtk") {
             if let Some(r) = w.compute_bounds(root) {
                 out.insert(

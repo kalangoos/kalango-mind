@@ -206,6 +206,37 @@ pub fn show(sock: &Path, target: &str) -> Result<NodeView, ApiError> {
     explore::parse_show(target, &v).map_err(ApiError::Broken)
 }
 
+/// `neighbors <target>`: one page of the graph around an entity, a note or an assertion (`hops` 1 to 3, at most 500
+/// nodes; `offset` asks for the next page of the same walk).
+pub fn neighbors(
+    sock: &Path,
+    target: &str,
+    hops: u32,
+    limit: usize,
+    offset: u64,
+) -> Result<crate::graph_model::Hood, ApiError> {
+    // the edges among the nodes: about four per node, as many as the service gives (its ceiling is 2000)
+    let edges = (limit * 4).clamp(200, 2000).to_string();
+    let (hops, limit, offset) = (hops.to_string(), limit.to_string(), offset.to_string());
+    let v: serde_json::Value = call(
+        sock,
+        &[
+            "neighbors",
+            "--hops",
+            &hops,
+            "--limit",
+            &limit,
+            "--max-edges",
+            &edges,
+            "--offset",
+            &offset,
+            "--",
+            target,
+        ],
+    )?;
+    crate::graph_model::parse_hood(&v).map_err(ApiError::Broken)
+}
+
 pub fn status(sock: &Path) -> Result<Status, ApiError> {
     call(sock, &["status"])
 }

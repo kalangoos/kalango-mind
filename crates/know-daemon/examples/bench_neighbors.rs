@@ -1,7 +1,7 @@
 //! `neighbors` measurements for docs/DESEMPENHO.md (run in release):
 //!
 //! ```sh
-//! cargo run -p know-daemon --release --example bench_neighbors -- <synthetic notes> <folder for temporary files>
+//! cargo run -p know-daemon --release --example bench_neighbors -- <synthetic notes> <folder for temporary files> [manter]
 //! ```
 //!
 //! The synthetic vault of `know-vault`'s `bench_import` (frontmatter, 3 paragraphs, 5 wikilinks per note, the same
@@ -207,5 +207,10 @@ fn main() {
             edges as f64 / runs as f64,
             bytes as f64 / runs as f64 / 1024.0
         );
+    }
+    // `manter` as the third argument keeps the vault and the database (the app's frame measurement reads them)
+    if args.get(3).map(String::as_str) == Some("manter") {
+        drop(st);
+        println!("kept: {}", tmp.keep().display());
     }
 }

@@ -16,6 +16,7 @@ pub mod extra;
 pub mod fact;
 pub mod first_use;
 pub mod forget;
+pub mod graph;
 pub mod kit;
 pub mod parts;
 pub mod quarantine;

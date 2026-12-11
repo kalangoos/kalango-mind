@@ -208,10 +208,13 @@ N6. **[falta]** **Prévia do esquecer completa.** A prévia não conta "Derivado
 N3. **[falta]** **Relação com uma nota.** `relacoes[]` traz `{"no":"document:8","tipo":"deriva_de"}`, mas `show
     document:8` não abre. A linha mostra "nota nº 8 do cofre" sem clique. Pedido: o caminho da nota no lugar do id
     (`show` já abre caminhos) ou `show document:<id>`.
-N7. **[falta]** **Vizinhança do grafo.** O grafo do Explorador e o "caminho no grafo" do "Por quê" ficam para depois
-    (decisão do dono); as abas mostram "chega numa próxima versão" e a lista e o inspetor trazem os nós e as relações
-    que o `show` já dá. Pedido para quando o grafo entrar: `neighbors <alvo> [--hops 1] [--limit N] --json` →
-    `{"nos":[{id, nome, tipo, estado, confianca, taint}], "arestas":[{de, para, predicado, estado}], "total"}`.
+N7. **[entregue]** **Vizinhança do grafo.** `neighbors <alvo> [--hops 1..3] [--limit ≤500] [--max-edges ≤2000]
+    [--offset N] --json` → `{"nos":[{id, nome, tipo, salto, estado, confianca, via, taint, escopo, sensibilidade,
+    grau}], "arestas":[{id, de, para, predicado, rotulo, estado, confianca, taint}], "total", "total_aproximado",
+    "arestas_cortadas", "proximo", "total_nos"}`. O alvo é uma entidade, uma nota (pelo caminho) ou uma afirmação (as
+    duas pontas); a caminhada respeita o escopo e a fronteira de agente e pessoa como o `show`. O app desenha o grafo
+    do Explorador (foco por vizinhança, zoom, minimapa, legenda, lista dos vizinhos) e o caminho do "Por quê" com o
+    mesmo widget nativo (`ui/graph.rs`); medidas em `DESEMPENHO.md`.
 N8. **[falta]** **Esquecer por fonte, por pessoa e tudo.** As abas "Uma fonte", "Uma pessoa" e "Tudo" do Esquecer
     ficam desligadas com o motivo: `forget` só aceita um alvo. Pedido: `forget --source <procedência>`,
     `forget --person <entidade>` (o que fala dela e o que ela disse) e `forget --all` (sempre com prévia e lápides).

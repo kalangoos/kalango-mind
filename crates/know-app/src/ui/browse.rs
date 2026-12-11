@@ -1,7 +1,8 @@
 //! The Explorador with data (docs/TELAS.md §3.1 item 1): results list on the left, the Grafo / Lista tabs with the
 //! filter bar in the middle and the node inspector on the right (stacked on a narrow window: one line of filters on
-//! top, the list, the inspector below). The graph is another slice: its tab says so. Every call goes through the
-//! worker with a generation, so an old answer never replaces a newer one.
+//! top, the graph or the list, the inspector below). The graph (`ui/graph.rs`) is focused on the result picked:
+//! its neighbourhood of 2 hops (the second faded), more around a node on demand. Every call goes through the worker
+//! with a generation, so an old answer never replaces a newer one.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -9,6 +10,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::forget::banner;
+use super::graph::{GraphEvent, GraphView, Mode};
 use super::widgets::{self, button, chip, hbox, icon, label, vbox, Kind};
 use super::{kit, parts};
 use super::{Ctx, Layout};
@@ -46,6 +48,23 @@ const INSPECTOR_FLOOR: i32 = 280;
 
 /// The inspector's height on a narrow window (the design's sheet under the list).
 const NARROW_INSPECTOR_HEIGHT: i32 = 240;
+
+/// The graph's first answer around a result: 2 hops (the second is the faded context), up to 50 nodes. An expansion
+/// asks 1 hop around the node. `KALANGO_MIND_GRAFO_SALTOS` and `KALANGO_MIND_GRAFO_LIMITE` raise them for the
+/// performance measurement (docs/DESEMPENHO.md), within the service's limits.
+fn graph_request() -> (u32, usize) {
+    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());
+    (
+        env("KALANGO_MIND_GRAFO_SALTOS").map_or(2, |h| h.clamp(1, 3) as u32),
+        env("KALANGO_MIND_GRAFO_LIMITE").map_or(50, |l| l.clamp(1, 500)),
+    )
+}
+
+/// A graph answer: the focus's (`around` is None) or an expansion around a node.
+struct GraphAnswer {
+    around: Option<String>,
+    hood: crate::graph_model::Hood,
+}
 
 /// Below this window width the list column gives way (the cards of the middle tab carry the same rows).
 const COMPACT_BELOW: i32 = 1000;
@@ -126,8 +145,13 @@ pub struct Browse {
     tabs_box: gtk::Box,
     tab_graph: gtk::ToggleButton,
     tab_list: gtk::ToggleButton,
-    /// The graph tab was on when the window narrowed (the narrow page has the list only): back on when it widens.
+    /// The graph tab was on when the window narrowed (the narrow page shows the graph only while a node is in
+    /// focus, the list otherwise): back on when it widens.
     graph_before_narrow: Cell<bool>,
+    graph: Rc<GraphView>,
+    /// The result the graph is focused on.
+    focused: RefCell<Option<String>>,
+    graph_gen: Cell<u64>,
     taint: gtk::Box,
     more: gtk::MenuButton,
     /// The scope filter's rows inside "Mais" (the same rows as its own menu).
@@ -500,26 +524,19 @@ impl Browse {
         list_page.append(&cards);
         list_page.append(&footer);
         stack.add_named(&scrolled(&list_page), Some("list"));
-        let graph = vbox(0);
-        graph.add_css_class("state-area");
-        graph.set_widget_name("graph-tab");
-        graph.set_vexpand(true);
-        graph.append(&state_block(
-            "graph-big",
-            Tone::Accent,
-            tr("The graph arrives in the next version of this screen"),
-            tr("For now the list and the inspector show what the graph will: the nodes, their assertions and where each one came from."),
-        ));
-        stack.add_named(&graph, Some("graph"));
+        let graph = GraphView::new(Mode::Explorer);
+        graph.root.set_vexpand(true);
+        stack.add_named(&graph.root, Some("graph"));
 
-        // the design's order is Grafo, Lista; the list is the one with data, so it starts on
+        // the design's order is Grafo, Lista, the graph on
         let stack_for_tabs = stack.clone();
         let (tabs_box, tabs) = widgets::segmented(&[tr("Graph"), tr("List")], move |i| {
             stack_for_tabs.set_visible_child_name(if i == 0 { "graph" } else { "list" });
         });
         tabs[0].set_widget_name("tab-graph");
         tabs[1].set_widget_name("tab-list");
-        tabs[1].set_active(true);
+        tabs[0].set_active(true);
+        stack.set_visible_child_name("graph");
         tabs_box.set_halign(gtk::Align::Start);
 
         // the filter bar wraps onto more lines when the middle is narrow (never a fixed row)
@@ -615,6 +632,9 @@ impl Browse {
             tab_graph: tabs[0].clone(),
             tab_list: tabs[1].clone(),
             graph_before_narrow: Cell::new(false),
+            graph,
+            focused: RefCell::new(None),
+            graph_gen: Cell::new(0),
             taint,
             more,
             more_scope,
@@ -642,6 +662,25 @@ impl Browse {
         me.set_layout(Layout::Wide);
         me.render_filters();
         {
+            let w = Rc::downgrade(&me);
+            me.graph.connect(move |e| {
+                if let Some(me) = w.upgrade() {
+                    me.on_graph_event(e);
+                }
+            });
+            let w = Rc::downgrade(&me);
+            me.ctx.on_answer(
+                "explorer-graph",
+                Rc::new(move |generation, payload| {
+                    if let Some(me) = w.upgrade() {
+                        if let Some(r) = super::extra::take::<GraphAnswer>(payload) {
+                            me.on_graph(generation, r);
+                        }
+                    }
+                }),
+            );
+        }
+        {
             // the results column follows the tab: beside the graph, never twice beside the cards of the list
             let w = Rc::downgrade(&me);
             me.stack.connect_visible_child_name_notify(move |_| {
@@ -660,6 +699,7 @@ impl Browse {
     pub fn set_layout(&self, l: Layout) {
         self.layout.set(l);
         let narrow = l == Layout::Narrow;
+        self.graph.set_narrow(narrow);
         self.root.set_orientation(if narrow {
             gtk::Orientation::Vertical
         } else {
@@ -702,10 +742,21 @@ impl Browse {
     /// five filters in the wide design's order and the switch.
     fn arrange_filters(&self, narrow: bool) {
         self.tabs_box.set_visible(!narrow);
-        if narrow && !self.tab_list.is_active() {
-            self.graph_before_narrow.set(true);
-            self.tab_list.set_active(true);
-        } else if !narrow && self.graph_before_narrow.replace(false) {
+        let focused = self.focused.borrow().is_some();
+        if narrow {
+            // the narrow design: the graph of the node in focus, the list when nothing is
+            if self.tab_graph.is_active() {
+                self.graph_before_narrow.set(true);
+            }
+            let want = if focused {
+                &self.tab_graph
+            } else {
+                &self.tab_list
+            };
+            if !want.is_active() {
+                want.set_active(true);
+            }
+        } else if self.graph_before_narrow.replace(false) && !self.tab_graph.is_active() {
             self.tab_graph.set_active(true);
         }
         self.taint.set_visible(!narrow);
@@ -837,8 +888,14 @@ impl Browse {
         self.render_results();
         if !keep {
             match first {
-                Some(t) => self.select(&t),
-                None => self.clear_selection(),
+                Some(t) => {
+                    self.select(&t);
+                    self.focus_graph(&t);
+                }
+                None => {
+                    self.clear_selection();
+                    self.leave_focus();
+                }
             }
         }
     }
@@ -1491,6 +1548,91 @@ impl Browse {
     fn pick(self: &Rc<Self>, r: &ResultRow) {
         if let Some(t) = &r.target {
             self.select(t);
+            self.focus_graph(t);
+        }
+    }
+
+    // ---- the graph
+
+    /// Focuses the graph on a result: its neighbourhood replaces the graph on screen.
+    fn focus_graph(self: &Rc<Self>, target: &str) {
+        *self.focused.borrow_mut() = Some(target.to_owned());
+        let g = self.graph_gen.get() + 1;
+        self.graph_gen.set(g);
+        self.graph.set_loading();
+        if self.layout.get() == Layout::Narrow {
+            self.arrange_filters(true);
+        }
+        let (hops, limit) = graph_request();
+        let target = target.to_owned();
+        super::extra::submit(&self.ctx, "explorer-graph", g, move |sock| {
+            crate::api::neighbors(sock, &target, hops, limit, 0)
+                .map(|hood| GraphAnswer { around: None, hood })
+        });
+    }
+
+    /// "Sair do foco": the graph empties (on a narrow window the list comes back).
+    fn leave_focus(&self) {
+        *self.focused.borrow_mut() = None;
+        self.graph_gen.set(self.graph_gen.get() + 1);
+        self.graph.clear(
+            tr("Nothing in focus"),
+            tr("Pick a result to see what is around it."),
+        );
+        if self.layout.get() == Layout::Narrow {
+            self.arrange_filters(true);
+        }
+    }
+
+    fn on_graph(self: &Rc<Self>, generation: u64, r: Result<GraphAnswer, ApiError>) {
+        if generation != self.graph_gen.get() {
+            return;
+        }
+        match r {
+            Ok(GraphAnswer { around: None, hood }) => {
+                self.graph.set_graph(hood);
+                if let Some(s) = self.selected.borrow().clone() {
+                    self.graph.select_id(&s);
+                }
+            }
+            Ok(GraphAnswer {
+                around: Some(id),
+                hood,
+            }) => self.graph.merge(hood, &id),
+            Err(ApiError::Service(m))
+                if m.contains("Nothing found") || m.contains("Nada encontrado") =>
+            {
+                self.graph.clear(
+                    tr("Nothing around it"),
+                    tr("This item is not linked to other nodes in the graph."),
+                )
+            }
+            Err(e) => {
+                let text = explore::error_text(&e);
+                if self.graph.has_graph() {
+                    self.ctx.toast(&text, Tone::Error);
+                } else {
+                    self.graph.set_failed(&text);
+                }
+            }
+        }
+    }
+
+    fn on_graph_event(self: &Rc<Self>, e: GraphEvent) {
+        match e {
+            GraphEvent::Selected(id) => self.select(&id),
+            GraphEvent::Open(id) => (self.open_detail)(id, Vec::new()),
+            GraphEvent::Expand(id, offset) => {
+                let g = self.graph_gen.get();
+                super::extra::submit(&self.ctx, "explorer-graph", g, move |sock| {
+                    crate::api::neighbors(sock, &id, 1, 50, offset).map(|hood| GraphAnswer {
+                        around: Some(id),
+                        hood,
+                    })
+                });
+            }
+            GraphEvent::Leave => self.leave_focus(),
+            GraphEvent::Step(_) => {}
         }
     }
 

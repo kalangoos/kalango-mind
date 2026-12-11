@@ -113,6 +113,32 @@ estatísticas) e a caminhada foi de 6 para 86 ms; o índice de expressão só é
 explora no máximo 5 000 nós e lê no máximo 50 000 arestas, e a resposta diz `total_aproximado: true` quando um teto
 cortou a conta. Um nó que o chamador não vê nunca é atravessado (o caminho por ele não existe para quem chama).
 
+## O grafo do app (widget nativo)
+
+O grafo do Explorador e do "Por quê" é um widget GTK 4 que desenha pelo `snapshot` (GSK: caminhos, preenchimentos e
+textos do Pango; nada de webview nem imagem). O layout de forças roda numa thread própria e para em 300 passos
+(Barnes-Hut a partir de 300 nós); a thread da interface só mede os textos uma vez por grafo e desenha. Medido com o
+binário de release no Xvfb :98 (1640×930, sem GPU: o GTK desenha por software), contra o banco do corpus sintético de
+10 mil notas acima (`bench_neighbors 10000 <pasta> manter`), foco em "Nota 4242" com `KALANGO_MIND_GRAFO_SALTOS=3
+KALANGO_MIND_GRAFO_LIMITE=500`: **500 nós e 566 arestas**. `KALANGO_MIND_GRAFO_MEDIR=<arquivo>` grava os números;
+`KALANGO_MIND_GRAFO_EXERCICIO=6` faz zoom e arrasto sozinho por 6 s depois do layout.
+
+| medida (500 nós, 566 arestas) | resultado |
+| --- | --- |
+| medir os textos (thread da interface, uma vez) | 13,3–16,8 ms |
+| layout na thread (300 passos, só o fim, como nas capturas) | 274–287 ms |
+| layout animado (um quadro a cada 6 passos) | 867–1 021 ms, 16 quadros |
+| `snapshot` do grafo por quadro, zoom e arrasto (≈150 quadros) | p50 0,41 ms, p95 0,97 ms, máx. 2,86 ms |
+| intervalo entre quadros, zoom e arrasto | p50 33 ms, p95 67–83 ms, máx. 100 ms |
+| o mesmo com 13 nós (base do Xvfb) | p50 16,7 ms, p95 50 ms, máx. 150 ms |
+
+O trabalho do app por quadro fica abaixo de 3 ms com 500 nós; o resto do intervalo é a rasterização por software do
+Xvfb (o renderizador cairo dá o mesmo: p50 33 ms, p95 50 ms), e com 13 nós a base já tem p95 de 50 ms. A máquina tinha
+carga média de 7 a 27 durante as medidas (outras compilações). A interface nunca espera o layout: arrastar, dar zoom e
+trocar de foco seguem respondendo enquanto ele roda, e um layout novo cancela o antigo. Os tetos que seguram o desenho:
+detalhes (ícone, confiança, taint) a partir de 45% de zoom, rótulos das arestas a partir de 60% e sem sobrepor outro
+rótulo nem um nó, e só o que está na tela é desenhado.
+
 ## Esquecer
 
 Esquecer um documento de 10 unidades (uma transação + reescrita do índice FTS + `wal_checkpoint(TRUNCATE)`):
