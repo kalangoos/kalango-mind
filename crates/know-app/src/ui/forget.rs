@@ -967,10 +967,46 @@ impl Forget {
             return;
         }
         if self.export_busy.get() || !self.ready.get() {
+            let first = self.export_wanted.get().is_none();
             self.export_wanted.set(Some(std::time::Instant::now()));
+            if first {
+                self.ask_for_the_engine_meanwhile();
+            }
             return;
         }
         self.begin_export();
+    }
+
+    /// While an export waits, the engine is asked every 2 s whatever the window's focus (the regular poll runs only
+    /// while the window is active, and `export-json` may come over the bus with the window behind others); after
+    /// [`EXPORT_WAIT`] the export is given up and said.
+    fn ask_for_the_engine_meanwhile(self: &Rc<Self>) {
+        if !self.ready.get() {
+            self.ctx.refresh();
+        }
+        let me = Rc::downgrade(self);
+        glib::timeout_add_seconds_local(2, move || {
+            let Some(me) = me.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            match me.export_wanted.get() {
+                None => glib::ControlFlow::Break,
+                Some(asked) if asked.elapsed() > EXPORT_WAIT => {
+                    me.export_wanted.set(None);
+                    me.ctx.toast(
+                        tr("The export asked for earlier did not start: the engine took too long. Ask for it again."),
+                        Tone::Info,
+                    );
+                    glib::ControlFlow::Break
+                }
+                Some(_) => {
+                    if !me.ready.get() {
+                        me.ctx.refresh();
+                    }
+                    glib::ControlFlow::Continue
+                }
+            }
+        });
     }
 
     /// The export asked for while it could not start, once it can: only within [`EXPORT_WAIT`], else said.

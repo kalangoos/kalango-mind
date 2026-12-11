@@ -419,8 +419,9 @@ Um trabalho custa cerca de 1 ms a mais (criar o processo, abrir o banco e confer
 pesado sai junto com o processo, em vez de ficar no serviço até ele sair. Com o escopo, o `systemd-run` soma o tempo
 de criar uma unidade transitória (não medido à parte aqui; a medida com o escopo, numa VM do KalangoOS, fica no
 pull request do KalangoOS que levar este código). A sincronização de um cofre vigiado roda uma vez por lote de
-mudanças (o vigia espera 1,5 s sem mudanças), não por arquivo; cada trabalho deixa duas linhas do serviço no diário (começou e terminou), mais
-as do systemd sobre o escopo.
+mudanças (o vigia espera 1,5 s sem mudanças), não por arquivo; cada trabalho deixa duas linhas no diário (começou e
+terminou; a sincronização de um cofre vigiado, uma terceira, do serviço, com o que mudou), mais as do systemd sobre o
+escopo.
 
 ## RAM
 

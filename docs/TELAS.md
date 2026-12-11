@@ -217,8 +217,9 @@ leem esse estado e mostram a faixa do design; nenhuma tela inventa o seu.
   falha deixa as linhas dele no arquivo, mas não a hora: o diário do motor que roda continua sendo o mais recente. O
   registro da versão anterior (`$XDG_STATE_HOME/kalango/mind-app/knowd.log`) passa para a pasta nova. O botão é a ação
   do app `show-log`; "JSON" + "Exportar…" também é uma ação, `export-json` (os testes da ISO do KalangoOS as chamam pelo
-  barramento da sessão): pedida antes de o motor responder, ela espera por ele até 60 s (depois disso o aviso diz que
-  não começou), e com o diálogo de salvar aberto um segundo pedido não abre outro. O teste de tela clica no botão do
+  barramento da sessão): ela traz a janela para a frente e, pedida antes de o motor responder, espera por ele até 60 s,
+  perguntando por ele a cada 2 s mesmo com a janela atrás de outras (depois disso o aviso diz que não começou), e com o
+  diálogo de salvar aberto um segundo pedido não abre outro. O teste de tela clica no botão do
   aviso e confere que ele fica no mesmo lugar em todos os casos, e manda a `export-json` com o motor ainda desligado (o
   diálogo abre quando ele sobe).
 

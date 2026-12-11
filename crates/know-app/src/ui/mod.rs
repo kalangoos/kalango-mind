@@ -750,6 +750,8 @@ pub fn build(
         let export_json = gtk::gio::SimpleAction::new("export-json", None);
         export_json.connect_activate(move |_, _| {
             if let Some(s) = s.upgrade() {
+                // (the save dialog is the window's: it comes to the front with it)
+                s.ctx.window.present();
                 s.navigate(Section::Forget);
                 s.forget.export_json();
             }
@@ -935,11 +937,12 @@ pub fn build(
     if std::env::var_os("KALANGO_MIND_PRIMEIRO_USO").is_some() {
         shell.show_first_use();
     }
-    // only in a test build (`--features test-hooks`, never the released binary: a click here acts for the person, and
+    // only in a test build (`--features test-hooks`, or the unit tests' build, which compiles it for the lint; never the
+    // released binary: a click here acts for the person, and
     // "Aprovar na memória" is a click only the person may make), once the window is up: one of the app's actions
     // (`KALANGO_MIND_TEST_ACTION=export-json`, as the session's tests ask on the bus), or a click on a named button
     // (`KALANGO_MIND_TEST_CLICK=btn-log`: "Ver o registro" on the banner), as soon as it shows
-    #[cfg(feature = "test-hooks")]
+    #[cfg(any(test, feature = "test-hooks"))]
     if let Some(name) = std::env::var("KALANGO_MIND_TEST_ACTION")
         .ok()
         .filter(|t| !t.trim().is_empty())
@@ -949,7 +952,7 @@ pub fn build(
             app.activate_action(name.trim(), None);
         });
     }
-    #[cfg(feature = "test-hooks")]
+    #[cfg(any(test, feature = "test-hooks"))]
     if let Some(name) = std::env::var("KALANGO_MIND_TEST_CLICK")
         .ok()
         .filter(|t| !t.trim().is_empty())

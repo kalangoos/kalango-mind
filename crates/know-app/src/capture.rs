@@ -134,13 +134,13 @@ fn geometry(win: &gtk::ApplicationWindow) -> String {
         }
         if !name.is_empty() && w.is_mapped() && !name.starts_with("Gtk") {
             if let Some(r) = w.compute_bounds(root) {
-                #[cfg_attr(not(feature = "test-hooks"), allow(unused_mut))]
+                #[cfg_attr(not(any(test, feature = "test-hooks")), allow(unused_mut))]
                 let mut rect =
                     serde_json::json!({"x": r.x(), "y": r.y(), "w": r.width(), "h": r.height()});
                 // in a test build only (the words on screen are the person's knowledge, and the released binary
                 // writes this file wherever its variable says): a named label also says what it shows (a toast's
                 // words), a named toggle whether it is on (the export's format), for the display tests
-                #[cfg(feature = "test-hooks")]
+                #[cfg(any(test, feature = "test-hooks"))]
                 {
                     if let Some(l) = w.downcast_ref::<gtk::Label>() {
                         rect["text"] = l.text().to_string().into();
@@ -161,7 +161,7 @@ fn geometry(win: &gtk::ApplicationWindow) -> String {
     let root: gtk::Widget = win.clone().upcast();
     walk(&root, &root, &mut out);
     // the other windows on the screen (a dialog the app opened), by their titles; in a test build only
-    #[cfg(feature = "test-hooks")]
+    #[cfg(any(test, feature = "test-hooks"))]
     let others: Vec<String> = gtk::Window::list_toplevels()
         .into_iter()
         .filter_map(|w| w.downcast::<gtk::Window>().ok())
@@ -170,13 +170,13 @@ fn geometry(win: &gtk::ApplicationWindow) -> String {
         })
         .map(|w| w.title().map(|t| t.to_string()).unwrap_or_default())
         .collect();
-    #[cfg(feature = "test-hooks")]
+    #[cfg(any(test, feature = "test-hooks"))]
     out.insert("windows".into(), others.into());
     serde_json::to_string_pretty(&out).unwrap_or_default()
 }
 
 /// The mapped, sensitive button of that name in the window (the display tests click it; a test build only).
-#[cfg(feature = "test-hooks")]
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn named_button(win: &gtk::ApplicationWindow, name: &str) -> Option<gtk::Button> {
     fn find(w: &gtk::Widget, name: &str) -> Option<gtk::Button> {
         if w.widget_name() == name && w.is_mapped() && w.is_sensitive() {

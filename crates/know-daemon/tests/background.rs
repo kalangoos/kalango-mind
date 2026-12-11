@@ -420,16 +420,25 @@ fn a_watched_vaults_sync_runs_in_a_job_too() {
     vault(&v);
     assert!(e.run(&["init", "--vault", v.to_str().unwrap()]).ok);
     assert!(e.run(&["vault", "import", v.to_str().unwrap()]).ok);
-    // the watcher starts after the import; what it does from here on is read from this point of the log
-    std::thread::sleep(Duration::from_millis(1500));
+    // the watcher starts after the import, at a moment the log does not say: what it does from here on is read from
+    // this point of the log, and the new note is written again every 2 s until a sync sees it (a write before the
+    // watcher is armed is never seen; the note stays new to the database until one is)
     let from = e.stderr().len();
-    std::fs::write(
-        v.join("Notas/nova.md"),
-        "# Nova\n\nO farol novo acende às 19h.\n",
-    )
-    .unwrap();
-    let end = Instant::now() + Duration::from_secs(20);
+    let write = || {
+        std::fs::write(
+            v.join("Notas/nova.md"),
+            "# Nova\n\nO farol novo acende às 19h.\n",
+        )
+        .unwrap()
+    };
+    write();
+    let mut written = Instant::now();
+    let end = Instant::now() + Duration::from_secs(30);
     loop {
+        if written.elapsed() > Duration::from_secs(2) {
+            write();
+            written = Instant::now();
+        }
         let log = e.stderr()[from..].to_owned();
         if log.contains("synced (1 new") {
             let job = log.lines().find(|l| {
