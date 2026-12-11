@@ -8,7 +8,8 @@
 //!
 //! Development and measurement aids (never on in the real app): `KALANGO_MIND_GRAFO_MEDIR=<file.json>` writes the
 //! layout time and the frame times; `KALANGO_MIND_GRAFO_EXERCICIO=<s>` zooms and pans by itself for that long once
-//! the layout ends (the frames of a person moving around, measured the same way).
+//! the layout ends (the frames of a person moving around, measured the same way): the first half about the opening
+//! view, the second close up about zoom 1, where the edges' words are drawn.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -415,6 +416,11 @@ struct Scene {
     tags: Vec<Option<Tag>>,
     /// Each edge's bend ([`gm::pair_bends`]): the edges between two nodes, either way, on different curves.
     bends: Vec<f64>,
+    /// The nodes whose expansion was asked and has not come back: a second ask is not sent (a double click twice,
+    /// Space held down).
+    expanding: HashSet<String>,
+    /// The narrow "Why": the graph alone, without the zoom over it.
+    bare: bool,
     /// What floats over the canvas (focus bar, zoom, legend, list…), in canvas coordinates: the edges' words keep
     /// out from under it.
     covers: Vec<Rect>,
@@ -451,6 +457,8 @@ impl Scene {
             looks: Vec::new(),
             tags: Vec::new(),
             bends: Vec::new(),
+            expanding: HashSet::new(),
+            bare: false,
             covers: Vec::new(),
             faded: Vec::new(),
             big: HashSet::new(),
@@ -518,8 +526,10 @@ impl Scene {
             // under the focus bar; clear of the zoom (bottom right) and of "Legenda" (bottom left)
             (Mode::Explorer, true) => (14.0, 58.0, 58.0, 48.0),
             (Mode::Why, false) => (28.0, 28.0, 64.0, 28.0),
-            // the narrow "Why" has only the list's button over it (bottom right)
-            (Mode::Why, true) => (14.0, 14.0, 14.0, 56.0),
+            // the narrow "Why" has only the list's button over it (bottom right); a narrow canvas on a wider window,
+            // the zoom and the list's button (bottom right)
+            (Mode::Why, true) if self.bare => (14.0, 14.0, 14.0, 56.0),
+            (Mode::Why, true) => (14.0, 14.0, 58.0, 14.0),
         };
         Rect {
             x: left,
@@ -1530,6 +1540,18 @@ impl Canvas {
     }
 
     fn emit(&self, e: GraphEvent) {
+        if let GraphEvent::Expand(a) = &e {
+            // one ask at a time around a node: the answer (or its failure) frees it
+            if !self
+                .imp()
+                .scene
+                .borrow_mut()
+                .expanding
+                .insert(a.around.clone())
+            {
+                return;
+            }
+        }
         let f = self.imp().on_event.borrow().clone();
         if let Some(f) = f {
             f(e);
@@ -2016,6 +2038,11 @@ impl Canvas {
                 if t < seconds {
                     let (cw, ch) = (f64::from(w.width()), f64::from(w.height()));
                     let mut cam = base;
+                    // the second half close up (zoom 1 about the same centre): the edges' words are drawn, the
+                    // costliest frames
+                    if t >= seconds / 2.0 && cam.zoom > 0.0 {
+                        cam.zoom_at(1.0 / cam.zoom, (cw / 2.0, ch / 2.0));
+                    }
                     cam.zoom_at(1.0 + 0.6 * (t * 1.7).sin(), (cw / 2.0, ch / 2.0));
                     cam.pan(120.0 * (t * 0.9).cos(), 80.0 * (t * 1.3).sin());
                     imp.scene.borrow_mut().camera = cam;
@@ -2666,7 +2693,11 @@ impl GraphView {
             self.canvas.height(),
         );
         self.narrow.set(compact);
-        self.canvas.imp().scene.borrow_mut().narrow = compact;
+        {
+            let mut sc = self.canvas.imp().scene.borrow_mut();
+            sc.narrow = compact;
+            sc.bare = self.window_narrow.get() && self.mode == Mode::Why;
+        }
         self.place_overlays();
         self.canvas.queue_resize();
     }
@@ -2697,8 +2728,9 @@ impl GraphView {
         // under the zoom (wide), above it (narrow)
         self.tools.set_margin_top(12 + 97 + 8);
         // the narrow "Why" is the graph alone (the design): the pager under it walks the steps, and the keys and the
-        // fingers still zoom
-        let narrow_why = narrow && self.mode == Mode::Why;
+        // fingers still zoom. A "Why" canvas only narrow (a 700 to 1000 px window, the steps beside it) keeps the zoom,
+        // in the narrow design's place
+        let narrow_why = self.window_narrow.get() && self.mode == Mode::Why;
         self.zoom.set_visible(has && !narrow_why);
         // the list of neighbours stays (the graph's other way in, for the keyboard and a screen reader): alone at
         // the bottom right of the narrow "Why"
@@ -2765,8 +2797,10 @@ impl GraphView {
             let mut sc = self.canvas.imp().scene.borrow_mut();
             let mode = sc.mode;
             let narrow = sc.narrow;
+            let bare = sc.bare;
             *sc = Scene::new(mode);
             sc.narrow = narrow;
+            sc.bare = bare;
         }
         self.canvas.queue_draw();
         self.list_toggle.set_active(false);
@@ -2871,8 +2905,10 @@ impl GraphView {
         {
             let mut sc = self.canvas.imp().scene.borrow_mut();
             let (mode, narrow) = (sc.mode, sc.narrow);
+            let bare = sc.bare;
             *sc = Scene::new(mode);
             sc.narrow = narrow;
+            sc.bare = bare;
             sc.big = if mode == Mode::Explorer {
                 graph.focus.iter().copied().collect()
             } else {
@@ -2903,6 +2939,7 @@ impl GraphView {
     pub fn merge(&self, hood: Hood, around: &str) -> Option<String> {
         let (kept, hold, said) = {
             let mut sc = self.canvas.imp().scene.borrow_mut();
+            sc.expanding.remove(around);
             let i = self.full.borrow().index(around)?;
             let count = |g: &Graph| (g.nodes.len(), g.edges.len());
             let name = self.full.borrow().nodes[i].name.clone();
@@ -2940,6 +2977,16 @@ impl GraphView {
         said
     }
 
+    /// The expansion around `around` failed (the page says why): it can be asked again.
+    pub fn expansion_failed(&self, around: &str) {
+        self.canvas
+            .imp()
+            .scene
+            .borrow_mut()
+            .expanding
+            .remove(around);
+    }
+
     /// Selects a node by id without telling the page (it already knows).
     pub fn select_id(&self, id: &str) {
         let i = self.canvas.imp().scene.borrow().graph.index(id);
@@ -2959,8 +3006,10 @@ impl GraphView {
         {
             let mut sc = self.canvas.imp().scene.borrow_mut();
             let (mode, narrow, step) = (sc.mode, sc.narrow, sc.step);
+            let bare = sc.bare;
             *sc = Scene::new(mode);
             sc.narrow = narrow;
+            sc.bare = bare;
             sc.step = step;
             sc.path = gm::why_path(&graph, belief, steps);
             sc.graph = graph;

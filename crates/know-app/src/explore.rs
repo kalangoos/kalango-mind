@@ -1571,7 +1571,7 @@ pub fn why_target(n: &NodeView) -> WhyTarget {
     } else if n.assertions.is_empty() {
         tr("Nothing is asserted about this yet: the “why” belongs to each assertion.")
     } else {
-        tr("Choose an assertion below: the “why” belongs to each one.")
+        tr("Choose an assertion in the list: the “why” belongs to each one.")
     };
     WhyTarget::Off(reason.to_owned())
 }

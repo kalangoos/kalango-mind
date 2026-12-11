@@ -483,7 +483,8 @@ código, saiu daqui):
   - abaixo de 560 px de canvas, ou de 640 px de altura no Explorador, os controles vão para os lugares do desenho
     estreito, e a barra de foco fica só com o nome e "Sair do foco". A legenda e o minimapa do desenho largo tomam
     150 px embaixo, e num canvas baixo (o de 700 e 860 px de janela, com o inspetor embaixo) a vizinhança encolhia
-    até o texto ficar com uns 8 px;
+    até o texto ficar com uns 8 px. O zoom só some no "Por quê" da janela estreita (o desenho de 480 px); num canvas
+    estreito de janela mais larga ele fica, no lugar do desenho estreito;
   - a coluna de resultados só fica ao lado do grafo a partir de 1 340 px de janela. Abaixo disso os resultados estão
     na aba "Lista": ao lado da coluna (282 px) e do inspetor (370 px), o grafo ficaria com menos de 560 px, o
     mínimo dos controles do desenho largo. O desenho só tem as larguras de 1 640 e 480 px, então esta é uma regra
@@ -501,12 +502,15 @@ código, saiu daqui):
   - "Tipo" e "Escopo" escondem os nós que deixam de fora (o serviço filtra arestas, e estes são dos nós). O foco
     fica sempre, e um tipo ou escopo que os menus não listam (um lugar, um espaço) também fica;
   - "Fonte" e "Registro" falam das notas e trechos dos resultados, e os nós do grafo não têm nem uma nem outro, então
-    não mudam o grafo.
+    não mudam o grafo;
+  - uma nova resposta da busca (um filtro, "Mostrar mais") mantém o foco, as expansões e o nó escolhido no grafo
+    enquanto o resultado em foco segue na lista. Só quando ele sai da lista o primeiro resultado é aberto.
 - O teclado: as setas levam ao nó mais perto na direção da seta, dentro de 45° dela (fora disso, só quando não há
   nenhum nó nesse cone). Espaço ou duplo clique expandem o nó. Os vizinhos de um vizinho que já vieram como contexto
   esmaecido passam a aparecer em cheio, e isso conta como novidade. Um aviso só aparece quando nada muda na tela (os
-  vizinhos já estavam em cheio) ou quando os filtros escondem tudo o que veio. A lista de vizinhos tem uma linha por vizinho, com as
-  ligações juntas ("→ liga a, ← responsável"). Arrastar um nó enquanto o layout roda segura o nó ali, e o resto se
+  vizinhos já estavam em cheio) ou quando os filtros escondem tudo o que veio. Enquanto a expansão de um nó não volta,
+  outro pedido para o mesmo nó não é mandado. A lista de vizinhos tem uma linha por vizinho, com as ligações juntas
+  ("→ liga a, ← responsável"). Arrastar um nó enquanto o layout roda segura o nó ali, e o resto se
   acomoda em volta.
 - As palavras das arestas: as do "Por quê" (o número do passo) aparecem sempre, por cima dos nós, sobre a aresta ou
   logo ao lado dela com um traço. As da vizinhança em cheio procuram um lugar livre ao longo da aresta ou ao lado; as

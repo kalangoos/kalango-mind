@@ -130,21 +130,25 @@ expansão mede só os nós novos) e desenha. Medido com o
 binário de release no Xvfb :98 (1640×930, sem GPU: o GTK desenha por software), contra o banco do corpus sintético de
 10 mil notas acima (`bench_neighbors 10000 <pasta> manter`), foco em "Nota 4242" com `KALANGO_MIND_GRAFO_SALTOS=3
 KALANGO_MIND_GRAFO_LIMITE=500`: **500 nós e 566 arestas**. `KALANGO_MIND_GRAFO_MEDIR=<arquivo>` grava os números;
-`KALANGO_MIND_GRAFO_EXERCICIO=6` faz zoom e arrasto sozinho por 6 s depois do layout.
+`KALANGO_MIND_GRAFO_EXERCICIO=6` faz zoom e arrasto sozinho por 6 s depois do layout. Desde 11/12, a segunda
+metade é perto, em volta do zoom 1, onde os rótulos das arestas aparecem: são os quadros mais caros.
 
-| medida (500 nós, 566 arestas) | 10/12 (3 rodadas) | 11/12, vizinhos em escala legível (3 rodadas) |
+| medida (500 nós, 566 arestas) | 10/12 (3 rodadas, vista inicial) | 11/12 (3 rodadas, metade perto, com rótulos) |
 | --- | --- | --- |
-| medir os textos (thread da interface, uma vez) | 13,3–16,8 ms | 8,5–9,1 ms |
+| medir os textos (thread da interface, uma vez) | 13,3–16,8 ms | 9,2–16,6 ms |
 | layout na thread (300 passos, só o fim, como nas capturas) | 274–287 ms | não medido de novo (o layout não mudou) |
-| layout animado (um quadro a cada 6 passos) | 867–1 021 ms | 787–820 ms |
-| `snapshot` do grafo por quadro, zoom e arrasto | p50 0,41 ms, p95 0,97 ms, máx. 2,86 ms (≈150 quadros) | p50 0,50–0,51 ms, p95 0,67–0,69 ms, máx. 0,75–1,21 ms (181–183 quadros) |
-| intervalo entre quadros, zoom e arrasto | p50 33 ms, p95 67–83 ms, máx. 100 ms | p50 33 ms, p95 50 ms, máx. 67 ms |
+| layout animado (um quadro a cada 6 passos) | 867–1 021 ms | 806–968 ms |
+| `snapshot` do grafo por quadro, zoom e arrasto | p50 0,41 ms, p95 0,97 ms, máx. 2,86 ms (≈150 quadros) | p50 0,55–0,61 ms, p95 0,83–0,94 ms, máx. 1,18–1,29 ms (121–132 quadros) |
+| intervalo entre quadros, zoom e arrasto | p50 33 ms, p95 67–83 ms, máx. 100 ms | p50 33–50 ms, p95 100–117 ms, máx. 133–167 ms |
 | o mesmo com 13 nós (base do Xvfb) | p50 16,7 ms, p95 50 ms, máx. 150 ms | — |
 
-Nas rodadas de 11/12, a máquina tinha carga média de 2,7 a 3,5. Os números brutos estão em
-`~/.cache/noite-grafo/perf/v3-ex-*.json`, fora do repositório. Numa rodada anterior, com carga 12 (outras
-compilações), um quadro levou 366 ms. Com a carga baixa, o maior intervalo foi de 67 ms. Desde 11/12 cada vizinho
-é desenhado no seu `save`/`scale`, para ficar com pelo menos 75% na tela, e o `snapshot` continuou abaixo de 1,3 ms.
+Nas rodadas de 11/12, a máquina tinha carga média de 2 a 4,3. Os números brutos estão em
+`~/.cache/noite-grafo/perf/v4-ex-*.json`, fora do repositório. Nessas rodadas, a segunda metade do exercício é perto,
+em volta do zoom 1, com os rótulos das arestas na tela. O `snapshot` continua abaixo de 1,3 ms. O intervalo sobe
+porque, perto, o GTK rasteriza mais texto por software. Sem a metade perto (`v3-ex-*.json`, também de 11/12), o
+intervalo deu p50 33 ms, p95 50 ms e máximo de 67 ms. Desde 11/12, cada vizinho é desenhado no seu
+`save`/`scale` para ficar com pelo menos 75% na tela. Numa rodada anterior, com carga 12 (outras compilações), um
+quadro levou 366 ms.
 
 O `snapshot` do grafo (o trabalho do app em cada quadro) fica abaixo de 3 ms com 500 nós. O resto do intervalo está
 fora dele: no Xvfb o GTK rasteriza por software, sem GPU, e com 13 nós a base já tem p95 de 50 ms; o renderizador
@@ -152,9 +156,12 @@ cairo dá p50 33 ms e p95 50 ms. Não medimos numa tela com GPU, então o interv
 medir. Nas rodadas de 10/12, a máquina tinha carga média de 7 a 27 (outras compilações). A interface nunca espera o
 layout: arrastar, dar zoom e trocar de foco seguem respondendo enquanto ele roda. Um layout novo (outro foco, uma
 expansão, um filtro, o canvas muito mais estreito ou largo) para o antigo no passo seguinte, mesmo quando o antigo
-não manda quadros (captura, movimento reduzido). Os limites do desenho: no contexto esmaecido, o ícone, o nome e o
-taint só aparecem com zoom de 45% ou mais. Os nós em cheio nunca ficam menores que 75% na tela. Os rótulos das arestas só aparecem com 60% ou mais, e nunca por cima de outro rótulo ou de
-um nó. Só o que está na tela é desenhado.
+não manda quadros (captura, movimento reduzido). Os limites do desenho:
+- no contexto esmaecido, o ícone, o nome e o taint só aparecem com zoom de 45% ou mais;
+- os nós em cheio nunca ficam menores que 75% na tela;
+- os rótulos das arestas só aparecem com 60% ou mais, e nunca por cima de outro rótulo ou de um nó;
+- a exceção são os números de passo do "Por quê": eles sempre aparecem e, quando falta lugar, ficam por cima dos nós;
+- só o que está na tela é desenhado.
 
 ## Esquecer
 

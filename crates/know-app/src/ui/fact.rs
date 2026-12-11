@@ -211,7 +211,10 @@ impl FactPage {
                             }
                         }
                         // a refused expansion keeps the graph on screen: the refusal is a toast
-                        (Some(_), Err(e)) => p.ctx.toast(&explore::error_text(&e), Tone::Error),
+                        (Some(id), Err(e)) => {
+                            g.expansion_failed(&id);
+                            p.ctx.toast(&explore::error_text(&e), Tone::Error);
+                        }
                         (None, Err(e)) if super::graph::nothing_found(&e) => g.clear(
                             tr("Nothing around it"),
                             tr("The belief's ends have no other links yet."),

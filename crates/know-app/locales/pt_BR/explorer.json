@@ -138,7 +138,7 @@
  "Detail": "Detalhe",
  "An excerpt is not an assertion: the “why” belongs to each assertion.": "Um trecho não é uma afirmação: o “por quê” é de cada afirmação.",
  "Nothing is asserted about this yet: the “why” belongs to each assertion.": "Ainda não há afirmações sobre isto: o “por quê” é de cada afirmação.",
- "Choose an assertion below: the “why” belongs to each one.": "Escolha uma afirmação abaixo: o “por quê” é de cada uma.",
+ "Choose an assertion in the list: the “why” belongs to each one.": "Escolha uma afirmação na lista: o “por quê” é de cada uma.",
  "The service gives a validity only to assertions; this item has none of its own yet.": "O serviço só dá validade às afirmações; este item ainda não tem a sua.",
  "The service sent no validity for this assertion.": "O serviço não mandou a validade desta afirmação.",
  "Validity": "Validade",

@@ -89,6 +89,21 @@ fn graph_filter(f: &Filters) -> Option<super::graph::Keep> {
     }))
 }
 
+/// After a search answer, whether the page keeps what is on screen (the graph's focus, its expansions, the node
+/// picked in it). It keeps it on a page appended by "Mostrar mais", while the result in focus is still listed, or
+/// while the picked result is. Otherwise the first result is opened. A node picked in the graph is seldom a result
+/// of the list, so the pick alone does not decide.
+fn keeps_screen(
+    appended: bool,
+    focused: Option<&str>,
+    selected: Option<&str>,
+    targets: &[&str],
+) -> bool {
+    appended
+        || focused.is_some_and(|f| targets.contains(&f))
+        || selected.is_some_and(|s| targets.contains(&s))
+}
+
 /// The edge states the graph's walk follows ("Estado" narrowed); empty: every state.
 fn graph_states(f: &Filters) -> Vec<String> {
     if f.narrowed(Facet::State) {
@@ -930,13 +945,18 @@ impl Browse {
             self.rows.borrow_mut().clear();
         }
         *self.phase.borrow_mut() = phase;
-        // keep the selection when its row is still there; otherwise open the first row that can be opened
-        let keep = self.selected.borrow().as_ref().is_some_and(|t| {
-            self.rows
-                .borrow()
-                .iter()
-                .any(|r| r.target.as_ref() == Some(t))
-        });
+        // keep the graph and the pick while their result is still there; otherwise open the first row that can be
+        // opened
+        let keep = {
+            let rows = self.rows.borrow();
+            let targets: Vec<&str> = rows.iter().filter_map(|r| r.target.as_deref()).collect();
+            keeps_screen(
+                appended,
+                self.focused.borrow().as_deref(),
+                self.selected.borrow().as_deref(),
+                &targets,
+            )
+        };
         let first = self.rows.borrow().iter().find_map(|r| r.target.clone());
         self.render_results();
         if !keep {
@@ -1717,7 +1737,10 @@ impl Browse {
                 }
             }
             // a refused expansion keeps the graph on screen: the refusal is a toast
-            (Some(_), Err(e)) => self.ctx.toast(&explore::error_text(&e), Tone::Error),
+            (Some(id), Err(e)) => {
+                self.graph.expansion_failed(&id);
+                self.ctx.toast(&explore::error_text(&e), Tone::Error);
+            }
             (None, Err(e)) if super::graph::nothing_found(&e) => self.graph.clear(
                 tr("Nothing around it"),
                 tr("This item is not linked to other nodes in the graph."),
@@ -1870,6 +1893,25 @@ impl Browse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_answer_keeps_the_graph_while_its_result_is_listed() {
+        let rows = ["nota-a.md", "nota-b.md", "ent-c"];
+        // a node picked in the graph (not a row): the focus decides, and the graph stays
+        assert!(keeps_screen(false, Some("nota-a.md"), Some("ent-x"), &rows));
+        // "Mostrar mais" never moves the focus, whatever it is
+        assert!(keeps_screen(true, Some("nota-z.md"), Some("ent-x"), &[]));
+        // the focused result is gone (a filter left it out) and the pick is not a row: the first result opens
+        assert!(!keeps_screen(
+            false,
+            Some("nota-z.md"),
+            Some("ent-x"),
+            &rows
+        ));
+        // nothing in focus, a row picked: it stays
+        assert!(keeps_screen(false, None, Some("ent-c"), &rows));
+        assert!(!keeps_screen(false, None, None, &rows));
+    }
 
     #[test]
     fn the_filters_hide_graph_nodes_by_kind_and_scope_and_the_walk_takes_the_states() {
