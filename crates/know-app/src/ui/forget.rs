@@ -59,7 +59,18 @@ pub struct Forget {
     export_result: gtk::Label,
     export_generation: Cell<u64>,
     export_busy: Cell<bool>,
+    /// The "JSON" choice of the format.
+    format_json: gtk::ToggleButton,
+    /// An export asked for ([`Forget::export_json`]) while the engine was not ready or another export ran, and when:
+    /// it starts when they are, if that is within [`EXPORT_WAIT`].
+    export_wanted: Cell<Option<std::time::Instant>>,
+    /// The save dialog is open (a second request does not open another).
+    choosing: Cell<bool>,
 }
+
+/// How long an export asked for before the engine was ready still starts by itself once it is (the engine coming back
+/// much later must not open a save dialog nobody is waiting for).
+const EXPORT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The export panel beside the forget column (the design's 360 px) and the gap between them.
 const EXPORT_WIDE: i32 = 360;
@@ -295,6 +306,9 @@ impl Forget {
             export_result,
             export_generation: Cell::new(0),
             export_busy: Cell::new(false),
+            format_json: fmt_buttons[1].clone(),
+            export_wanted: Cell::new(None),
+            choosing: Cell::new(false),
         });
         let w = Rc::downgrade(&me);
         me.root
@@ -415,6 +429,7 @@ impl Forget {
         self.ready.set(state.is_ready());
         self.sync_buttons();
         self.sync_export();
+        self.export_if_wanted();
     }
 
     /// The page opens: fade in (and a target handed over by another screen keeps its place).
@@ -945,8 +960,78 @@ impl Forget {
         });
     }
 
-    fn begin_export(self: &Rc<Self>) {
+    /// "JSON", then "Export…": the two clicks of the export panel, for the app's action `export-json`.
+    pub fn export_json(self: &Rc<Self>) {
+        self.format_json.set_active(true);
+        if self.choosing.get() {
+            return;
+        }
         if self.export_busy.get() || !self.ready.get() {
+            let first = self.export_wanted.get().is_none();
+            self.export_wanted.set(Some(std::time::Instant::now()));
+            if first {
+                self.ask_for_the_engine_meanwhile();
+            }
+            return;
+        }
+        self.begin_export();
+    }
+
+    /// While an export waits, the engine is asked every 2 s whatever the window's focus (the regular poll runs only
+    /// while the window is active, and `export-json` may come over the bus with the window behind others); after
+    /// [`EXPORT_WAIT`] the export is given up and said.
+    fn ask_for_the_engine_meanwhile(self: &Rc<Self>) {
+        if !self.ready.get() {
+            self.ctx.refresh();
+        }
+        let me = Rc::downgrade(self);
+        glib::timeout_add_seconds_local(2, move || {
+            let Some(me) = me.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            match me.export_wanted.get() {
+                None => glib::ControlFlow::Break,
+                Some(asked) if asked.elapsed() > EXPORT_WAIT => {
+                    me.export_wanted.set(None);
+                    me.ctx.toast(
+                        tr("The export asked for earlier did not start: the engine took too long. Ask for it again."),
+                        Tone::Info,
+                    );
+                    glib::ControlFlow::Break
+                }
+                Some(_) => {
+                    if !me.ready.get() {
+                        me.ctx.refresh();
+                    }
+                    glib::ControlFlow::Continue
+                }
+            }
+        });
+    }
+
+    /// The export asked for while it could not start, once it can: only within [`EXPORT_WAIT`], else said.
+    fn export_if_wanted(self: &Rc<Self>) {
+        let Some(asked) = self.export_wanted.get() else {
+            return;
+        };
+        if !self.ready.get() || self.export_busy.get() || self.choosing.get() {
+            return;
+        }
+        self.export_wanted.set(None);
+        if asked.elapsed() > EXPORT_WAIT {
+            self.ctx.toast(
+                tr("The export asked for earlier did not start: the engine took too long. Ask for it again."),
+                Tone::Info,
+            );
+            return;
+        }
+        // the request was for JSON: a format picked meanwhile does not change it
+        self.format_json.set_active(true);
+        self.begin_export();
+    }
+
+    fn begin_export(self: &Rc<Self>) {
+        if self.export_busy.get() || !self.ready.get() || self.choosing.get() {
             return;
         }
         if self.export_options.borrow().format == ExportFormat::Json {
@@ -956,13 +1041,14 @@ impl Forget {
             dialog.set_title(tr("Save the JSON export"));
             dialog.set_initial_name(Some("kalango-mind.json"));
             let w = Rc::downgrade(self);
+            self.choosing.set(true);
             dialog.save(
                 Some(&self.ctx.window),
                 gtk::gio::Cancellable::NONE,
                 move |r| {
-                    let (Some(me), Ok(file)) = (w.upgrade(), r) else {
-                        return;
-                    };
+                    let Some(me) = w.upgrade() else { return };
+                    me.choosing.set(false);
+                    let Ok(file) = r else { return };
                     let Some(path) = file.path() else { return };
                     me.export_options.borrow_mut().json_file = Some(path);
                     me.send_export();
@@ -1016,5 +1102,6 @@ impl Forget {
         self.export_result.set_visible(true);
         self.ctx.anims.fade_in(&self.export_result);
         self.sync_export();
+        self.export_if_wanted();
     }
 }

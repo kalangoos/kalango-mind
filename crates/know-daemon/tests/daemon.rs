@@ -241,6 +241,8 @@ fn callers_inside_the_agents_slice_are_refused() {
         .to_owned();
     assert!(!leaf.is_empty());
     let mut d = e.daemon(30, &[("KALANGO_KNOWD_AGENT_SLICE", &leaf)]);
+    // before the socket exists the line works on its own (and would answer); the refusal is the service's
+    wait_for(|| e.sock().exists(), "socket");
     let o = e.run(&["status"], false);
     assert!(!o.ok, "{o:?}");
     assert!(
@@ -258,6 +260,28 @@ fn callers_inside_the_agents_slice_are_refused() {
     }
     d.kill().unwrap();
     d.wait().unwrap();
+}
+
+#[test]
+fn the_service_exits_when_idle_even_with_upkeep_running_meanwhile() {
+    let e = Env::new();
+    // idle time longer than the 10 s between upkeeps: the upkeep is not activity, so the service still exits
+    let mut d = e.daemon(11, &[]);
+    wait_for(|| e.sock().exists(), "socket");
+    assert_eq!(e.json(&["status"], false)["via"], "kalango-knowd");
+    let exited = wait_exit(&mut d, 30);
+    if !exited {
+        d.kill().unwrap();
+        d.wait().unwrap();
+    }
+    assert!(
+        exited,
+        "the service did not exit 11 s after its last command"
+    );
+    assert!(
+        !e.sock().exists(),
+        "the service removes the socket it bound"
+    );
 }
 
 #[test]

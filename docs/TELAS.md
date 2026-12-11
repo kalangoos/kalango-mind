@@ -204,6 +204,24 @@ leem esse estado e mostram a faixa do design; nenhuma tela inventa o seu.
   `GDK_DEBUG=portals` e o `kalangoos-portals.conf` manda o `FileChooser` para o seletor do `kalango-shell`
   (`arquivos_seletor.rs`); o texto abre no Editor do sistema (`kalangoos-mimeapps.list`: `text/plain=os.kalango.Editor`).
   Fora do KalangoOS (o laboratório) vale o que a máquina tiver; o app não traz seletor próprio.
+- **"Ver o registro" mostra o registro de verdade**, venha o motor de onde vier: subido pela janela ("Ligar o motor"),
+  ele escreve em `$XDG_DATA_HOME/kalango/mind/logs/knowd.log` (a pasta do próprio Mind, que o KalangoOS tira dos
+  agentes como tira o banco; pasta 0700, arquivo 0600, uma linha com a hora e quem o ligou a cada vez); subido pelo
+  soquete (o caso normal no KalangoOS), escreve no diário do systemd da pessoa. O botão abre o mais recente dos dois: o
+  arquivo, ou as últimas 2000 linhas do diário (`journalctl --user -u kalango-knowd.service -u
+  'kalango-conhecimento-*.scope'`, o serviço e o trabalho de fundo) gravadas em `knowd-journal.log` ao lado (0600). Sem
+  nenhum dos dois (um diário sem nada do motor também conta assim), o aviso diz que ainda não há registro do motor na
+  conta; um diário que não se lê (sem o `journalctl`, ele saindo com erro ou sem terminar em 5 s) é dito como tal, e,
+  havendo o arquivo, o botão abre o arquivo e diz ao lado que o diário, que pode ser mais novo, não se leu. Um clique
+  enquanto o registro é lido não pede outro. Um "Ligar o motor" que
+  falha deixa as linhas dele no arquivo, mas não a hora: o diário do motor que roda continua sendo o mais recente. O
+  registro da versão anterior (`$XDG_STATE_HOME/kalango/mind-app/knowd.log`) passa para a pasta nova. O botão é a ação
+  do app `show-log`; "JSON" + "Exportar…" também é uma ação, `export-json` (os testes da ISO do KalangoOS as chamam pelo
+  barramento da sessão): ela traz a janela para a frente e, pedida antes de o motor responder, espera por ele até 60 s,
+  perguntando por ele a cada 2 s, pelo código, mesmo com a janela atrás de outras (o teste de tela não cobre esse caso;
+  depois disso o aviso diz que não começou), e com o diálogo de salvar aberto um segundo pedido não abre outro. O teste de tela clica no botão do
+  aviso e confere que ele fica no mesmo lugar em todos os casos, e manda a `export-json` com o motor ainda desligado (o
+  diálogo abre quando ele sobe).
 
 ## 6. Fluxo seguro de confirmação (o token)
 

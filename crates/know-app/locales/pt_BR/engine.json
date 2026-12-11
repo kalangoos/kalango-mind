@@ -21,7 +21,12 @@
  "The kalango-know service is started by the socket and exits after 10 minutes without use. This time it did not answer in 5 s.": "O serviço kalango-know é ativado pelo socket e sai depois de 10 minutos sem uso. Desta vez ele não respondeu em 5 s.",
  "The kalango-know service is started by the socket and exits after 10 minutes without use. This time nobody was listening.": "O serviço kalango-know é ativado pelo socket e sai depois de 10 minutos sem uso. Desta vez ninguém estava ouvindo.",
  "The knowledge engine is stopped": "O motor de conhecimento está parado",
- "There is no log yet: the engine was not started from this window.": "Ainda não há registro: o motor não foi ligado por esta janela.",
+ "There is no log of the engine on this account yet.": "Ainda não há registro do motor nesta conta.",
+ "the system journal could not be read ({error})": "não consegui ler o diário do sistema ({error})",
+ "journalctl did not finish within {seconds} s": "o journalctl não terminou em {seconds} s",
+ "journalctl ended with {status}": "o journalctl terminou com {status}",
+ "{path} is not a folder": "{path} não é uma pasta",
+ "Opened the window's own log, which may not be the newest: {error}": "Abri o registro da própria janela, que pode não ser o mais recente: {error}",
  "There is no runtime folder (XDG_RUNTIME_DIR).": "Não há pasta de execução (XDG_RUNTIME_DIR).",
  "The search is text only for now": "A busca é só por texto por enquanto",
  "The vector model {name} is missing.": "Falta o modelo de vetores {name}.",
@@ -36,5 +41,7 @@
  "The text changed after you saw it: nothing was confirmed. Look at it again before approving.": "O texto mudou depois que você o viu: nada foi confirmado. Olhe de novo antes de aprovar.",
  "A record (something that happened) never becomes a confirmed fact.": "Um registro (algo que aconteceu) nunca vira fato confirmado.",
  "“{what}” is not in the engine anymore: it was forgotten or decided elsewhere.": "“{what}” não está mais no motor: foi esquecido ou decidido em outro lugar.",
- "The engine refused the request (technical reason: {reason}).": "O motor recusou o pedido (motivo técnico: {reason})."
+ "The engine refused the request (technical reason: {reason}).": "O motor recusou o pedido (motivo técnico: {reason}).",
+ "Could not read the engine's log: {error}": "Não consegui ler o registro do motor: {error}",
+ "kalango-knowd started by the Kalango Mind window": "kalango-knowd ligado pela janela do Kalango Mind"
 }

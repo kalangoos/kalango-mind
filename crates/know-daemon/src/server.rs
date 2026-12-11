@@ -1,7 +1,9 @@
 //! The service loop: accept, check the peer, run the command, answer; watch the vaults; exit when idle.
 
+use crate::background;
 use crate::commands::{self, Ctx, Output};
 use crate::{lock, peer, Request};
+use know_core::i18n::trf;
 use know_store::Store;
 use std::collections::HashMap;
 use std::io::Write;
@@ -32,7 +34,8 @@ pub struct Config {
 
 impl Config {
     /// From the environment: `XDG_RUNTIME_DIR`, `XDG_DATA_HOME`, `KALANGO_KNOWD_IDLE_SECS`,
-    /// `KALANGO_KNOWD_AGENT_SLICE` (tests only), `KALANGO_KNOWD_WATCH=0`.
+    /// `KALANGO_KNOWD_AGENT_SLICE` (tests only), `KALANGO_KNOWD_WATCH=0` (the jobs read theirs: `KALANGO_KNOWD_SCOPE`,
+    /// `KALANGO_KNOWD_JOBS=0`, background.rs).
     pub fn from_env() -> Result<Config, String> {
         let socket =
             crate::socket_path().ok_or("XDG_RUNTIME_DIR is not set: no place for the socket")?;
@@ -119,6 +122,9 @@ fn activated_listener() -> Option<UnixListener> {
     if !is_socket || !rustix::net::sockopt::socket_acceptconn(fd).ok()? {
         return None;
     }
+    // the activator passes it inheritable: a process this service starts (a background job, systemd-run, what the
+    // job runs) must not get the listening socket
+    rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC).ok()?;
     // SAFETY: fd 3 is open, is a listening socket (checked above), and was handed to this process by the socket
     // activation protocol for it to own (LISTEN_PID is us, LISTEN_FDS=1, the variables are now removed so nothing
     // adopts it twice); nothing else in the process refers to it.
@@ -402,8 +408,9 @@ enum Plan {
     Now(Output),
     /// A short read: served by the main loop with its own connection.
     Read(commands::Cli),
-    /// Anything that may write (and so may take long): the single writer thread, in arrival order.
-    Write(commands::Cli),
+    /// Anything that may write (and so may take long): the single writer thread, in arrival order. The arguments
+    /// as they came go along: heavy work is handed to a job of its own (`background.rs`), which parses them again.
+    Write(commands::Cli, Vec<String>),
 }
 
 /// Commands that only read and finish quickly (a search has its own time budget): they never wait behind a
@@ -427,6 +434,7 @@ fn reads_only(cmd: &commands::Cmd) -> bool {
 }
 
 fn plan(req: Request) -> Plan {
+    let raw = req.args.clone();
     let args = std::iter::once("kalango-mind".to_owned()).chain(req.args);
     match <commands::Cli as clap::Parser>::try_parse_from(args) {
         Ok(cli) if cli.db.is_some() => Plan::Now(Output {
@@ -435,7 +443,7 @@ fn plan(req: Request) -> Plan {
             err: "--db opens another database directly; the service serves only its own".into(),
         }),
         Ok(cli) if reads_only(&cli.cmd) => Plan::Read(cli),
-        Ok(cli) => Plan::Write(cli),
+        Ok(cli) => Plan::Write(cli, raw),
         Err(e) => Plan::Now(Output {
             ok: !e.use_stderr(),
             out: if e.use_stderr() {
@@ -494,7 +502,7 @@ fn run_cli_within(
 
 /// Work for the writer thread. Each job holds its slot of the write queue until it is done (or dropped).
 enum Job {
-    Cmd(Box<commands::Cli>, UnixStream, Slot),
+    Cmd(Box<commands::Cli>, Vec<String>, UnixStream, Slot),
     /// Pending cleanup and the daily retention.
     Upkeep(Slot),
 }
@@ -509,19 +517,30 @@ fn writer_thread(
     gate: Arc<know_vault::sync::Gate>,
     activity: Arc<AtomicI64>,
     changed: Arc<AtomicBool>,
+    runner: background::Runner,
 ) {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     let mut store = Store::open(&db);
     for job in jobs {
         match job {
-            Job::Cmd(cli, mut s, _slot) => {
-                let run = catch_unwind(AssertUnwindSafe(|| match store.as_mut() {
-                    Ok(st) => run_cli(&cli, st, &gate),
-                    Err(e) => Output {
-                        ok: false,
-                        out: String::new(),
-                        err: e.to_string(),
-                    },
+            Job::Cmd(cli, args, mut s, _slot) => {
+                let run = catch_unwind(AssertUnwindSafe(|| {
+                    // heavy work in a process (and a scope) of its own; here only when no process could start
+                    if background::is_heavy(&cli.cmd) {
+                        if let Some(o) =
+                            background::run(&runner, background::Work::Command(args.clone()))
+                        {
+                            return o;
+                        }
+                    }
+                    match store.as_mut() {
+                        Ok(st) => run_cli(&cli, st, &gate),
+                        Err(e) => Output {
+                            ok: false,
+                            out: String::new(),
+                            err: e.to_string(),
+                        },
+                    }
                 }));
                 let (o, panicked) = match run {
                     Ok(o) => (o, None),
@@ -545,6 +564,9 @@ fn writer_thread(
                 }
                 #[cfg(not(feature = "test-hooks"))]
                 drop(panicked);
+                // a command is activity; the upkeep below is not (it runs every 10 s while the service is idle, and
+                // counting it would keep the service up forever whenever its idle time is longer than that)
+                activity.store(now_s(), Ordering::Relaxed);
             }
             Job::Upkeep(_slot) => {
                 let r = catch_unwind(AssertUnwindSafe(|| {
@@ -560,7 +582,6 @@ fn writer_thread(
                 }
             }
         }
-        activity.store(now_s(), Ordering::Relaxed);
         changed.store(true, Ordering::SeqCst);
     }
     if let Ok(st) = store.as_mut() {
@@ -582,15 +603,17 @@ fn start_writer(
     gate: &Arc<know_vault::sync::Gate>,
     activity: &Arc<AtomicI64>,
     changed: &Arc<AtomicBool>,
+    runner: &background::Runner,
 ) -> Writer {
     let (tx, rx) = std::sync::mpsc::channel::<Job>();
-    let (db, gate, activity, changed) = (
+    let (db, gate, activity, changed, runner) = (
         db.to_owned(),
         gate.clone(),
         activity.clone(),
         changed.clone(),
+        runner.clone(),
     );
-    let h = std::thread::spawn(move || writer_thread(db, rx, gate, activity, changed));
+    let h = std::thread::spawn(move || writer_thread(db, rx, gate, activity, changed, runner));
     (tx, h)
 }
 
@@ -610,6 +633,7 @@ fn spawn_watchers(
     stop: &Arc<AtomicBool>,
     activity: &Arc<AtomicI64>,
     gate: &Arc<know_vault::sync::Gate>,
+    runner: &background::Runner,
 ) {
     if !cfg.watch_vaults {
         return;
@@ -620,8 +644,13 @@ fn spawn_watchers(
         if running.contains_key(&v.root) || instance.is_empty() {
             continue;
         }
-        let (db, stop, activity, gate) =
-            (cfg.db.clone(), stop.clone(), activity.clone(), gate.clone());
+        let (db, stop, activity, gate, runner) = (
+            cfg.db.clone(),
+            stop.clone(),
+            activity.clone(),
+            gate.clone(),
+            runner.clone(),
+        );
         let root = PathBuf::from(&v.root);
         let mode: &'static str = match v.mode.as_str() {
             "notas_da_pessoa" => "notas_da_pessoa",
@@ -629,30 +658,80 @@ fn spawn_watchers(
         };
         let inst = instance.clone();
         let h = std::thread::spawn(move || {
-            let Ok(mut st) = Store::open(&db) else { return };
             let opts = know_vault::import::ImportOptions {
                 scope: know_core::Scope::Personal,
                 mode,
                 instance_id: inst.clone(),
             };
-            let r = know_vault::sync::watch_and_sync(
-                &mut st,
-                &root,
-                &know_vault::ScanOptions::new(&inst),
-                &opts,
-                &stop,
-                &gate,
-                |_, r| {
-                    activity.store(now_s(), Ordering::Relaxed);
-                    eprintln!(
-                        "kalango-knowd: {} synced ({} new, {} changed, {} removed)",
-                        root.display(),
-                        r.import.added,
-                        r.import.changed,
-                        r.import.removed
-                    );
-                },
-            );
+            let synced = |s: &background::Synced| {
+                activity.store(now_s(), Ordering::Relaxed);
+                eprintln!(
+                    "kalango-knowd: {} synced ({} new, {} changed, {} removed)",
+                    root.display(),
+                    s.added,
+                    s.changed,
+                    s.removed
+                );
+            };
+            // opened only when a sync runs in this thread (no process could start for it)
+            let mut st: Option<Store> = None;
+            let in_thread = |st: &mut Option<Store>| -> Result<background::Synced, String> {
+                if st.is_none() {
+                    *st = Some(Store::open(&db).map_err(|e| e.to_string())?);
+                }
+                let Some(st) = st.as_mut() else {
+                    return Err(String::new());
+                };
+                let r =
+                    know_vault::sync::sync(st, &root, &know_vault::ScanOptions::new(&inst), &opts)
+                        .map_err(|e| e.to_string())?;
+                Ok(background::Synced {
+                    added: r.import.added,
+                    changed: r.import.changed,
+                    removed: r.import.removed,
+                })
+            };
+            // a failed sync does not end the watching (the next change tries again: a job the system ended under
+            // memory pressure, a file in the middle of being written), but WATCH_FAILURES in a row do: something
+            // that stays broken must not start a job at every change
+            let mut failures = 0;
+            let r = know_vault::sync::watch_and_run(&root, &stop, &gate, |_| {
+                // the vault's whole scan (every file read and hashed) in a process and a scope of their own, as the
+                // other heavy work
+                let done =
+                    match background::run(&runner, background::Work::WatchedSync(root.clone())) {
+                        Some(o) if o.ok => serde_json::from_str::<background::Synced>(&o.out)
+                            .map_err(|e| e.to_string()),
+                        Some(o) => Err(o.err),
+                        None => in_thread(&mut st),
+                    };
+                match done {
+                    Ok(s) => {
+                        failures = 0;
+                        synced(&s);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        failures += 1;
+                        eprintln!(
+                            "kalango-knowd: {}",
+                            trf(
+                                "syncing {vault} failed: {error}",
+                                &[("vault", root.display().to_string()), ("error", e)]
+                            )
+                        );
+                        if failures < WATCH_FAILURES {
+                            return Ok(());
+                        }
+                        Err(know_vault::sync::SyncError::Write(
+                            know_vault::write::WriteError::Io(std::io::Error::other(trf(
+                                "{n} syncs in a row failed",
+                                &[("n", WATCH_FAILURES.to_string())],
+                            ))),
+                        ))
+                    }
+                }
+            });
             if let Err(e) = r {
                 eprintln!("kalango-knowd: watching {} stopped: {e}", root.display());
             }
@@ -662,6 +741,9 @@ fn spawn_watchers(
 }
 
 const RETENTION_EVERY_NS: i64 = 24 * 3600 * 1_000_000_000;
+
+/// Failed syncs in a row that end a vault's watching (until the service starts again).
+const WATCH_FAILURES: u32 = 3;
 
 /// Retention once a day (at start and every 24 h while running), remembered in `meta`.
 fn retention_if_due(store: &mut Store) {
@@ -686,13 +768,51 @@ fn retention_if_due(store: &mut Store) {
     }
 }
 
+/// How long a service started by the socket waits for the database lock.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// The database lock, waiting up to `wait` for it.
+fn lock_within(db: &Path, wait: Duration) -> Result<Option<lock::DbLock>, String> {
+    let end = std::time::Instant::now() + wait;
+    loop {
+        match lock::try_lock(db).map_err(|e| e.to_string())? {
+            Some(l) => return Ok(Some(l)),
+            None if std::time::Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            None => return Ok(None),
+        }
+    }
+}
+
 /// Runs the service until it has been idle for `cfg.idle`.
 pub fn serve(cfg: Config) -> Result<(), String> {
     // before anything is opened: fd 3 may only be what the activator passed
     let activated = activated_listener();
-    let _lock = lock::try_lock(&cfg.db)
-        .map_err(|e| e.to_string())?
+    // started by the socket, the service waits a little for the lock: the job of a service that has just died holds it
+    // until it ends too (background.rs), and a start that fails here leaves the connection that started it unanswered
+    // (and enough failed starts in a row stop the socket unit); started by hand, it says so at once
+    let wait = if activated.is_some() {
+        LOCK_WAIT
+    } else {
+        Duration::ZERO
+    };
+    let db_lock = lock_within(&cfg.db, wait)?
         .ok_or("another process is using the database (kalango-mind or kalango-knowd)")?;
+    // the heavy work in jobs of their own, each holding this same lock while it works (background.rs)
+    let lock_copy = db_lock
+        .share()
+        .map_err(|e| {
+            eprintln!(
+                "kalango-knowd: {}",
+                trf(
+                    "the background work runs in the service: the database lock could not be shared ({error})",
+                    &[("error", e.to_string())]
+                )
+            )
+        })
+        .ok();
+    let runner = background::Runner::new(&cfg.db, lock_copy);
     let mut store = Store::open(&cfg.db).map_err(|e| e.to_string())?;
     let (listener, bound) = match activated {
         Some(l) => (l, false),
@@ -705,9 +825,17 @@ pub fn serve(cfg: Config) -> Result<(), String> {
     let activity = Arc::new(AtomicI64::new(now_s()));
     let (jobs_tx, jobs) = std::sync::mpsc::channel::<(Request, UnixStream, u32)>();
     let mut watchers = HashMap::new();
-    spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
+    spawn_watchers(
+        &store,
+        &cfg,
+        &mut watchers,
+        &stop,
+        &activity,
+        &gate,
+        &runner,
+    );
     let changed = Arc::new(AtomicBool::new(false));
-    let (mut writer_tx, mut writer) = start_writer(&cfg.db, &gate, &activity, &changed);
+    let (mut writer_tx, mut writer) = start_writer(&cfg.db, &gate, &activity, &changed, &runner);
     let mut last_upkeep = now_s();
     let mut last_accept_log = 0;
     let slots = Arc::new(Slots::with_queue(cfg.max_connections, cfg.write_queue));
@@ -758,17 +886,18 @@ pub fn serve(cfg: Config) -> Result<(), String> {
                     answer(&mut s, &o);
                     activity.store(now_s(), Ordering::Relaxed);
                 }
-                Plan::Write(cli) => match slots.write.acquire(pid, Duration::ZERO) {
+                Plan::Write(cli, args) => match slots.write.acquire(pid, Duration::ZERO) {
                     // the queue (or this process's share of it) is full: told at once, nothing is held
                     None => busy(&mut s),
                     Some(slot) => {
                         if let Err(std::sync::mpsc::SendError(job)) =
-                            writer_tx.send(Job::Cmd(Box::new(cli), s, slot))
+                            writer_tx.send(Job::Cmd(Box::new(cli), args, s, slot))
                         {
                             // the writer thread is gone: a new one, and the job goes to it
                             eprintln!("kalango-knowd: the writer thread stopped; starting another");
-                            (writer_tx, writer) = start_writer(&cfg.db, &gate, &activity, &changed);
-                            if let Err(std::sync::mpsc::SendError(Job::Cmd(_, mut s, _))) =
+                            (writer_tx, writer) =
+                                start_writer(&cfg.db, &gate, &activity, &changed, &runner);
+                            if let Err(std::sync::mpsc::SendError(Job::Cmd(_, _, mut s, _))) =
                                 writer_tx.send(job)
                             {
                                 refused(&mut s, know_core::i18n::tr("Internal error"));
@@ -779,12 +908,20 @@ pub fn serve(cfg: Config) -> Result<(), String> {
             }
         }
         if changed.swap(false, Ordering::SeqCst) {
-            spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
+            spawn_watchers(
+                &store,
+                &cfg,
+                &mut watchers,
+                &stop,
+                &activity,
+                &gate,
+                &runner,
+            );
         }
         if idle_tick {
             if writer.is_finished() {
                 eprintln!("kalango-knowd: the writer thread stopped; starting another");
-                (writer_tx, writer) = start_writer(&cfg.db, &gate, &activity, &changed);
+                (writer_tx, writer) = start_writer(&cfg.db, &gate, &activity, &changed, &runner);
             }
             let busy_writing = slots.write.in_use() > 0;
             if now_s() - last_upkeep >= 10 && !busy_writing {

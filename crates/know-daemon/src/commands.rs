@@ -118,6 +118,14 @@ pub enum Cmd {
         #[arg(long)]
         fatal: bool,
     },
+    /// Test only (feature `test-hooks`): heavy work (run by a job, `background.rs`) that waits `ms` milliseconds
+    /// and says which process ran it.
+    #[cfg(feature = "test-hooks")]
+    #[command(hide = true)]
+    TestHeavy {
+        #[arg(long)]
+        ms: u64,
+    },
     #[command(about = tr("The agent's current Memória"))]
     Memoria {
         #[command(subcommand)]
@@ -1110,6 +1118,12 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
         }
         #[cfg(feature = "test-hooks")]
         Cmd::TestPanic { .. } => panic!("test panic"),
+        #[cfg(feature = "test-hooks")]
+        Cmd::TestHeavy { ms } => {
+            std::thread::sleep(std::time::Duration::from_millis(*ms));
+            let pid = std::process::id();
+            print(cli, serde_json::json!({ "pid": pid }), format!("pid {pid}"));
+        }
         Cmd::Status => {
             let via = if ctx.served {
                 "kalango-knowd"

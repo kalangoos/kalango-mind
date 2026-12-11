@@ -587,11 +587,32 @@ também no tema claro:
 - **Cede à pessoa**: tarefas de fundo (indexar o cofre, vetorizar, extrair, refletir, consolidar, comunidades) só
   rodam sem entrada da pessoa há 60 s, sem tela cheia, na tomada (bateria: só a leitura do cofre e o texto); pausam em
   ≤ 200 ms quando ela volta e retomam do ponto (marcas d'água persistidas).
-- **Limites do sistema**: o trabalho de fundo roda num escopo próprio (`kalango-conhecimento.scope`) com
+- **Limites do sistema**: o trabalho de fundo roda num escopo próprio (`kalango-conhecimento-<pid>-<n>.scope`) com
   `MemoryHigh=512M`, `MemoryMax=768M`, `CPUWeight=20`, `IOWeight=20`, `Nice=10`, `OOMScoreAdjust=500` e
   `ManagedOOMMemoryPressure=kill`: sob pressão, o oomd mata a indexação **antes** do terminal ou do GNOME (a lição
   das mortes de sessão por memória). O agendador também lê a PSI de memória e pausa com `some avg10 > 10 %`.
-  Valores iniciais, a medir.
+  Valores iniciais, a medir. **Feito** para o trabalho pesado que existe hoje (importar e sincronizar um cofre,
+  importar a Memória, exportar, e a sincronização que o vigia de cada cofre faz quando arquivos mudam): o serviço o
+  roda num processo próprio (`kalango-knowd --background-job`, `know-daemon/src/background.rs`), um trabalho por vez,
+  cada um num escopo com nome próprio pedido ao systemd da pessoa (`systemd-run --user --scope`, ligado por
+  `KALANGO_KNOWD_SCOPE=1` na unidade), preso ao serviço (`BindsTo=`), com `Nice=10` e `OOMScoreAdjust=500` que o
+  próprio processo põe. O processo roda o binário do serviço (`/proc/<pid>/exe`: uma atualização no disco não mistura
+  versões) e recebe como entrada padrão a trava do banco que o serviço segura: confere que é ela e a mantém até
+  terminar (um escritor por banco, mesmo se o serviço cair antes; quem roda `--background-job` à mão só consegue a
+  trava com o serviço parado, como o `kalango-mind` direto, e só é a pessoa fora da fatia dos agentes); termina junto
+  com o serviço, e não herda o soquete de escuta que o systemd passa ao serviço. Sem o systemd da pessoa, o processo
+  roda sem o escopo, dentro dos limites do serviço (o motor que a janela liga, "Ligar o motor", quando o soquete não o
+  sobe — no laboratório ou com a unidade quebrada —, não é uma unidade: nem ele nem os trabalhos dele têm escopo ou
+  limites, e rodam no cgroup do app); sem processo, o trabalho roda no serviço, como antes
+  (`KALANGO_KNOWD_JOBS=0` força isso: uma saída num sistema em que os processos falham, e o jeito de medir o custo
+  deles; é uma opção de quem administra a unidade, como o tempo ocioso, e cada queda dessas fica no registro). Um
+  processo que o sistema encerra vira um erro na resposta e não é refeito; o que ele ainda não tinha gravado se perde
+  (a importação de um cofre é uma transação só), e com o mesmo limite ele pode parar no mesmo ponto. Um serviço que o
+  soquete sobe com a trava ainda presa (o trabalho de um serviço que acabou de cair termina logo depois) espera até 5 s
+  por ela. Uma sincronização de cofre vigiado que falha fica no registro e o vigia
+  continua; três seguidas encerram o vigia daquele cofre até o serviço subir de novo (algo que segue quebrado não abre
+  um processo a cada mudança). Custo medido em `DESEMPENHO.md`. A PSI no agendador segue para quando houver tarefas de
+  fundo agendadas (P2).
 - **Disco**: cota padrão 2 GB com aviso; vetores `int8`; `VACUUM` incremental ocioso; nunca em `/mnt/servidores`.
 - **Compilar e avaliar**: por `kalango-limitado`, alvo persistente, `sccache`.
 
@@ -681,11 +702,12 @@ Mind (a execução 48712044406 da esteira da release, no c26fbef, citada na desc
 portal e o app abrem (`PATCH-KALANGOOS.md`). **Pendência da P1**: conferir o corpus num Obsidian real
 (`OBSIDIAN.md`; `conferido_no_obsidian` segue `false`). **Aberto do lado do KalangoOS** (seção 6.3 do
 `ISO-CONTEUDO.md` de lá): a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp do `kalangod`); o
-peso de disco e o oomd da unidade não valem na imagem; o Remote e o Audio não foram testados no novo ambiente da
-sessão; o `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. **Quatro pendências do
-próprio Mind na imagem**: "Ver o registro" não acha o log (o serviço escreve no diário do systemd); "Salvar a exportação" pelo
-portal não foi testado; ao subir, fica um aviso no diário do portal; e o serviço ainda não cria o escopo próprio do
-trabalho de fundo.
+`AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. Das quatro pendências do
+próprio Mind na imagem, este repositório fez a sua parte: "Ver o registro" lê o diário quando o serviço subiu pelo
+soquete, o trabalho pesado roda no escopo próprio e a ação `export-json` deixa os testes da ISO pedirem a exportação.
+A parte do KalangoOS (o portal à espera do shell, o controlador `io` e o `systemd-oomd` na imagem, o Remote e o Audio
+no novo ambiente da sessão) ainda não está na imagem publicada: as duas partes entram nela, e são provadas numa VM,
+pelo pull request do KalangoOS que levar este repositório (`PATCH-KALANGOOS.md` diz o que segue aberto até lá).
 
 ### P2 — Vetores, busca híbrida e ferramentas MCP
 `know-embed` (LFM2.5-Embedding no `llama-server --embeddings`, prefixos `query: `/`document: `, fila na GPU),
@@ -757,6 +779,9 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
   `ext-idle-notify`?) e se os limiares da PSI servem.
 - **GSK** para um grafo de 2 mil nós a 60 qps em GTK 4.14: não medido.
 - **SQLCipher** ou cifra própria do banco: custo não medido (6.7).
+- **O escopo do trabalho de fundo sob pressão de verdade**: um trabalho do Mind encerrado pelo `systemd-oomd` ou pelo
+  `MemoryMax` não foi provocado com o systemd de verdade (aqui, só o sinal, com um `systemd-run` de teste). O peso de
+  disco (`IOWeight`) só vale com o escalonador BFQ ou com o iocost.
 - Todos os números de latência, RAM, VRAM e disco deste documento são **alvos**.
 
 ## 20. Perguntas ao mantenedor
