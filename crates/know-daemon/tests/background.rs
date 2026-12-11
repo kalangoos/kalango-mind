@@ -412,3 +412,110 @@ fn a_watched_vaults_sync_runs_in_a_job_too() {
     );
     stop(d);
 }
+
+/// The service as systemd starts it in the image (socket activation: the listening socket handed over as fd 3, here by
+/// `systemd-socket-activate`): a job, and what starts it, never get that socket.
+#[test]
+fn a_job_never_gets_the_services_listening_socket() {
+    let activate = Path::new("/usr/bin/systemd-socket-activate");
+    if !activate.exists() {
+        eprintln!(
+            "(no systemd-socket-activate here: the socket handed over by systemd is not checked)"
+        );
+        return;
+    }
+    let e = Env::new();
+    let dir = e.run.join("kalango");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = format!(
+        "{}:{}",
+        e.bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut c = Command::new(activate);
+    c.arg("-l").arg(e.sock());
+    for (k, v) in [
+        ("HOME", e.d.path().join("home").display().to_string()),
+        ("XDG_DATA_HOME", e.data.display().to_string()),
+        ("XDG_RUNTIME_DIR", e.run.display().to_string()),
+        ("KALANGO_KNOWD_IDLE_SECS", "30".into()),
+        ("KALANGO_KNOWD_WATCH", "0".into()),
+        ("PATH", path),
+    ] {
+        c.arg("-E").arg(format!("{k}={v}"));
+    }
+    let d = c
+        .arg(env!("CARGO_BIN_EXE_kalango-knowd"))
+        .stdin(Stdio::null())
+        .stderr(std::fs::File::create(e.d.path().join("knowd.log")).unwrap())
+        .spawn()
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(15);
+    while !e.sock().exists() {
+        assert!(Instant::now() < end, "no socket");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // a job that lasts long enough to look at; the service (systemd-socket-activate execs into it) is `d`
+    let sock = e.sock();
+    let heavy = std::thread::spawn(move || {
+        client::run(
+            &[
+                "--json".into(),
+                "test-heavy".into(),
+                "--ms".into(),
+                "2500".into(),
+            ],
+            false,
+            Some(&sock),
+            |_| true,
+        )
+    });
+    let children = |pid: u32| -> Vec<u32> {
+        std::fs::read_dir(format!("/proc/{pid}/task"))
+            .map(|tasks| {
+                tasks
+                    .flatten()
+                    .filter_map(|t| std::fs::read_to_string(t.path().join("children")).ok())
+                    .flat_map(|s| {
+                        s.split_whitespace()
+                            .filter_map(|p| p.parse().ok())
+                            .collect::<Vec<u32>>()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let end = Instant::now() + Duration::from_secs(15);
+    let job = loop {
+        if let Some(j) = children(d.id()).first().copied() {
+            break j;
+        }
+        assert!(Instant::now() < end, "no job started: {}", e.stderr());
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let fds = |pid: u32| -> Vec<String> {
+        std::fs::read_dir(format!("/proc/{pid}/fd"))
+            .map(|fds| {
+                fds.flatten()
+                    .filter_map(|f| std::fs::read_link(f.path()).ok())
+                    .map(|l| l.display().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let listening = std::fs::read_link(format!("/proc/{}/fd/3", d.id()))
+        .expect("the service's fd 3")
+        .display()
+        .to_string();
+    assert!(listening.starts_with("socket:"), "{listening}");
+    let of_job = fds(job);
+    assert!(!of_job.is_empty(), "the job's descriptors were not read");
+    assert!(
+        !of_job.contains(&listening),
+        "the job got the listening socket {listening}: {of_job:?}"
+    );
+    let o = heavy.join().unwrap();
+    assert!(o.ok, "{o:?}");
+    stop(d);
+}

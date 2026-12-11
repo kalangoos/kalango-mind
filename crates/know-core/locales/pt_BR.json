@@ -124,5 +124,11 @@
   "This folder is not a vault the service watches": "Esta pasta não é um cofre que o serviço acompanha",
   "The background work runs only imports, syncs and exports": "O trabalho de fundo só roda importações, sincronizações e exportações",
   "background work {what} started (pid {pid}, in {place})": "trabalho de fundo {what} começou (pid {pid}, em {place})",
-  "background work {what} finished in {secs} s": "trabalho de fundo {what} terminou em {secs} s"
+  "background work {what} finished in {secs} s": "trabalho de fundo {what} terminou em {secs} s",
+  "The background work ended without an answer ({error}).": "O trabalho de fundo terminou sem resposta ({error}).",
+  "Kalango Mind: background work": "Kalango Mind: trabalho de fundo",
+  "the background work runs in the service: the database lock could not be shared ({error})": "o trabalho de fundo roda no serviço: não consegui repartir a trava do banco ({error})",
+  "the background work runs in the service: {path} is not there": "o trabalho de fundo roda no serviço: {path} não existe",
+  "syncing {vault} failed: {error}": "a sincronização de {vault} falhou: {error}",
+  "{n} syncs in a row failed": "{n} sincronizações seguidas falharam"
 }

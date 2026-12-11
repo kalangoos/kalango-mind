@@ -403,6 +403,26 @@ de JWT, `.eyJ` × 60 000 leva 66 s; sem o cache da corrida de `SG.`, `.SG.` × 4
 leva 16,9 s em `password="a" ` × 150 000. (Uma versão anterior do teste usava 70 000 repetições e limite de 8 s, e o
 código antigo passava nela; por isso os tamanhos e o limite mudaram.)
 
+## Trabalho de fundo num processo próprio (medido em 11/12)
+
+O serviço roda o trabalho pesado em `kalango-knowd --background-job` (`PLANO.md`, seção 15). O custo foi medido no
+build de release, com o serviço em pastas próprias e sem escopo (sem o systemd da pessoa), contra o mesmo serviço com
+`KALANGO_KNOWD_JOBS=0`, que roda o trabalho dentro dele:
+
+| | no serviço | em processo próprio |
+|---|---|---|
+| importar um cofre de 6000 notas (pedido → resposta) | 5,19 s | 4,75 s |
+| sincronizar 10 notas sem mudança (mediana de 20) | 38 ms | 39 ms |
+| RAM do serviço depois disso | 32 MB | 7 MB |
+
+Um trabalho custa cerca de 1 ms a mais (criar o processo, abrir o banco e conferir a trava), e a memória do trabalho
+pesado sai junto com o processo, em vez de ficar no serviço até ele sair. Com o escopo, o `systemd-run` soma o tempo
+de criar uma unidade transitória (não medido à parte aqui). Na VM do KalangoOS, com o escopo, a mesma importação de
+6000 notas levou 9,8 s do pedido à resposta (a VM é mais lenta que a máquina da tabela) e ficou com um pico de 63 MB
+no escopo (teto de 512 MB). A sincronização de um cofre vigiado roda uma vez por lote de mudanças (o vigia espera
+1,5 s sem mudanças), não por arquivo; cada trabalho deixa duas linhas do serviço no diário (começou e terminou), mais
+as do systemd sobre o escopo.
+
 ## RAM
 
 - **Serviço `kalango-knowd` em repouso** (release, corpus importado, observador do cofre ligado): RSS 5,9 MB ao
@@ -464,8 +484,9 @@ código antigo passava nela; por isso os tamanhos e o limite mudaram.)
 
 - **Os limites da unidade na imagem do KalangoOS**: as unidades estão no pacote e o portão foi provado numa VM pelo #77
   do KalangoOS (`b8b1de1`, 11/12; `PATCH-KALANGOOS.md`). O `IOWeight` e o `ManagedOOMMemoryPressure` só valem lá com o
-  controlador `io` no gerenciador da pessoa e o `systemd-oomd` na imagem, que o pull request do KalangoOS que leva este
-  repositório traz (`PATCH-KALANGOOS.md`).
+  controlador `io` no gerenciador da pessoa e o `systemd-oomd` na imagem, que ainda não estão na imagem publicada
+  (rodaram numa VM com uma ISO local, `PATCH-KALANGOOS.md`). Mesmo com o `io`, o kernel só aplica o peso de disco com
+  o escalonador BFQ ou com o iocost.
 - **Restaurar a versão da pessoa na janela entre a conferência e o `rename`** (§8): o observador existe, mas ligar
   um evento àquela janela de microssegundos não foi feito; os bytes lidos são devolvidos ao chamador para isso.
 - **Registro de escritas de agentes do `kalangod`** (procedência `vault:agent`): o tipo existe, a fonte não (depende

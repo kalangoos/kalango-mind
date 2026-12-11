@@ -3,6 +3,7 @@
 use crate::background;
 use crate::commands::{self, Ctx, Output};
 use crate::{lock, peer, Request};
+use know_core::i18n::trf;
 use know_store::Store;
 use std::collections::HashMap;
 use std::io::Write;
@@ -120,6 +121,9 @@ fn activated_listener() -> Option<UnixListener> {
     if !is_socket || !rustix::net::sockopt::socket_acceptconn(fd).ok()? {
         return None;
     }
+    // the activator passes it inheritable: a process this service starts (a background job, systemd-run, what the
+    // job runs) must not get the listening socket
+    rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC).ok()?;
     // SAFETY: fd 3 is open, is a listening socket (checked above), and was handed to this process by the socket
     // activation protocol for it to own (LISTEN_PID is us, LISTEN_FDS=1, the variables are now removed so nothing
     // adopts it twice); nothing else in the process refers to it.
@@ -559,6 +563,9 @@ fn writer_thread(
                 }
                 #[cfg(not(feature = "test-hooks"))]
                 drop(panicked);
+                // a command is activity; the upkeep below is not (it runs every 10 s while the service is idle, and
+                // counting it would keep the service up forever whenever its idle time is longer than that)
+                activity.store(now_s(), Ordering::Relaxed);
             }
             Job::Upkeep(_slot) => {
                 let r = catch_unwind(AssertUnwindSafe(|| {
@@ -574,7 +581,6 @@ fn writer_thread(
                 }
             }
         }
-        activity.store(now_s(), Ordering::Relaxed);
         changed.store(true, Ordering::SeqCst);
     }
     if let Ok(st) = store.as_mut() {
@@ -668,35 +674,62 @@ fn spawn_watchers(
             };
             // opened only when a sync runs in this thread (no process could start for it)
             let mut st: Option<Store> = None;
-            let r = know_vault::sync::watch_and_run(&root, &stop, &gate, |_| {
-                // the vault's whole scan (every file read and hashed) in a process and a scope of their own, as the
-                // other heavy work
-                if let Some(o) =
-                    background::run(&runner, background::Work::WatchedSync(root.clone()))
-                {
-                    match serde_json::from_str::<background::Synced>(&o.out) {
-                        Ok(s) if o.ok => synced(&s),
-                        // (one failed sync does not end the watching: the next change tries again)
-                        _ => eprintln!(
-                            "kalango-knowd: syncing {} failed: {}",
-                            root.display(),
-                            o.err
-                        ),
-                    }
-                    return Ok(());
-                }
+            let in_thread = |st: &mut Option<Store>| -> Result<background::Synced, String> {
                 if st.is_none() {
-                    st = Some(Store::open(&db)?);
+                    *st = Some(Store::open(&db).map_err(|e| e.to_string())?);
                 }
-                let Some(st) = st.as_mut() else { return Ok(()) };
+                let Some(st) = st.as_mut() else {
+                    return Err(String::new());
+                };
                 let r =
-                    know_vault::sync::sync(st, &root, &know_vault::ScanOptions::new(&inst), &opts)?;
-                synced(&background::Synced {
+                    know_vault::sync::sync(st, &root, &know_vault::ScanOptions::new(&inst), &opts)
+                        .map_err(|e| e.to_string())?;
+                Ok(background::Synced {
                     added: r.import.added,
                     changed: r.import.changed,
                     removed: r.import.removed,
-                });
-                Ok(())
+                })
+            };
+            // a failed sync does not end the watching (the next change tries again: a job the system ended under
+            // memory pressure, a file in the middle of being written), but WATCH_FAILURES in a row do: something
+            // that stays broken must not start a job at every change
+            let mut failures = 0;
+            let r = know_vault::sync::watch_and_run(&root, &stop, &gate, |_| {
+                // the vault's whole scan (every file read and hashed) in a process and a scope of their own, as the
+                // other heavy work
+                let done =
+                    match background::run(&runner, background::Work::WatchedSync(root.clone())) {
+                        Some(o) if o.ok => serde_json::from_str::<background::Synced>(&o.out)
+                            .map_err(|e| e.to_string()),
+                        Some(o) => Err(o.err),
+                        None => in_thread(&mut st),
+                    };
+                match done {
+                    Ok(s) => {
+                        failures = 0;
+                        synced(&s);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        failures += 1;
+                        eprintln!(
+                            "kalango-knowd: {}",
+                            trf(
+                                "syncing {vault} failed: {error}",
+                                &[("vault", root.display().to_string()), ("error", e)]
+                            )
+                        );
+                        if failures < WATCH_FAILURES {
+                            return Ok(());
+                        }
+                        Err(know_vault::sync::SyncError::Write(
+                            know_vault::write::WriteError::Io(std::io::Error::other(trf(
+                                "{n} syncs in a row failed",
+                                &[("n", WATCH_FAILURES.to_string())],
+                            ))),
+                        ))
+                    }
+                }
             });
             if let Err(e) = r {
                 eprintln!("kalango-knowd: watching {} stopped: {e}", root.display());
@@ -707,6 +740,9 @@ fn spawn_watchers(
 }
 
 const RETENTION_EVERY_NS: i64 = 24 * 3600 * 1_000_000_000;
+
+/// Failed syncs in a row that end a vault's watching (until the service starts again).
+const WATCH_FAILURES: u32 = 3;
 
 /// Retention once a day (at start and every 24 h while running), remembered in `meta`.
 fn retention_if_due(store: &mut Store) {
@@ -739,7 +775,19 @@ pub fn serve(cfg: Config) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .ok_or("another process is using the database (kalango-mind or kalango-knowd)")?;
     // the heavy work in jobs of their own, each holding this same lock while it works (background.rs)
-    let runner = background::Runner::new(&cfg.db, db_lock.share().ok());
+    let lock_copy = db_lock
+        .share()
+        .map_err(|e| {
+            eprintln!(
+                "kalango-knowd: {}",
+                trf(
+                    "the background work runs in the service: the database lock could not be shared ({error})",
+                    &[("error", e.to_string())]
+                )
+            )
+        })
+        .ok();
+    let runner = background::Runner::new(&cfg.db, lock_copy);
     let mut store = Store::open(&cfg.db).map_err(|e| e.to_string())?;
     let (listener, bound) = match activated {
         Some(l) => (l, false),

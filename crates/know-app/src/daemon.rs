@@ -218,7 +218,11 @@ impl Launch {
                 .map(PathBuf::from),
             data: std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()),
             bin: find_binary(),
-            log: log_path(),
+            log: log_path().inspect(|new| {
+                if let Some(old) = old_log_path() {
+                    move_old_log(&old, new);
+                }
+            }),
         }
     }
 }
@@ -239,8 +243,21 @@ pub fn start_with(l: &Launch) -> Result<(), String> {
         tr("kalango-knowd was not found next to this program nor in PATH.").to_string()
     })?;
     // the log file says this window started the engine (its time also tells "Ver o registro" that the file, not the
-    // journal, is the newest log: [`log_to_show`])
+    // journal, is the newest log: [`log_to_show`]). A start that fails keeps its lines there, but gives the file back
+    // the time it had: an engine of this window that never ran must not hide the journal of the one that runs
+    let before = l
+        .log
+        .as_deref()
+        .and_then(|p| std::fs::metadata(p).ok()?.modified().ok())
+        .unwrap_or(std::time::UNIX_EPOCH);
     let log = l.log.as_deref().and_then(log_file);
+    let keep = log.as_ref().and_then(|f| f.try_clone().ok());
+    let failed = |why: String| -> Result<(), String> {
+        if let Some(f) = keep.as_ref() {
+            let _ = f.set_modified(before);
+        }
+        Err(why)
+    };
     if let Some(mut f) = log.as_ref() {
         let _ = writeln!(
             f,
@@ -255,17 +272,20 @@ pub fn start_with(l: &Launch) -> Result<(), String> {
     if let Some(d) = &l.data {
         cmd.env("XDG_DATA_HOME", d);
     }
-    let mut child = cmd
+    let mut child = match cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log.map_or_else(Stdio::null, Stdio::from))
         .process_group(0)
         .spawn()
-        .map_err(|e| format!("{}: {e}", bin.display()))?;
+    {
+        Ok(c) => c,
+        Err(e) => return failed(format!("{}: {e}", bin.display())),
+    };
     for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(100));
         if let Ok(Some(code)) = child.try_wait() {
-            return Err(format!("{} ({code})", tr("The engine exited right away")));
+            return failed(format!("{} ({code})", tr("The engine exited right away")));
         }
         if request(&sock, &json_args(&["status"]), Duration::from_millis(800)).is_ok() {
             // the engine outlives the window: reap it in the background if it exits while we are open
@@ -288,13 +308,57 @@ pub fn log_path() -> Option<PathBuf> {
     (!home.as_os_str().is_empty()).then(|| home.join("kalango/mind/logs/knowd.log"))
 }
 
-/// The log's folder, made only for the person (0700), as the engine's own folder.
+/// The log's folder, made only for the person (0700), as the engine's own folder; one made before with another mode
+/// is made private too (only that folder: the ones above are the engine's).
 fn private_dir(d: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(d)
+        .create(d)?;
+    let meta = std::fs::symlink_metadata(d)?;
+    if !meta.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "{} is not a folder",
+            d.display()
+        )));
+    }
+    if meta.permissions().mode() & 0o777 != 0o700 {
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Where the window's log was before it moved to the engine's folder: `$XDG_STATE_HOME/kalango/mind-app/knowd.log`.
+fn old_log_path() -> Option<PathBuf> {
+    std::env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".local/state"))
+        })
+        .map(|s| s.join("kalango/mind-app/knowd.log"))
+}
+
+/// The log of an older version, outside the engine's folder, moved into it (or dropped when there is one there
+/// already), and its folder removed when nothing else is left in it.
+fn move_old_log(old: &Path, new: &Path) {
+    let Ok(meta) = std::fs::symlink_metadata(old) else {
+        return;
+    };
+    if meta.is_file() && !new.exists() && new.parent().is_some_and(|d| private_dir(d).is_ok()) {
+        let moved = std::fs::rename(old, new).is_ok() || std::fs::copy(old, new).is_ok();
+        if moved {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+    let _ = std::fs::remove_file(old);
+    if let Some(dir) = old.parent() {
+        let _ = std::fs::remove_dir(dir);
+    }
 }
 
 fn log_file(p: &Path) -> Option<std::fs::File> {
@@ -334,6 +398,9 @@ pub struct Logs {
 impl Logs {
     pub fn from_env() -> Logs {
         let file = log_path();
+        if let (Some(old), Some(new)) = (old_log_path(), file.as_deref()) {
+            move_old_log(&old, new);
+        }
         Logs {
             snapshot: file
                 .as_deref()
@@ -680,18 +747,107 @@ mod tests {
         }
     }
 
-    /// A `journalctl` that cannot read the journal (no journal files, no permission).
+    /// A `journalctl` that fails: an error and a non-zero exit (a journal with no files at all is not this: the real one
+    /// says nothing and exits with 0, which is "no log yet").
     fn broken_journalctl(dir: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let p = dir.join("journalctl-quebrado");
         std::fs::write(
             &p,
-            "#!/bin/sh\necho 'No journal files were found.' >&2\nexit 1\n",
+            "#!/bin/sh\necho 'Failed to open the journal: Permission denied' >&2\nexit 1\n",
         )
         .unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         runnable(&p);
         p
+    }
+
+    /// The log of an older version (in the state folder) moves into the engine's folder, private, and its folder goes;
+    /// with a log there already, the old one is dropped. A logs folder made before with another mode is made private.
+    #[test]
+    fn the_old_log_moves_into_the_engines_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let old = d.path().join("state/kalango/mind-app/knowd.log");
+        let new = d.path().join("data/kalango/mind/logs/knowd.log");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "--- antigo\n").unwrap();
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::set_permissions(
+            new.parent().unwrap(),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        move_old_log(&old, &new);
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "--- antigo\n");
+        assert!(!old.exists() && !old.parent().unwrap().exists());
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(new.parent().unwrap()), 0o700);
+        assert_eq!(mode(&new), 0o600);
+        // a log in the new place already: the old one is dropped, the new one kept
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "--- mais antigo\n").unwrap();
+        move_old_log(&old, &new);
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "--- antigo\n");
+        assert!(!old.exists());
+        // nothing there: nothing happens
+        move_old_log(&old, &new);
+        assert!(new.exists());
+    }
+
+    /// A start of the window that fails (here an engine that finds the database taken and exits) leaves its lines in
+    /// the file, but not its time: "Ver o registro" then still opens the journal of the engine that runs.
+    #[test]
+    fn a_failed_start_does_not_make_the_file_the_newest_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let bin = d.path().join("kalango-knowd");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\necho 'another process is using the database' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        runnable(&bin);
+        let file = d.path().join("data/kalango/mind/logs/knowd.log");
+        let launch = Launch {
+            root: false,
+            runtime: Some(d.path().join("run")),
+            data: None,
+            bin: Some(bin),
+            log: Some(file.clone()),
+        };
+        assert!(start_with(&launch).is_err());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("another process is using the database"),
+            "{text}"
+        );
+        // the journal's newest line is a second after 1970: older than anything written now, newer than the file
+        let logs = Logs {
+            file: Some(file.clone()),
+            snapshot: Some(d.path().join("data/kalango/mind/logs/knowd-journal.log")),
+            journalctl: fake_journalctl(d.path(), Some(1_000_000)),
+        };
+        assert_eq!(
+            log_to_show(&logs),
+            Ok(Some(
+                d.path().join("data/kalango/mind/logs/knowd-journal.log")
+            ))
+        );
+        // a file that had a time keeps that one
+        let earlier = std::time::UNIX_EPOCH + Duration::from_secs(5_000_000);
+        std::fs::File::options()
+            .append(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(earlier)
+            .unwrap();
+        assert!(start_with(&launch).is_err());
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            earlier
+        );
     }
 
     #[test]
@@ -715,7 +871,7 @@ mod tests {
         }
         assert!(log_to_show(&logs(broken_journalctl(d.path())))
             .unwrap_err()
-            .contains("No journal files"));
+            .contains("Permission denied"));
         // the window started the engine: the file (also with a journal that cannot be read)
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "--- motor ligado pela janela\n").unwrap();

@@ -115,9 +115,18 @@ impl Runner {
     pub fn new(db: &Path, lock: Option<std::fs::File>) -> Runner {
         let exe = PathBuf::from(format!("/proc/{}/exe", std::process::id()));
         let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        let wanted = std::env::var("KALANGO_KNOWD_JOBS").as_deref() != Ok("0");
+        if wanted && !exe.exists() {
+            eprintln!(
+                "kalango-knowd: {}",
+                trf(
+                    "the background work runs in the service: {path} is not there",
+                    &[("path", exe.display().to_string())]
+                )
+            );
+        }
         Runner {
-            exe: (std::env::var("KALANGO_KNOWD_JOBS").as_deref() != Ok("0") && exe.exists())
-                .then_some(exe),
+            exe: (wanted && exe.exists()).then_some(exe),
             scope: std::env::var("KALANGO_KNOWD_SCOPE").as_deref() == Ok("1"),
             bound_to: own_service(&cgroup),
             db: db.to_owned(),
@@ -152,11 +161,14 @@ pub fn scope_command(exe: &Path, unit: &str, bound_to: Option<&str>) -> Vec<Stri
         "--collect",
         &format!("--unit={unit}"),
         &format!("--slice={SCOPE_SLICE}"),
-        "--description=Kalango Mind: background work",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
+    a.push(format!(
+        "--description={}",
+        tr("Kalango Mind: background work")
+    ));
     for p in SCOPE_PROPERTIES {
         a.push("--property".into());
         a.push(p.into());
@@ -186,11 +198,22 @@ enum Attempt {
 pub fn run(runner: &Runner, work: Work) -> Option<Output> {
     let exe = runner.exe.as_deref()?;
     let lock = runner.lock.as_deref()?;
-    let job = serde_json::to_string(&Job {
+    let job = match serde_json::to_string(&Job {
         db: runner.db.clone(),
         work,
-    })
-    .ok()?;
+    }) {
+        Ok(j) => j,
+        Err(e) => {
+            eprintln!(
+                "kalango-knowd: {}",
+                trf(
+                    "the background work could not start a process ({why}); it runs in the service",
+                    &[("why", e.to_string())]
+                )
+            );
+            return None;
+        }
+    };
     // one job at a time: two would write the same vault at once, and their memory limits would add up
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -248,11 +271,19 @@ fn attempt(mut c: Command, job: &str, lock: &std::fs::File) -> Attempt {
         Err(e) => return Attempt::NotStarted(e.to_string()),
     };
     let lines = child.stdout.take().map(answer_lines).unwrap_or_default();
-    let status = match child.wait() {
-        Ok(s) => s,
-        Err(e) => return Attempt::NotStarted(e.to_string()),
-    };
-    read_answer(&lines, status.code(), status.signal())
+    match child.wait() {
+        Ok(status) => read_answer(&lines, status.code(), status.signal()),
+        // (a job that said it started may have done part of the work: never "not started", which would run it again)
+        Err(e) if lines.first().map(String::as_str) == Some(STARTED) => Attempt::Done(Output {
+            ok: false,
+            out: String::new(),
+            err: trf(
+                "The background work ended without an answer ({error}).",
+                &[("error", e.to_string())],
+            ),
+        }),
+        Err(e) => Attempt::NotStarted(e.to_string()),
+    }
 }
 
 /// The job's [`STARTED`] line and its answer, and no more: reading stops there (a process the job left behind with

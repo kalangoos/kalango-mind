@@ -600,10 +600,13 @@ também no tema claro:
   versões) e recebe como entrada padrão a trava do banco que o serviço segura: confere que é ela e a mantém até
   terminar (um escritor por banco, mesmo se o serviço cair antes; quem roda `--background-job` à mão só consegue a
   trava com o serviço parado, como o `kalango-mind` direto, e só é a pessoa fora da fatia dos agentes); termina junto
-  com o serviço. Sem o systemd da pessoa, o processo roda sem o escopo, dentro dos limites do serviço; sem processo, o
-  trabalho roda no serviço, como antes (`KALANGO_KNOWD_JOBS=0` força isso, para medir). Um processo que o sistema
-  encerra vira um erro na resposta e não é refeito. A PSI no agendador segue para quando houver tarefas de fundo
-  agendadas (P2).
+  com o serviço, e não herda o soquete de escuta que o systemd passa ao serviço. Sem o systemd da pessoa, o processo
+  roda sem o escopo, dentro dos limites do serviço; sem processo, o trabalho roda no serviço, como antes
+  (`KALANGO_KNOWD_JOBS=0` força isso, para medir; cada queda dessas fica no registro). Um processo que o sistema encerra
+  vira um erro na resposta e não é refeito. Uma sincronização de cofre vigiado que falha fica no registro e o vigia
+  continua; três seguidas encerram o vigia daquele cofre até o serviço subir de novo (algo que segue quebrado não abre
+  um processo a cada mudança). Custo medido em `DESEMPENHO.md`. A PSI no agendador segue para quando houver tarefas de
+  fundo agendadas (P2).
 - **Disco**: cota padrão 2 GB com aviso; vetores `int8`; `VACUUM` incremental ocioso; nunca em `/mnt/servidores`.
 - **Compilar e avaliar**: por `kalango-limitado`, alvo persistente, `sccache`.
 
@@ -695,9 +698,11 @@ portal e o app abrem (`PATCH-KALANGOOS.md`). **Pendência da P1**: conferir o co
 `ISO-CONTEUDO.md` de lá): a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp do `kalangod`); o
 `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. Das quatro pendências do
 próprio Mind na imagem, este repositório fez a sua parte: "Ver o registro" lê o diário quando o serviço subiu pelo
-soquete, o trabalho pesado roda no escopo próprio e a ação `export-json` leva os testes da ISO ao "Salvar a exportação";
-a parte do KalangoOS (o portal à espera do shell, o controlador `io` e o `systemd-oomd` na imagem, o Remote e o Audio
-no novo ambiente da sessão) está no pull request de lá que leva este repositório para a imagem (`PATCH-KALANGOOS.md`).
+soquete, o trabalho pesado roda no escopo próprio e a ação `export-json` deixa os testes da ISO pedirem a exportação.
+A parte do KalangoOS (o portal à espera do shell, o controlador `io` e o `systemd-oomd` na imagem, o Remote e o Audio
+no novo ambiente da sessão) ainda não está na imagem publicada: as duas partes rodaram juntas numa VM com uma ISO
+montada localmente (11/12), e entram na imagem pelo pull request do KalangoOS que levar este repositório
+(`PATCH-KALANGOOS.md` diz o que segue aberto até lá).
 
 ### P2 — Vetores, busca híbrida e ferramentas MCP
 `know-embed` (LFM2.5-Embedding no `llama-server --embeddings`, prefixos `query: `/`document: `, fila na GPU),
@@ -769,6 +774,10 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
   `ext-idle-notify`?) e se os limiares da PSI servem.
 - **GSK** para um grafo de 2 mil nós a 60 qps em GTK 4.14: não medido.
 - **SQLCipher** ou cifra própria do banco: custo não medido (6.7).
+- **O escopo do trabalho de fundo sob pressão de verdade**: na VM do KalangoOS (seção 15) o escopo nasceu com os
+  limites no kernel e preso ao serviço, e o `systemd-oomd` encerrou um app de teste forçado na `app.slice`; um trabalho
+  do Mind encerrado pelo oomd ou pelo `MemoryMax` não foi provocado lá (aqui, só o sinal com um `systemd-run` de teste).
+  O peso de disco só vale com o escalonador BFQ ou com o iocost, e o disco da VM usa o `none`.
 - Todos os números de latência, RAM, VRAM e disco deste documento são **alvos**.
 
 ## 20. Perguntas ao mantenedor

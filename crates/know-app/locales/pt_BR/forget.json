@@ -79,5 +79,6 @@
  "Exporting…": "Exportando…",
  "Save the JSON export": "Salvar a exportação JSON",
  "Export finished.": "Exportação concluída.",
+ "The export asked for earlier did not start: the engine took too long. Ask for it again.": "A exportação pedida antes não começou: o motor demorou demais. Peça de novo.",
  "Notes written: {written} · merged with your edits: {merged} · proposals in the review queue: {proposals} · items left out (external content or sensitive): {left}.": "Notas escritas: {written} · fundidas com as suas edições: {merged} · propostas na fila de revisão: {proposals} · itens deixados de fora (conteúdo externo ou sensível): {left}."
 }

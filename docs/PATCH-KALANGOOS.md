@@ -21,15 +21,21 @@ O que segue aberto (seção 6.3 de lá):
   `kalangod`;
 - o `AppChooser` do portal do shell e o botão "Abrir o Kalango Mind" nas Configurações precisam de desenho antes do
   código;
-- do lado do KalangoOS, no pull request que leva este repositório para a imagem (ramo `mind-lacunas`, ainda não
-  mesclado): o controlador `io` para o gerenciador da pessoa e o `systemd-oomd` na imagem (sem eles o `IOWeight` e o
-  `ManagedOOMMemoryPressure` não valem), o primeiro pedido de `Settings` à espera do shell, e o Remote e o Audio
-  conferidos no novo ambiente da sessão.
+- na imagem publicada, até o KalangoOS levar este repositório para ela com as mudanças dele (um pull request de lá,
+  ainda por abrir): o `IOWeight` e o `ManagedOOMMemoryPressure` do Mind não valem (o gerenciador da pessoa não recebe
+  o controlador `io` e a imagem não traz o `systemd-oomd`), o portal avisa no diário ao subir (o primeiro pedido de
+  `Settings` não espera o shell), "Salvar a exportação" pelo portal não é conferido pelos testes da ISO, e o Remote e o
+  Audio não foram abertos no novo ambiente da sessão.
 
 Do próprio Mind, este repositório fez a sua parte: "Ver o registro" abre o diário da pessoa quando o serviço subiu
 pelo soquete, com o registro na pasta protegida do Mind (`TELAS.md`, seção 5.4); o trabalho pesado, e a sincronização
 dos cofres vigiados, roda num processo próprio, num escopo `kalango-conhecimento-<pid>-<n>.scope` por trabalho
-(`PLANO.md`, seção 15); e a ação `export-json` leva os testes da ISO ao "Salvar a exportação" pelo portal.
+(`PLANO.md`, seção 15); e a ação `export-json` deixa os testes da ISO pedirem a exportação pelo barramento. Isso e as
+mudanças do KalangoOS acima rodaram juntos numa VM, com uma ISO montada localmente do ramo `mind-lacunas` do KalangoOS
+e deste ramo (11/12; `imagem/testar-iso.py` de lá): o escopo de cada trabalho com os limites do plano no kernel e preso
+ao serviço, "Ver o registro" com as linhas do diário, "Salvar a exportação" pelo seletor do KalangoOS, o Remote e o
+Audio abertos pelo lançador, o portal sem avisos ao subir e o `systemd-oomd` encerrando só um app de teste sob pressão.
+A esteira da release do KalangoOS ainda não rodou com eles.
 
 Um `/etc/kalango/kalangod.toml` antigo substitui a lista padrão: o `kalangod`
 acrescenta sempre `~/.local/share/kalango/mind` e `%t/kalango/mind-confirm` ao carregá-lo (com aviso no log); para tê-las no arquivo,

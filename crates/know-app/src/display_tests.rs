@@ -1028,13 +1028,16 @@ fn display_see_the_log_shows_the_journal_or_the_windows_file_and_says_when_there
         "[Default Applications]\ntext/x-log=mind-test-viewer.desktop\ntext/plain=mind-test-viewer.desktop\n",
     )
     .unwrap();
-    // the person's journal: `newest` (µs since 1970, empty for none, "-" for a journal that cannot be read) and two
-    // lines of the service and its background work
+    // the person's journal: `newest` (µs since 1970, empty for none) and two lines of the service and its background
+    // work; "-": no journalctl at all (a system without the systemd journal)
     let journal = |newest: &str| {
+        if newest == "-" {
+            let _ = std::fs::remove_file(fake.join("journalctl"));
+            return;
+        }
         let lines = "2026-12-11T09:00:00-0300 kalango-knowd[41]: kalango-knowd: listening\n\
              2026-12-11T09:00:02-0300 kalango-knowd[52]: kalango-knowd: trabalho de fundo vault import terminou em 1 s\n";
         let body = match newest {
-            "-" => "echo 'No journal files were found.' >&2; exit 1".to_owned(),
             "" => ":".to_owned(),
             n => format!(
                 "case \"$*\" in *json*) printf '%s' '{{\"__REALTIME_TIMESTAMP\":\"{n}\"}}\n';; *) printf '%s' '{lines}';; esac"
@@ -1048,10 +1051,17 @@ fn display_see_the_log_shows_the_journal_or_the_windows_file_and_says_when_there
     };
     let run = |name: &str| {
         for f in [&viewer, &fake.join("journalctl")] {
-            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o700)).unwrap();
+            if f.exists() {
+                std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
         }
         let _ = std::fs::remove_file(&opened);
-        let path = std::ffi::OsString::from(format!("{}:/usr/bin:/bin", fake.display()));
+        // (without the test's journalctl, nothing else on the PATH: not the machine's own either)
+        let path = if fake.join("journalctl").exists() {
+            std::ffi::OsString::from(format!("{}:/usr/bin:/bin", fake.display()))
+        } else {
+            fake.clone().into_os_string()
+        };
         let shot = shoot_with(
             &w,
             name,
@@ -1116,13 +1126,13 @@ fn display_see_the_log_shows_the_journal_or_the_windows_file_and_says_when_there
         problems.push(format!("log-none: something opened ({what:?})"));
     }
 
-    // 2. a journal that cannot be read: said, not taken for "no log"
+    // 2. no journal to read (no journalctl): said, not taken for "no log"
     journal("-");
     let (shot, toast, what) = run("log-no-journal");
     check_banner("log-no-journal", &shot, &mut problems);
     if !toast
         .starts_with("Não consegui ler o registro do motor: não consegui ler o diário do sistema")
-        || !toast.contains("No journal files were found.")
+        || !toast.contains("journalctl")
     {
         problems.push(format!("log-no-journal: the toast says {toast:?}"));
     }
@@ -1195,17 +1205,30 @@ fn display_see_the_log_shows_the_journal_or_the_windows_file_and_says_when_there
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// "Salvar a exportação" as the session's tests ask for it (the app's action `export-json`, sent at once, before the
-/// engine answered): the Forget page opens with "JSON" on, and the save dialog opens once the engine is ready. Here
-/// the dialog is GTK's own (no session bus, no portal); on KalangoOS it is the system's (the ISO's tests).
+/// "Salvar a exportação" as the session's tests ask for it (the app's action `export-json`), sent while the engine is
+/// still off: the Forget page opens with "JSON" on, and the save dialog opens by itself once the engine is up (started
+/// here 3 s after the app, as the socket would start it; the app sees it at its next look, every 1 s here). Here the
+/// dialog is GTK's own (no session bus, no portal); on KalangoOS it is the system's (the ISO's tests).
 #[test]
 #[ignore = "needs a virtual display and the app built: see the module's note"]
 fn display_export_json_waits_for_the_engine_and_opens_the_save_dialog() {
     if !wanted("export-json") {
         return;
     }
-    let mut w = World::new();
-    w.start();
+    let w = World::new();
+    let (run, data) = (w.run.clone(), w.data.clone());
+    let late = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        Command::new(bin("kalango-knowd"))
+            .env("XDG_RUNTIME_DIR", run)
+            .env("XDG_DATA_HOME", data)
+            .env("KALANGO_KNOWD_WATCH", "0")
+            .env("KALANGO_KNOWD_IDLE_SECS", "60")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    });
     let shot = shoot_with(
         &w,
         "export-json",
@@ -1214,9 +1237,13 @@ fn display_export_json_waits_for_the_engine_and_opens_the_save_dialog() {
         &[],
         &[
             ("KALANGO_MIND_TEST_ACTION", "export-json".into()),
-            ("KALANGO_MIND_CAPTURA_MS", "4000".into()),
+            ("KALANGO_MIND_SONDA_S", "1".into()),
+            ("KALANGO_MIND_CAPTURA_MS", "8000".into()),
         ],
     );
+    let mut engine = late.join().unwrap();
+    let _ = engine.kill();
+    let _ = engine.wait();
     let mut problems: Vec<String> = fit_problems(&shot, 1024, 860);
     let json_on = shot
         .geometry
