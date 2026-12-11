@@ -281,33 +281,41 @@ pub fn start_with(l: &Launch) -> Result<(), String> {
     Err(tr("The engine did not answer within 4 s.").into())
 }
 
-/// Where the engine writes when this window starts it: `$XDG_STATE_HOME/kalango/mind-app/knowd.log`.
+/// Where the engine writes when this window starts it: `$XDG_DATA_HOME/kalango/mind/logs/knowd.log`, in the engine's
+/// own folder, which KalangoOS keeps from the agents as it keeps the database the log speaks of (`MIND_PROTECTED`).
 pub fn log_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|v| !v.is_empty())
-                .map(|h| PathBuf::from(h).join(".local/state"))
-        })?;
-    Some(base.join("kalango/mind-app/knowd.log"))
+    let home = data_home();
+    (!home.as_os_str().is_empty()).then(|| home.join("kalango/mind/logs/knowd.log"))
+}
+
+/// The log's folder, made only for the person (0700), as the engine's own folder.
+fn private_dir(d: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(d)
 }
 
 fn log_file(p: &Path) -> Option<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::create_dir_all(p.parent()?).ok()?;
-    std::fs::OpenOptions::new()
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    private_dir(p.parent()?).ok()?;
+    let f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(p)
-        .ok()
+        .ok()?;
+    // (the mode above is only for a new file: one from before is made private too)
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))
+        .ok()?;
+    Some(f)
 }
 
-/// The systemd units whose journal is the engine's: the service (started by its socket) and the scope of its heavy
-/// work (`know_daemon::background::SCOPE_UNIT`).
-pub const JOURNAL_UNITS: [&str; 2] = ["kalango-knowd.service", know_daemon::background::SCOPE_UNIT];
+/// The systemd units whose journal is the engine's: the service (started by its socket) and the scopes of its heavy
+/// work (`know_daemon::background::SCOPE_PREFIX`, one per job: a pattern `journalctl -u` takes).
+pub const JOURNAL_UNITS: [&str; 2] = ["kalango-knowd.service", "kalango-conhecimento-*.scope"];
 /// How many lines of the journal "Ver o registro" shows (the newest).
 pub const JOURNAL_LINES: u32 = 2000;
 
@@ -373,16 +381,23 @@ fn journal_args(extra: &[&str]) -> Vec<String> {
     a
 }
 
-/// The time of the journal's newest entry of the engine's units (`journalctl -o json -n 1`); `None` when there is
-/// none, or no journal to read (no `journalctl`, no permission).
-pub fn journal_newest(journalctl: &Path) -> Option<std::time::SystemTime> {
+/// The time of the journal's newest entry of the engine's units (`journalctl -o json -n 1`); `Ok(None)` when it has
+/// none, an error when there is no journal to read (no `journalctl`, no permission, no journal at all).
+pub fn journal_newest(journalctl: &Path) -> Result<Option<std::time::SystemTime>, String> {
     let out = Command::new(journalctl)
         .args(journal_args(&["-n", "1", "-o", "json"]))
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
         .output()
-        .ok()?;
-    newest_of_json(&String::from_utf8_lossy(&out.stdout))
+        .map_err(|e| format!("{}: {e}", journalctl.display()))?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(if said.is_empty() {
+            out.status.to_string()
+        } else {
+            said
+        });
+    }
+    Ok(newest_of_json(&String::from_utf8_lossy(&out.stdout)))
 }
 
 /// `__REALTIME_TIMESTAMP` (microseconds since the epoch) of the last JSON entry of `journalctl -o json`.
@@ -396,13 +411,23 @@ pub fn newest_of_json(text: &str) -> Option<std::time::SystemTime> {
 }
 
 /// The log to open for "Ver o registro": the file, or the journal's newest [`JOURNAL_LINES`] lines of the engine's
-/// units written to [`Logs::snapshot`] (with the command that read them on top). `Ok(None)`: there is no log yet.
+/// units written to [`Logs::snapshot`] (with the command that read them on top). `Ok(None)`: there is no log yet;
+/// an error when there is no file and the journal cannot be read (not the same as a journal without the engine).
 pub fn log_to_show(l: &Logs) -> Result<Option<PathBuf>, String> {
     let file = l
         .file
         .as_ref()
         .and_then(|p| Some((p.clone(), std::fs::metadata(p).ok()?.modified().ok()?)));
-    let journal = journal_newest(&l.journalctl);
+    let journal = match journal_newest(&l.journalctl) {
+        Ok(j) => j,
+        Err(_) if file.is_some() => None,
+        Err(e) => {
+            return Err(crate::i18n::trf(
+                "the system journal could not be read ({error})",
+                &[("error", e)],
+            ))
+        }
+    };
     match pick_log(file.as_ref().map(|f| f.1), journal) {
         None => Ok(None),
         Some(LogSource::File) => Ok(file.map(|f| f.0)),
@@ -434,17 +459,19 @@ pub fn journal_text(args: &[String], lines: &[u8]) -> Vec<u8> {
 
 /// Replaces `p` with `bytes`, readable only by the person (the folder is made if needed).
 fn write_private(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
+        private_dir(d)?;
     }
     let tmp = p.with_extension("log.tmp");
+    let _ = std::fs::remove_file(&tmp);
     let mut f = std::fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(&tmp)?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     f.write_all(bytes)?;
     drop(f);
     std::fs::rename(&tmp, p)
@@ -452,30 +479,10 @@ fn write_private(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Now as `YYYY-MM-DDTHH:MM:SSZ` (the log file's line when this window starts the engine).
 fn utc_now() -> String {
-    let secs = std::time::SystemTime::now()
+    let ns = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    utc_of(secs)
-}
-
-/// `secs` since the epoch as `YYYY-MM-DDTHH:MM:SSZ` (days to a civil date: H. Hinnant's algorithm).
-fn utc_of(secs: u64) -> String {
-    let (days, rest) = ((secs / 86_400) as i64, secs % 86_400);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
+        .map_or(0, |d| d.as_nanos() as i64);
+    know_daemon::views::rfc3339(ns)
 }
 
 /// `$XDG_DATA_HOME` (or `~/.local/share`): where the Memory of the agent lives, in `kalango/`.
@@ -629,13 +636,6 @@ mod tests {
         assert_eq!(newest_of_json("-- No entries --\n"), None);
     }
 
-    #[test]
-    fn utc_dates_are_civil_dates() {
-        assert_eq!(utc_of(0), "1970-01-01T00:00:00Z");
-        assert_eq!(utc_of(951_782_400), "2000-02-29T00:00:00Z");
-        assert_eq!(utc_of(1_765_400_000), "2025-12-10T20:53:20Z");
-    }
-
     /// A `journalctl` of the test: one entry at `us` for `-o json`, two lines for the rest; `None`: no entries.
     fn fake_journalctl(dir: &Path, us: Option<u64>) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -657,6 +657,40 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        runnable(&p);
+        // (the probe's own call is not one of the test's)
+        let _ = std::fs::remove_file(dir.join("args"));
+        p
+    }
+
+    /// Waits until a script just written can run: a process another test starts while the file is open for writing
+    /// keeps it busy (ETXTBSY) until that process runs its own program.
+    fn runnable(p: &Path) {
+        for _ in 0..250 {
+            match Command::new(p)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+            {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                _ => break,
+            }
+        }
+    }
+
+    /// A `journalctl` that cannot read the journal (no journal files, no permission).
+    fn broken_journalctl(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("journalctl-quebrado");
+        std::fs::write(
+            &p,
+            "#!/bin/sh\necho 'No journal files were found.' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        runnable(&p);
         p
     }
 
@@ -664,20 +698,31 @@ mod tests {
     fn see_the_log_opens_the_file_or_the_journal_whichever_is_newer() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
-        let file = d.path().join("state/kalango/mind-app/knowd.log");
-        let snapshot = d.path().join("state/kalango/mind-app/knowd-journal.log");
+        let file = d.path().join("data/kalango/mind/logs/knowd.log");
+        let snapshot = d.path().join("data/kalango/mind/logs/knowd-journal.log");
         let logs = |journalctl: PathBuf| Logs {
             file: Some(file.clone()),
             snapshot: Some(snapshot.clone()),
             journalctl,
         };
-        // nothing yet: no file, an empty journal (or none at all)
+        // nothing yet: no file, a journal without the engine
         let empty = fake_journalctl(d.path(), None);
         assert_eq!(log_to_show(&logs(empty)), Ok(None));
-        assert_eq!(log_to_show(&logs(d.path().join("nao-ha"))), Ok(None));
-        // the window started the engine: the file
+        // a journal that cannot be read is said as such, not as "no log yet"
+        for bad in [d.path().join("nao-ha"), broken_journalctl(d.path())] {
+            let e = log_to_show(&logs(bad)).unwrap_err();
+            assert!(e.contains("journal") || e.contains("diário"), "{e}");
+        }
+        assert!(log_to_show(&logs(broken_journalctl(d.path())))
+            .unwrap_err()
+            .contains("No journal files"));
+        // the window started the engine: the file (also with a journal that cannot be read)
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "--- motor ligado pela janela\n").unwrap();
+        assert_eq!(
+            log_to_show(&logs(broken_journalctl(d.path()))),
+            Ok(Some(file.clone()))
+        );
         let older = fake_journalctl(d.path(), Some(1_000_000));
         assert_eq!(log_to_show(&logs(older)), Ok(Some(file.clone())));
         // the socket started it later: the journal's lines of the engine's units, in a file only the person reads
@@ -685,7 +730,7 @@ mod tests {
         assert_eq!(log_to_show(&logs(newer)), Ok(Some(snapshot.clone())));
         let text = std::fs::read_to_string(&snapshot).unwrap();
         assert!(
-            text.starts_with("# journalctl --user --no-pager --quiet -u kalango-knowd.service -u kalango-conhecimento.scope -n 2000 -o short-iso\n"),
+            text.starts_with("# journalctl --user --no-pager --quiet -u kalango-knowd.service -u kalango-conhecimento-*.scope -n 2000 -o short-iso\n"),
             "{text}"
         );
         assert!(text.contains("linha do diario"), "{text}");
@@ -696,5 +741,35 @@ mod tests {
         // and journalctl was asked only for the person's own units
         let args = std::fs::read_to_string(d.path().join("args")).unwrap();
         assert!(args.lines().all(|l| l.starts_with("--user ")), "{args}");
+    }
+
+    #[test]
+    fn the_log_lives_in_the_engines_own_folder_and_only_the_person_reads_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("data/kalango/mind/logs/knowd.log");
+        // a log from before, readable by others: made private when the window writes to it again
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "antes\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let f = log_file(&p).unwrap();
+        drop(f);
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let fresh = d.path().join("outra/kalango/mind/logs/knowd.log");
+        drop(log_file(&fresh).unwrap());
+        assert_eq!(
+            std::fs::metadata(fresh.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        // the units' pattern is the engine's scopes'
+        assert!(JOURNAL_UNITS[1].starts_with(know_daemon::background::SCOPE_PREFIX));
+        assert!(utc_now().ends_with('Z') && utc_now().len() == "2026-12-11T12:00:00Z".len());
     }
 }

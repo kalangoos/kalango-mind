@@ -512,17 +512,19 @@ fn writer_thread(
     gate: Arc<know_vault::sync::Gate>,
     activity: Arc<AtomicI64>,
     changed: Arc<AtomicBool>,
+    runner: background::Runner,
 ) {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     let mut store = Store::open(&db);
-    let runner = background::Runner::from_env();
     for job in jobs {
         match job {
             Job::Cmd(cli, args, mut s, _slot) => {
                 let run = catch_unwind(AssertUnwindSafe(|| {
                     // heavy work in a process (and a scope) of its own; here only when no process could start
                     if background::is_heavy(&cli.cmd) {
-                        if let Some(o) = background::run(&runner, &args) {
+                        if let Some(o) =
+                            background::run(&runner, background::Work::Command(args.clone()))
+                        {
                             return o;
                         }
                     }
@@ -594,15 +596,17 @@ fn start_writer(
     gate: &Arc<know_vault::sync::Gate>,
     activity: &Arc<AtomicI64>,
     changed: &Arc<AtomicBool>,
+    runner: &background::Runner,
 ) -> Writer {
     let (tx, rx) = std::sync::mpsc::channel::<Job>();
-    let (db, gate, activity, changed) = (
+    let (db, gate, activity, changed, runner) = (
         db.to_owned(),
         gate.clone(),
         activity.clone(),
         changed.clone(),
+        runner.clone(),
     );
-    let h = std::thread::spawn(move || writer_thread(db, rx, gate, activity, changed));
+    let h = std::thread::spawn(move || writer_thread(db, rx, gate, activity, changed, runner));
     (tx, h)
 }
 
@@ -622,6 +626,7 @@ fn spawn_watchers(
     stop: &Arc<AtomicBool>,
     activity: &Arc<AtomicI64>,
     gate: &Arc<know_vault::sync::Gate>,
+    runner: &background::Runner,
 ) {
     if !cfg.watch_vaults {
         return;
@@ -632,8 +637,13 @@ fn spawn_watchers(
         if running.contains_key(&v.root) || instance.is_empty() {
             continue;
         }
-        let (db, stop, activity, gate) =
-            (cfg.db.clone(), stop.clone(), activity.clone(), gate.clone());
+        let (db, stop, activity, gate, runner) = (
+            cfg.db.clone(),
+            stop.clone(),
+            activity.clone(),
+            gate.clone(),
+            runner.clone(),
+        );
         let root = PathBuf::from(&v.root);
         let mode: &'static str = match v.mode.as_str() {
             "notas_da_pessoa" => "notas_da_pessoa",
@@ -641,30 +651,53 @@ fn spawn_watchers(
         };
         let inst = instance.clone();
         let h = std::thread::spawn(move || {
-            let Ok(mut st) = Store::open(&db) else { return };
             let opts = know_vault::import::ImportOptions {
                 scope: know_core::Scope::Personal,
                 mode,
                 instance_id: inst.clone(),
             };
-            let r = know_vault::sync::watch_and_sync(
-                &mut st,
-                &root,
-                &know_vault::ScanOptions::new(&inst),
-                &opts,
-                &stop,
-                &gate,
-                |_, r| {
-                    activity.store(now_s(), Ordering::Relaxed);
-                    eprintln!(
-                        "kalango-knowd: {} synced ({} new, {} changed, {} removed)",
-                        root.display(),
-                        r.import.added,
-                        r.import.changed,
-                        r.import.removed
-                    );
-                },
-            );
+            let synced = |s: &background::Synced| {
+                activity.store(now_s(), Ordering::Relaxed);
+                eprintln!(
+                    "kalango-knowd: {} synced ({} new, {} changed, {} removed)",
+                    root.display(),
+                    s.added,
+                    s.changed,
+                    s.removed
+                );
+            };
+            // opened only when a sync runs in this thread (no process could start for it)
+            let mut st: Option<Store> = None;
+            let r = know_vault::sync::watch_and_run(&root, &stop, &gate, |_| {
+                // the vault's whole scan (every file read and hashed) in a process and a scope of their own, as the
+                // other heavy work
+                if let Some(o) =
+                    background::run(&runner, background::Work::WatchedSync(root.clone()))
+                {
+                    match serde_json::from_str::<background::Synced>(&o.out) {
+                        Ok(s) if o.ok => synced(&s),
+                        // (one failed sync does not end the watching: the next change tries again)
+                        _ => eprintln!(
+                            "kalango-knowd: syncing {} failed: {}",
+                            root.display(),
+                            o.err
+                        ),
+                    }
+                    return Ok(());
+                }
+                if st.is_none() {
+                    st = Some(Store::open(&db)?);
+                }
+                let Some(st) = st.as_mut() else { return Ok(()) };
+                let r =
+                    know_vault::sync::sync(st, &root, &know_vault::ScanOptions::new(&inst), &opts)?;
+                synced(&background::Synced {
+                    added: r.import.added,
+                    changed: r.import.changed,
+                    removed: r.import.removed,
+                });
+                Ok(())
+            });
             if let Err(e) = r {
                 eprintln!("kalango-knowd: watching {} stopped: {e}", root.display());
             }
@@ -702,9 +735,11 @@ fn retention_if_due(store: &mut Store) {
 pub fn serve(cfg: Config) -> Result<(), String> {
     // before anything is opened: fd 3 may only be what the activator passed
     let activated = activated_listener();
-    let _lock = lock::try_lock(&cfg.db)
+    let db_lock = lock::try_lock(&cfg.db)
         .map_err(|e| e.to_string())?
         .ok_or("another process is using the database (kalango-mind or kalango-knowd)")?;
+    // the heavy work in jobs of their own, each holding this same lock while it works (background.rs)
+    let runner = background::Runner::new(&cfg.db, db_lock.share().ok());
     let mut store = Store::open(&cfg.db).map_err(|e| e.to_string())?;
     let (listener, bound) = match activated {
         Some(l) => (l, false),
@@ -717,9 +752,17 @@ pub fn serve(cfg: Config) -> Result<(), String> {
     let activity = Arc::new(AtomicI64::new(now_s()));
     let (jobs_tx, jobs) = std::sync::mpsc::channel::<(Request, UnixStream, u32)>();
     let mut watchers = HashMap::new();
-    spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
+    spawn_watchers(
+        &store,
+        &cfg,
+        &mut watchers,
+        &stop,
+        &activity,
+        &gate,
+        &runner,
+    );
     let changed = Arc::new(AtomicBool::new(false));
-    let (mut writer_tx, mut writer) = start_writer(&cfg.db, &gate, &activity, &changed);
+    let (mut writer_tx, mut writer) = start_writer(&cfg.db, &gate, &activity, &changed, &runner);
     let mut last_upkeep = now_s();
     let mut last_accept_log = 0;
     let slots = Arc::new(Slots::with_queue(cfg.max_connections, cfg.write_queue));
@@ -779,7 +822,8 @@ pub fn serve(cfg: Config) -> Result<(), String> {
                         {
                             // the writer thread is gone: a new one, and the job goes to it
                             eprintln!("kalango-knowd: the writer thread stopped; starting another");
-                            (writer_tx, writer) = start_writer(&cfg.db, &gate, &activity, &changed);
+                            (writer_tx, writer) =
+                                start_writer(&cfg.db, &gate, &activity, &changed, &runner);
                             if let Err(std::sync::mpsc::SendError(Job::Cmd(_, _, mut s, _))) =
                                 writer_tx.send(job)
                             {
@@ -791,12 +835,20 @@ pub fn serve(cfg: Config) -> Result<(), String> {
             }
         }
         if changed.swap(false, Ordering::SeqCst) {
-            spawn_watchers(&store, &cfg, &mut watchers, &stop, &activity, &gate);
+            spawn_watchers(
+                &store,
+                &cfg,
+                &mut watchers,
+                &stop,
+                &activity,
+                &gate,
+                &runner,
+            );
         }
         if idle_tick {
             if writer.is_finished() {
                 eprintln!("kalango-knowd: the writer thread stopped; starting another");
-                (writer_tx, writer) = start_writer(&cfg.db, &gate, &activity, &changed);
+                (writer_tx, writer) = start_writer(&cfg.db, &gate, &activity, &changed, &runner);
             }
             let busy_writing = slots.write.in_use() > 0;
             if now_s() - last_upkeep >= 10 && !busy_writing {

@@ -136,9 +136,13 @@ fn geometry(win: &gtk::ApplicationWindow) -> String {
             if let Some(r) = w.compute_bounds(root) {
                 let mut rect =
                     serde_json::json!({"x": r.x(), "y": r.y(), "w": r.width(), "h": r.height()});
-                // a named label also says what it shows (a toast's words, for the display tests)
+                // a named label also says what it shows (a toast's words), a named toggle whether it is on (the
+                // export's format), for the display tests
                 if let Some(l) = w.downcast_ref::<gtk::Label>() {
-                    rect["texto"] = l.text().to_string().into();
+                    rect["text"] = l.text().to_string().into();
+                }
+                if let Some(t) = w.downcast_ref::<gtk::ToggleButton>() {
+                    rect["active"] = t.is_active().into();
                 }
                 out.insert(name.to_string(), rect);
             }
@@ -151,5 +155,35 @@ fn geometry(win: &gtk::ApplicationWindow) -> String {
     }
     let root: gtk::Widget = win.clone().upcast();
     walk(&root, &root, &mut out);
+    // the other windows on the screen (a dialog the app opened), by their titles
+    let others: Vec<String> = gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Window>().ok())
+        .filter(|w| {
+            w.is_visible() && w.upcast_ref::<gtk::Widget>() != win.upcast_ref::<gtk::Widget>()
+        })
+        .map(|w| w.title().map(|t| t.to_string()).unwrap_or_default())
+        .collect();
+    out.insert("windows".into(), others.into());
     serde_json::to_string_pretty(&out).unwrap_or_default()
+}
+
+/// The mapped, sensitive button of that name in the window (the display tests click it).
+pub fn named_button(win: &gtk::ApplicationWindow, name: &str) -> Option<gtk::Button> {
+    fn find(w: &gtk::Widget, name: &str) -> Option<gtk::Button> {
+        if w.widget_name() == name && w.is_mapped() && w.is_sensitive() {
+            if let Some(b) = w.downcast_ref::<gtk::Button>() {
+                return Some(b.clone());
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(ch) = c {
+            if let Some(b) = find(&ch, name) {
+                return Some(b);
+            }
+            c = ch.next_sibling();
+        }
+        None
+    }
+    find(win.upcast_ref(), name)
 }

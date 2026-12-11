@@ -20,13 +20,16 @@ O que segue aberto (seção 6.3 de lá):
 - a guarda eBPF não é uma fronteira: quem fecha as pastas do Mind para os agentes é o Landlock e o seccomp do
   `kalangod`;
 - o `AppChooser` do portal do shell e o botão "Abrir o Kalango Mind" nas Configurações precisam de desenho antes do
-  código.
+  código;
+- do lado do KalangoOS, no pull request que leva este repositório para a imagem (ramo `mind-lacunas`, ainda não
+  mesclado): o controlador `io` para o gerenciador da pessoa e o `systemd-oomd` na imagem (sem eles o `IOWeight` e o
+  `ManagedOOMMemoryPressure` não valem), o primeiro pedido de `Settings` à espera do shell, e o Remote e o Audio
+  conferidos no novo ambiente da sessão.
 
-As quatro pendências do próprio Mind na imagem saíram daqui: "Ver o registro" abre o diário da pessoa quando o serviço
-subiu pelo soquete (`TELAS.md`, seção 5.4); o trabalho pesado roda num processo próprio no escopo
-`kalango-conhecimento.scope` (`PLANO.md`, seção 15); e, do lado do KalangoOS, "Salvar a exportação" foi exercitado pelo
-portal, o primeiro pedido de `Settings` espera o shell, o gerenciador da pessoa recebe o controlador `io` (o
-`IOWeight` vale) e o `systemd-oomd` vai na imagem vigiando a `app.slice` e as fatias dos agentes.
+Do próprio Mind, este repositório fez a sua parte: "Ver o registro" abre o diário da pessoa quando o serviço subiu
+pelo soquete, com o registro na pasta protegida do Mind (`TELAS.md`, seção 5.4); o trabalho pesado, e a sincronização
+dos cofres vigiados, roda num processo próprio, num escopo `kalango-conhecimento-<pid>-<n>.scope` por trabalho
+(`PLANO.md`, seção 15); e a ação `export-json` leva os testes da ISO ao "Salvar a exportação" pelo portal.
 
 Um `/etc/kalango/kalangod.toml` antigo substitui a lista padrão: o `kalangod`
 acrescenta sempre `~/.local/share/kalango/mind` e `%t/kalango/mind-confirm` ao carregá-lo (com aviso no log); para tê-las no arquivo,

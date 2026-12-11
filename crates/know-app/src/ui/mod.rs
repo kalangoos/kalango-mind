@@ -930,15 +930,31 @@ pub fn build(
     if std::env::var_os("KALANGO_MIND_PRIMEIRO_USO").is_some() {
         shell.show_first_use();
     }
-    // only for the captures and the display tests: one of the app's actions, once the window is up (`show-log`:
-    // "Ver o registro", as the button does)
-    if let Some(name) = std::env::var("KALANGO_MIND_ACAO_DE_TESTE")
+    // only for the captures and the display tests, once the window is up: one of the app's actions
+    // (`KALANGO_MIND_TEST_ACTION=export-json`, as the session's tests ask on the bus), or a click on a named button
+    // (`KALANGO_MIND_TEST_CLICK=btn-log`: "Ver o registro" on the banner), as soon as it shows
+    if let Some(name) = std::env::var("KALANGO_MIND_TEST_ACTION")
         .ok()
         .filter(|t| !t.trim().is_empty())
     {
         let app = app.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
             app.activate_action(name.trim(), None);
+        });
+    }
+    if let Some(name) = std::env::var("KALANGO_MIND_TEST_CLICK")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+    {
+        let window = shell.ctx.window.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            match crate::capture::named_button(&window, name.trim()) {
+                Some(b) => {
+                    b.emit_clicked();
+                    glib::ControlFlow::Break
+                }
+                None => glib::ControlFlow::Continue,
+            }
         });
     }
     // only for the captures: a toast on open, to see where toasts sit over a page
@@ -1296,7 +1312,7 @@ impl Shell {
                 );
             }
             Ok(None) => self.ctx.toast(
-                tr("There is no log yet: the engine has not run on this account."),
+                tr("There is no log of the engine on this account yet."),
                 Tone::Info,
             ),
             Err(e) => self.ctx.toast(

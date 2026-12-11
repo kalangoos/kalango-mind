@@ -6,8 +6,16 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub struct DbLock {
-    _file: std::fs::File,
+    file: std::fs::File,
     pub path: PathBuf,
+}
+
+impl DbLock {
+    /// A second descriptor of the same open file (the same lock): the service's background jobs hold it while they
+    /// work (`background.rs`).
+    pub fn share(&self) -> std::io::Result<std::fs::File> {
+        self.file.try_clone()
+    }
 }
 
 pub fn lock_path(db: &Path) -> PathBuf {
@@ -31,7 +39,7 @@ pub fn try_lock(db: &Path) -> std::io::Result<Option<DbLock>> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(&path)?;
     match flock(&f, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(DbLock { _file: f, path })),
+        Ok(()) => Ok(Some(DbLock { file: f, path })),
         Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(None),
         Err(e) => Err(e.into()),
     }

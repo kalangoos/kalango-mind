@@ -1,7 +1,7 @@
 //! `kalango-knowd`: the Kalango Mind service (see the crate documentation).
 //!
 //! Arguments are read before anything is opened or created: `--help` and `--version` print and exit,
-//! `--background-job` runs one heavy command the service hands over (`background.rs`), anything else is refused.
+//! `--background-job` runs one heavy job the service hands over (`background.rs`), anything else is refused.
 //! With no arguments it serves.
 
 use know_core::i18n::tr;
@@ -24,7 +24,7 @@ fn main() -> ExitCode {
             println!("kalango-knowd {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
-        // one heavy command from the service, read from stdin, in a process (and a scope) of its own
+        // one heavy job from the service (in its variable; stdin is the database lock), in a process and a scope of its own
         Some(know_daemon::background::JOB_ARG) if args.len() == 1 => {
             return know_daemon::background::job_main();
         }

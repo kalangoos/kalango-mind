@@ -1,6 +1,7 @@
 //! The heavy work in a job of its own (`background.rs`): a process apart from the service, through
 //! `systemd-run --user --scope` with the plan's limits when the unit asks for it (`KALANGO_KNOWD_SCOPE=1`), a plain
-//! child process when the scope cannot be made, and never run twice when the system ends it. `systemd-run` here is a
+//! child process when the scope cannot be made, never run twice when the system ends it, holding the service's
+//! database lock and ending with the service. The vault watchers' syncs go the same way. `systemd-run` here is a
 //! script of the test (first in `PATH`): the tests never reach the person's systemd. Every folder is temporary.
 
 use know_daemon::client;
@@ -57,13 +58,16 @@ impl Env {
         std::fs::read_to_string(self.d.path().join("knowd.log")).unwrap_or_default()
     }
     fn daemon(&self, scope: bool) -> Child {
+        self.daemon_watching(scope, false)
+    }
+    fn daemon_watching(&self, scope: bool, watch: bool) -> Child {
         let mut c = Command::new(env!("CARGO_BIN_EXE_kalango-knowd"));
         c.env_clear()
             .env("HOME", self.d.path().join("home"))
             .env("XDG_DATA_HOME", &self.data)
             .env("XDG_RUNTIME_DIR", &self.run)
             .env("KALANGO_KNOWD_IDLE_SECS", "30")
-            .env("KALANGO_KNOWD_WATCH", "0")
+            .env("KALANGO_KNOWD_WATCH", if watch { "1" } else { "0" })
             .env(
                 "PATH",
                 format!(
@@ -156,7 +160,7 @@ fn with_the_scope_asked_for_the_job_starts_through_systemd_run_with_the_plans_li
     assert_eq!(calls.len(), 1, "{calls:?}");
     for want in [
         "--user --scope",
-        "--unit=kalango-conhecimento.scope",
+        "--unit=kalango-conhecimento-",
         "--slice=app.slice",
         "--property MemoryHigh=512M",
         "--property MemoryMax=768M",
@@ -170,6 +174,25 @@ fn with_the_scope_asked_for_the_job_starts_through_systemd_run_with_the_plans_li
     // light commands never start a job
     assert!(e.run(&["status"]).ok && e.run(&["stats"]).ok);
     assert_eq!(e.calls().len(), 1);
+    // each job its own scope (the one before may not be gone yet)
+    assert!(e.heavy(10).0.ok);
+    let units: Vec<String> = e
+        .calls()
+        .iter()
+        .filter_map(|c| {
+            c.split(' ')
+                .find(|a| a.starts_with("--unit="))
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(units.len(), 2, "{units:?}");
+    assert_ne!(units[0], units[1]);
+    // the job runs the service's own binary, by its pid (an update on disk does not change the code that runs)
+    assert!(
+        calls[0].contains(&format!("-- /proc/{}/exe --background-job", d.id())),
+        "{}",
+        calls[0]
+    );
     stop(d);
 }
 
@@ -222,37 +245,170 @@ fn a_job_the_system_ends_is_reported_and_never_run_again() {
     stop(d);
 }
 
-#[test]
-fn the_job_mode_runs_only_heavy_commands() {
-    let d = tempfile::tempdir().unwrap();
-    for input in [
-        r#"["status"]"#,
-        r#"["--db","/nao/existe.db","vault","sync"]"#,
-        "[]",
-    ] {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_kalango-knowd"))
-            .arg("--background-job")
-            .env_clear()
-            .env("HOME", d.path())
-            .env("XDG_DATA_HOME", d.path().join("data"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        use std::io::Write;
-        c.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-        let out = c.wait_with_output().unwrap();
-        let text = String::from_utf8_lossy(&out.stdout);
-        let mut lines = text.lines();
-        assert_eq!(
-            lines.next(),
-            Some(know_daemon::background::STARTED),
-            "{input}"
-        );
-        let o: know_daemon::commands::Output = serde_json::from_str(lines.next().unwrap()).unwrap();
-        assert!(!o.ok && !out.status.success(), "{input}: {o:?}");
+/// Runs `kalango-knowd --background-job` by hand: the job in its variable, `stdin` as given.
+fn job_by_hand(d: &Path, job: Option<&str>, stdin: Stdio) -> (Option<i32>, String, String) {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_kalango-knowd"));
+    c.arg("--background-job")
+        .env_clear()
+        .env("HOME", d)
+        .env("XDG_DATA_HOME", d.join("data"))
+        .stdin(stdin)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(j) = job {
+        c.env(know_daemon::background::JOB_VAR, j);
     }
-    // nothing was opened or created for a refused command
-    assert!(!d.path().join("data").exists());
+    let out = c.output().unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn the_job_mode_needs_the_database_lock_and_runs_only_heavy_commands() {
+    let d = tempfile::tempdir().unwrap();
+    let db = d.path().join("data/kalango/mind/mind.db");
+    let job = |args: &[&str]| serde_json::json!({"db": db, "work": {"command": args}}).to_string();
+    let not_started = Some(i32::from(know_daemon::background::NOT_STARTED));
+    // no job, or a stdin that is not the lock: nothing starts, nothing is opened
+    let (code, out, _) = job_by_hand(d.path(), None, Stdio::null());
+    assert_eq!((code, out.as_str()), (not_started, ""));
+    let (code, out, err) = job_by_hand(d.path(), Some(&job(&["vault", "sync"])), Stdio::null());
+    assert_eq!((code, out.as_str()), (not_started, ""), "{err}");
+    assert!(
+        !db.exists() && !db.parent().unwrap().exists(),
+        "nothing created"
+    );
+    // the lock held by another process (a service): refused, even with the lock file itself as stdin
+    let held = know_daemon::lock::try_lock(&db).unwrap().unwrap();
+    let file = std::fs::File::open(know_daemon::lock::lock_path(&db)).unwrap();
+    let (code, out, err) = job_by_hand(d.path(), Some(&job(&["vault", "sync"])), Stdio::from(file));
+    assert_eq!((code, out.as_str()), (not_started, ""), "{err}");
+    assert!(err.contains("in use") || err.contains("em uso"), "{err}");
+    // the service's own lock, passed on: the job starts (and refuses what is not heavy work)
+    let (code, out, err) = job_by_hand(
+        d.path(),
+        Some(&job(&["status"])),
+        Stdio::from(held.share().unwrap()),
+    );
+    let mut lines = out.lines();
+    assert_eq!(
+        lines.next(),
+        Some(know_daemon::background::STARTED),
+        "{err}"
+    );
+    let o: know_daemon::commands::Output = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert!(!o.ok && code == Some(1), "{o:?}");
+    let (_, out, _) = job_by_hand(
+        d.path(),
+        Some(&job(&["--db", "/nao/existe.db", "vault", "sync"])),
+        Stdio::from(held.share().unwrap()),
+    );
+    assert!(out.contains("\"ok\":false"), "{out}");
+    assert!(!db.exists(), "nothing opened for a refused command");
+    drop(held);
+    // a free lock: taken by the job, as kalango-mind working directly takes it
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(know_daemon::lock::lock_path(&db))
+        .unwrap();
+    let (_, out, err) = job_by_hand(d.path(), Some(&job(&["vault", "sync"])), Stdio::from(file));
+    assert!(
+        out.starts_with(know_daemon::background::STARTED),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn a_job_holds_the_database_lock_and_ends_with_the_service() {
+    let e = Env::new();
+    let d = e.daemon(false);
+    let db = e.data.join("kalango/mind/mind.db");
+    let sock = e.sock();
+    let t = std::thread::spawn(move || {
+        let a: Vec<String> = ["test-heavy", "--ms", "20000"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        client::run(&a, false, Some(&sock), |_| true)
+    });
+    // the job's own line says its pid
+    let end = Instant::now() + Duration::from_secs(15);
+    let job_pid = loop {
+        let log = e.stderr();
+        if let Some(p) = log
+            .lines()
+            .find(|l| l.contains("test-heavy") && l.contains("pid "))
+            .and_then(|l| l.split("pid ").nth(1))
+            .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
+            .and_then(|p| p.parse::<i32>().ok())
+        {
+            break p;
+        }
+        assert!(Instant::now() < end, "no job line: {log}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_ne!(job_pid as u32, d.id());
+    // the service ends without a word (SIGKILL): its job ends with it, and only then is the lock free
+    let (mut d, alive) = (d, |p: i32| Path::new(&format!("/proc/{p}")).exists());
+    d.kill().unwrap();
+    d.wait().unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while alive(job_pid)
+        && !std::fs::read_to_string(format!("/proc/{job_pid}/stat"))
+            .unwrap_or_default()
+            .contains(") Z")
+    {
+        assert!(Instant::now() < end, "the job outlived the service");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = t.join();
+    let end = Instant::now() + Duration::from_secs(5);
+    while know_daemon::lock::try_lock(&db).unwrap().is_none() {
+        assert!(Instant::now() < end, "the lock stayed held");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_watched_vaults_sync_runs_in_a_job_too() {
+    let e = Env::new();
+    let d = e.daemon_watching(false, true);
+    let v = e.d.path().join("cofre");
+    vault(&v);
+    assert!(e.run(&["init", "--vault", v.to_str().unwrap()]).ok);
+    assert!(e.run(&["vault", "import", v.to_str().unwrap()]).ok);
+    // the watcher starts after the import; what it does from here on is read from this point of the log
+    std::thread::sleep(Duration::from_millis(1500));
+    let from = e.stderr().len();
+    std::fs::write(
+        v.join("Notas/nova.md"),
+        "# Nova\n\nO farol novo acende às 19h.\n",
+    )
+    .unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let log = e.stderr()[from..].to_owned();
+        if log.contains("synced (1 new") {
+            let job = log.lines().find(|l| {
+                l.contains("vault sync") && (l.contains("started") || l.contains("começou"))
+            });
+            assert!(
+                job.is_some_and(|l| !l.contains(&format!("pid {},", d.id()))),
+                "the sync ran in a job: {log}"
+            );
+            break;
+        }
+        assert!(Instant::now() < end, "no sync: {log}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let found = e.run(&["--json", "search", "farol novo"]);
+    assert!(
+        found.ok && found.out.to_lowercase().contains("nova"),
+        "{found:?}"
+    );
+    stop(d);
 }

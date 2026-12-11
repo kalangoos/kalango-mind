@@ -61,6 +61,9 @@ pub struct Forget {
     export_busy: Cell<bool>,
     /// The "JSON" choice of the format.
     format_json: gtk::ToggleButton,
+    /// An export asked for ([`Forget::export_json`]) while the engine was not ready or another export ran: it starts
+    /// when they are.
+    export_wanted: Cell<bool>,
 }
 
 /// The export panel beside the forget column (the design's 360 px) and the gap between them.
@@ -298,6 +301,7 @@ impl Forget {
             export_generation: Cell::new(0),
             export_busy: Cell::new(false),
             format_json: fmt_buttons[1].clone(),
+            export_wanted: Cell::new(false),
         });
         let w = Rc::downgrade(&me);
         me.root
@@ -418,6 +422,7 @@ impl Forget {
         self.ready.set(state.is_ready());
         self.sync_buttons();
         self.sync_export();
+        self.export_if_wanted();
     }
 
     /// The page opens: fade in (and a target handed over by another screen keeps its place).
@@ -951,7 +956,19 @@ impl Forget {
     /// "JSON", then "Export…": the two clicks of the export panel, for the app's action `export-json`.
     pub fn export_json(self: &Rc<Self>) {
         self.format_json.set_active(true);
+        if self.export_busy.get() || !self.ready.get() {
+            self.export_wanted.set(true);
+            return;
+        }
         self.begin_export();
+    }
+
+    /// The export asked for while it could not start, once it can.
+    fn export_if_wanted(self: &Rc<Self>) {
+        if self.export_wanted.get() && self.ready.get() && !self.export_busy.get() {
+            self.export_wanted.set(false);
+            self.begin_export();
+        }
     }
 
     fn begin_export(self: &Rc<Self>) {
@@ -1025,5 +1042,6 @@ impl Forget {
         self.export_result.set_visible(true);
         self.ctx.anims.fade_in(&self.export_result);
         self.sync_export();
+        self.export_if_wanted();
     }
 }

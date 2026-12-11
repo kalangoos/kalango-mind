@@ -463,9 +463,9 @@ código antigo passava nela; por isso os tamanhos e o limite mudaram.)
 ## O que continua fora (e por quê)
 
 - **Os limites da unidade na imagem do KalangoOS**: as unidades estão no pacote e o portão foi provado numa VM pelo #77
-  do KalangoOS (`b8b1de1`, 11/12; `PATCH-KALANGOOS.md`). Lá, o `IOWeight`, a classe de disco `idle` e o
-  `ManagedOOMMemoryPressure` não valem: o gerenciador de usuário não recebe o controlador `io` e a imagem não traz o
-  `systemd-oomd`. O escopo próprio do trabalho de fundo (seção 15 do `PLANO.md`) o serviço ainda não cria.
+  do KalangoOS (`b8b1de1`, 11/12; `PATCH-KALANGOOS.md`). O `IOWeight` e o `ManagedOOMMemoryPressure` só valem lá com o
+  controlador `io` no gerenciador da pessoa e o `systemd-oomd` na imagem, que o pull request do KalangoOS que leva este
+  repositório traz (`PATCH-KALANGOOS.md`).
 - **Restaurar a versão da pessoa na janela entre a conferência e o `rename`** (§8): o observador existe, mas ligar
   um evento àquela janela de microssegundos não foi feito; os bytes lidos são devolvidos ao chamador para isso.
 - **Registro de escritas de agentes do `kalangod`** (procedência `vault:agent`): o tipo existe, a fonte não (depende

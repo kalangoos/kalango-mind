@@ -8,8 +8,9 @@
 //! - One process owns the database: the service holds an exclusive lock on `mind.db.lock` while it runs; the CLI
 //!   talks to the service when it answers and opens the store itself (taking the same lock) when it does not.
 //! - Each vault in the database is watched (inotify) and synced in the background.
-//! - Heavy work a client asks for (importing, syncing, exporting) runs in a process of its own, in the scope
-//!   `kalango-conhecimento.scope` with the plan's limits when systemd starts the service ([`background`]).
+//! - Heavy work (importing, syncing, exporting, and the watchers' syncs) runs in a process of its own, holding the
+//!   service's lock, in a scope `kalango-conhecimento-<pid>-<n>.scope` with the plan's limits when systemd starts the
+//!   service ([`background`]).
 //!
 //! The protocol is one JSON line each way: [`Request`] (the CLI's arguments; nothing in it can confirm) and [`commands::Output`].
 
