@@ -930,9 +930,11 @@ pub fn build(
     if std::env::var_os("KALANGO_MIND_PRIMEIRO_USO").is_some() {
         shell.show_first_use();
     }
-    // only for the captures and the display tests, once the window is up: one of the app's actions
+    // only in a test build (`--features test-hooks`, never the released binary: a click here acts for the person, and
+    // "Aprovar na memória" is a click only the person may make), once the window is up: one of the app's actions
     // (`KALANGO_MIND_TEST_ACTION=export-json`, as the session's tests ask on the bus), or a click on a named button
     // (`KALANGO_MIND_TEST_CLICK=btn-log`: "Ver o registro" on the banner), as soon as it shows
+    #[cfg(feature = "test-hooks")]
     if let Some(name) = std::env::var("KALANGO_MIND_TEST_ACTION")
         .ok()
         .filter(|t| !t.trim().is_empty())
@@ -942,6 +944,7 @@ pub fn build(
             app.activate_action(name.trim(), None);
         });
     }
+    #[cfg(feature = "test-hooks")]
     if let Some(name) = std::env::var("KALANGO_MIND_TEST_CLICK")
         .ok()
         .filter(|t| !t.trim().is_empty())

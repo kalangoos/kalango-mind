@@ -8,8 +8,8 @@
 //! The service hands the job to `kalango-knowd --background-job` (the binary the service runs, through
 //! `/proc/<pid>/exe`: an update that replaced the file on disk still runs the service's own code) and waits for its
 //! answer. The job is in the [`JOB_VAR`] variable; its stdin is the service's open database lock, which the job checks
-//! and keeps until it ends: one writer per database even when the service is gone before its job (a new service waits
-//! for the lock), and no job without it (a process that runs `--background-job` by hand gets the lock only when no
+//! and keeps until it ends: one writer per database even when the service is gone before its job (a new service the
+//! socket starts waits up to 5 s for the lock, server.rs), and no job without it (a process that runs `--background-job` by hand gets the lock only when no
 //! service holds it, as `kalango-mind` working directly does, and is the person only outside the agents' slice).
 //! One job runs at a time.
 //!
@@ -322,11 +322,11 @@ fn read_answer(lines: &[String], code: Option<i32>, signal: Option<i32>) -> Atte
     let err = match (signal, code) {
         // SIGKILL: what the memory limit and the oomd send
         (Some(9), _) => tr(
-            "The background work was ended by the system before it finished (signal 9), probably for lack of memory. Run it again: what was already done stays.",
+            "The background work was ended by the system before it finished (signal 9), probably because it reached its memory limit. What it had not saved yet is lost, and run again under the same limit it may stop at the same point.",
         )
         .to_owned(),
         (Some(s), _) => trf(
-            "The background work was ended before it finished (signal {signal}). Run it again: what was already done stays.",
+            "The background work was ended before it finished (signal {signal}). What it had not saved yet is lost; it can be run again.",
             &[("signal", s.to_string())],
         ),
         (_, c) => trf(
@@ -638,7 +638,7 @@ mod tests {
         // the job started and the system ended it: reported, never "not started"; the memory only for SIGKILL (the
         // messages in the test's own language, whatever it is)
         let memory = tr(
-            "The background work was ended by the system before it finished (signal 9), probably for lack of memory. Run it again: what was already done stays.",
+            "The background work was ended by the system before it finished (signal 9), probably because it reached its memory limit. What it had not saved yet is lost, and run again under the same limit it may stop at the same point.",
         );
         match read_answer(&[STARTED.into()], None, Some(9)) {
             Attempt::Done(o) => assert!(!o.ok && o.err == memory, "{o:?}"),

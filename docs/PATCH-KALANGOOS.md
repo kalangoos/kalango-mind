@@ -30,12 +30,9 @@ O que segue aberto (seção 6.3 de lá):
 Do próprio Mind, este repositório fez a sua parte: "Ver o registro" abre o diário da pessoa quando o serviço subiu
 pelo soquete, com o registro na pasta protegida do Mind (`TELAS.md`, seção 5.4); o trabalho pesado, e a sincronização
 dos cofres vigiados, roda num processo próprio, num escopo `kalango-conhecimento-<pid>-<n>.scope` por trabalho
-(`PLANO.md`, seção 15); e a ação `export-json` deixa os testes da ISO pedirem a exportação pelo barramento. Isso e as
-mudanças do KalangoOS acima rodaram juntos numa VM, com uma ISO montada localmente do ramo `mind-lacunas` do KalangoOS
-e deste ramo (11/12; `imagem/testar-iso.py` de lá): o escopo de cada trabalho com os limites do plano no kernel e preso
-ao serviço, "Ver o registro" com as linhas do diário, "Salvar a exportação" pelo seletor do KalangoOS, o Remote e o
-Audio abertos pelo lançador, o portal sem avisos ao subir e o `systemd-oomd` encerrando só um app de teste sob pressão.
-A esteira da release do KalangoOS ainda não rodou com eles.
+(`PLANO.md`, seção 15); e a ação `export-json` deixa os testes da ISO pedirem a exportação pelo barramento. A prova
+disso na imagem, junto com as mudanças do KalangoOS acima, é do pull request do KalangoOS que levar este repositório:
+uma ISO dele numa VM, com `imagem/testar-iso.py`. Até ele ser mesclado, nada disto está na imagem publicada.
 
 Um `/etc/kalango/kalangod.toml` antigo substitui a lista padrão: o `kalangod`
 acrescenta sempre `~/.local/share/kalango/mind` e `%t/kalango/mind-confirm` ao carregá-lo (com aviso no log); para tê-las no arquivo,

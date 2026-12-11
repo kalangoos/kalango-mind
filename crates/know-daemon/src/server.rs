@@ -34,7 +34,8 @@ pub struct Config {
 
 impl Config {
     /// From the environment: `XDG_RUNTIME_DIR`, `XDG_DATA_HOME`, `KALANGO_KNOWD_IDLE_SECS`,
-    /// `KALANGO_KNOWD_AGENT_SLICE` (tests only), `KALANGO_KNOWD_WATCH=0`.
+    /// `KALANGO_KNOWD_AGENT_SLICE` (tests only), `KALANGO_KNOWD_WATCH=0` (the jobs read theirs: `KALANGO_KNOWD_SCOPE`,
+    /// `KALANGO_KNOWD_JOBS=0`, background.rs).
     pub fn from_env() -> Result<Config, String> {
         let socket =
             crate::socket_path().ok_or("XDG_RUNTIME_DIR is not set: no place for the socket")?;
@@ -767,12 +768,36 @@ fn retention_if_due(store: &mut Store) {
     }
 }
 
+/// How long a service started by the socket waits for the database lock.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// The database lock, waiting up to `wait` for it.
+fn lock_within(db: &Path, wait: Duration) -> Result<Option<lock::DbLock>, String> {
+    let end = std::time::Instant::now() + wait;
+    loop {
+        match lock::try_lock(db).map_err(|e| e.to_string())? {
+            Some(l) => return Ok(Some(l)),
+            None if std::time::Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            None => return Ok(None),
+        }
+    }
+}
+
 /// Runs the service until it has been idle for `cfg.idle`.
 pub fn serve(cfg: Config) -> Result<(), String> {
     // before anything is opened: fd 3 may only be what the activator passed
     let activated = activated_listener();
-    let db_lock = lock::try_lock(&cfg.db)
-        .map_err(|e| e.to_string())?
+    // started by the socket, the service waits a little for the lock: the job of a service that has just died holds it
+    // until it ends too (background.rs), and a start that fails here leaves the connection that started it unanswered
+    // (and enough failed starts in a row stop the socket unit); started by hand, it says so at once
+    let wait = if activated.is_some() {
+        LOCK_WAIT
+    } else {
+        Duration::ZERO
+    };
+    let db_lock = lock_within(&cfg.db, wait)?
         .ok_or("another process is using the database (kalango-mind or kalango-knowd)")?;
     // the heavy work in jobs of their own, each holding this same lock while it works (background.rs)
     let lock_copy = db_lock

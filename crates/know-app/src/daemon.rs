@@ -298,7 +298,9 @@ pub fn start_with(l: &Launch) -> Result<(), String> {
     std::thread::spawn(move || {
         let _ = child.wait();
     });
-    Err(tr("The engine did not answer within 4 s.").into())
+    // a failed start too: the file keeps its lines but not the time (an engine that comes up later makes it the
+    // newest again by writing)
+    failed(tr("The engine did not answer within 4 s.").into())
 }
 
 /// Where the engine writes when this window starts it: `$XDG_DATA_HOME/kalango/mind/logs/knowd.log`, in the engine's
@@ -383,7 +385,7 @@ pub const JOURNAL_UNITS: [&str; 2] = ["kalango-knowd.service", "kalango-conhecim
 /// How many lines of the journal "Ver o registro" shows (the newest).
 pub const JOURNAL_LINES: u32 = 2000;
 
-/// Where "Ver o registro" looks (docs/TELAS.md §5.2). The engine writes in one of two places: the file
+/// Where "Ver o registro" looks (docs/TELAS.md §5.4). The engine writes in one of two places: the file
 /// [`log_path`] when this window started it ([`start_with`]), the person's systemd journal when its socket did (the
 /// way every KalangoOS session starts it).
 pub struct Logs {
@@ -844,6 +846,23 @@ mod tests {
             .set_modified(earlier)
             .unwrap();
         assert!(start_with(&launch).is_err());
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            earlier
+        );
+        // an engine that stays up without answering (4 s) is a failed start too
+        std::fs::write(
+            launch.bin.as_ref().unwrap(),
+            "#!/bin/sh\necho 'kalango-knowd: still opening the database' >&2\nexec sleep 6\n",
+        )
+        .unwrap();
+        assert_eq!(
+            start_with(&launch),
+            Err(tr("The engine did not answer within 4 s.").into())
+        );
+        assert!(std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("still opening the database"));
         assert_eq!(
             std::fs::metadata(&file).unwrap().modified().unwrap(),
             earlier

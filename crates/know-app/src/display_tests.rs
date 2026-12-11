@@ -3,8 +3,9 @@
 //!
 //! It needs a virtual X display (a Xvfb, never the person's `:0`) and the app built from this tree, so it is
 //! `#[ignore]` and runs on purpose:
-//! `cargo build -p know-app -p know-daemon -p know-cli && FONTCONFIG_FILE=~/.cache/mind-app/fontes/fonts.conf \
-//! KALANGO_MIND_DISPLAY=:98 cargo test -p know-app -- --ignored display_` (the fontconfig must find Inter).
+//! `cargo build -p know-app --features test-hooks -p know-daemon -p know-cli && \
+//! FONTCONFIG_FILE=~/.cache/mind-app/fontes/fonts.conf KALANGO_MIND_DISPLAY=:98 cargo test -p know-app -- --ignored display_`
+//! (the fontconfig must find Inter; the log and export screens click and act through hooks only a test build has).
 //! The captures, their geometry and each screen's pixel numbers and difference map go to `target/<profile>/mind-capturas/`
 //! (never the repository; `KALANGO_MIND_CAPTURAS` moves them). `KALANGO_MIND_TELAS=review,first-use` runs only those.
 //!
@@ -28,8 +29,21 @@ use std::time::{Duration, Instant};
 use crate::pixel::{self, Image};
 use crate::service_tests::{bin, built, imported_world, target_dir, World};
 
-const BUILD_APP: &str =
-    "build the app from this tree first: `cargo build -p know-app -p know-daemon -p know-cli`";
+const BUILD_APP: &str = "build the app from this tree first: \
+    `cargo build -p know-app --features test-hooks -p know-daemon -p know-cli`";
+
+/// The app at its path is a test build (`--features test-hooks`): the screens that click a button or run an action
+/// through a variable need one, and the released binary never has those hooks.
+fn test_build_app() {
+    let p = built("kalango-mind-app", "know-app", BUILD_APP);
+    let bytes = std::fs::read(&p).unwrap();
+    let mark = crate::TEST_BUILD_MARK.as_bytes();
+    assert!(
+        bytes.windows(mark.len()).any(|w| w == mark),
+        "{} has no test hooks: {BUILD_APP}",
+        p.display()
+    );
+}
 
 /// How long one capture may take: the app quits by itself once it has drawn.
 const CAPTURE_LIMIT: Duration = Duration::from_secs(20);
@@ -979,7 +993,7 @@ fn display_the_first_use_fits_and_matches_its_frame() {
 }
 
 /// "Ver o registro" on the engine-off banner (a click on the button, which is the app's action `show-log`;
-/// docs/TELAS.md §5.2): with the engine never run here, the toast says so and nothing opens; with a journal that cannot
+/// docs/TELAS.md §5.4): with the engine never run here, the toast says so and nothing opens; with a journal that cannot
 /// be read, the toast says that instead; with the engine started through its socket (its lines only in the person's
 /// journal, newer than the window's file), the journal's lines open, written to a private file beside the window's;
 /// with the window's own start the newest, its file opens. What opens is the person's app for logs (GIO's default, as
@@ -991,6 +1005,7 @@ fn display_see_the_log_shows_the_journal_or_the_windows_file_and_says_when_there
     if !wanted("log") {
         return;
     }
+    test_build_app();
     use std::os::unix::fs::PermissionsExt;
     let w = World::new();
     let base = w.data.parent().unwrap().to_path_buf();
@@ -1215,11 +1230,17 @@ fn display_export_json_waits_for_the_engine_and_opens_the_save_dialog() {
     if !wanted("export-json") {
         return;
     }
+    test_build_app();
     let w = World::new();
     let (run, data) = (w.run.clone(), w.data.clone());
     let late = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(3));
+        // only what this test gives it (no variable of the person's session reaches it)
+        let home = data.parent().unwrap().join("h");
         Command::new(bin("kalango-knowd"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", home)
             .env("XDG_RUNTIME_DIR", run)
             .env("XDG_DATA_HOME", data)
             .env("KALANGO_KNOWD_WATCH", "0")

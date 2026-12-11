@@ -417,9 +417,10 @@ build de release, com o serviço em pastas próprias e sem escopo (sem o systemd
 
 Um trabalho custa cerca de 1 ms a mais (criar o processo, abrir o banco e conferir a trava), e a memória do trabalho
 pesado sai junto com o processo, em vez de ficar no serviço até ele sair. Com o escopo, o `systemd-run` soma o tempo
-de criar uma unidade transitória (não medido à parte aqui). Na VM do KalangoOS, com o escopo, a mesma importação de
-6000 notas levou 9,8 s do pedido à resposta (a VM é mais lenta que a máquina da tabela) e ficou com um pico de 63 MB
-no escopo (teto de 512 MB). A sincronização de um cofre vigiado roda uma vez por lote de mudanças (o vigia espera
+de criar uma unidade transitória (não medido à parte aqui). Numa VM do KalangoOS, com o escopo e uma versão anterior
+deste trabalho (o commit `67b1818`, com o mesmo processo e o mesmo escopo), a mesma importação de 6000 notas levou
+9,8 s do pedido à resposta (a VM é mais lenta que a máquina da tabela) e ficou com um pico de 63 MB no escopo (teto de
+512 MB). A sincronização de um cofre vigiado roda uma vez por lote de mudanças (o vigia espera
 1,5 s sem mudanças), não por arquivo; cada trabalho deixa duas linhas do serviço no diário (começou e terminou), mais
 as do systemd sobre o escopo.
 
@@ -485,8 +486,7 @@ as do systemd sobre o escopo.
 - **Os limites da unidade na imagem do KalangoOS**: as unidades estão no pacote e o portão foi provado numa VM pelo #77
   do KalangoOS (`b8b1de1`, 11/12; `PATCH-KALANGOOS.md`). O `IOWeight` e o `ManagedOOMMemoryPressure` só valem lá com o
   controlador `io` no gerenciador da pessoa e o `systemd-oomd` na imagem, que ainda não estão na imagem publicada
-  (rodaram numa VM com uma ISO local, `PATCH-KALANGOOS.md`). Mesmo com o `io`, o kernel só aplica o peso de disco com
-  o escalonador BFQ ou com o iocost.
+  (`PATCH-KALANGOOS.md`). Mesmo com o `io`, o kernel só aplica o peso de disco com o escalonador BFQ ou com o iocost.
 - **Restaurar a versão da pessoa na janela entre a conferência e o `rename`** (§8): o observador existe, mas ligar
   um evento àquela janela de microssegundos não foi feito; os bytes lidos são devolvidos ao chamador para isso.
 - **Registro de escritas de agentes do `kalangod`** (procedência `vault:agent`): o tipo existe, a fonte não (depende
