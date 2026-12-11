@@ -15,11 +15,13 @@ use crate::resolve::LinkState;
 use crate::scan::{Analysis, FileKind, ResolvedLink, VaultScan};
 use know_core::evidence::{NewEvidence, SourceKind};
 use know_core::model::{NewAssertion, NewEntity, Object, Predicate};
+use know_core::Sensitivity;
 use know_core::{AssertionKind, Scope, Unconfirmed, Validity};
 use know_store::{
     NewBlock, NewDocument, NewLink, NewProperty, NewQuarantine, NewTag, NewUnit, NodeRef, Store,
     StoreError, Tx,
 };
+use rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug)]
@@ -92,6 +94,25 @@ fn stored_links(
     Ok(v)
 }
 
+/// Whether every link the database keeps for an unchanged file still resolves as it did. Not equality: the links of a
+/// paragraph she forgot are not kept (`Tx::put_document`), and the file with them in it unchanged is not read again.
+fn links_still_as_stored(
+    stored: &[(String, String, Option<String>)],
+    now: &[(String, String, Option<String>)],
+) -> bool {
+    let mut left: HashMap<&(String, String, Option<String>), usize> = HashMap::new();
+    for l in now {
+        *left.entry(l).or_default() += 1;
+    }
+    stored.iter().all(|l| match left.get_mut(l) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    })
+}
+
 /// Body links, property links and inline-field links, with the key for the last two.
 fn all_links(a: &Analysis) -> impl Iterator<Item = (Option<&str>, &ResolvedLink)> {
     a.links
@@ -101,12 +122,22 @@ fn all_links(a: &Analysis) -> impl Iterator<Item = (Option<&str>, &ResolvedLink)
         .chain(a.field_links.iter().map(|(k, l)| (Some(k.as_str()), l)))
 }
 
-/// `claims`: for a generated mirror of this installation, the taint of each claim it may show (by `^c-` id).
+/// What a mirror of this installation may show: each claim's taint and sensitivity (by `^c-` id), and its entity's
+/// sensitivity, the least of the whole note (its name, its heading, each of its lines; sensitive when the entity is
+/// gone, forgotten: a mirror she edited stays hers). A fact kept sensitive (by its
+/// own words, by the person or bounded by its entity) and mirrored with `--include-sensitive` is read back as sensitive
+/// as the database keeps it, never as its words alone say.
+struct MirrorOf {
+    claims: HashMap<String, (know_core::Taint, Sensitivity)>,
+    entity: Sensitivity,
+}
+
+/// `mirror`: for a generated mirror of this installation, what it may show ([`MirrorOf`]).
 fn to_document(
     a: &Analysis,
     vault_id: i64,
     scope: &Scope,
-    claims: Option<&HashMap<String, know_core::Taint>>,
+    mirror: Option<&MirrorOf>,
 ) -> NewDocument {
     let fm = a.frontmatter.as_ref();
     NewDocument {
@@ -126,7 +157,7 @@ fn to_document(
         writer: a.writer.clone(),
         taint: a.taint,
         scope: scope.clone(),
-        sensitivity: a.sensitivity,
+        sensitivity: mirror.map_or(a.sensitivity, |m| a.sensitivity.max(m.entity)),
         flags: a.flags.clone(),
         in_facts: a.kind != FileKind::ConflictCopy,
         properties: fm
@@ -182,17 +213,17 @@ fn to_document(
             .units
             .iter()
             .filter_map(|u| {
-                // a mirror's claim line carries its claim's taint; a claim id the database does not know is not
-                // indexed (it could be anything, written by anyone)
-                let taint = match (claims, u.block_ref.as_deref()) {
-                    (Some(m), Some(b)) if b.starts_with("c-") => *m.get(b)?,
-                    _ => know_core::Taint::NONE,
+                // a mirror's claim line carries its claim's taint and sensitivity; a claim id the database does not
+                // know is not indexed (it could be anything, written by anyone)
+                let (taint, level) = match (mirror, u.block_ref.as_deref()) {
+                    (Some(m), Some(b)) if b.starts_with("c-") => *m.claims.get(b)?,
+                    _ => (know_core::Taint::NONE, Sensitivity::Common),
                 };
                 Some(NewUnit {
                     block_ref: u.block_ref.clone(),
                     title: u.title.clone(),
                     body: u.body.clone(),
-                    sensitivity: u.sensitivity,
+                    sensitivity: u.sensitivity.max(level),
                     span: u.span,
                     taint,
                     foreign: foreign_claim(a, u.block_ref.as_deref()),
@@ -238,18 +269,19 @@ fn doc_ref(path: &str) -> String {
 
 fn add_reviews(
     tx: &Tx<'_>,
+    vault_id: i64,
     a: &Analysis,
     base: Option<&[u8]>,
     current: Option<&str>,
 ) -> Result<usize, StoreError> {
-    let r = doc_ref(&a.path);
+    // (this vault's: another vault's note at the same path keeps its own)
     tx.query_conn().execute(
-        "DELETE FROM reviews WHERE ref = ?1 AND state = 'pendente'",
-        [&r],
+        "DELETE FROM reviews WHERE ref = ?1 AND state = 'pendente' AND (vault_id IS NULL OR vault_id = ?2)",
+        rusqlite::params![doc_ref(&a.path), vault_id],
     )?;
     let mut n = 0;
     let mut add = |kind: &str, detail: serde_json::Value| -> Result<(), StoreError> {
-        tx.add_review(kind, &r, &detail)?;
+        tx.add_doc_review(kind, vault_id, &a.path, &detail)?;
         n += 1;
         Ok(())
     };
@@ -318,7 +350,11 @@ pub fn import(
     opts: &ImportOptions,
 ) -> Result<ImportReport, StoreError> {
     let root = scan.root.to_string_lossy().into_owned();
-    let config_json = serde_json::to_string(&scan.config).unwrap_or_else(|_| "{}".into());
+    // (without secrets, as every stored text: `types` names her properties, a secret in a name too)
+    let config_json = know_core::privacy::clean_for_storage(
+        &serde_json::to_string(&scan.config).unwrap_or_else(|_| "{}".into()),
+    )
+    .0;
     let existing_vault = store.vault_by_root(&root)?;
     let mut rep = ImportReport {
         ignored: scan.ignored.len(),
@@ -340,7 +376,9 @@ pub fn import(
     // decide what changed (outside the transaction: reads only)
     let mut todo: Vec<&Analysis> = Vec::new();
     for a in &scan.files {
-        if store.is_tombstoned("document", &a.sha256)?
+        // (a note forgotten before its hash was kept keyed left the plain hash's key)
+        if store.is_tombstoned("document", &store.file_key(&a.sha256)?)?
+            || store.is_tombstoned("document", &a.sha256)?
             || store.is_tombstoned(
                 "document_path",
                 &format!("{vault_id}:{}", know_core::norm(&a.path)),
@@ -351,7 +389,11 @@ pub fn import(
         }
         match existing.get(&a.path) {
             Some(d)
-                if d.sha256 == a.sha256 && stored_links(store, d.id)? == links_fingerprint(a) =>
+                if d.sha256 == store.file_key(&a.sha256)?
+                    && links_still_as_stored(
+                        &stored_links(store, d.id)?,
+                        &links_fingerprint(a),
+                    ) =>
             {
                 rep.unchanged += 1
             }
@@ -379,8 +421,8 @@ pub fn import(
             }
         }
     }
-    // mirrors of this installation: the taint of every claim their entity has
-    let mut claim_taints: HashMap<String, HashMap<String, know_core::Taint>> = HashMap::new();
+    // mirrors of this installation: the taint and sensitivity of every claim their entity has, and the entity's
+    let mut mirrors_of: HashMap<String, MirrorOf> = HashMap::new();
     for a in &todo {
         let Some(k) = a
             .generated
@@ -390,13 +432,18 @@ pub fn import(
         else {
             continue;
         };
-        let mut m = HashMap::new();
+        let mut claims = HashMap::new();
         for aid in store.assertions_about(&k)? {
             if let Ok(x) = store.assertion(&aid) {
-                m.insert(crate::export::claim_id(&x.id), x.taint);
+                claims.insert(crate::export::claim_id(&x.id), (x.taint, x.sensitivity));
             }
         }
-        claim_taints.insert(a.path.clone(), m);
+        // (a mirror she edited, of an entity she forgot, is hers: read as her note, but only she sees it, its name and
+        // heading being of the entity she forgot, whatever she named the file)
+        let entity = store
+            .entity(&k)?
+            .map_or(Sensitivity::Sensitive, |e| e.sensitivity);
+        mirrors_of.insert(a.path.clone(), MirrorOf { claims, entity });
     }
     let root_path = scan.root.clone();
     store.tx(|tx| {
@@ -405,9 +452,10 @@ pub fn import(
         for d in &gone {
             rep.removed += 1;
             if d.kind == "gerada" && d.writer == "agente:kalango-mind" {
-                tx.add_review(
+                tx.add_doc_review(
                     "cofre",
-                    &doc_ref(&d.path),
+                    vault_id,
+                    &d.path,
                     &serde_json::json!({ "motivo": "nota_gerada_apagada", "pergunta": "esquecer a entidade ou só parar de espelhar?" }),
                 )?;
                 rep.reviews += 1;
@@ -424,17 +472,23 @@ pub fn import(
                     [old.to_string()],
                 )?;
             }
-            let id = tx.put_document(&to_document(a, vault_id, &opts.scope, claim_taints.get(&a.path)))?;
+            let id = tx.put_document(&to_document(a, vault_id, &opts.scope, mirrors_of.get(&a.path)))?;
             doc_ids.insert(a.path.as_str(), id);
             rep.quarantined += a.quarantine.len();
-            let forgotten_name = tx.is_tombstoned("entity", &know_core::norm(&display_name(a)))?;
+            // (a name she forgot, as a name or as an alias, comes back neither way)
+            let forgotten_name = tx.name_forgotten(&display_name(a))?;
             if let (Some(kind), false) = (entity_kind(a.kind), forgotten_name) {
                 let mut aliases = Vec::new();
                 for al in &a.aliases {
-                    if !tx.is_tombstoned("alias", &know_core::norm(al))? {
+                    if !tx.name_forgotten(al)? {
                         aliases.push(al.clone());
                     }
                 }
+                // (the name and the aliases are classified too: a name can be sensitive on its own)
+                let sensitivity = std::iter::once(display_name(a))
+                    .chain(aliases.iter().cloned())
+                    .map(|n| know_core::privacy::detect(&n).sensitivity)
+                    .fold(a.sensitivity, std::cmp::max);
                 tx.upsert_entity(
                     &eid,
                     &NewEntity {
@@ -442,13 +496,20 @@ pub fn import(
                         name: display_name(a),
                         aliases,
                         scope: opts.scope.clone(),
-                        sensitivity: a.sensitivity,
+                        sensitivity,
                         taint: a.taint,
                         prov_rank: a.provenance.rank(),
                     },
                 )?;
                 tx.add_derivation(&NodeRef::Entity(eid.clone()), &NodeRef::Document(id))?;
                 tx.set_document_entity(id, &eid)?;
+                // the links that name it are as sensitive as it is (from other notes, made in earlier scans: a link
+                // to a note that turned sensitive must not keep telling that it exists)
+                tx.query_conn().execute(
+                    "UPDATE assertions SET sensitivity = max(sensitivity, (SELECT sensitivity FROM entities WHERE id = ?1))
+                     WHERE object_id = ?1 AND kind = ?2",
+                    rusqlite::params![eid, know_core::AssertionKind::Link.as_str()],
+                )?;
             } else if let Some(k) = a.generated.as_ref().and_then(|g| g.kalango_id.as_ref()).filter(|_| !forgotten_name) {
                 // a mirror of an entity of this database: link it only if the entity exists
                 let exists = tx
@@ -464,7 +525,7 @@ pub fn import(
             } else {
                 None
             };
-            rep.reviews += add_reviews(tx, a, bases.get(&a.path).map(Vec::as_slice), current.as_deref())?;
+            rep.reviews += add_reviews(tx, vault_id, a, bases.get(&a.path).map(Vec::as_slice), current.as_deref())?;
         }
         // links as facts, once every entity exists
         for a in &todo {
@@ -482,6 +543,7 @@ pub fn import(
                 continue;
             }
             let mut grouped: BTreeMap<LinkKey, Vec<(&ResolvedLink, String)>> = BTreeMap::new();
+            let mut target_levels: HashMap<String, Sensitivity> = HashMap::new();
             for (key, l) in all_links(a) {
                 // (only a mirror from another installation has foreign claims: no scan of the units otherwise)
                 let foreign = a.generated.as_ref().is_some_and(|g| !g.own)
@@ -494,22 +556,31 @@ pub fn import(
                     continue;
                 }
                 let to = entity_id_for(vault_id, target);
-                let ok = tx
+                // (and how sensitive the target is: a link tells that its note exists, so it is as sensitive as both)
+                let Some(target_level) = tx
                     .query_conn()
-                    .query_row("SELECT 1 FROM entities WHERE id = ?1", [&to], |_| Ok(()))
-                    .is_ok();
-                if !ok {
+                    .query_row("SELECT sensitivity FROM entities WHERE id = ?1", [&to], |r| r.get::<_, i64>(0))
+                    .optional()?
+                else {
                     continue;
-                }
-                let quote = a
+                };
+                let target_sensitivity = Sensitivity::from_level(target_level).unwrap_or(Sensitivity::Sensitive);
+                let unit = a
                     .units
                     .iter()
-                    .find(|u| u.span.is_some_and(|s| s.0 <= l.link.span.0 && l.link.span.1 <= s.1))
-                    .map(|u| u.body.clone())
-                    .unwrap_or_else(|| l.link.raw.clone());
+                    .find(|u| u.span.is_some_and(|s| s.0 <= l.link.span.0 && l.link.span.1 <= s.1));
+                // a link in a paragraph the person forgot is not learned again: not as a fact, nor as its quote
+                if let Some(u) = unit {
+                    if !u.body.trim().is_empty() && tx.text_forgotten(&u.body)? {
+                        continue;
+                    }
+                }
+                let quote = unit.map(|u| u.body.clone()).unwrap_or_else(|| l.link.raw.clone());
+                target_levels.insert(to.clone(), target_sensitivity);
                 grouped.entry((to, key.map(str::to_owned))).or_default().push((l, quote));
             }
             for ((to, key), occ) in grouped {
+                let link_sensitivity = a.sensitivity.max(target_levels.get(&to).copied().unwrap_or(Sensitivity::Sensitive));
                 let target = occ[0].0.res.target.clone().unwrap_or_default();
                 let target_stem = target.rsplit('/').next().unwrap_or(&target).trim_end_matches(".md").to_owned();
                 let evidence: Vec<NewEvidence> = occ
@@ -538,18 +609,23 @@ pub fn import(
                     None => (Predicate::LinksTo, None),
                     Some(k) => (Predicate::RelatedTo, Some(k.clone())),
                 };
+                // a link fact the person forgot is not learned back when its note changes and is read again
+                let text = format!("{} → {target_stem}", display_name(a));
+                if tx.text_forgotten(&text)? {
+                    continue;
+                }
                 tx.insert_assertion(
                     &NewAssertion {
                         subject_id: from.clone(),
                         predicate,
                         label,
                         object: Object::Entity(to),
-                        text: format!("{} → {target_stem}", display_name(a)),
+                        text,
                         status: Unconfirmed::Fact,
                         kind: AssertionKind::Link,
                         validity: Validity::recorded_now(),
                         scope: opts.scope.clone(),
-                        sensitivity: a.sensitivity,
+                        sensitivity: link_sensitivity,
                         taint: a.taint,
                     },
                     &evidence,

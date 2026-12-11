@@ -133,7 +133,7 @@ curto que seja único).
 | `blocks` | `id`, `document_id`, `block_ref?`, `heading_path`, `kind`, `span_start`, `span_end`, `sha256` |
 | `links` | `id`, `from_document`, `from_block`, `raw`, `kind` (`wikilink` \| `embed` \| `markdown` \| `externo`), `target_path?`, `heading?`, `block_ref?`, `display?`, `state` (`resolvido` \| `ambiguo` \| `nao_resolvido` \| `quebrado_por_caractere`), `span_start`, `span_end` |
 | `tags` | `document_id`, `tag` (como escrito), `tag_norm`, `source` (`propriedade` \| `inline`), `span_start?` |
-| `vault_writes` | `document_id`, `base_sha256`, `base_blob` (zstd, o que o motor escreveu por último: base da fusão em três vias), `written_ns` |
+| `vault_writes` | `document_id`, `base_sha256`, `base_blob` (zstd, sem segredos, o texto que o motor gerou por último: base da fusão em três vias; depois de uma fusão é o texto do motor, não o arquivo fundido com as linhas dela), `written_ns` |
 
 As faixas (`span_*`) são em bytes do arquivo como está no disco; toda edição é uma troca de faixa sobre o conteúdo
 lido, conferida pelo `sha256`.

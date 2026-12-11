@@ -45,7 +45,44 @@ const NOTE_KINDS: &[&str] = &["nota", "anexo", "quadro", "desenho"];
 
 /// The `^c-…` block id of an assertion in a generated note.
 pub fn claim_id(assertion_id: &str) -> String {
-    format!("c-{}", &know_core::sha256_hex(assertion_id.as_bytes())[..6])
+    know_store::forget::claim_id(assertion_id)
+}
+
+/// A mirror's text without the engine's lines of facts the person forgot (`… ^c-…` whose id left a key): the merge
+/// base no longer has them, so a merge would keep them as lines she added.
+fn without_forgotten_lines(store: &Store, text: &str) -> Result<String, StoreError> {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let claim = line
+            .trim_end()
+            .rsplit_once(" ^")
+            .map(|(_, id)| id)
+            .filter(|id| id.starts_with("c-") && id.len() == 8);
+        if let Some(id) = claim {
+            if store.claim_forgotten(id)? {
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    Ok(out)
+}
+
+/// `text` with the `kalango-hash` line of `from` (as it is when `text` has none, or `from` has none).
+fn with_check_of(text: &str, from: &str) -> String {
+    let check =
+        crate::frontmatter::parse(from, 0, &Default::default()).text(know_store::GENERATED_HASH);
+    match check {
+        Some(h)
+            if crate::frontmatter::parse(text, 0, &Default::default())
+                .text(know_store::GENERATED_HASH)
+                .is_some() =>
+        {
+            generate::set_kalango_property(text, know_store::GENERATED_HASH, &h)
+                .unwrap_or_else(|_| text.to_owned())
+        }
+        _ => text.to_owned(),
+    }
 }
 
 fn date_label(ns: i64) -> String {
@@ -82,6 +119,12 @@ pub fn plan_notes(
         let e = store
             .entity(&id)?
             .ok_or_else(|| StoreError::NotFound(id.clone()))?;
+        // only the person's own scope is mirrored: the vault is hers, and the next sync indexes every mirrored line as
+        // `pessoal`, in reach of every agent. An agent's, a space's or a flow's facts, and a proposal waiting for her
+        // (its stand-in, `prop-…`, in the pending scope), stay in the database only
+        if e.scope != know_core::Scope::Personal.to_string() || id.starts_with("prop-") {
+            continue;
+        }
         if (!e.taint.is_empty() && !opts.include_tainted)
             || (e.sensitivity >= Sensitivity::Sensitive && !opts.include_sensitive)
         {
@@ -97,6 +140,7 @@ pub fn plan_notes(
             if a.subject_id != id
                 || a.retracted_ns.is_some()
                 || a.kind == know_core::AssertionKind::Link
+                || a.scope != know_core::Scope::Personal.to_string()
             {
                 continue;
             }
@@ -203,25 +247,41 @@ pub fn export_to_vault(
             }
             Some(d) => {
                 let sha = know_core::sha256_hex(d);
+                // the file is still exactly what the engine wrote (the keyed hash it recorded): nothing of hers to keep
+                let as_written = store.vault_write_sha(vault_id, &rel)?.as_deref()
+                    == Some(store.file_key(&sha)?.as_str());
                 let base = store.vault_write_base(vault_id, &rel)?;
                 match base {
-                    Some(b) if &b == d => (ours.clone(), Expect::Same(sha), false),
+                    _ if as_written => (ours.clone(), Expect::Same(sha), false),
                     base => {
                         let b = base
                             .map(|b| String::from_utf8_lossy(&b).into_owned())
                             .unwrap_or_default();
-                        let theirs = String::from_utf8_lossy(d).into_owned();
+                        let theirs = without_forgotten_lines(store, &String::from_utf8_lossy(d))?;
+                        // (the engine's check line, `kalango-hash`, changes with every write of either side: it is
+                        // the engine's, taken as ours on all three and written again after the merge)
+                        let (b, theirs) = (with_check_of(&b, &ours), with_check_of(&theirs, &ours));
                         let r = merge::merge3(&b, &ours, &theirs);
                         match r.outcome {
                             MergeOutcome::Merged(m) => {
                                 let m = generate::rehash(&m).unwrap_or(m);
+                                if m.as_bytes() == d.as_slice() {
+                                    // her lines and ours already: nothing to write (the engine's own text is
+                                    // still the base of the next merge)
+                                    store.tx(|tx| {
+                                        tx.record_vault_write(vault_id, &rel, ours.as_bytes())
+                                    })?;
+                                    rep.unchanged += 1;
+                                    continue;
+                                }
                                 (m, Expect::Same(sha), true)
                             }
                             MergeOutcome::PersonWins { proposal } => {
                                 store.tx(|tx| {
-                                    tx.add_review(
+                                    tx.add_doc_review(
                                         "cofre",
-                                        &format!("doc:{rel}"),
+                                        vault_id,
+                                        &rel,
                                         &serde_json::json!({
                                             "motivo": "proposta_de_fusao",
                                             "proposta": proposal,
@@ -246,7 +306,16 @@ pub fn export_to_vault(
         ) {
             Ok(_) => {
                 store.tx(|tx| {
-                    tx.record_vault_write(vault_id, &rel, to_write.as_bytes())?;
+                    // what the engine wrote is its own text: after a merge, not the file (her lines are in it). The
+                    // base of the next merge and what "still as written" compares with: recorded as the engine's,
+                    // her lines would be taken as its own, overwritten by the next export and deleted with the file
+                    // when she forgets the entity (and the base would keep her text)
+                    let own = if merged {
+                        ours.as_bytes()
+                    } else {
+                        to_write.as_bytes()
+                    };
+                    tx.record_vault_write(vault_id, &rel, own)?;
                     // which entity this mirror shows: forgetting it finds the file even before any sync
                     tx.set_vault_write_entity(vault_id, &rel, &n.kalango_id)
                 })?;

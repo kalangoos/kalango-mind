@@ -52,9 +52,10 @@ fn clip(s: &str, max: usize) -> (String, bool) {
     }
 }
 
-/// The confirmation a pending "remember" request still waits for: only an untainted fact the person typed
-/// (never pasted, never external) can be confirmed with the token. The single rule `confirmar` and every
-/// `pode_confirmar` follow.
+/// The confirmation a pending request still waits for: only an untainted fact the person typed (never pasted,
+/// never external), or an untainted hypothesis an agent proposed through kalangod (`propose`: the agent read
+/// nothing from outside for it), can be confirmed with the token, by the person. The single rule `confirmar` and
+/// every `pode_confirmar` follow.
 pub fn confirmable(
     st: &Store,
     kind: &str,
@@ -66,11 +67,54 @@ pub fn confirmable(
         return false;
     }
     let detail: Value = serde_json::from_str(detail_json).unwrap_or_default();
-    let clean = st
-        .assertion(reference)
-        .map(|a| a.taint.is_empty() && a.status == Status::Fact)
-        .unwrap_or(false);
-    detail["motivo"] == "lembrar" && clean
+    let wanted = match detail["motivo"].as_str() {
+        Some("lembrar") => Status::Fact,
+        Some("agente") => Status::Hypothesis,
+        _ => return false,
+    };
+    st.assertion(reference)
+        .map(|a| a.taint.is_empty() && a.status == wanted && a.retracted_ns.is_none())
+        .unwrap_or(false)
+}
+
+/// The marks of a note an agent may see: about its own name, its form and where it came from.
+const AGENT_MARKS: &[&str] = &[
+    "recorte_da_web",
+    "frontmatter_aberto",
+    "frontmatter_nao_editavel",
+    "nome_com_caractere_que_quebra_link",
+    "copia_de_conflito",
+    "sincronizado",
+    "editada_pela_pessoa",
+];
+
+/// What `show` gives the person only: her review queue (the pending review and whether her token confirms it), that
+/// a note has text in the quarantine (how much, and its mark), and the hashes of a note's file or of a source (they
+/// cover what the agent may not read: a secret, a quarantined line, a forgotten paragraph still in the file, and a
+/// hash lets anyone test a guess of it). Taken out, at every depth, before an agent's `show` answers.
+pub fn strip_person_only(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            for k in [
+                "revisao",
+                "pode_confirmar",
+                "quarentena_itens",
+                "sha256",
+                "sha256_fonte",
+            ] {
+                m.remove(k);
+            }
+            // of a note's marks, only those about the note's own name and form: the others are counted over text
+            // the agent may not read (the quarantine, its limits, repeated block ids, the size) or over other notes
+            // (`links_ambiguos` counts notes it may not see)
+            if let Some(Value::Array(marks)) = m.get_mut("marcas") {
+                marks.retain(|x| x.as_str().is_some_and(|k| AGENT_MARKS.contains(&k)));
+            }
+            m.values_mut().for_each(strip_person_only);
+        }
+        Value::Array(a) => a.iter_mut().for_each(strip_person_only),
+        _ => {}
+    }
 }
 
 /// The pending review that waits on an assertion, if any: `(id, confirmable)`.
@@ -144,7 +188,8 @@ pub fn assertion_json(st: &Store, id: &str, filter: &ScopeFilter) -> Res<Value> 
     if !st.node_visible(&node, filter).map_err(err)? {
         return Err(know_core::i18n::tr("Nothing found").into());
     }
-    let a = st.assertion(id).map_err(err)?;
+    let mut a = st.assertion(id).map_err(err)?;
+    hide_unseen_sources(st, &mut a, filter)?;
     let now = know_core::time::now_ns();
     let links = st.assertion_links(id, filter).map_err(err)?;
     let mut provenance: Vec<String> = a.evidence.iter().map(|e| e.provenance.clone()).collect();
@@ -194,8 +239,17 @@ pub fn assertion_json(st: &Store, id: &str, filter: &ScopeFilter) -> Res<Value> 
             }));
         }
     }
-    let mut relations = vec![json!({ "tipo": "sujeito", "id": a.subject_id })];
-    if let Some(o) = &a.object_id {
+    // who it is about, only when the caller may see that entity (its id would say whom, for one it may not see)
+    let seen = |e: &str| {
+        st.node_visible(&NodeRef::Entity(e.to_owned()), filter)
+            .unwrap_or(false)
+    };
+    let subject = seen(&a.subject_id).then(|| a.subject_id.clone());
+    let mut relations = Vec::new();
+    if let Some(s) = &subject {
+        relations.push(json!({ "tipo": "sujeito", "id": s }));
+    }
+    if let Some(o) = a.object_id.as_deref().filter(|o| seen(o)) {
         relations.push(json!({ "tipo": "objeto", "id": o }));
     }
     for s in &links.supersedes {
@@ -226,7 +280,7 @@ pub fn assertion_json(st: &Store, id: &str, filter: &ScopeFilter) -> Res<Value> 
         "tipo": a.kind.as_str(),
         "predicado": a.predicate,
         "rotulo": a.label,
-        "sujeito": a.subject_id,
+        "sujeito": subject,
         "escopo": a.scope,
         "sensibilidade": a.sensitivity.as_str(),
         "validade": {
@@ -241,6 +295,34 @@ pub fn assertion_json(st: &Store, id: &str, filter: &ScopeFilter) -> Res<Value> 
         "revisao": pending.as_ref().map(|p| p.0.clone()),
         "pode_confirmar": pending.as_ref().is_some_and(|p| p.1),
     }))
+}
+
+/// Evidence from a note the caller may not see says neither which note nor what it quotes (a fact it may see never
+/// names a hidden note): its reference becomes `nota-oculta-N` (the same note, the same N, so the account of the
+/// confidence still adds up), and its quote and hashes go empty.
+fn hide_unseen_sources(st: &Store, a: &mut StoredAssertion, filter: &ScopeFilter) -> Res<()> {
+    let mut hidden: Vec<String> = Vec::new();
+    for e in a.evidence.iter_mut() {
+        if e.source_kind != know_core::evidence::SourceKind::VaultBlock.as_str()
+            || st
+                .source_visible(&e.source_ref, &a.subject_id, filter)
+                .map_err(err)?
+        {
+            continue;
+        }
+        let n = match hidden.iter().position(|h| *h == e.source_ref) {
+            Some(i) => i + 1,
+            None => {
+                hidden.push(e.source_ref.clone());
+                hidden.len()
+            }
+        };
+        e.source_ref = format!("nota-oculta-{n}");
+        e.quote.clear();
+        e.quote_sha256.clear();
+        e.source_sha256.clear();
+    }
+    Ok(())
 }
 
 fn rel(kind: &str, id: &str, st: &Store) -> Value {
@@ -260,7 +342,7 @@ pub fn entity_json(st: &Store, id: &str, filter: &ScopeFilter) -> Res<Value> {
     };
     let e = st.entity(id).map_err(err)?.ok_or("entity")?;
     let mut asr = Vec::new();
-    for aid in st.assertions_about(id).map_err(err)? {
+    for aid in st.assertions_about_visible(id, filter).map_err(err)? {
         if st
             .node_visible(&NodeRef::Assertion(aid.clone()), filter)
             .map_err(err)?
@@ -296,7 +378,7 @@ pub fn document_json(st: &Store, id: i64, filter: &ScopeFilter) -> Res<Value> {
             .map_err(err)?
         {
             entity = json!(eid);
-            for aid in st.assertions_about(eid).map_err(err)? {
+            for aid in st.assertions_about_visible(eid, filter).map_err(err)? {
                 if st
                     .node_visible(&NodeRef::Assertion(aid.clone()), filter)
                     .map_err(err)?
@@ -511,4 +593,23 @@ pub fn neighbors_text(p: &know_store::graph::NeighborPage) -> String {
         ],
     ));
     out
+}
+
+#[cfg(test)]
+mod strip_tests {
+    #[test]
+    fn person_only_fields_are_taken_out_at_every_depth() {
+        let mut v = serde_json::json!({
+            "caminho": "nota.md", "quarentena_itens": 2, "sha256": "ab",
+            "marcas": ["recorte_da_web", "quarentena", "links_ambiguos", "limite_quarentena", "limite_de_registros", "grande_demais"],
+            "afirmacoes": [{"id": "asr-1", "revisao": "rev-1", "pode_confirmar": true, "texto": "x",
+                "evidencias": [{"trecho": "x", "sha256": "cd", "sha256_fonte": "ef"}]}],
+        });
+        super::strip_person_only(&mut v);
+        assert_eq!(
+            v,
+            serde_json::json!({"caminho": "nota.md", "marcas": ["recorte_da_web"],
+                "afirmacoes": [{"id": "asr-1", "texto": "x", "evidencias": [{"trecho": "x"}]}]})
+        );
+    }
 }

@@ -55,8 +55,47 @@ pub fn in_slice(cgroup: &str, slice: &str) -> bool {
         .any(|path| path.split('/').any(|c| c == slice))
 }
 
-/// Checks the peer of `s`: same uid, not in `agent_slice`.
-pub fn check(s: &UnixStream, agent_slice: &str) -> Result<u32, PeerError> {
+/// kalangod's unit: what connects from it (its helper runs as the person, inside this cgroup) is the broker of the
+/// agents' requests, and every such request must name its agent ([`broker_request_allowed`]).
+pub const BROKER_UNIT: &str = "kalangod.service";
+
+/// kalangod's unit as this build sees it: always [`BROKER_UNIT`], except in a `test-hooks` build, where a test may
+/// name its own cgroup leaf (`KALANGO_KNOWD_BROKER_UNIT`) to play kalangod. Fixed like the agents' slice.
+pub fn broker_unit() -> String {
+    match test_broker_override() {
+        Some(v) if cfg!(feature = "test-hooks") && !v.is_empty() => v,
+        _ => BROKER_UNIT.into(),
+    }
+}
+
+/// Test builds: a test plays kalangod by naming its own cgroup leaf as kalangod's unit.
+#[cfg(feature = "test-hooks")]
+fn test_broker_override() -> Option<String> {
+    std::env::var("KALANGO_KNOWD_BROKER_UNIT").ok()
+}
+
+/// Released binaries: the environment is not read.
+#[cfg(not(feature = "test-hooks"))]
+fn test_broker_override() -> Option<String> {
+    None
+}
+
+/// Who connected, as [`check`] read it once: its pid, and whether it runs inside kalangod's unit (the same read
+/// of its cgroup that cleared it of the agents' slice: no second read that could fail open).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Peer {
+    pub pid: u32,
+    pub from_broker: bool,
+}
+
+/// Defense in depth: a request from kalangod with no agent named would run as the person (a tool of kalangod that
+/// forgot the field). Refused: kalangod speaks to the Mind only for agents.
+pub fn broker_request_allowed(from_broker: bool, agent: Option<&str>) -> bool {
+    !from_broker || agent.is_some()
+}
+
+/// Checks the peer of `s`: same uid, not in `agent_slice`; refused when its cgroup cannot be read.
+pub fn check(s: &UnixStream, agent_slice: &str) -> Result<Peer, PeerError> {
     let cred = rustix::net::sockopt::socket_peercred(s).map_err(|_| PeerError::Unknown)?;
     let uid = cred.uid.as_raw();
     if uid != rustix::process::getuid().as_raw() {
@@ -68,7 +107,10 @@ pub fn check(s: &UnixStream, agent_slice: &str) -> Result<u32, PeerError> {
     if in_slice(&cg, agent_slice) {
         return Err(PeerError::AgentSlice(agent_slice.to_owned()));
     }
-    Ok(pid as u32)
+    Ok(Peer {
+        pid: pid as u32,
+        from_broker: in_slice(&cg, &broker_unit()),
+    })
 }
 
 #[cfg(test)]
@@ -89,6 +131,20 @@ mod tests {
         // only a test build honours it
         assert_eq!(slice_for(Some("x.scope".into()), true), "x.scope");
         assert_eq!(slice_for(None, true), AGENTS_SLICE);
+    }
+
+    #[test]
+    fn what_comes_from_kalangod_names_its_agent() {
+        let kalangod = "0::/system.slice/kalangod.service\n";
+        let shell =
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/kalango-shell.service\n";
+        assert!(in_slice(kalangod, BROKER_UNIT) && !in_slice(shell, BROKER_UNIT));
+        assert!(!broker_request_allowed(true, None));
+        assert!(broker_request_allowed(true, Some("a1")));
+        assert!(broker_request_allowed(false, None));
+        // this test's own connection is not kalangod's
+        let (a, _b) = UnixStream::pair().unwrap();
+        assert!(!check(&a, AGENTS_SLICE).unwrap().from_broker);
     }
 
     #[test]
@@ -113,7 +169,7 @@ mod tests {
     #[test]
     fn socketpair_is_our_uid_and_our_cgroup() {
         let (a, _b) = UnixStream::pair().unwrap();
-        assert_eq!(check(&a, AGENTS_SLICE).unwrap(), std::process::id());
+        assert_eq!(check(&a, AGENTS_SLICE).unwrap().pid, std::process::id());
         // our own cgroup as the "agents" slice: refused
         let cg = std::fs::read_to_string("/proc/self/cgroup").unwrap();
         let last = cg

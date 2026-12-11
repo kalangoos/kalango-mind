@@ -12,7 +12,9 @@ pub struct VaultConfig {
     pub attachment_folder: Option<String>,
     pub templates_folder: Option<String>,
     pub types: HashMap<String, String>,
-    /// Files open (or last open) in Obsidian, from `workspace.json` (format not verified): a hint not to write.
+    /// Files open (or last open) in Obsidian, from `workspace.json` (format not verified): a hint not to write. Read
+    /// fresh at each scan and never stored with the vault (`vaults.config_json`): it names notes, a forgotten one too.
+    #[serde(skip)]
     pub open_files: BTreeSet<String>,
 }
 

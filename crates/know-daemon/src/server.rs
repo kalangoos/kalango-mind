@@ -324,11 +324,14 @@ fn read_request(
     let _ = s.set_nonblocking(false);
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
-    if let Err(e) = peer::check(&s, agent_slice) {
-        eprintln!("kalango-knowd: {e}");
-        refused(&mut s, &e.to_string());
-        return;
-    }
+    let from_broker = match peer::check(&s, agent_slice) {
+        Ok(p) => p.from_broker,
+        Err(e) => {
+            eprintln!("kalango-knowd: {e}");
+            refused(&mut s, &e.to_string());
+            return;
+        }
+    };
     let mut waiting = match slots.first.acquire(pid, FIRST_BYTE_WAIT) {
         Some(w) => Some(w),
         None => return busy(&mut s),
@@ -389,6 +392,10 @@ fn read_request(
     let line = String::from_utf8_lossy(&buf[..end]).into_owned();
     drop(reading);
     match serde_json::from_str::<Request>(&line) {
+        Ok(req) if !peer::broker_request_allowed(from_broker, req.agent.as_deref()) => {
+            eprintln!("kalango-knowd: refused: a request from kalangod without its agent");
+            refused(&mut s, "kalangod's requests name the agent they are for");
+        }
         Ok(req) => {
             let _ = tx.send((req, s, pid));
         }
@@ -401,9 +408,9 @@ enum Plan {
     /// Answered at once (parse errors, `--help`, refusals).
     Now(Output),
     /// A short read: served by the main loop with its own connection.
-    Read(commands::Cli),
+    Read(commands::Cli, Ctx),
     /// Anything that may write (and so may take long): the single writer thread, in arrival order.
-    Write(commands::Cli),
+    Write(commands::Cli, Ctx),
 }
 
 /// Commands that only read and finish quickly (a search has its own time budget): they never wait behind a
@@ -415,6 +422,7 @@ fn reads_only(cmd: &commands::Cmd) -> bool {
         Cmd::Search { .. }
             | Cmd::Show { .. }
             | Cmd::Neighbors { .. }
+            | Cmd::Central { .. }
             | Cmd::Status
             | Cmd::Stats
             | Cmd::Vaults
@@ -426,16 +434,36 @@ fn reads_only(cmd: &commands::Cmd) -> bool {
     )
 }
 
+fn refusal(err: String) -> Plan {
+    Plan::Now(Output {
+        ok: false,
+        out: String::new(),
+        err,
+    })
+}
+
 fn plan(req: Request) -> Plan {
+    // a request kalangod sends for an agent runs with that agent's grant, and only the agents' commands
+    let ctx = match req.agent.as_deref() {
+        None => Ctx::served_person(),
+        Some(a) if crate::valid_agent_id(a) => Ctx::served_agent(a),
+        Some(_) => return refusal(know_core::i18n::tr("Not a valid agent").into()),
+    };
     let args = std::iter::once("kalango-mind".to_owned()).chain(req.args);
     match <commands::Cli as clap::Parser>::try_parse_from(args) {
-        Ok(cli) if cli.db.is_some() => Plan::Now(Output {
-            ok: false,
-            out: String::new(),
-            err: "--db opens another database directly; the service serves only its own".into(),
-        }),
-        Ok(cli) if reads_only(&cli.cmd) => Plan::Read(cli),
-        Ok(cli) => Plan::Write(cli),
+        Ok(cli) if cli.db.is_some() => refusal(
+            "--db opens another database directly; the service serves only its own".into(),
+        ),
+        Ok(cli) if ctx.agent.is_some() && !crate::agent_request_allowed(&cli.cmd) => {
+            refusal(
+                know_core::i18n::tr(
+                    "Agents may only search, show, read the confirmed memory and propose; the rest is yours",
+                )
+                .into(),
+            )
+        }
+        Ok(cli) if reads_only(&cli.cmd) => Plan::Read(cli, ctx),
+        Ok(cli) => Plan::Write(cli, ctx),
         Err(e) => Plan::Now(Output {
             ok: !e.use_stderr(),
             out: if e.use_stderr() {
@@ -455,12 +483,18 @@ fn plan(req: Request) -> Plan {
 /// How long a forget waits for a running vault sync to finish before refusing.
 const FORGET_PAUSE: Duration = Duration::from_secs(10);
 
-fn run_cli(cli: &commands::Cli, store: &mut Store, gate: &know_vault::sync::Gate) -> Output {
-    run_cli_within(cli, store, gate, FORGET_PAUSE)
+fn run_cli(
+    cli: &commands::Cli,
+    ctx: &Ctx,
+    store: &mut Store,
+    gate: &know_vault::sync::Gate,
+) -> Output {
+    run_cli_within(cli, ctx, store, gate, FORGET_PAUSE)
 }
 
 fn run_cli_within(
     cli: &commands::Cli,
+    ctx: &Ctx,
     store: &mut Store,
     gate: &know_vault::sync::Gate,
     pause: Duration,
@@ -474,9 +508,7 @@ fn run_cli_within(
             }
     );
     if forgetting {
-        match with_watchers_paused(gate, pause, || {
-            commands::execute(cli, store, &Ctx::served_person())
-        }) {
+        match with_watchers_paused(gate, pause, || commands::execute(cli, store, ctx)) {
             Some(o) => o,
             None => Output {
                 ok: false,
@@ -488,13 +520,13 @@ fn run_cli_within(
             },
         }
     } else {
-        commands::execute(cli, store, &Ctx::served_person())
+        commands::execute(cli, store, ctx)
     }
 }
 
 /// Work for the writer thread. Each job holds its slot of the write queue until it is done (or dropped).
 enum Job {
-    Cmd(Box<commands::Cli>, UnixStream, Slot),
+    Cmd(Box<commands::Cli>, Ctx, UnixStream, Slot),
     /// Pending cleanup and the daily retention.
     Upkeep(Slot),
 }
@@ -514,9 +546,9 @@ fn writer_thread(
     let mut store = Store::open(&db);
     for job in jobs {
         match job {
-            Job::Cmd(cli, mut s, _slot) => {
+            Job::Cmd(cli, ctx, mut s, _slot) => {
                 let run = catch_unwind(AssertUnwindSafe(|| match store.as_mut() {
-                    Ok(st) => run_cli(&cli, st, &gate),
+                    Ok(st) => run_cli(&cli, &ctx, st, &gate),
                     Err(e) => Output {
                         ok: false,
                         out: String::new(),
@@ -753,22 +785,22 @@ pub fn serve(cfg: Config) -> Result<(), String> {
             idle_tick = false;
             match plan(req) {
                 Plan::Now(o) => answer(&mut s, &o),
-                Plan::Read(cli) => {
-                    let o = commands::execute(&cli, &mut store, &Ctx::served_person());
+                Plan::Read(cli, ctx) => {
+                    let o = commands::execute(&cli, &mut store, &ctx);
                     answer(&mut s, &o);
                     activity.store(now_s(), Ordering::Relaxed);
                 }
-                Plan::Write(cli) => match slots.write.acquire(pid, Duration::ZERO) {
+                Plan::Write(cli, ctx) => match slots.write.acquire(pid, Duration::ZERO) {
                     // the queue (or this process's share of it) is full: told at once, nothing is held
                     None => busy(&mut s),
                     Some(slot) => {
                         if let Err(std::sync::mpsc::SendError(job)) =
-                            writer_tx.send(Job::Cmd(Box::new(cli), s, slot))
+                            writer_tx.send(Job::Cmd(Box::new(cli), ctx, s, slot))
                         {
                             // the writer thread is gone: a new one, and the job goes to it
                             eprintln!("kalango-knowd: the writer thread stopped; starting another");
                             (writer_tx, writer) = start_writer(&cfg.db, &gate, &activity, &changed);
-                            if let Err(std::sync::mpsc::SendError(Job::Cmd(_, mut s, _))) =
+                            if let Err(std::sync::mpsc::SendError(Job::Cmd(_, _, mut s, _))) =
                                 writer_tx.send(job)
                             {
                                 refused(&mut s, know_core::i18n::tr("Internal error"));
@@ -815,6 +847,54 @@ pub fn serve(cfg: Config) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_agents_request_for_the_persons_commands_is_never_planned() {
+        let req = |agent: Option<&str>, args: &[&str]| crate::Request {
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            agent: agent.map(str::to_owned),
+        };
+        for args in [
+            &["confirmar", "rev-1", "--token", "x"][..],
+            &["reject", "rev-1"],
+            &["forget", "asr-1", "--yes"],
+            &["reviews"],
+            &["quarantine", "list"],
+            &["remember", "x", "--about", "eu"],
+            &["vault", "sync"],
+            &["status"],
+        ] {
+            // refused here, before any command runs (whatever `run` would say)
+            match super::plan(req(Some("a1"), args)) {
+                super::Plan::Now(o) => assert!(
+                    !o.ok
+                        && o.err
+                            == know_core::i18n::tr(
+                                "Agents may only search, show, read the confirmed memory and propose; the rest is yours"
+                            ),
+                    "{args:?}: {}",
+                    o.err
+                ),
+                _ => panic!("{args:?} was planned for an agent"),
+            }
+            // the person's own request is planned
+            assert!(
+                !matches!(super::plan(req(None, args)), super::Plan::Now(_)),
+                "{args:?}"
+            );
+        }
+        for args in [
+            &["search", "x"][..],
+            &["show", "asr-1"],
+            &["central"],
+            &["propose", "x"],
+        ] {
+            assert!(
+                !matches!(super::plan(req(Some("a1"), args)), super::Plan::Now(_)),
+                "{args:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_forget_is_refused_when_the_watchers_do_not_stop_in_time() {
         let gate = know_vault::sync::Gate::default();
@@ -932,6 +1012,7 @@ mod tests {
         assert!(gate.enter(&stop));
         let o = super::run_cli_within(
             &cli,
+            &crate::commands::Ctx::served_person(),
             &mut store,
             &gate,
             std::time::Duration::from_millis(50),
@@ -945,6 +1026,7 @@ mod tests {
         // no sync: it runs (here: nothing to forget), and the watchers are let go again afterwards
         let o = super::run_cli_within(
             &cli,
+            &crate::commands::Ctx::served_person(),
             &mut store,
             &gate,
             std::time::Duration::from_millis(50),

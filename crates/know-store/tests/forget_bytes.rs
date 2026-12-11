@@ -232,9 +232,11 @@ fn forgetting_a_note_leaves_no_bytes_behind() {
         .unwrap_or(0);
     assert_eq!(wal, 0, "WAL truncated after forget");
 
-    // and it is not learned again: the tombstone has the content hash, never the text
+    // and it is not learned again: the tombstone has the content hash (keyed, as the note's is kept), never the text
     let sha = know_core::sha256_hex(b"Segredos/Nota esquecida.md");
-    assert!(s.is_tombstoned("document", &sha).unwrap());
+    assert!(s
+        .is_tombstoned("document", &s.file_key(&sha).unwrap())
+        .unwrap());
 }
 
 #[test]

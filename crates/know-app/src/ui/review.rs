@@ -1309,6 +1309,18 @@ fn field(title: &str, value: &str) -> gtk::Box {
 }
 
 /// When the item has no evidence of its own: where the request came from (typed, pasted, a note of the vault).
+/// The head of the source card: icon, title and tone for why the item is in the queue.
+fn origin(reason: &str) -> (&'static str, &'static str, Tone) {
+    match reason {
+        "lembrar" => ("check", tr("You typed this request"), Tone::Ok),
+        "colado" => ("alert", tr("Text pasted from elsewhere"), Tone::Error),
+        // a model's restatement: never the person's own words, whatever it says
+        "agente" => ("alert", tr("An agent proposed this"), Tone::Warn),
+        "agente_descartada" => ("trash", tr("Discarded on its own"), Tone::Neutral),
+        _ => ("doc", tr("A note of the vault"), Tone::Neutral),
+    }
+}
+
 fn origin_card(d: &ReviewDetail) -> gtk::Box {
     let card = vbox(8);
     card.add_css_class("card");
@@ -1316,17 +1328,14 @@ fn origin_card(d: &ReviewDetail) -> gtk::Box {
     card.add_css_class("rv-origin");
     card.set_widget_name("review-origin");
     let head = hbox(8);
-    let (ic, title, tone) = match d.item.reason.as_str() {
-        "lembrar" => ("check", tr("You typed this request"), Tone::Ok),
-        "colado" => ("alert", tr("Text pasted from elsewhere"), Tone::Error),
-        _ => ("doc", tr("A note of the vault"), Tone::Neutral),
-    };
+    let (ic, title, tone) = origin(&d.item.reason);
     head.append(&icon(
         ic,
         13,
         &[match tone {
             Tone::Ok => "ok-fg",
             Tone::Error => "error-fg",
+            Tone::Warn => "warn-fg",
             _ => "text2",
         }],
     ));
@@ -1451,5 +1460,22 @@ impl Page for ReviewPage {
                 me.render_held();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn an_agents_proposal_never_looks_like_a_note_or_the_persons_own() {
+        let (icon, title, tone) = origin("agente");
+        assert_eq!((icon, tone), ("alert", Tone::Warn));
+        assert_ne!(title, origin("").1);
+        assert_ne!(title, origin("lembrar").1);
+        // one the service discarded is neither the agent's waiting proposal nor anything to confirm
+        let (_, discarded, tone) = origin("agente_descartada");
+        assert_ne!(discarded, title);
+        assert_eq!(tone, Tone::Neutral);
     }
 }

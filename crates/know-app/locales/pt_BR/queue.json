@@ -5,6 +5,8 @@
  "Merge": "Fusão",
  "Conflict": "Conflito",
  "you asked to remember it": "você pediu para lembrar",
+ "an agent proposed it; it waits for you": "um agente propôs; espera você",
+ "Proposed by": "Proposto por",
  "pasted text (from outside)": "texto colado (de fora)",
  "web clipping": "recorte da web",
  "claims from another installation": "afirmações de outra instalação",
@@ -198,7 +200,7 @@
  "Installation": "Instalação",
  "Ambiguous links": "Links ambíguos",
  "Question": "Pergunta",
- "Only a fact you asked to remember is confirmed with a key; the service does not allow this one.": "Só um fato que você pediu para lembrar se confirma com a chave; o serviço não permite este.",
+ "Only a fact you asked to remember, or an agent's proposal from your conversation, is confirmed with a key; the service does not allow this one.": "Só um fato que você pediu para lembrar, ou a proposta de um agente a partir da sua conversa, se confirma com a chave; o serviço não permite este.",
  "Only a fact waiting in the review queue is confirmed with a key; this one is not.": "Só um fato que espera na fila de revisão se confirma com a chave; este não espera.",
  "It becomes “confirmed by you” with the date, and stays in the history. The token is used once and burnt.": "Vira “confirmado por você” com a data, e fica no histórico. A chave vale uma vez e é queimada.",
  "Your notes read only · the engine writes in Kalango/": "Suas notas só leitura · o motor escreve em Kalango/",
@@ -267,5 +269,10 @@
  "{reason} in the note “{name}”": "{reason} na nota “{name}”",
  "Quarantine · {n}": "Quarentena · {n}",
  "never goes to agents": "nunca vai a agente",
- "A new key is ready. Click “{button}” again to confirm.": "Uma chave nova está pronta. Clique em “{button}” de novo para confirmar."
+ "A new key is ready. Click “{button}” again to confirm.": "Uma chave nova está pronta. Clique em “{button}” de novo para confirmar.",
+ "An agent proposed this": "Um agente propôs isto",
+ "Learned from": "Aprendido em",
+ "an agent proposed again something you forgot or turned down: nothing was kept, dismiss it": "um agente propôs de novo algo que você esqueceu ou recusou: nada foi guardado, dispense",
+ "Discarded on its own": "Descartada automaticamente",
+ "About": "Sobre"
 }

@@ -562,6 +562,14 @@ fn value_span(s: &str, from: usize) -> (usize, usize, bool) {
     while st < b.len() && matches!(b[st], b' ' | b'\t' | b':' | b'=') {
         st += 1;
     }
+    // `senha:: [[gatinhoazul]]`, a link in a note: the text inside it is the value, judged as a quoted one
+    if s[st..].starts_with("[[") {
+        if let Some(k) = s[st + 2..].find([']', '\n']) {
+            if k > 0 && s[st + 2 + k..].starts_with("]]") {
+                return (st + 2, st + 2 + k, true);
+            }
+        }
+    }
     if let Some(&q) = b.get(st).filter(|c| matches!(c, b'"' | b'\'')) {
         // one forward scan that stops at the closing quote or the end of the line (never to the end of the text:
         // that made a line of many `password="a" ` quadratic)
@@ -630,16 +638,23 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
     let mut cuts: Vec<(usize, usize)> = Vec::new();
     let mut j = 0;
     while j < b.len() {
-        if !matches!(b[j], b':' | b'=')
-            || b.get(j + 1) == Some(&b'/')
-            || b.get(j + 1) == Some(&b'=')
-            // `Credential::SasToken`, `std::env::var`: a path, not `key: value`
-            || b[j] == b':' && (b.get(j + 1) == Some(&b':') || j > 0 && b[j - 1] == b':')
+        // `senha:: valor`, a note's inline field (Dataview): the second colon, a blank after it, splits key and value
+        let field = b[j] == b':'
+            && j >= 2
+            && b[j - 1] == b':'
+            && b[j - 2] != b':'
+            && b.get(j + 1).is_some_and(u8::is_ascii_whitespace);
+        if !field
+            && (!matches!(b[j], b':' | b'=')
+                || b.get(j + 1) == Some(&b'/')
+                || b.get(j + 1) == Some(&b'=')
+                // `Credential::SasToken`, `std::env::var`: a path, not `key: value`
+                || b[j] == b':' && (b.get(j + 1) == Some(&b':') || j > 0 && b[j - 1] == b':'))
         {
             j += 1;
             continue;
         }
-        let mut ke = j;
+        let mut ke = if field { j - 1 } else { j };
         while ke > 0 && matches!(b[ke - 1], b' ' | b'"' | b'\'') {
             ke -= 1;
         }
@@ -1914,6 +1929,11 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
             .find(|&k| {
                 let (a, b) = spans[k];
                 let v = s[a..b].trim_end_matches(['.', ',', ';']);
+                // ("minha senha é [[gatinhoazul]]": a link in a note, judged by the text inside it)
+                let v = v
+                    .strip_prefix("[[")
+                    .and_then(|x| x.strip_suffix("]]"))
+                    .unwrap_or(v);
                 if numeric_code {
                     return (5..=8).contains(&v.len()) && v.bytes().all(|c| c.is_ascii_digit());
                 }
@@ -3745,5 +3765,27 @@ mod tests {
             Sensitivity::Common
         );
         assert_eq!(detect("orçamento 48000").sensitivity, Sensitivity::Common);
+    }
+
+    #[test]
+    fn a_notes_inline_field_or_link_with_a_secret_is_a_secret() {
+        for (line, secret) in [
+            ("senha:: tucanoroxo99", "tucanoroxo99"),
+            ("- senha_wifi:: [[jabutiamarelo55]]", "jabutiamarelo55"),
+            ("token::  Ab12cd34Ef", "Ab12cd34Ef"),
+            ("minha senha é [[jabutiamarelo55]]", "jabutiamarelo55"),
+        ] {
+            let (out, n) = clean_for_storage(line);
+            assert!(n > 0 && !out.contains(secret), "{line}: {out}");
+        }
+        // a path is still a path, and a field of another key is kept
+        for keep in [
+            "the std::env::var call",
+            "Token::Eof",
+            "autor:: Ana Lins",
+            "senha::x",
+        ] {
+            assert_eq!(clean_for_storage(keep).0, keep, "{keep}");
+        }
     }
 }

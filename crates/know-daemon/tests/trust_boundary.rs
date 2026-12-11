@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const VAR: &str = "KALANGO_KNOWD_AGENT_SLICE";
+/// The same for kalangod's unit (whose requests must name their agent).
+const BROKER_VAR: &str = "KALANGO_KNOWD_BROKER_UNIT";
 const GATE: &str = "#[cfg(feature = \"test-hooks\")]";
 
 fn workspace_root() -> PathBuf {
@@ -37,6 +39,15 @@ fn is_fn_line(line: &str) -> bool {
 
 #[test]
 fn only_a_test_hooks_build_reads_the_agent_slice_variable() {
+    read_only_behind_the_gate(VAR);
+}
+
+#[test]
+fn only_a_test_hooks_build_reads_the_broker_unit_variable() {
+    read_only_behind_the_gate(BROKER_VAR);
+}
+
+fn read_only_behind_the_gate(var: &str) {
     let root = workspace_root();
     let mut files = vec![];
     for c in std::fs::read_dir(root.join("crates")).unwrap() {
@@ -57,7 +68,7 @@ fn only_a_test_hooks_build_reads_the_agent_slice_variable() {
         let text = std::fs::read_to_string(f).unwrap();
         let lines: Vec<String> = text.lines().map(str::to_owned).collect();
         for (i, l) in lines.iter().enumerate() {
-            if l.contains(VAR) && !l.trim_start().starts_with("//") {
+            if l.contains(var) && !l.trim_start().starts_with("//") {
                 reads.push((
                     f.strip_prefix(&root).unwrap().to_path_buf(),
                     i,
@@ -73,7 +84,7 @@ fn only_a_test_hooks_build_reads_the_agent_slice_variable() {
     assert_eq!(
         reads.len(),
         1,
-        "{VAR} is read only in peer.rs, behind {GATE}; found at {places:?}"
+        "{var} is read only in peer.rs, behind {GATE}; found at {places:?}"
     );
     let (file, i, lines) = &reads[0];
     assert_eq!(
@@ -90,7 +101,7 @@ fn only_a_test_hooks_build_reads_the_agent_slice_variable() {
     assert_eq!(
         lines[f - 1].trim(),
         GATE,
-        "the function that reads {VAR} ({}) must be compiled only with test-hooks",
+        "the function that reads {var} ({}) must be compiled only with test-hooks",
         lines[f].trim()
     );
 }
