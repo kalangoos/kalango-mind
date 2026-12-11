@@ -186,9 +186,10 @@ fn forgetting_a_note_leaves_no_bytes_behind() {
         rep.recomputed >= 1,
         "the shared assertion lost evidence and is recomputed: {rep:?}"
     );
+    // (each text that went is also kept by its words, as search reads it, when they differ: three of the four do)
     assert_eq!(
-        rep.tombstones, 6,
-        "the document (content and place), its two units and the two assertions that went"
+        rep.tombstones, 9,
+        "the document (content and place), its two units and the two assertions that went, three also by their words"
     );
 
     // the other note and the shared assertion survive
@@ -232,9 +233,11 @@ fn forgetting_a_note_leaves_no_bytes_behind() {
         .unwrap_or(0);
     assert_eq!(wal, 0, "WAL truncated after forget");
 
-    // and it is not learned again: the tombstone has the content hash, never the text
+    // and it is not learned again: the tombstone has the content hash (keyed, as the note's is kept), never the text
     let sha = know_core::sha256_hex(b"Segredos/Nota esquecida.md");
-    assert!(s.is_tombstoned("document", &sha).unwrap());
+    assert!(s
+        .is_tombstoned("document", &s.file_key(&sha).unwrap())
+        .unwrap());
 }
 
 #[test]

@@ -78,6 +78,9 @@ pub struct EntityNote {
     pub aliases: Vec<String>,
     pub confirmed_on: Option<String>,
     pub claims: Vec<Claim>,
+    /// Written with what is sensitive (`--include-sensitive`): the note says so (`kalango-sensivel`), so another
+    /// installation that reads it, or this one once she moves it, never reads it as its words alone say.
+    pub sensitive: bool,
 }
 
 fn yaml_text(s: &str) -> String {
@@ -141,6 +144,9 @@ pub fn render(n: &EntityNote, instance: &str) -> String {
         }
     }
     f.push_str("kalango-gerado: true\n");
+    if n.sensitive {
+        f.push_str("kalango-sensivel: true\n");
+    }
     f.push_str(&format!(
         "kalango-hash: {}\n",
         know_core::sha256_hex(body.as_bytes())
@@ -215,7 +221,7 @@ pub fn set_kalango_property(text: &str, key: &str, value: &str) -> Result<String
 pub fn rehash(text: &str) -> Result<String, EditError> {
     let fm = frontmatter::parse(text, 0, &Default::default());
     let h = know_core::sha256_hex(&text.as_bytes()[fm.body_start..]);
-    set_kalango_property(text, "kalango-hash", &h)
+    set_kalango_property(text, know_store::GENERATED_HASH, &h)
 }
 
 /// Opening marker of the delimited section (an Obsidian comment, hidden in reading view).
@@ -234,21 +240,20 @@ pub enum Section {
     Broken,
 }
 
-/// Finds the delimited section (docs/OBSIDIAN.md §4.3) outside code.
+/// Finds the delimited section (docs/OBSIDIAN.md §4.3) outside code, code read as the note's reader reads it
+/// (`know_core::markdown::mask`, after the properties): a ``` inside a `~~~~` block, or a ``` with text after it,
+/// closes nothing.
 pub fn find_section(text: &str) -> Section {
-    let lines = frontmatter::lines(text, 0);
+    let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    let from = frontmatter::parse(text, bom, &Default::default()).body_start;
+    let masked = know_core::markdown::mask(text, from);
     let mut start = None;
     let mut end = None;
-    let mut fence = false;
-    for (s, e, br) in lines {
+    for &(s, e, br, kind) in &masked.line_kinds {
+        if kind == know_core::markdown::LineKind::Code {
+            continue;
+        }
         let l = text[s..e].trim_end();
-        if l.starts_with("```") || l.starts_with("~~~") {
-            fence = !fence;
-            continue;
-        }
-        if fence {
-            continue;
-        }
         if l.starts_with("%% kalango:inicio") && l.ends_with("%%") {
             if start.is_some() {
                 return Section::Broken;
@@ -346,6 +351,7 @@ mod tests {
             sources: vec!["Projetos/Orla".into()],
             aliases: vec!["Projeto Orla".into()],
             confirmed_on: Some("12/11/2026".into()),
+            sensitive: false,
             claims: vec![Claim {
                 id: "c-7f3a9b".into(),
                 text: "Talvez use a biblioteca [[Tecido]]".into(),
@@ -453,6 +459,19 @@ mod section_tests {
         // markers inside code do not count
         assert_eq!(
             find_section(&format!("```\n{SECTION_START}\n```\n")),
+            Section::Absent
+        );
+        // code as the note's reader reads it: a ``` inside a `~~~~` block closes nothing, nor does one with text after it
+        assert!(matches!(
+            find_section(&format!(
+                "~~~~\n```\n~~~~\n{SECTION_START}\nx\n{SECTION_END}\n"
+            )),
+            Section::Present { .. }
+        ));
+        assert_eq!(
+            find_section(&format!(
+                "```\n``` texto\n{SECTION_START}\nx\n{SECTION_END}\n```\n"
+            )),
             Section::Absent
         );
     }

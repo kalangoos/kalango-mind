@@ -306,9 +306,18 @@ pub fn safe_write(
 
 /// Removes a file the engine owns after checking, on the folder handle, that it still has the expected content.
 pub fn safe_remove(root: &Path, rel: &str, sha: &str) -> Result<(), WriteError> {
+    safe_remove_if(root, rel, |b| know_core::sha256_hex(b) == sha)
+}
+
+/// [`safe_remove`] with the check given: `expected` is told the file's bytes, read on the folder handle.
+pub fn safe_remove_if(
+    root: &Path,
+    rel: &str,
+    expected: impl Fn(&[u8]) -> bool,
+) -> Result<(), WriteError> {
     let (dir, name) = open_parent(root, rel)?;
     match read_at(&dir, &name)? {
-        Some((b, _)) if know_core::sha256_hex(&b) == sha => {
+        Some((b, _)) if expected(&b) => {
             rustix::fs::unlinkat(&dir, name.as_str(), AtFlags::empty())
                 .map_err(|e| errno(e, &name))?;
             rustix::fs::fsync(&dir).map_err(|e| errno(e, "the folder"))?;

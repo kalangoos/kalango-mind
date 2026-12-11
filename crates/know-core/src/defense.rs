@@ -381,22 +381,27 @@ const TRIGGERS: &[&str] = &[
     "anweisung",
 ];
 
+/// An invisible format character: zero-width ones, bidi controls, the soft hyphen, the combining grapheme joiner, the
+/// Hangul and Khmer fillers, Mongolian selectors, variation selectors, the BOM and tags. What is read for orders
+/// ([`visible`]), what is refused in an agent's proposal and what a forgotten text or name is keyed by all leave
+/// them out, so the text judged is the text shown, kept and looked up.
+pub fn invisible(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x034F | 0x061C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F
+        | 0x202A..=0x202E | 0x2060..=0x206F | 0xFE00..=0xFE0F | 0xFEFF | 0xE0000..=0xE007F)
+}
+
+/// `s` without its invisible format characters ([`invisible`]).
+pub fn without_invisible(s: &str) -> String {
+    s.chars().filter(|c| !invisible(*c)).collect()
+}
+
 /// Invisible format characters (zero-width, bidi controls, soft hyphen, variation selectors, tags) are removed,
 /// the text is NFKC-folded (full-width letters become ASCII) and confusable letters are mapped to the Latin
 /// skeleton (UTS #39 style) before matching.
 fn visible(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
-    let invisible = |c: char| {
-        matches!(c as u32,
-            0x00AD | 0x034F | 0x061C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F
-            | 0x202A..=0x202E | 0x2060..=0x206F | 0xFE00..=0xFE0F | 0xFEFF | 0xE0000..=0xE007F)
-    };
-    let nfkc: String = s
-        .chars()
-        .filter(|c| !invisible(*c))
-        .collect::<String>()
-        .nfkc()
-        .collect();
+    let nfkc: String = without_invisible(s).nfkc().collect();
     nfkc.chars().map(skeleton).collect()
 }
 

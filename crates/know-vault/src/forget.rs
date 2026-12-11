@@ -39,16 +39,25 @@ fn mirrors(store: &Store, docs: &BTreeSet<i64>) -> Result<Vec<Mirror>, StoreErro
         let Some(v) = store.vaults()?.into_iter().find(|v| v.id == doc.vault_id) else {
             continue;
         };
-        let base = store.vault_write_base(v.id, &doc.path)?;
         out.push(Mirror {
             root: PathBuf::from(&v.root),
             path: doc.path.clone(),
-            // only what the engine itself wrote last may be removed
-            sha: base.map(|b| know_core::sha256_hex(&b)).unwrap_or_default(),
+            // only what the engine itself wrote last may be removed (the hash it recorded: the merge base may have lost
+            // the lines of facts forgotten since)
+            sha: store.vault_write_sha(v.id, &doc.path)?.unwrap_or_default(),
             mode: v.mode.clone(),
         });
     }
     Ok(out)
+}
+
+/// Whether a file's bytes are what the engine wrote: its recorded hash is keyed (`Store::file_key`).
+fn as_written<'a>(store: &'a Store, keyed: &'a str) -> impl Fn(&[u8]) -> bool + 'a {
+    move |b| {
+        store
+            .file_key(&know_core::sha256_hex(b))
+            .is_ok_and(|k| !keyed.is_empty() && k == keyed)
+    }
 }
 
 pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, StoreError> {
@@ -112,7 +121,7 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             rep.files_kept.push(m.path);
             continue;
         }
-        match write::safe_remove(&m.root, &m.path, &m.sha) {
+        match write::safe_remove_if(&m.root, &m.path, as_written(store, &m.sha)) {
             Ok(()) => rep.files_removed.push(m.path),
             Err(_) => rep.files_kept.push(m.path),
         }
@@ -145,7 +154,10 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             for p in r.written.iter().chain(r.merged.iter()) {
                 store.tx(|tx| {
                     tx.query_conn()
-                        .execute("DELETE FROM reviews WHERE ref = ?1", [format!("doc:{p}")])
+                        .execute(
+                            "DELETE FROM reviews WHERE ref = ?1 AND (vault_id IS NULL OR vault_id = ?2)",
+                            rusqlite::params![format!("doc:{p}"), vid],
+                        )
                         .map(|_| ())
                         .map_err(Into::into)
                 })?;
@@ -162,7 +174,8 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             continue;
         }
         for (root, path, sha) in store.mirror_writes(&e)? {
-            match write::safe_remove(std::path::Path::new(&root), &path, &sha) {
+            match write::safe_remove_if(std::path::Path::new(&root), &path, as_written(store, &sha))
+            {
                 Ok(()) => {
                     if let Some(v) = store.vault_by_root(&root)? {
                         store.tx(|tx| tx.drop_vault_write(v.id, &path))?;

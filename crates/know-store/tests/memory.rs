@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use know_core::{Scope, ScopeFilter, Status};
+use know_core::{Scope, ScopeFilter, Sensitivity, Status};
 use know_store::memory::{self, Memory};
 use know_store::NodeRef;
 
@@ -36,15 +36,32 @@ fn memories_become_records_with_tool_local_provenance_idempotently() {
             .collect()
     };
     assert!(ev_prov.iter().all(|p| p == "tool_local"));
-    // searchable, and the space keeps its scope
-    let person = ScopeFilter::person(vec![Scope::Personal]);
+    // searchable by the person only (the pending scope): what an agent wrote is no agent's to read back, whatever
+    // its grant or space
+    let person = ScopeFilter::person(vec![Scope::Pending]);
     assert_eq!(
         s.search("PDF", &person, 5).unwrap()[0].provenance,
         "tool_local"
     );
-    assert!(s.search("Cooperativa", &person, 5).unwrap().is_empty());
-    let work = ScopeFilter::person(vec![Scope::Personal, Scope::Space("trabalho".into())]);
-    assert_eq!(s.search("Cooperativa", &work, 5).unwrap().len(), 1);
+    assert_eq!(s.search("Cooperativa", &person, 5).unwrap().len(), 1);
+    let work = ScopeFilter::new(
+        vec![Scope::Personal, Scope::Space("trabalho".into())],
+        Sensitivity::Personal,
+    );
+    for agent in [ScopeFilter::agent_default("a"), work.clone()] {
+        assert!(s.search("PDF", &agent, 5).unwrap().is_empty());
+        assert!(s.search("Cooperativa", &agent, 5).unwrap().is_empty());
+    }
+    // grouped by the space it was written in
+    let groups: i64 = s
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM entities WHERE kind = 'memoria' AND scope = 'pendente'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(groups, 2);
     // again: nothing changes
     let r = s.import_memories(&list(JSON)).unwrap();
     assert_eq!((r.added, r.updated, r.unchanged, r.removed), (0, 0, 3, 0));
@@ -60,7 +77,7 @@ fn memories_become_records_with_tool_local_provenance_idempotently() {
     assert_eq!((r.updated, r.removed, r.unchanged), (1, 1, 1));
     assert!(s.search("9h", &person, 5).unwrap().is_empty());
     assert_eq!(s.search("8h", &person, 5).unwrap().len(), 1);
-    assert!(s.search("Cooperativa", &work, 5).unwrap().is_empty());
+    assert!(s.search("Cooperativa", &person, 5).unwrap().is_empty());
     // a memory the person forgot in the Mind is not learned again
     let id: String = s
         .conn()
@@ -153,7 +170,7 @@ fn observed_memories_keep_their_key_and_file_memories_stay_external() {
     assert_eq!(prov, "external:file");
     assert!(know_core::Taint::from_bits(taint as u8).contains(know_core::ExternalKind::File));
     assert!(src.contains("orcamento.ods"), "{src}");
-    let f = ScopeFilter::person(vec![Scope::Personal]);
+    let f = ScopeFilter::person(vec![Scope::Pending]);
     assert!(s.search("orçamento", &f, 5).unwrap()[0]
         .taint
         .contains(know_core::ExternalKind::File));
@@ -169,7 +186,7 @@ fn memories_that_give_orders_go_to_the_quarantine() {
     let r = s.import_memories(&list(j)).unwrap();
     assert_eq!((r.added, r.quarantined), (1, 2), "{r:?}");
     assert_eq!(s.quarantine().unwrap().len(), 2);
-    let f = ScopeFilter::person(vec![Scope::Personal]);
+    let f = ScopeFilter::person(vec![Scope::Pending]);
     assert!(s.search("curl", &f, 5).unwrap().is_empty());
     assert!(s.search("instructions", &f, 5).unwrap().is_empty());
     // again: still not imported, not quarantined twice
@@ -184,8 +201,11 @@ fn forgetting_the_memoria_entity_stops_relearning_it() {
     let ent: String = s
         .conn()
         .query_row(
-            "SELECT id FROM entities WHERE kind = 'memoria' AND scope = 'pessoal'",
-            [],
+            "SELECT id FROM entities WHERE kind = 'memoria' AND id = ?1",
+            [format!(
+                "ent-memoria-{}",
+                &know_core::sha256_hex(b"pessoal")[..12]
+            )],
             |r| r.get(0),
         )
         .unwrap();
@@ -194,7 +214,7 @@ fn forgetting_the_memoria_entity_stops_relearning_it() {
     // the memory of the other scope (espaco:trabalho) belongs to another entity and stays as it was
     assert_eq!((r.added, r.unchanged), (0, 1), "{r:?}");
     assert_eq!(r.skipped_forgotten, 2);
-    let f = ScopeFilter::person(vec![Scope::Personal]);
+    let f = ScopeFilter::person(vec![Scope::Pending]);
     assert!(s.search("PDF", &f, 5).unwrap().is_empty());
 }
 
@@ -208,4 +228,31 @@ fn a_forgotten_quarantine_item_is_not_quarantined_again() {
     let r = s.import_memories(&list(j)).unwrap();
     assert_eq!((r.quarantined, r.added), (0, 0), "{r:?}");
     assert!(s.quarantine().unwrap().is_empty());
+}
+
+#[test]
+fn what_the_person_forgot_as_her_own_words_is_not_learned_from_the_memoria() {
+    use know_core::{AssertionKind, Taint, Unconfirmed};
+    let (_d, mut s) = store();
+    let id = s
+        .tx(|tx| {
+            entity(tx, "ent-eu", "Eu", Scope::Personal);
+            Ok(assertion(
+                tx,
+                "ent-eu",
+                None,
+                "Prefere receber relatórios em PDF",
+                AssertionKind::Fact,
+                Unconfirmed::Fact,
+                Taint::NONE,
+                "pessoa",
+                &[],
+            ))
+        })
+        .unwrap();
+    s.forget(&NodeRef::Assertion(id)).unwrap();
+    let r = s.import_memories(&list(JSON)).unwrap();
+    assert_eq!((r.added, r.skipped_forgotten), (2, 1), "{r:?}");
+    let f = ScopeFilter::person(vec![Scope::Pending, Scope::Personal]);
+    assert!(s.search("PDF", &f, 5).unwrap().is_empty());
 }

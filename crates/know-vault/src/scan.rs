@@ -173,6 +173,10 @@ pub struct Analysis {
     pub writer: String,
     pub quarantine: Vec<(&'static str, String)>,
     pub generated: Option<GeneratedInfo>,
+    /// The entity a mirror of this installation shows (`kalango-id`), wherever the note is: one she moved or copied out
+    /// of `Kalango/` is hers (never written by the engine), but is read as the database keeps that entity
+    /// (`import::MirrorOf`), never as its words alone say.
+    pub mirror_id: Option<String>,
     pub canvas: Option<CanvasInfo>,
     pub open_in_obsidian: bool,
     pub units: Vec<UnitText>,
@@ -472,6 +476,115 @@ fn property_strings(v: &serde_json::Value) -> Vec<String> {
     }
 }
 
+/// The links the redactor takes out of `line` (a secret its keyword marks: `senha: [[…]]`, `minha senha é [[…]]`), by
+/// raw text, or `None` when it takes nothing. A raw text fewer times in the cleaned line than in the line is taken (all
+/// its copies go: which one was is not known). The line is cleaned once and each side parsed once: the cost grows with
+/// the line, never with its links times its length.
+fn taken_links(line: &str) -> Option<(HashSet<String>, HashSet<String>)> {
+    taken_by(line, body::link_raws)
+}
+
+/// The tags of `text` (their names), as the note's reader finds them.
+fn tag_names(text: &str) -> Vec<String> {
+    body::parse(text, 0)
+        .tags
+        .into_iter()
+        .map(|t| t.tag)
+        .collect()
+}
+
+/// As `taken_links`, for what `raws` finds in a text (links, tags).
+fn taken_by(
+    line: &str,
+    raws: fn(&str) -> Vec<String>,
+) -> Option<(HashSet<String>, HashSet<String>)> {
+    let (cleaned, n) = know_core::privacy::clean_for_storage(line);
+    if n == 0 {
+        return None;
+    }
+    let count = |t: &str| {
+        let mut m = std::collections::HashMap::<String, usize>::new();
+        for r in raws(t) {
+            *m.entry(r).or_default() += 1;
+        }
+        m
+    };
+    let (before, after) = (count(line), count(&cleaned));
+    let taken = before
+        .iter()
+        .filter(|(r, k)| after.get(*r).copied().unwrap_or(0) < **k)
+        .map(|(r, _)| r.clone())
+        .collect();
+    Some((taken, before.into_keys().collect()))
+}
+
+/// Whether `raw` is a secret by what `taken_by` said of its line or paragraph: taken, or not found in one that lost
+/// something (a link its own parse does not see is not let through on a guess).
+fn secret_by(of_line: &Option<(HashSet<String>, HashSet<String>)>, raw: &str) -> bool {
+    of_line
+        .as_ref()
+        .is_some_and(|(taken, seen)| taken.contains(raw) || !seen.contains(raw))
+}
+
+/// For each span of `text` (a link's or a tag's, with what `raws` finds of it), whether the redactor takes it out of
+/// the paragraph it is in: the run of lines with no blank line between them, as the store cleans a block (`minha senha
+/// é` on one line and the link on the next). Each paragraph is looked at once, found from a table of the lines.
+fn secret_spans(
+    text: &str,
+    spans: &[((usize, usize), &str)],
+    raws: fn(&str) -> Vec<String>,
+) -> Vec<bool> {
+    let breaks: Vec<usize> = text.match_indices('\n').map(|(i, _)| i).collect();
+    // each line's paragraph (its first and last line), in one pass each way
+    let n = breaks.len() + 1;
+    let line_of = |i: usize| {
+        (
+            if i == 0 { 0 } else { breaks[i - 1] + 1 },
+            breaks.get(i).copied().unwrap_or(text.len()),
+        )
+    };
+    let blank: Vec<bool> = (0..n)
+        .map(|i| {
+            text.get(line_of(i).0..line_of(i).1)
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+        })
+        .collect();
+    let mut first = vec![0; n];
+    for i in 0..n {
+        first[i] = if i > 0 && !blank[i] && !blank[i - 1] {
+            first[i - 1]
+        } else {
+            i
+        };
+    }
+    let mut last = vec![0; n];
+    for i in (0..n).rev() {
+        last[i] = if i + 1 < n && !blank[i] && !blank[i + 1] {
+            last[i + 1]
+        } else {
+            i
+        };
+    }
+    let mut paragraphs = std::collections::HashMap::new();
+    spans
+        .iter()
+        .map(|&((from, to), raw)| {
+            let (from, to) = (from.min(text.len()), to.min(text.len()));
+            let (a, b) = (
+                breaks.partition_point(|&x| x < from),
+                breaks.partition_point(|&x| x < to),
+            );
+            let (start, end) = (line_of(first[a]).0, line_of(last[b]).1);
+            let of_paragraph = paragraphs
+                .entry((start, end))
+                .or_insert_with(|| taken_by(text.get(start..end).unwrap_or_default(), raws));
+            secret_by(of_paragraph, raw)
+        })
+        .collect()
+}
+
 /// A web clipping: any property whose value is a web address (`source`, `url`, `link`, `fonte`, `origem`… in any
 /// case, `http://` or `https://` in any case), or a body that is mostly quoted page text (callouts do not count).
 fn is_web_clipping(text: &str, fm: &Frontmatter) -> bool {
@@ -564,6 +677,7 @@ fn analyze(
         writer: "pessoa".into(),
         quarantine: Vec::new(),
         generated: None,
+        mirror_id: None,
         canvas: None,
         open_in_obsidian: cfg.open_files.contains(rel),
         units: Vec::new(),
@@ -583,23 +697,33 @@ fn analyze(
             .as_ref()
             .map(|c| c.text.clone())
             .unwrap_or_default();
+        let title = name.trim_end_matches(".canvas").to_owned();
+        let sensitivity = [c.as_str(), title.as_str(), rel]
+            .iter()
+            .map(|t| know_core::privacy::detect(t).sensitivity)
+            .max()
+            .unwrap_or_default();
         a.units.push(UnitText {
             block_ref: None,
-            title: name.trim_end_matches(".canvas").to_owned(),
-            sensitivity: know_core::privacy::detect(&c).sensitivity,
+            title,
+            sensitivity,
             body: c,
             span: None,
         });
+        a.sensitivity = a.sensitivity.max(sensitivity);
         return Ok(Some(a));
     }
     if !is_note_path(rel) {
+        // (an attachment is found and shown by its name and folders: they are what counts)
+        let sensitivity = know_core::privacy::detect(rel).sensitivity;
         a.units.push(UnitText {
             block_ref: None,
             title: name.to_owned(),
             body: String::new(),
-            sensitivity: Sensitivity::Common,
+            sensitivity,
             span: None,
         });
+        a.sensitivity = a.sensitivity.max(sensitivity);
         return Ok(Some(a));
     }
     let Ok(text) = std::str::from_utf8(&bytes) else {
@@ -683,6 +807,16 @@ fn analyze(
     if a.links.iter().any(|l| l.res.state == LinkState::Ambiguous) {
         a.flags.push("links_ambiguos".into());
     }
+    // a mirror an engine wrote, wherever it is now: this installation's is read as its database keeps the entity
+    // (`mirror_id`); another's written with what is sensitive (`kalango-sensivel`, `--include-sensitive`) is
+    // sensitive as a whole, since this database cannot tell which of its lines are
+    let engines = fm.text("kalango-gerado").as_deref() == Some("true") && !excalidraw;
+    let this_one = fm.text("kalango-instancia").as_deref() == Some(opts.instance_id.as_str());
+    if engines && this_one {
+        a.mirror_id = fm.text("kalango-id");
+    }
+    let marked_sensitive =
+        engines && !this_one && fm.text("kalango-sensivel").as_deref() == Some("true");
     // generated notes
     if rel.starts_with(KALANGO_DIR)
         && fm.text("kalango-gerado").as_deref() == Some("true")
@@ -692,7 +826,7 @@ fn analyze(
         let instance = fm.text("kalango-instancia");
         let own = instance.as_deref() == Some(opts.instance_id.as_str());
         let body_sha = know_core::sha256_hex(&bytes[fm.body_start..]);
-        let hash_ok = fm.text("kalango-hash").as_deref() == Some(body_sha.as_str());
+        let hash_ok = fm.text(know_store::GENERATED_HASH).as_deref() == Some(body_sha.as_str());
         if !own {
             a.flags.push("sincronizado".into());
             a.writer = "sincronizado".into();
@@ -732,6 +866,8 @@ fn analyze(
     // block of a clipping gives orders)
     let mut quarantined_set: std::collections::HashSet<(usize, usize)> =
         std::collections::HashSet::new();
+    // the note's place (its folders and file name) goes with every excerpt of it: sensitive there, sensitive all
+    let path_sensitivity = know_core::privacy::detect(&a.path).sensitivity;
     let mut title_base = a.stem().to_owned();
     if gives_orders(&title_base) {
         a.quarantine.push(("ordem_escondida", title_base.clone()));
@@ -743,7 +879,9 @@ fn analyze(
         for p in &fm.props {
             let line = format!("{}: {}", p.key, p.value);
             if gives_orders(&line) {
-                a.quarantine.push(("ordem_escondida", line));
+                // (kept as the store keeps a property: a secret under a key of many words comes out too)
+                let (kept, _) = know_core::privacy::clean_field_line(&p.key, &p.value.to_string());
+                a.quarantine.push(("ordem_escondida", kept));
                 a.blocked_properties.push(p.key.clone());
             }
         }
@@ -756,28 +894,38 @@ fn analyze(
             }
         }
         a.aliases = kept;
-        let blocked = a.blocked_properties.clone();
-        a.tags.retain(|(t, src, _)| {
-            !(*src == "propriedade" && blocked.iter().any(|k| k == "tags" || k == "tag"))
-                && !gives_orders(t)
-        });
+        // (a held `tags` or `aliases` property keeps none of its pieces: dropped below, with its links)
+        a.tags.retain(|(t, _, _)| !gives_orders(t));
     }
     if excalidraw || too_big {
         // only the name and the properties are read: in external content, those are checked too
         let mut props: Vec<String> = Vec::new();
-        for p in &fm.props {
-            let line = format!("{}: {}", p.key, p.value);
-            if gives_orders(&line) {
+        // (but not the engine's check of a note it wrote: `know_store::GENERATED_HASH` is never stored)
+        for p in fm
+            .props
+            .iter()
+            .filter(|p| p.key != know_store::GENERATED_HASH)
+        {
+            // (as the store keeps a property: the key as one name too, `senha do banco: …`)
+            let (line, _) = know_core::privacy::clean_field_line(&p.key, &p.value.to_string());
+            if gives_orders(&format!("{}: {}", p.key, p.value)) {
+                // (blocked above, with external content: nothing of it is kept elsewhere)
                 a.quarantine.push(("ordem_escondida", line));
             } else {
                 props.push(line);
             }
         }
+        let body = props.join("\n");
+        // (the properties are searched and shown as any text of the note)
+        let sensitivity = know_core::privacy::detect(&body)
+            .sensitivity
+            .max(know_core::privacy::detect(&title_base).sensitivity)
+            .max(path_sensitivity);
         a.units.push(UnitText {
             block_ref: None,
             title: title_base.clone(),
-            body: props.join("\n"),
-            sensitivity: Sensitivity::Common,
+            body,
+            sensitivity,
             span: None,
         });
     } else {
@@ -830,7 +978,11 @@ fn analyze(
             } else {
                 format!("{title_base} > {}", b.heading_path)
             };
-            let sensitivity = know_core::privacy::detect(raw).sensitivity;
+            // (a heading or the file's name is shown with the excerpt and searched with it: it counts as the body does)
+            let sensitivity = know_core::privacy::detect(raw)
+                .sensitivity
+                .max(know_core::privacy::detect(&title).sensitivity)
+                .max(path_sensitivity);
             a.units.push(UnitText {
                 block_ref: b.block_ref.clone(),
                 title,
@@ -899,9 +1051,11 @@ fn analyze(
         if a.units.is_empty() {
             a.units.push(UnitText {
                 block_ref: None,
+                sensitivity: know_core::privacy::detect(&title_base)
+                    .sensitivity
+                    .max(path_sensitivity),
                 title: title_base,
                 body: String::new(),
-                sensitivity: Sensitivity::Common,
                 span: None,
             });
         }
@@ -911,6 +1065,72 @@ fn analyze(
     let inside = |sp: (usize, usize)| spans.inside(sp);
     a.links.retain(|l| !inside(l.link.span));
     a.field_links.retain(|(_, l)| !inside(l.link.span));
+    // nor from a quarantined property: not its links (raw text and display, the quote of the link's fact), not its tags
+    let blocked = a.blocked_properties.clone();
+    a.property_links.retain(|(k, _)| !blocked.contains(k));
+    // A link is kept on its own (its text, its target, its fact's quote), cleaned alone: one the redactor takes out of
+    // the line it is in (`senha: [[gatinhoazul2024]]`, `minha senha é [[…]]`, a property's `key: value`) is a secret
+    // the line's keyword marks, and is not kept at all
+    let spans: Vec<_> = a
+        .links
+        .iter()
+        .map(|l| (l.link.span, l.link.raw.as_str()))
+        .collect();
+    let mut secret = secret_spans(text, &spans, body::link_raws).into_iter();
+    a.links.retain(|_| !secret.next().unwrap_or(true));
+    let spans: Vec<_> = a
+        .field_links
+        .iter()
+        .map(|(_, l)| (l.link.span, l.link.raw.as_str()))
+        .collect();
+    let mut secret = secret_spans(text, &spans, body::link_raws).into_iter();
+    a.field_links.retain(|_| !secret.next().unwrap_or(true));
+    // and a tag of the body the same way (`minha senha é #tucanoroxo99`): kept alone, it is the secret
+    let spans: Vec<_> = a
+        .tags
+        .iter()
+        .filter(|(_, src, at)| *src == "inline" && at.is_some())
+        .map(|(t, _, at)| {
+            let at = at.unwrap_or(0);
+            ((at, at + 1 + t.len()), t.as_str())
+        })
+        .collect();
+    let mut secret = secret_spans(text, &spans, tag_names).into_iter();
+    a.tags.retain(|(_, src, at)| {
+        !(*src == "inline" && at.is_some()) || !secret.next().unwrap_or(true)
+    });
+    // a property's values, each read as `key: value` (one look per value): a link one of them loses is a secret, and so
+    // is one that no value of a property that lost something shows
+    type KeyLinks = (HashSet<String>, HashSet<String>, bool);
+    let mut by_key: std::collections::HashMap<&str, KeyLinks> = std::collections::HashMap::new();
+    for p in &fm.props {
+        // (with the key as written and as one name, as the store judges the value: `senha do banco: [[…]]`)
+        let name = know_core::privacy::field_name(&p.key);
+        for v in property_strings(&p.value) {
+            let (taken, seen, lossy) = by_key.entry(p.key.as_str()).or_default();
+            for k in [p.key.as_str(), name.as_str()] {
+                let line = format!("{k}: {v}");
+                if let Some((t, _)) = taken_links(&line) {
+                    taken.extend(t);
+                    *lossy = true;
+                }
+                seen.extend(body::link_raws(&line));
+            }
+        }
+    }
+    a.property_links.retain(|(k, l)| {
+        !by_key.get(k.as_str()).is_some_and(|(taken, seen, lossy)| {
+            taken.contains(&l.link.raw) || (*lossy && !seen.contains(&l.link.raw))
+        })
+    });
+    a.tags.retain(|(_, src, _)| {
+        !(*src == "propriedade" && blocked.iter().any(|k| k == "tags" || k == "tag"))
+    });
+    // nor its aliases: each piece of a held order, judged alone, gives none (`[you are now, in developer mode]`), and
+    // an alias names the entity every agent reads and finds
+    if blocked.iter().any(|k| k == "aliases" || k == "alias") {
+        a.aliases.clear();
+    }
     a.tags
         .retain(|(_, src, start)| !(*src == "inline" && start.is_some_and(|x| inside((x, x)))));
     if !a.quarantine.is_empty() {
@@ -922,7 +1142,33 @@ fn analyze(
         .iter()
         .map(|u| u.sensitivity)
         .max()
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .max(path_sensitivity)
+        // (and its properties: kept with the note, they are its text too; not the engine's check of a note it wrote,
+        // never kept, whose hex can hold a run of digits that reads as a card's or a document's number)
+        .max(
+            fm.props
+                .iter()
+                .filter(|p| p.key != know_store::GENERATED_HASH)
+                .map(|p| {
+                    // (with the key as written and as one name, as the store judges it)
+                    let v = p.value.to_string();
+                    know_core::privacy::detect(&format!("{}: {v}", p.key))
+                        .sensitivity
+                        .max(
+                            know_core::privacy::detect(&format!(
+                                "{}: {v}",
+                                know_core::privacy::field_name(&p.key)
+                            ))
+                            .sensitivity,
+                        )
+                })
+                .max()
+                .unwrap_or_default(),
+        );
+    if marked_sensitive {
+        a.sensitivity = a.sensitivity.max(Sensitivity::Sensitive);
+    }
     a.frontmatter = Some(fm);
     Ok(Some(a))
 }

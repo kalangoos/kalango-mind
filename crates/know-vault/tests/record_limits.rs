@@ -168,6 +168,23 @@ fn links_past_the_ceiling_are_not_stored() {
     assert!(flagged(&i, "limite_links"), "{:?}", i.flags);
 }
 
+/// One line with a secret and many links: each line is cleaned once, so reading it takes as long as the note, never its
+/// links times its length (each link cleaning its whole line took minutes on this note).
+#[test]
+fn a_long_line_with_a_secret_and_many_links_is_read_once() {
+    // (8000 links: over a minute in a debug build when each link cleaned its whole line)
+    let body = format!("senha: gatinhoazul2024 {}", "[[a]] ".repeat(8_000));
+    let t = std::time::Instant::now();
+    let i = import_note(&body, false);
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(20),
+        "took {:?}",
+        t.elapsed()
+    );
+    // (the links, no secret, stayed)
+    assert!(i.count("SELECT count(*) FROM links WHERE from_document = ?1") > 0);
+}
+
 #[test]
 fn tags_past_the_ceiling_are_not_stored() {
     let body = (0..MAX_TAGS + 1_000)

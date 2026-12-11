@@ -481,10 +481,13 @@ fn work(job: &Job) -> Output {
         Ok(s) => s,
         Err(e) => return refused(e.to_string()),
     };
-    // the person, unless this process is in the agents' slice: the same check as `kalango-mind` working directly
+    // the person, unless this process is in the agents' slice: the same check as `kalango-mind` working directly (an
+    // agent's request never comes here: the service lets agents only search, show, read the confirmed memory and
+    // propose, none of them heavy)
     let ctx = Ctx {
         served: true,
         person: Ctx::direct().person,
+        agent: None,
     };
     let o =
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match (&job.work, &cli) {

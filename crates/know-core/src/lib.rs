@@ -13,6 +13,7 @@ pub mod epistemic;
 pub mod evidence;
 pub mod i18n;
 pub mod ids;
+pub mod markdown;
 pub mod model;
 pub mod privacy;
 pub mod provenance;
@@ -75,6 +76,41 @@ pub fn fold(s: &str) -> String {
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .collect::<String>()
         .to_lowercase()
+}
+
+/// A text as search reads it: its words only (split at any sign, one space between), folded ([`fold`]) and without
+/// invisible characters ([`defense::invisible`]): `Trabalha na Fundação de Saúde.` and `trabalha na fundacao de saude`
+/// read the same. What a forgotten text and a proposal she turned down are also kept and looked up by.
+pub fn words_form(s: &str) -> String {
+    fold(&defense::without_invisible(s))
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod words_form_tests {
+    #[test]
+    fn a_text_reads_as_its_words() {
+        for s in [
+            "Trabalha na Fundação de Saúde.",
+            "trabalha na fundacao de saude",
+            "  TRABALHA   na Fundação\u{200b} de Saúde!! ",
+            "Trabalha, na (Fundação) de Saúde",
+        ] {
+            assert_eq!(
+                super::words_form(s),
+                "trabalha na fundacao de saude",
+                "{s:?}"
+            );
+        }
+        assert_ne!(
+            super::words_form("Trabalha na Fundação de Saúde"),
+            super::words_form("Trabalha na Fundação da Saúde")
+        );
+        assert_eq!(super::words_form("--- ***"), "");
+    }
 }
 
 #[cfg(test)]

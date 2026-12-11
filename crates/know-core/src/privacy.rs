@@ -562,6 +562,14 @@ fn value_span(s: &str, from: usize) -> (usize, usize, bool) {
     while st < b.len() && matches!(b[st], b' ' | b'\t' | b':' | b'=') {
         st += 1;
     }
+    // `senha:: [[gatinhoazul]]`, a link in a note: the text inside it is the value, judged as a quoted one
+    if s[st..].starts_with("[[") {
+        if let Some(k) = s[st + 2..].find([']', '\n']) {
+            if k > 0 && s[st + 2 + k..].starts_with("]]") {
+                return (st + 2, st + 2 + k, true);
+            }
+        }
+    }
     if let Some(&q) = b.get(st).filter(|c| matches!(c, b'"' | b'\'')) {
         // one forward scan that stops at the closing quote or the end of the line (never to the end of the text:
         // that made a line of many `password="a" ` quadratic)
@@ -622,24 +630,401 @@ fn extend_unquoted(s: &str, end: usize) -> usize {
     scan_unquoted(s, end, s.len())
 }
 
+/// A note's inline field (Dataview) whose key ends at the `::` at `c`: one the vault's reader takes (`Reading`), or one
+/// the detector reads the same way on its own: a key of letters, digits, `_`, `-` and spaces that either starts its
+/// line (after the indentation or a list marker, and the `::` is the line's first) or follows a `[` or a `(` (the field
+/// then ends at the matching closer). A table cell (`| senha::…`), a quote and a task count too, though the reader does
+/// not take them: a field the detector reads where the reader does not only cleans more. The key is given as one name
+/// (`minha senha` → `minha_senha`), as the reader keeps it whole.
+struct FieldAt {
+    /// the key as one name
+    name: String,
+    /// the bracket that opened it (`[` or `(`), when it is one
+    opener: Option<u8>,
+    /// where the reader closes it, when it is bracketed
+    close: Option<usize>,
+}
+
+/// How the vault's reader may read a text, for its inline fields (`markdown`, the reader's own code): as a note, from
+/// its start, after a byte order mark and after its properties block; and, as a piece cut out of a note (a block), one
+/// begun right after a line of text, or inside a comment or a math block when its first line closes one (else the
+/// reader would have left that whole line out of the block). The detector takes a field that any of them takes, and
+/// passes over as code only what all of them take for code that a fence or a code span closed (`Masked::code`): a
+/// fenced block never closed is not passed over (it runs to the end of the note, so one stray fence would hide all of
+/// it).
+struct Reading {
+    /// each field some reading takes, by its `::` (the first reading's)
+    fields: std::collections::HashMap<usize, FieldAt>,
+    code: Vec<(usize, usize)>,
+}
+
+impl Reading {
+    fn of(s: &str) -> Reading {
+        use crate::markdown::{lines, mask_with, scan_fields, LineKind, Start};
+        let first = &s[..s.find('\n').unwrap_or(s.len())];
+        let mut starts = vec![(0, Start::Normal)];
+        if first.starts_with("    ") || first.starts_with('\t') {
+            starts.push((0, Start::AfterText));
+        }
+        if first.contains("%%") {
+            starts.push((0, Start::InComment));
+        }
+        if first.contains("$$") {
+            starts.push((0, Start::InMath));
+        }
+        let bom = if s.starts_with('\u{feff}') { 3 } else { 0 };
+        if bom > 0 {
+            starts.push((bom, Start::Normal));
+        }
+        // a properties block, where the reader finds one (`know-vault` `frontmatter::parse`)
+        let ls = lines(s, bom);
+        if ls.first().is_some_and(|l| &s[l.0..l.1] == "---") {
+            if let Some(l) = ls.iter().skip(1).find(|l| &s[l.0..l.1] == "---") {
+                starts.push((l.2, Start::Normal));
+            }
+        }
+        let mut fields: std::collections::HashMap<usize, FieldAt> =
+            std::collections::HashMap::new();
+        let mut code: Option<Vec<(usize, usize)>> = None;
+        for (from, start) in starts {
+            let m = mask_with(s, from, start);
+            let mut found = Vec::new();
+            for &(a, e, _, kind) in &m.line_kinds {
+                if kind == LineKind::Text {
+                    scan_fields(s, &m.visible, a, e, &mut found);
+                }
+            }
+            for f in found {
+                // (the first reading that takes a `::` gives its field)
+                fields.entry(f.colons).or_insert_with(|| FieldAt {
+                    name: field_name(&f.key),
+                    opener: f.close.map(|_| s.as_bytes()[f.span.0]),
+                    close: f.close,
+                });
+            }
+            code = Some(match code {
+                None => m.code,
+                Some(c) => overlap(&c, &m.code),
+            });
+        }
+        Reading {
+            fields,
+            code: code.unwrap_or_default(),
+        }
+    }
+
+    /// Whether every reading takes the byte at `x` for closed code.
+    fn in_code(&self, x: usize) -> bool {
+        let k = self.code.partition_point(|r| r.1 <= x);
+        self.code.get(k).is_some_and(|r| r.0 <= x)
+    }
+}
+
+/// The ranges both `a` and `b` cover (each sorted, none overlapping).
+fn overlap(a: &[(usize, usize)], b: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let (mut i, mut j, mut out) = (0, 0, Vec::new());
+    while i < a.len() && j < b.len() {
+        let (lo, hi) = (a[i].0.max(b[j].0), a[i].1.min(b[j].1));
+        if lo < hi {
+            out.push((lo, hi));
+        }
+        if a[i].1 < b[j].1 {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+/// Where each line starts and its line-form field, asked for each `::` in order (linear over the text).
+#[derive(Default)]
+struct FieldLines {
+    /// how far the text was read: the line starts up to here are known
+    at: usize,
+    /// the start of the line `at` is in
+    start: usize,
+    /// the line (its start) whose first `::` after its lead was found, and where that `::` is
+    first: Option<(usize, Option<usize>)>,
+    /// how the reader reads the text, once a `::` asks for it
+    reading: Option<Reading>,
+}
+
+/// A field's or a property's key as one name, as the note's reader keeps it: its words joined by `_`, accents dropped,
+/// any other sign a `_` (`senha do cartão` → `senha_do_cartao`). The detector reads a name of ASCII letters, digits,
+/// `_`, `-` and `.`: without this, `senha do cartão: …` was read as the key `o`.
+pub fn field_name(key: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let plain: String = key
+        .nfd()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .collect();
+    plain
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("_")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// `key: value`, a property or a field of a note, cleaned with its key as written and then as one name (`field_name`,
+/// as the note's reader keeps it): the line to keep, with the key as written, and how many secrets came out.
+pub fn clean_field_line(key: &str, value: &str) -> (String, u32) {
+    let line = format!("{key}: {value}");
+    let (cleaned, n) = clean_for_storage(&line);
+    let name = field_name(key);
+    if n > 0 || name == key {
+        return (cleaned, n);
+    }
+    let named = format!("{name}: {value}");
+    let (c, n) = clean_for_storage(&named);
+    if n == 0 {
+        return (line, 0);
+    }
+    let rest = c.strip_prefix(&format!("{name}: ")).unwrap_or(MARK);
+    (format!("{key}: {rest}"), n)
+}
+
+fn field_key_ok(k: &str) -> bool {
+    !k.is_empty()
+        && k.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ' '))
+}
+
+/// The lead of a line before a field's key: a list marker or the indentation (`know-vault` `body::list_marker`); and,
+/// though the reader does not take them, a quote's `>` and a task's box (`- [ ] senha::…`): the detector cleans more.
+fn field_lead(line: &str) -> usize {
+    let mut lead = line.len() - line.trim_start().len();
+    while line[lead..].starts_with('>') {
+        lead += 1;
+        lead += line[lead..].len() - line[lead..].trim_start().len();
+    }
+    let b = &line.as_bytes()[lead..];
+    if b.len() >= 2 && matches!(b[0], b'-' | b'*' | b'+') && b[1] == b' ' {
+        lead += 2;
+    } else {
+        let d = b.iter().take_while(|c| c.is_ascii_digit()).count();
+        if d > 0 && d < 10 && b.len() > d + 1 && matches!(b[d], b'.' | b')') && b[d + 1] == b' ' {
+            lead += d + 2;
+        }
+    }
+    for task in ["[ ] ", "[x] ", "[X] "] {
+        if line[lead..].starts_with(task) {
+            lead += task.len();
+        }
+    }
+    lead
+}
+
+impl FieldLines {
+    /// Reads on to `c` (never back): the line starts.
+    fn advance(&mut self, s: &str, c: usize) {
+        let b = s.as_bytes();
+        for (i, &x) in b.iter().enumerate().take(c).skip(self.at) {
+            if x == b'\n' {
+                self.start = i + 1;
+            }
+        }
+        self.at = self.at.max(c);
+    }
+
+    /// The field whose key ends at the `::` at `c`: the reader's, the detector's own reading, or both.
+    fn field_at(&mut self, s: &str, c: usize) -> Option<FieldAt> {
+        let reading = self.reading.get_or_insert_with(|| Reading::of(s));
+        let theirs = reading.fields.get(&c).map(|f| FieldAt {
+            name: f.name.clone(),
+            opener: f.opener,
+            close: f.close,
+        });
+        // (no field of the detector's own reading in what every reading of the reader takes for code)
+        let code = reading.in_code(c) && reading.in_code(c + 1);
+        self.advance(s, c);
+        let ours = if code || theirs.is_some() {
+            None
+        } else {
+            self.own_field_at(s, c)
+        };
+        theirs.or(ours)
+    }
+
+    fn own_field_at(&mut self, s: &str, c: usize) -> Option<FieldAt> {
+        let b = s.as_bytes();
+        let name = field_name;
+        // bracketed, or a table cell: the key runs back from the `::` to its opener
+        let mut kb = c;
+        while kb > 0
+            && (b[kb - 1].is_ascii_alphanumeric()
+                || matches!(b[kb - 1], b'_' | b'-' | b' ' | b'\t')
+                || b[kb - 1] >= 0x80)
+        {
+            kb -= 1;
+        }
+        if kb > 0 && matches!(b[kb - 1], b'[' | b'(' | b'|') {
+            let key = &s[kb..c];
+            let opener = (b[kb - 1] != b'|').then_some(b[kb - 1]);
+            let key = if opener.is_none() {
+                key.trim_start()
+            } else {
+                key
+            };
+            if field_key_ok(key) && !key.starts_with(' ') {
+                return Some(FieldAt {
+                    name: name(key),
+                    opener,
+                    close: None,
+                });
+            }
+        }
+        // the line form: the line's first `::` after its lead
+        let ls = self.start;
+        if self.first.is_none_or(|(l, _)| l != ls) {
+            let end = s[ls..].find('\n').map_or(s.len(), |k| ls + k);
+            let lead = ls + field_lead(&s[ls..end]);
+            // (the first `::` is at `c` or before it: the search stops there)
+            let first = (lead <= c)
+                .then(|| s[lead..c + 2].find("::").map(|k| lead + k))
+                .flatten();
+            self.first = Some((ls, first));
+        }
+        let (_, first) = self.first?;
+        if first != Some(c) {
+            return None;
+        }
+        let lead = ls + field_lead(&s[ls..s[ls..].find('\n').map_or(s.len(), |k| ls + k)]);
+        let key = &s[lead..c];
+        (field_key_ok(key) && !key.ends_with(' ')).then(|| FieldAt {
+            name: name(key),
+            opener: None,
+            close: None,
+        })
+    }
+}
+
+/// Whether `v` holds a code span as the note's reader reads one (`markdown::mask`): a run of backticks that a later run
+/// of the same length closes (a backtick after a `\\` is no run).
+fn has_code_span(v: &str) -> bool {
+    let b = v.as_bytes();
+    let mut seen = std::collections::HashSet::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'`' => {
+                let n = b[i..].iter().take_while(|&&c| c == b'`').count();
+                if !seen.insert(n) {
+                    return true;
+                }
+                i += n;
+            }
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+/// The inside of a code span that starts at `st` and closes on its line, within `VALUE_CAP` bytes: a run of backticks
+/// and the next run of the same length (`markdown::mask`).
+fn code_span_at(s: &str, st: usize) -> Option<(usize, usize)> {
+    let b = s.as_bytes();
+    let n = b[st.min(b.len())..]
+        .iter()
+        .take_while(|&&c| c == b'`')
+        .count();
+    if n == 0 {
+        return None;
+    }
+    let lim = (st + n + VALUE_CAP).min(b.len());
+    let mut k = st + n;
+    while k < lim && b[k] != b'\n' {
+        if b[k] == b'`' {
+            let m = b[k..].iter().take_while(|&&c| c == b'`').count();
+            if m == n {
+                return Some((st + n, k));
+            }
+            k += m;
+        } else {
+            k += 1;
+        }
+    }
+    None
+}
+
+/// Whether `s[end..]` closes a code element (`</code>`, `</kbd>`, `</samp>`, `</pre>`, `</tt>`, `</var>`) its line
+/// opened shortly before.
+fn ends_code_element(s: &str, end: usize) -> bool {
+    let rest = &s.as_bytes()[end..];
+    let mut from = s[..end]
+        .rfind('\n')
+        .map_or(0, |k| k + 1)
+        .max(end.saturating_sub(512));
+    while !s.is_char_boundary(from) {
+        from += 1;
+    }
+    let before = s[from..end].to_ascii_lowercase();
+    ["code", "kbd", "samp", "pre", "tt", "var"].iter().any(|t| {
+        let n = t.len();
+        rest.len() > n + 2
+            && rest.starts_with(b"</")
+            && rest[2..2 + n].eq_ignore_ascii_case(t.as_bytes())
+            && rest[2 + n] == b'>'
+            && before.contains(&format!("<{t}"))
+    })
+}
+
+/// The end of a bracketed field's value: its matching closer, if it comes before `end`.
+fn field_close(b: &[u8], st: usize, end: usize, opener: u8) -> usize {
+    let closer = if opener == b'[' { b']' } else { b')' };
+    let mut depth = 0u32;
+    for (i, &x) in b.iter().enumerate().take(end).skip(st) {
+        if x == opener {
+            depth += 1;
+        } else if x == closer {
+            if depth == 0 {
+                return i;
+            }
+            depth -= 1;
+        }
+    }
+    end
+}
+
 /// `NAME=value` and `name: value` where the name says secret (any case, `_`/`-`/`.` separated). A passphrase
 /// label takes the rest of its line.
 fn key_value_secrets(s: &str) -> Option<(String, u32)> {
     let b = s.as_bytes();
     let ident = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.');
     let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut lines = FieldLines::default();
     let mut j = 0;
     while j < b.len() {
-        if !matches!(b[j], b':' | b'=')
-            || b.get(j + 1) == Some(&b'/')
-            || b.get(j + 1) == Some(&b'=')
-            // `Credential::SasToken`, `std::env::var`: a path, not `key: value`
-            || b[j] == b':' && (b.get(j + 1) == Some(&b':') || j > 0 && b[j - 1] == b':')
+        // `senha:: valor`, a note's inline field (Dataview): the second colon, a blank after it, splits key and value;
+        // and `senha::valor`, `[token::valor]`, wherever the note's reader takes it for a field (`FieldLines`)
+        let colons = b[j] == b':' && j >= 2 && b[j - 1] == b':' && b[j - 2] != b':';
+        let field_at = if colons {
+            lines.field_at(s, j - 1)
+        } else {
+            None
+        };
+        let field =
+            colons && (b.get(j + 1).is_some_and(u8::is_ascii_whitespace) || field_at.is_some());
+        if !field
+            && (!matches!(b[j], b':' | b'=')
+                || b.get(j + 1) == Some(&b'/')
+                || b.get(j + 1) == Some(&b'=')
+                // `Credential::SasToken`, `std::env::var`: a path, not `key: value`
+                || b[j] == b':' && (b.get(j + 1) == Some(&b':') || j > 0 && b[j - 1] == b':'))
         {
             j += 1;
             continue;
         }
-        let mut ke = j;
+        let mut ke = if field { j - 1 } else { j };
         while ke > 0 && matches!(b[ke - 1], b' ' | b'"' | b'\'') {
             ke -= 1;
         }
@@ -656,14 +1041,37 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
                 && pre[pre.len() - 5..].eq_ignore_ascii_case(b"senha")
                 && (pre.len() == 5 || !pre[pre.len() - 6].is_ascii_alphanumeric())
         };
-        if key.is_empty()
-            || !(secret_key_name(key) || senha_frase)
+        // (a field's key is one name, as the reader keeps it: `minha senha::…` says secret though `senha` is not last)
+        let whole = field_at
+            .as_ref()
+            .map(|f| f.name.as_str())
+            .filter(|n| !n.is_empty());
+        if (key.is_empty() && whole.is_none())
+            || !(secret_key_name(key) || senha_frase || whole.is_some_and(secret_key_name))
             || cuts.last().is_some_and(|c| c.1 > ks)
         {
             j += 1;
             continue;
         }
-        let (st, vend, quoted) = value_span(s, j + 1);
+        let (mut st, mut vend, mut quoted) = value_span(s, j + 1);
+        // a field's value in a code span (`[senha::`valor`]`, `senha:: `valor``): the reader keeps the span as the
+        // value, and it is judged as a quoted one
+        if field {
+            if let Some((a, z)) = code_span_at(s, st) {
+                (st, vend, quoted) = (a, z, true);
+            }
+        }
+        // (a bracketed field ends at its closer: `[token::valor]`, `(api_key::valor).`; at the reader's, when that one
+        // is later: a closer the reader masks, `[senha::ab$]$cd]` (math), is none to it)
+        let opener = field_at.as_ref().and_then(|f| f.opener);
+        let their_close = field_at.as_ref().and_then(|f| f.close);
+        let close = |x: usize| {
+            opener.map_or(x, |o| {
+                let a = field_close(b, st, x, o);
+                their_close.filter(|&k| k > a && k <= x).unwrap_or(a)
+            })
+        };
+        let vend = close(vend);
         let passphrase = senha_frase || key.to_ascii_lowercase().contains("passphrase");
         // a passphrase takes the rest of its line; like any value it is judged on its first `VALUE_CAP` bytes and
         // extended to the end of the line only when it is redacted (else a line of `passphrase: use ` is quadratic)
@@ -672,15 +1080,17 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             while !s.is_char_boundary(lim) {
                 lim -= 1;
             }
-            s[st..lim].find('\n').map_or(lim, |k| st + k)
+            let e = s[st..lim].find('\n').map_or(lim, |k| st + k);
+            close(e)
         } else {
             vend
         };
         let v = &s[st..end];
         // a value that fills the window is no identifier
         let capped = !quoted && end - st >= VALUE_CAP;
-        // `<code>Secret.Collection:modified</code>`: a plain word that stops at a closing tag is text, not a password
-        let closed_by_tag = !quoted && s[end..].starts_with("</");
+        // `<code>Secret.Collection:modified</code>`: a plain word that ends a code element is code, not a password (one
+        // that ends any other element, `<b>senha: …</b>`, is text)
+        let closed_by_tag = !quoted && ends_code_element(s, end);
         // `${DB_PASSWORD:-default}` and `PASSWORD=${PW:-default}`: the default is checked like any value
         let default = if in_default {
             let d = v.trim_start_matches(['-', '=', '+']);
@@ -732,6 +1142,7 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
             } else {
                 end
             };
+            let end = close(end);
             cuts.push((st, end));
             j = end;
         } else {
@@ -1022,8 +1433,10 @@ fn code_or_path_q(v: &str, quoted: bool) -> bool {
             return true;
         }
     } else {
-        // a backtick anywhere but the last position: pieces of inline code (`opendal::Operator::new`, `a`/`b`)
-        if v.find('`').is_some_and(|i| i + 1 < v.len()) {
+        // pieces of inline code (`opendal::Operator::new`, `a`/`b`): a code span as the note's reader reads one, or a
+        // word that begins one (the rest of the span is past the word); a lone backtick in a word's middle,
+        // `Zq8`vK2mXp9`, opens none
+        if has_code_span(v) || v.starts_with('`') {
             return true;
         }
         // calls, arrays, tuples, ranges and notes in brackets are code or prose (`[0u8; 32]`, `(0..10)`, `(PBKDF2)`,
@@ -1416,6 +1829,9 @@ const NOT_CARD_WORDS: &[&str] = &[
     "lote",
 ];
 
+/// How far around a number [`card_context`] reads its words, in bytes.
+const CONTEXT_BYTES: usize = 128;
+
 /// Whether the number `s[st..end]` reads as a payment card: a card word in the four words before or after it, or,
 /// for a number written in groups, no order/protocol word in the three words before. A bare run of digits with no card
 /// word is not taken for a card, because roughly one in ten order numbers passes Luhn.
@@ -1424,8 +1840,23 @@ fn card_context(s: &str, st: usize, end: usize, grouped: bool) -> bool {
         w.trim_matches(|c: char| !c.is_alphanumeric())
             .to_lowercase()
     };
-    let before: Vec<String> = s[..st].split_whitespace().rev().take(4).map(norm).collect();
-    let after: Vec<String> = s[end..].split_whitespace().take(4).map(norm).collect();
+    // (the words next to it within `CONTEXT_BYTES` on each side: a note with no blank would otherwise be one word as
+    // long as the note, read again for every number in it, quadratic)
+    let mut a = st.saturating_sub(CONTEXT_BYTES);
+    while !s.is_char_boundary(a) {
+        a += 1;
+    }
+    let mut z = (end + CONTEXT_BYTES).min(s.len());
+    while !s.is_char_boundary(z) {
+        z -= 1;
+    }
+    let before: Vec<String> = s[a..st]
+        .split_whitespace()
+        .rev()
+        .take(4)
+        .map(norm)
+        .collect();
+    let after: Vec<String> = s[end..z].split_whitespace().take(4).map(norm).collect();
     let card_word = |w: &String| CARD_WORDS.contains(&w.as_str());
     if before.iter().any(card_word) || after.iter().any(card_word) {
         return true;
@@ -1914,6 +2345,11 @@ fn keyword_led(s: &str) -> Option<(String, u32)> {
             .find(|&k| {
                 let (a, b) = spans[k];
                 let v = s[a..b].trim_end_matches(['.', ',', ';']);
+                // ("minha senha é [[gatinhoazul]]": a link in a note, judged by the text inside it)
+                let v = v
+                    .strip_prefix("[[")
+                    .and_then(|x| x.strip_suffix("]]"))
+                    .unwrap_or(v);
                 if numeric_code {
                     return (5..=8).contains(&v.len()) && v.bytes().all(|c| c.is_ascii_digit());
                 }
@@ -2037,6 +2473,12 @@ fn shaped_secrets(s: &str) -> Option<(String, u32)> {
     Some((out, n))
 }
 
+/// The cleaner's version, raised whenever it takes out more than it did: a store that opens with a newer one cleans
+/// again, once, every text it keeps (`know-store`), since a note that did not change is not read again. 2: a field with
+/// no blank after its `::` and a key of many words, code read as the note's reader reads it, a review's detail cleaned
+/// text by text.
+pub const CLEANER: u32 = 2;
+
 /// Text ready to be written: secrets replaced, with the count (the store keeps only the count).
 pub fn clean_for_storage(s: &str) -> (String, u32) {
     redact_secrets(s).unwrap_or_else(|| (s.to_owned(), 0))
@@ -2108,6 +2550,104 @@ const RESIDENCE_CUES: &[&str] = &[
     "residente",
 ];
 
+/// The numbers a run of digits and separators holds by their own shapes, wherever they are in it: the run as a whole
+/// is judged too (`detect`), but a CPF next to a date, a phone or another CPF makes the run longer than any of them.
+/// Each group of digits is whole (the run's digit boundaries), and each shape is looked for at every group:
+/// - a CPF, `ddd.ddd.ddd-dd` or 11 digits alone, and a CNPJ, `dd.ddd.ddd/dddd-dd` or 14 alone, by their check digits;
+/// - a card by Luhn: 13 to 19 digits alone, `dddd-dddd-dddd-dddd` or with blanks (four groups of
+///   four with one separator, out of a chain of at most five such groups, so a date's year before it still leaves it a
+///   card while an NF-e access key, eleven groups of four, is none), or `dddd dddddd ddddd`;
+/// - a phone: `(dd) dddd-dddd`, `(dd) ddddd-dddd`, `+cc dd ddddd-dddd`, `+cc (dd) …`, or `dd ddddd-dddd` at the start of
+///   the run or after a blank.
+fn shaped_numbers(raw: &str) -> Vec<(&'static str, Sensitivity)> {
+    let b = raw.as_bytes();
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    let mut k = 0;
+    while k < b.len() {
+        if b[k].is_ascii_digit() {
+            let a = k;
+            while k < b.len() && b[k].is_ascii_digit() {
+                k += 1;
+            }
+            groups.push((a, k));
+        } else {
+            k += 1;
+        }
+    }
+    let n = groups.len();
+    let digits = |from: usize, to: usize| -> Vec<u8> {
+        groups[from..to]
+            .iter()
+            .flat_map(|&(a, z)| b[a..z].iter().map(|c| c - b'0'))
+            .collect()
+    };
+    let len = |g: usize| groups[g].1 - groups[g].0;
+    // what stands between group `g` and the next
+    let sep = |g: usize| &raw[groups[g].1..groups[g + 1].0];
+    // the groups from `g` have these lengths and these separators between them
+    let shape = |g: usize, lens: &[usize], seps: &[&str]| {
+        g + lens.len() <= n
+            && lens.iter().enumerate().all(|(i, &l)| len(g + i) == l)
+            && seps.iter().enumerate().all(|(i, &x)| sep(g + i) == x)
+    };
+    let mut out = Vec::new();
+    let mut found = |name: &'static str, sens: Sensitivity| {
+        if !out.iter().any(|(m, _)| *m == name) {
+            out.push((name, sens));
+        }
+    };
+    for g in 0..n {
+        let alone = digits(g, g + 1);
+        if alone.len() == 11 && digits_ok_cpf(&alone)
+            || shape(g, &[3, 3, 3, 2], &[".", ".", "-"]) && digits_ok_cpf(&digits(g, g + 4))
+        {
+            found("cpf", Sensitivity::Sensitive);
+        }
+        if alone.len() == 14 && digits_ok_cnpj(&alone)
+            || shape(g, &[2, 3, 3, 4, 2], &[".", ".", "/", "-"])
+                && digits_ok_cnpj(&digits(g, g + 5))
+        {
+            found("cnpj", Sensitivity::Sensitive);
+        }
+        if (13..=19).contains(&alone.len()) && luhn(&alone) {
+            found("card", Sensitivity::Sensitive);
+        }
+        for x in [" ", "-"] {
+            // a chain of groups of four joined by `x` starts here: its windows of four are read when it has four or
+            // five groups (a year or a code beside a card), never in a longer one
+            if len(g) == 4 && !(g > 0 && len(g - 1) == 4 && sep(g - 1) == x) {
+                let mut end = g + 1;
+                while end < n && len(end) == 4 && sep(end - 1) == x {
+                    end += 1;
+                }
+                if (4..=5).contains(&(end - g)) && (g..=end - 4).any(|w| luhn(&digits(w, w + 4))) {
+                    found("card", Sensitivity::Sensitive);
+                }
+            }
+            if shape(g, &[4, 6, 5], &[x, x]) && luhn(&digits(g, g + 3)) {
+                found("card", Sensitivity::Sensitive);
+            }
+        }
+        let local =
+            |h: usize| h + 1 < n && matches!(len(h), 4 | 5) && sep(h) == "-" && len(h + 1) == 4;
+        let before = |c: u8| groups[g].0 > 0 && b[groups[g].0 - 1] == c;
+        let after_blank = g == 0 && groups[g].0 == 0 || g > 0 && sep(g - 1).ends_with(' ');
+        if before(b'(') && len(g) == 2 && g + 1 < n && matches!(sep(g), ") " | ")") && local(g + 1)
+            || before(b'+')
+                && matches!(len(g), 1..=3)
+                && g + 2 < n
+                && matches!(sep(g), " " | " (")
+                && len(g + 1) == 2
+                && matches!(sep(g + 1), " " | ") " | ")")
+                && local(g + 2)
+            || after_blank && len(g) == 2 && g + 1 < n && sep(g) == " " && local(g + 1)
+        {
+            found("phone", Sensitivity::Personal);
+        }
+    }
+    out
+}
+
 /// Deterministic detectors (same family as the Train's): e-mail, phone, CPF/CNPJ with check digits, card by Luhn,
 /// residence cues. They only raise the sensitivity.
 pub fn detect(s: &str) -> Detection {
@@ -2147,6 +2687,10 @@ pub fn detect(s: &str) -> Detection {
             i += 1;
         }
         let raw = &s[st..i];
+        // (a number next to another in the same run, a CPF after a date or beside a phone, is found by its own shape)
+        for (name, sens) in shaped_numbers(raw) {
+            hit(name, sens, &mut d);
+        }
         let has_sep = raw.contains(['-', '.', ' ', '(', ')', '/']);
         match digits.len() {
             11 if digits_ok_cpf(&digits) => hit("cpf", Sensitivity::Sensitive, &mut d),
@@ -2731,7 +3275,7 @@ mod tests {
     #[test]
     fn linear_time_on_pathological_lines() {
         // sizes chosen so that the old quadratic search takes tens of seconds in a test build
-        let cases: [(&str, usize); 20] = [
+        let cases: [(&str, usize); 21] = [
             ("password=\"a\" ", 150_000),
             ("\"password\":\"a\",", 140_000),
             ("password=\"", 100_000),
@@ -2754,6 +3298,8 @@ mod tests {
             (".SG.", 40_000),
             (".SG.a.", 40_000),
             ("a:b@", 150_000),
+            // a card's context read across a note with no blank, for every number in it
+            ("4539148803436467,", 120_000),
         ];
         for (unit, n) in cases {
             let text = unit.repeat(n);
@@ -3375,7 +3921,6 @@ mod tests {
             "key in b4_symbol(NUM_KEYS, FIELD)",
             "key in getToken2Value(NUM, FIELD)",
             "the returned `Credential::SasToken` can be supplied",
-            "the Credential::SasToken variant",
             "the std::env::var call",
             "if token == Token::Eof { return; }",
             "Secret.Collection:modified and Secret.Service:collections",
@@ -3454,9 +3999,11 @@ mod tests {
 
     #[test]
     fn backticks_and_numbers_directly() {
-        // a backtick at the start or in the middle of an unquoted value is a code span; at the end it is dropped
+        // a code span in an unquoted value, or a backtick that starts it, is code; a lone backtick in its middle is not
+        // (the note's reader opens no span with it); one at the end is dropped
         assert!(code_or_path_q("`opendal::Operator::new`", false));
-        assert!(code_or_path_q("Zq8`vK2mXp9aB3", false));
+        assert!(code_or_path_q("`Zq8vK2mXp9aB3", false));
+        assert!(!code_or_path_q("Zq8`vK2mXp9aB3", false));
         assert!(code_or_path_q("**`#8736`", false));
         assert!(!code_or_path_q("tpL9w7p3mh5mqp`", false));
         assert!(!looks_secret("`Zq8vK2mXp9aB3`"));
@@ -3745,5 +4292,266 @@ mod tests {
             Sensitivity::Common
         );
         assert_eq!(detect("orçamento 48000").sensitivity, Sensitivity::Common);
+    }
+
+    /// A number beside another in the same run of digits and signs is found by its own shape (the run as a whole is
+    /// longer than any of them): a CPF beside a date, a phone, another CPF or inside a long run, and a CNPJ, a card and
+    /// a phone beside a date or another number.
+    #[test]
+    fn a_number_beside_another_is_still_found() {
+        for (s, what) in [
+            ("Ana, nascida em 28/11/1990 529.982.247-25", "cpf"),
+            ("Ana 2026-11-28 52998224725", "cpf"),
+            ("CPF 529.982.247-25 (81) 99999-0000", "cpf"),
+            ("CPF 529.982.247-25 (81) 99999-0000", "phone"),
+            ("CPFs 123.456.789-00 111.444.777-35", "cpf"),
+            ("CPFs 12345678900 52998224725", "cpf"),
+            ("ref 12 34 56 529.982.247-25 78 90 12 34 56", "cpf"),
+            (
+                "ref 1 2 3 4 5 6 7 8 9 0 52998224725 1 2 3 4 5 6 7 8 9",
+                "cpf",
+            ),
+            ("CNPJ 28/11/2026 11.222.333/0001-81", "cnpj"),
+            ("pago em 28/11/2026 4111 1111 1111 1111", "card"),
+            ("(81) 99999-0000 4111-1111-1111-1111", "card"),
+            ("pago 2026-11-28 4111111111111111", "card"),
+            ("pago em 28/11/2026 3782 822463 10005", "card"),
+            ("pago em 28/11/2026 3782-822463-10005", "card"),
+            ("em 28/11/2026 (81) 99999-0000", "phone"),
+            ("em 2026-11-28 +55 81 99999-0000", "phone"),
+            ("em 2026-11-28 +55 (81) 99999-0000", "phone"),
+            ("em 2026-11-28 81 99999-0000", "phone"),
+        ] {
+            let d = detect(s);
+            assert!(
+                d.findings.contains(&what),
+                "{what} in {s:?}: {:?}",
+                d.findings
+            );
+        }
+        // a wrong check digit beside a date is still nothing, and an NF-e access key (eleven groups of four, a bill's
+        // and not a card's) is no card
+        assert_eq!(
+            detect("em 28/11/2026 529.982.247-24").findings,
+            Vec::<&str>::new()
+        );
+        assert!(
+            !detect("Chave de acesso: 3524 1112 3456 7800 0190 5500 1000 0012 3410 0001 2345")
+                .findings
+                .contains(&"card")
+        );
+    }
+
+    #[test]
+    fn a_notes_inline_field_or_link_with_a_secret_is_a_secret() {
+        for (line, secret) in [
+            ("senha:: tucanoroxo99", "tucanoroxo99"),
+            ("- senha_wifi:: [[jabutiamarelo55]]", "jabutiamarelo55"),
+            ("token::  Ab12cd34Ef", "Ab12cd34Ef"),
+            ("minha senha é [[jabutiamarelo55]]", "jabutiamarelo55"),
+        ] {
+            let (out, n) = clean_for_storage(line);
+            assert!(n > 0 && !out.contains(secret), "{line}: {out}");
+        }
+        // a path is still a path, and a field of another key is kept
+        for keep in [
+            "the std::env::var call",
+            "std::env::var",
+            "a::b::c",
+            "Token::Eof",
+            "autor:: Ana Lins",
+            "autor::Ana Lins",
+            "senha::x",
+            "[x::y]",
+            // (code, which the note's reader masks: no field in it)
+            "the `Credential::SasToken` variant",
+            "```\nlet t = Credential::SasToken;\nCredential::SasToken\n```",
+            "~~~rust\nCredential::SasToken\n~~~",
+        ] {
+            assert_eq!(clean_for_storage(keep).0, keep, "{keep}");
+        }
+        // outside code, `Credential::SasToken` at the start of a line is a field for the note's reader (`Credential`,
+        // `the Credential`), so its value is judged as one; the developer text that wrote it so loses the word
+        for line in [
+            "the Credential::SasToken variant",
+            "Credential::SasToken",
+            "```\nx\n```\nCredential::SasToken",
+        ] {
+            assert!(!clean_for_storage(line).0.contains("SasToken"), "{line}");
+        }
+    }
+
+    /// An inline field with no blank after its `::` is read as the note's reader reads it (`know-vault`
+    /// `body::scan_fields`): at the start of its line or item, after `[` or `(`, in a table cell; its key, of many
+    /// words, as one name; a bracketed one ends at its closer.
+    #[test]
+    fn an_inline_field_with_no_blank_is_read_as_the_notes_reader_reads_it() {
+        for (line, secret, kept) in [
+            ("senha::tucanoroxo99", "tucanoroxo99", ""),
+            ("  - senha::tucanoroxo99", "tucanoroxo99", "  - senha::"),
+            ("1. senha::tucanoroxo99", "tucanoroxo99", "1. senha::"),
+            ("texto [senha::tucanoroxo99] fim", "tucanoroxo99", "] fim"),
+            (
+                "veja (api_key::araraazul77xyz).",
+                "araraazul77xyz",
+                "veja (api_key::",
+            ),
+            ("[[senha::tucanoroxo99]]", "tucanoroxo99", "]]"),
+            (
+                "- chave da api::jabutiamarelo55",
+                "jabutiamarelo55",
+                "- chave da api::",
+            ),
+            (
+                "minha senha::jabutiamarelo55",
+                "jabutiamarelo55",
+                "minha senha::",
+            ),
+            (
+                "senha do cartão::lagartoverde42",
+                "lagartoverde42",
+                "cartão::",
+            ),
+            (
+                "| senha::pinguimverde77 | outro |",
+                "pinguimverde77",
+                "| outro |",
+            ),
+            ("senha:::tucanoroxo99", "tucanoroxo99", "senha:::"),
+            ("- [ ] senha::tucanoroxo99", "tucanoroxo99", "- [ ] senha::"),
+            ("> senha::tucanoroxo99", "tucanoroxo99", "> senha::"),
+        ] {
+            let (out, n) = clean_for_storage(line);
+            assert!(
+                n > 0 && !out.contains(secret) && out.contains(kept),
+                "{line}: {out}"
+            );
+            assert_eq!(
+                clean_for_storage(secret).1,
+                0,
+                "control: alone `{secret}` is no secret"
+            );
+        }
+        // not where the reader takes a field: the `::` is not the line's first, nor after an opener
+        for keep in ["a::b senha::tucanoroxo99x", "x.senha::tucanoroxo99"] {
+            assert_eq!(clean_for_storage(keep).0, keep, "{keep}");
+        }
+        // a bracketed field ends at its closer, as the reader reads it: what follows is the note's text, not the value
+        for (line, secret, kept) in [
+            (
+                "Texto [senha::tucanoroxo99]depois da nota",
+                "tucanoroxo99",
+                "]depois da nota",
+            ),
+            (
+                "Texto (minha senha::tucanoroxo99)depois",
+                "tucanoroxo99",
+                ")depois",
+            ),
+            (
+                "[senha frase::cavalo correto bateria]e o resto",
+                "bateria",
+                "]e o resto",
+            ),
+            // (the value judged is what is inside: read past its closer, it would look like a path and be kept)
+            (
+                "Texto [senha::tucanoroxo99]/home/ana/notas.txt",
+                "tucanoroxo99",
+                "]/home/ana/notas.txt",
+            ),
+        ] {
+            let (out, n) = clean_for_storage(line);
+            assert!(
+                n > 0 && !out.contains(secret) && out.contains(kept),
+                "{line}: {out}"
+            );
+        }
+        assert_eq!(field_name("senha do cartão"), "senha_do_cartao");
+        assert_eq!(field_name("api-key.x"), "api-key.x");
+    }
+
+    /// A property's key of many words is one name, as the note's reader keeps it (`senha do banco: …`).
+    /// Finding 22: the detector passes over as code only what the note's reader takes for code that a fence or a code
+    /// span closed (`markdown`, the reader's own code), in every way the reader may have read the text (a note, after
+    /// its byte order mark or its properties, a block cut out of one); a field the reader takes is never passed over.
+    #[test]
+    fn the_detector_reads_code_as_the_notes_reader_does() {
+        for t in [
+            // a `~~~~` block is closed by `~~~~`, never by a ``` inside it
+            "~~~~\n```rust\nfn main() {}\n~~~~\nsenha::tucanoroxo99\n```",
+            // a fence with text after it closes nothing; one with a backtick after it opens nothing
+            "```\nlet a = 1;\n``` e mais texto\n```\nsenha::tucanoroxo99",
+            "```a`b\nsenha::tucanoroxo99\n```",
+            // a block never closed runs to the end of the note: not passed over
+            "```\nsenha::tucanoroxo99",
+            "texto\n~~~\n[token::tucanoroxo99]\n",
+            // a code span closes with a run of the same length; a lone backtick opens none
+            "``a`b`` [senha::tucanoroxo99]",
+            "``a`b`` senha::tucanoroxo99",
+            "Uma crase ` solta e [senha::tucanoroxo99]",
+            // what the reader masks before a key is no part of it
+            "<b>x</b>senha::tucanoroxo99",
+            "%%nota%%senha::tucanoroxo99",
+            "$x$senha::tucanoroxo99",
+            // a note read after its byte order mark, and after its properties
+            "\u{feff}```\n~~~\n```\nsenha::tucanoroxo99\n~~~",
+            "---\nx: |\n  ```\n---\nsenha::tucanoroxo99\n```",
+            // a block of a note that begins where a comment or a math block begun before it closes, or after a line
+            // of text (its indented first line is no code then)
+            "a `b %% [senha::tucanoroxo99] `c`",
+            "a `b $$ [senha::tucanoroxo99] `c`",
+            "    $$ x\n`b [senha::tucanoroxo99]`",
+            // a closer the reader masks is none; a value in a code span is the field's value
+            "[senha::ab$]$tucanoroxo99]",
+            "[senha::`tucanoroxo99`]",
+            "senha:: `tucanoroxo99`",
+            // a word that ends an element other than code is text; a lone backtick in a value is no code
+            "<b>senha: tucanoroxo</b>",
+            "minha senha é Zq8`tucanoroxo99",
+            "minha senha é Zq8\\`tucano`roxo99",
+            "senha: tucanoroxo</code>",
+        ] {
+            let out = clean_for_storage(t).0;
+            assert!(!out.contains("tucanoroxo"), "{t:?}: {out:?}");
+        }
+        // code the reader closed stays as written
+        for keep in [
+            "```\nlet t = Credential::SasToken;\nCredential::SasToken\n```",
+            "~~~~\n```\nCredential::SasToken\n```\n~~~~",
+            "Use `Some(Token::Ident)` aqui",
+            "<code>Secret.Collection:modified</code>",
+            "---\na: 1\n---\n```\nCredential::SasToken\n```",
+        ] {
+            assert_eq!(clean_for_storage(keep).0, keep, "{keep:?}");
+        }
+    }
+
+    /// Only a line's first `::` can start its field (a later one has the first in its key): the others are passed over
+    /// at once, never read back to the line's start. Else a long key and many `::` after it take quadratic time.
+    #[test]
+    fn a_line_of_many_fields_is_read_once() {
+        let line = format!("{}{}", "a".repeat(200_000), "::b".repeat(100_000));
+        let t = std::time::Instant::now();
+        let _ = key_value_secrets(&line);
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(5),
+            "took {:?}",
+            t.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_property_is_judged_with_its_whole_key() {
+        let (line, n) = clean_field_line("senha do banco", "\"corujaparda31\"");
+        assert!(
+            n > 0 && !line.contains("corujaparda31") && line.starts_with("senha do banco: "),
+            "{line}"
+        );
+        assert_eq!(
+            clean_field_line("autor da nota", "\"corujaparda31\""),
+            ("autor da nota: \"corujaparda31\"".to_string(), 0)
+        );
+        let (line, n) = clean_field_line("senha", "\"corujaparda31\"");
+        assert!(n > 0 && !line.contains("corujaparda31"), "{line}");
     }
 }

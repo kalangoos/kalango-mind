@@ -81,22 +81,7 @@ fn scalar_text(v: &Value) -> Option<String> {
     }
 }
 
-/// A line: `(start, end_of_content, end_with_break)`; the content excludes `\r\n` / `\n`.
-pub fn lines(text: &str, from: usize) -> Vec<(usize, usize, usize)> {
-    let b = text.as_bytes();
-    let mut out = Vec::new();
-    let mut s = from;
-    while s < b.len() {
-        let nl = b[s..].iter().position(|&c| c == b'\n').map(|k| s + k);
-        let (content_end, end) = match nl {
-            Some(k) => (if k > s && b[k - 1] == b'\r' { k - 1 } else { k }, k + 1),
-            None => (b.len(), b.len()),
-        };
-        out.push((s, content_end, end));
-        s = end;
-    }
-    out
-}
+pub use know_core::markdown::lines;
 
 fn strip_comment(v: &str) -> &str {
     // ` #` outside quotes starts a YAML comment

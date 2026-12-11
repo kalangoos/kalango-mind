@@ -39,6 +39,7 @@ use know_core::{
     Sensitivity, Status, Taint,
 };
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use std::collections::HashSet;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -70,6 +71,9 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0005_review_token_mirror_entity.sql"),
     ),
     (6, include_str!("../migrations/0006_assertions_scope.sql")),
+    (7, include_str!("../migrations/0007_memoria_pending.sql")),
+    (8, include_str!("../migrations/0008_review_vault.sql")),
+    (9, include_str!("../migrations/0009_reach_fts.sql")),
 ];
 
 /// `$XDG_DATA_HOME/kalango/mind/mind.db` (falls back to `~/.local/share`).
@@ -89,6 +93,11 @@ pub fn default_db_path() -> PathBuf {
 pub struct Store {
     conn: Connection,
     path: PathBuf,
+}
+
+/// [`know_core::Scope::openness`] in SQL, over the scope column `col`.
+fn scope_openness_sql(col: &str) -> String {
+    format!("(CASE {col} WHEN 'compartilhado' THEN 3 WHEN 'pessoal' THEN 2 WHEN 'pendente' THEN 0 ELSE 1 END)")
 }
 
 impl Store {
@@ -141,6 +150,51 @@ impl Store {
             .execute_batch("CREATE TEMP TABLE kalango_tomb_key (k BLOB NOT NULL)")?;
         s.conn
             .execute("INSERT INTO temp.kalango_tomb_key(k) VALUES (?1)", [tomb])?;
+        // (once, with the key: the hashes the earlier versions kept plain)
+        if s.meta("file_hashes_keyed")?.is_none() {
+            let tx = s.conn.transaction()?;
+            key_file_hashes(&tx)?;
+            tx.execute(
+                "INSERT INTO meta(key, value) VALUES ('file_hashes_keyed', '1')
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [],
+            )?;
+            tx.commit()?;
+        }
+        // (once: the identities of imported memories an earlier version kept as written)
+        if s.meta("memory_sources_keyed")?.is_none() {
+            let tx = s.conn.transaction()?;
+            memory::key_memory_sources(&tx)?;
+            tx.execute(
+                "INSERT INTO meta(key, value) VALUES ('memory_sources_keyed', '1')
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [],
+            )?;
+            tx.commit()?;
+        }
+        // (once: what the earlier versions kept of what she forgot, and of a secret, in places this one cleans)
+        if s.meta("earlier_versions_swept")?.is_none() {
+            let tx = s.conn.transaction()?;
+            sweep_earlier_versions(&tx)?;
+            tx.execute(
+                "INSERT INTO meta(key, value) VALUES ('earlier_versions_swept', '1')
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [],
+            )?;
+            tx.commit()?;
+        }
+        // (once per cleaner: what an earlier cleaner left in what is stored, as this one takes it out)
+        let cleaner = know_core::privacy::CLEANER.to_string();
+        if s.meta("cleaned_with")?.as_deref() != Some(cleaner.as_str()) {
+            let tx = s.conn.transaction()?;
+            reclean_stored_texts(&tx)?;
+            tx.execute(
+                "INSERT INTO meta(key, value) VALUES ('cleaned_with', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [&cleaner],
+            )?;
+            tx.commit()?;
+        }
         Ok(s)
     }
 
@@ -203,6 +257,9 @@ impl Store {
             }
             let tx = self.conn.transaction()?;
             tx.execute_batch(sql)?;
+            if *v == 7 {
+                reclassify(&tx)?;
+            }
             tx.execute(
                 "INSERT INTO schema_migrations(version, applied_ns) VALUES (?1, ?2)",
                 params![v, now_ns()],
@@ -264,7 +321,7 @@ impl Store {
     }
 
     pub fn vaults(&self) -> Result<Vec<VaultRow>> {
-        let mut st = self.conn.prepare(
+        let mut st = self.conn.prepare_cached(
             "SELECT id, root, instance_id, config_json, mode, last_scan_ns FROM vaults ORDER BY id",
         )?;
         let rows = st
@@ -286,11 +343,8 @@ impl Store {
     pub fn document_by_path(&self, vault_id: i64, path: &str) -> Result<Option<DocumentRow>> {
         Ok(self
             .conn
-            .query_row(
-                &format!("{DOC_SELECT} WHERE vault_id = ?1 AND path = ?2"),
-                params![vault_id, path],
-                document_row,
-            )
+            .prepare_cached(&format!("{DOC_SELECT} WHERE vault_id = ?1 AND path = ?2"))?
+            .query_row(params![vault_id, path], document_row)
             .optional()?)
     }
 
@@ -497,6 +551,16 @@ impl Store {
         Ok(r)
     }
 
+    /// Whether `id` is held in the quarantine (by its key: never a pass over the whole table, whose time would tell
+    /// its size to the agent that asks).
+    pub fn quarantine_held(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT 1 FROM quarantine WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
     pub fn quarantine(&self) -> Result<Vec<QuarantineRow>> {
         let mut st = self.conn.prepare(
             "SELECT id, source_ref, reason, excerpt FROM quarantine ORDER BY created_ns, id",
@@ -527,7 +591,56 @@ impl Store {
             .is_some())
     }
 
-    /// What the engine last wrote at `path` (decompressed), the base of the three-way merge.
+    /// Whether the person forgot `name` (an entity's name or an alias): what any decision about a name asks.
+    pub fn name_forgotten(&self, name: &str) -> Result<bool> {
+        name_forgotten_in(&self.conn, name)
+    }
+
+    /// Whether `text` says a name the person forgot, as whole words (`names_forgotten_in_text`).
+    pub fn names_forgotten_in_text(&self, text: &str) -> Result<bool> {
+        names_forgotten_in_text(&self.conn, text)
+    }
+
+    /// Whether the person forgot `text` (as a fact, a note's excerpt or a quarantined one): what any decision about
+    /// keeping a text that came from elsewhere asks.
+    pub fn text_forgotten(&self, text: &str) -> Result<bool> {
+        text_forgotten_in(&self.conn, text)
+    }
+
+    /// `key` keyed with this store's secret (as tombstones are): what a proposal's key is stored as, so it never
+    /// tells what it was made from (a discarded proposal's is of something the person forgot).
+    pub fn secret_key(&self, kind: &str, key: &str) -> Result<String> {
+        tombstone_key(&self.conn, kind, key)
+    }
+
+    /// The SHA-256 of what the engine last wrote at `path` (as it wrote it: its merge base may have lost the lines of
+    /// facts forgotten since), to tell whether the file is still exactly that.
+    pub fn vault_write_sha(&self, vault_id: i64, path: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT base_sha256 FROM vault_writes WHERE vault_id = ?1 AND path = ?2",
+                params![vault_id, path],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Whether the person forgot the fact whose line in a mirror has id `claim` (`c-…`): the next merge takes that
+    /// line out of the file, which the base no longer has.
+    pub fn claim_forgotten(&self, claim: &str) -> Result<bool> {
+        self.is_tombstoned("claim", claim)
+    }
+
+    /// A note file's hash as it is kept (`documents.sha256`, `blocks.sha256`, `evidence.source_sha256`): keyed with
+    /// this store's secret, so whoever holds the database cannot test guesses of a secret the note had (taken out of
+    /// every stored text) against the file's plain hash.
+    pub fn file_key(&self, sha256: &str) -> Result<String> {
+        file_key_in(&self.conn, sha256)
+    }
+
+    /// What the engine last wrote at `path` (decompressed), the base of the three-way merge: with the secrets taken
+    /// out, as every stored text (a line of it that held one reads as changed, and her version of it wins).
     pub fn vault_write_base(&self, vault_id: i64, path: &str) -> Result<Option<Vec<u8>>> {
         let blob: Option<Vec<u8>> = self
             .conn
@@ -632,6 +745,833 @@ pub(crate) fn sens(n: i64) -> Sensitivity {
 /// The key of a tombstone: HMAC-SHA-256 of `kind:key` with this installation's secret (`<db>.tombkey`, 0600,
 /// outside the database file). A plain hash would let anyone holding a copy of the database test guesses ("was
 /// this name ever forgotten?"); without the key file the tombstones say nothing.
+/// Every kind of tombstone forgetting a name leaves: an entity's own name (`forget::tombstone_for`) and each of its
+/// aliases (`forget::identity_tombstones`). [`name_forgotten_in`] tests them all, so forgetting and the checks that
+/// a name may not come back never part.
+pub const NAME_TOMBSTONES: &[&str] = &["entity", "alias"];
+
+/// The tombstone forgetting a name also leaves of it and of each alias by its words (`ana mãe` for `Ana (mãe)`,
+/// `forget::identity_tombstones`): how a text names it, whatever signs it says it with ([`names_forgotten_in_text`]).
+pub const NAME_WORDS: &str = "name_words";
+
+/// The forms a forgotten text or name is kept by, `v` first: also without its invisible characters (what is read and
+/// shown, `know_core::defense::invisible`: a copy with a zero-width space inside is the text she forgot), by its words
+/// as search reads them (`know_core::words_form`: without accents and signs), and a name also without its accents (search and the aliases read `Jose Souza` as `José Souza`). Any other kind (a hash, an
+/// id, a path) is kept as it is.
+pub(crate) fn tombstone_forms(kind: &str, v: String) -> Vec<String> {
+    let name = NAME_TOMBSTONES.contains(&kind) || kind == NAME_WORDS || kind == NAME_HEAD;
+    let mut forms = vec![v];
+    if name || TEXT_TOMBSTONES.contains(&kind) {
+        let seen = know_core::defense::without_invisible(&forms[0]);
+        if seen != forms[0] {
+            forms.push(seen);
+        }
+        // (and by its words, as search reads it: `Fundacao de Saude` and `Fundação de Saúde.` say what she forgot)
+        let words = know_core::words_form(&forms[0]);
+        if !words.is_empty() && !forms.contains(&words) {
+            forms.push(words);
+        }
+    }
+    if name {
+        for f in forms.clone() {
+            let folded = know_core::fold(&f);
+            if !forms.contains(&folded) {
+                forms.push(folded);
+            }
+        }
+    }
+    forms
+}
+
+/// The longest run of words [`names_forgotten_in_text`] looks up as a name.
+pub(crate) const LONGEST_NAME_RUN: usize = 8;
+
+/// The tombstone forgetting a name of more than [`LONGEST_NAME_RUN`] words also leaves of its first ones, by its words
+/// (`forget::identity_tombstones`): a text that says the whole name says them, and no run looked up is longer.
+pub const NAME_HEAD: &str = "name_head";
+
+/// Every kind of tombstone forgetting a text leaves: an assertion's text, an excerpt of a note (`unit`) and a
+/// quarantined excerpt (`forget::tombstone_for`, `forget::cascade`). [`text_forgotten_in`] tests them all.
+pub const TEXT_TOMBSTONES: &[&str] = &["assertion", "unit", "quarantine"];
+
+/// The property a note the engine writes carries with the SHA-256 of its body as written (`know_vault::generate`): how
+/// the engine tells whether she edited it. Read from the file, never stored ([`Tx::put_document`]).
+pub const GENERATED_HASH: &str = "kalango-hash";
+
+/// Whether `name` (folded) is a name the person forgot, as an entity's name or as an alias.
+pub(crate) fn name_forgotten_in(conn: &Connection, name: &str) -> Result<bool> {
+    forgotten_as(conn, NAME_TOMBSTONES, name)
+}
+
+/// Whether `text` says a name the person forgot (an entity's name or one of its aliases) as whole words: every run of
+/// up to eight of its words, split at spaces and at any sign, is looked up as a forgotten name is, and by its words
+/// ([`NAME_WORDS`], as `forget::naming` reads a name: `Ana (mãe),` says `Ana (mãe)`), and by the first words of a longer
+/// name ([`NAME_HEAD`]). A run split at spaces is also
+/// looked up with up to three of its signs taken from each end (`ana (mãe),` as `ana (mãe)`: a name forgotten before
+/// its words were kept). What forgetting a name takes of what agents said, nothing they say later keeps. Every run is
+/// looked up, found or not, so the time never tells which.
+pub(crate) fn names_forgotten_in_text(conn: &Connection, text: &str) -> Result<bool> {
+    const LONGEST: usize = LONGEST_NAME_RUN;
+    const SIGNS: usize = 3;
+    let folded = stored_form(text);
+    let by_space: Vec<&str> = folded.split_whitespace().collect();
+    let by_sign: Vec<&str> = folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut runs = std::collections::BTreeSet::new();
+    for words in [&by_space, &by_sign] {
+        for i in 0..words.len() {
+            for j in i + 1..=(i + LONGEST).min(words.len()) {
+                let run = words[i..j].join(" ");
+                runs.insert(run.trim_matches(|c: char| !c.is_alphanumeric()).to_owned());
+                // (the signs at each end, a few at a time: `ana (mãe),` → `ana (mãe)`, `ana s.,` → `ana s.`)
+                let lead: Vec<usize> = run
+                    .char_indices()
+                    .take_while(|(_, c)| !c.is_alphanumeric())
+                    .take(SIGNS)
+                    .map(|(k, c)| k + c.len_utf8())
+                    .collect();
+                let trail: Vec<usize> = run
+                    .char_indices()
+                    .rev()
+                    .take_while(|(_, c)| !c.is_alphanumeric())
+                    .take(SIGNS)
+                    .map(|(k, _)| k)
+                    .collect();
+                for &from in std::iter::once(&0).chain(&lead) {
+                    for &to in std::iter::once(&run.len()).chain(&trail) {
+                        if from < to {
+                            runs.insert(run[from..to].to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // (and each run without its invisible characters and without its accents, as a name is also kept:
+    // `tombstone_forms`)
+    for run in runs.clone() {
+        let seen = know_core::defense::without_invisible(&run);
+        runs.insert(know_core::fold(&seen));
+        runs.insert(seen);
+        runs.insert(know_core::fold(&run));
+    }
+    let mut found = false;
+    for run in runs.iter().filter(|r| !r.trim().is_empty()) {
+        for kind in NAME_TOMBSTONES.iter().chain([&NAME_WORDS, &NAME_HEAD]) {
+            found |= conn
+                .prepare_cached("SELECT 1 FROM tombstones WHERE key_sha256 = ?1")?
+                .query_row([tombstone_key(conn, kind, run)?], |_| Ok(()))
+                .optional()?
+                .is_some();
+        }
+    }
+    Ok(found)
+}
+
+/// `s` as stored ([`clean_for_storage`]), counting what was taken out (`meta.secrets_discarded`).
+fn clean_in(conn: &Connection, s: &str) -> Result<String> {
+    let (out, n) = clean_for_storage(s);
+    if n > 0 {
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES ('secrets_discarded', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + ?1 AS TEXT)",
+            [n.to_string()],
+        )?;
+    }
+    Ok(out)
+}
+
+/// A JSON text as kept (a review's detail): each text in it cleaned on its own, as it reads unescaped (a merge proposal
+/// holds her note, whose lines a JSON string joins with `\n` escapes: `senha::…` at the start of one is a field only
+/// there), each key too, then the whole on its own. Not JSON: cleaned as text.
+fn clean_json_in(conn: &Connection, json: &str) -> Result<String> {
+    fn walk(conn: &Connection, v: &mut serde_json::Value) -> Result<()> {
+        match v {
+            serde_json::Value::String(s) => *s = clean_in(conn, s)?,
+            serde_json::Value::Array(xs) => {
+                for x in xs {
+                    walk(conn, x)?;
+                }
+            }
+            serde_json::Value::Object(m) => {
+                let old = std::mem::take(m);
+                for (k, mut x) in old {
+                    walk(conn, &mut x)?;
+                    m.insert(clean_in(conn, &k)?, x);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return clean_in(conn, json);
+    };
+    walk(conn, &mut v)?;
+    clean_in(conn, &v.to_string())
+}
+
+/// A property's value as kept: each text or number in it cleaned with its key in front, as the line reads in the note
+/// (`senha: gatinhoazul2024` is a secret only with its key), then the whole value on its own.
+fn clean_property_value_in(conn: &Connection, key: &str, value_json: &str) -> Result<String> {
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(value_json) else {
+        return clean_in(conn, value_json);
+    };
+    clean_with_key_in(conn, key, &mut v)?;
+    clean_in(conn, &v.to_string())
+}
+
+fn clean_with_key_in(conn: &Connection, key: &str, v: &mut serde_json::Value) -> Result<()> {
+    use serde_json::Value;
+    let leaf = match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Array(a) => {
+            for x in a.iter_mut() {
+                clean_with_key_in(conn, key, x)?;
+            }
+            return Ok(());
+        }
+        Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                clean_with_key_in(conn, k, x)?;
+            }
+            return Ok(());
+        }
+        _ => return Ok(()),
+    };
+    // as the line reads in the note, then with the key as one name, as the note's reader keeps it (`senha do banco:
+    // …` says secret though `banco` is its last word)
+    let name = know_core::privacy::field_name(key);
+    for k in [key, name.as_str()] {
+        let line = format!("{k}: {leaf}");
+        let cleaned = clean_in(conn, &line)?;
+        if cleaned != line {
+            // (the value's part of the cleaned line; when the key's part changed too, the whole value goes)
+            let rest = cleaned
+                .strip_prefix(&format!("{k}: "))
+                .map(str::to_owned)
+                .unwrap_or_else(|| know_core::privacy::MARK.to_owned());
+            *v = Value::String(rest);
+            return Ok(());
+        }
+        if name == key {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The key a file's hash is kept under (empty for no hash).
+pub(crate) fn file_key_in(conn: &Connection, sha256: &str) -> Result<String> {
+    if sha256.is_empty() {
+        return Ok(String::new());
+    }
+    tombstone_key(conn, "arquivo", sha256)
+}
+
+/// Whether `text` (folded) is a text the person forgot, as a fact, an excerpt of a note or a quarantined excerpt.
+pub(crate) fn text_forgotten_in(conn: &Connection, text: &str) -> Result<bool> {
+    forgotten_as(conn, TEXT_TOMBSTONES, text)
+}
+
+/// Whether `key` (a text as given, raw or stored) is forgotten as one of `kinds`, in any form a cleaner of this or an
+/// earlier version stored it (`stored_forms`), also without its invisible characters (`Jo\u{200b}sé` says the `José`
+/// she forgot, as it is read and shown, [`tombstone_forms`]), and a name also without its accents (`know_core::fold`:
+/// search and the aliases read `Jose Souza` as `José Souza`).
+fn forgotten_as(conn: &Connection, kinds: &[&str], key: &str) -> Result<bool> {
+    let mut forms = stored_forms(key);
+    let seen = know_core::defense::without_invisible(key);
+    if seen != key {
+        for f in stored_forms(&seen) {
+            if !forms.contains(&f) {
+                forms.push(f);
+            }
+        }
+    }
+    // (each also by its words, as `tombstone_forms` keeps a text forgotten from this version on)
+    for f in forms.clone() {
+        let words = know_core::words_form(&f);
+        if !words.is_empty() && !forms.contains(&words) {
+            forms.push(words);
+        }
+    }
+    if kinds.iter().any(|k| NAME_TOMBSTONES.contains(k)) {
+        for f in forms.clone() {
+            let folded = know_core::fold(&f);
+            if !forms.contains(&folded) {
+                forms.push(folded);
+            }
+        }
+    }
+    // (every kind and every form is looked up, whatever an earlier one found: the time never tells which form she
+    // forgot)
+    let mut found = false;
+    for n in &forms {
+        for kind in kinds {
+            let there = conn
+                .prepare_cached("SELECT 1 FROM tombstones WHERE key_sha256 = ?1")?
+                .query_row([tombstone_key(conn, kind, n)?], |_| Ok(()))
+                .optional()?
+                .is_some();
+            found |= there;
+        }
+    }
+    Ok(found)
+}
+
+/// Schema 7's part in Rust: what the earlier versions indexed, classified by the current rules without waiting for its
+/// file to change (a sync reads again only what changed). A note is as sensitive as its place and its properties; an
+/// excerpt as its title and its note's place; an entity as the notes that stand for it, as its own name, kind and
+/// aliases, and, when no note stands for it, as the fact that made it (the first one about it: `remember` makes an
+/// entity as hidden as the fact that names it); a fact as its own words and as whom it is about; a link as what it
+/// joins. Only raises.
+fn reclassify(conn: &Connection) -> Result<()> {
+    let detect = |t: &str| know_core::privacy::detect(t).sensitivity.level();
+    let docs: Vec<(i64, String, i64)> = conn
+        .prepare("SELECT id, path, sensitivity FROM documents")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    let mut props =
+        conn.prepare("SELECT key, value_json FROM properties WHERE document_id = ?1")?;
+    let mut place_level = std::collections::HashMap::new();
+    for (id, path, level) in docs {
+        let place = detect(&path);
+        place_level.insert(id, place);
+        let mut new = level.max(place);
+        for p in props.query_map([id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (k, v) = p?;
+            new = new.max(detect(&format!("{k}: {v}")));
+        }
+        if new > level {
+            conn.execute(
+                "UPDATE documents SET sensitivity = ?2 WHERE id = ?1",
+                params![id, new],
+            )?;
+        }
+    }
+    let units: Vec<(i64, Option<i64>, String, i64)> = conn
+        .prepare("SELECT id, document_id, title, sensitivity FROM units")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (id, doc, title, level) in units {
+        let place = doc.and_then(|d| place_level.get(&d).copied()).unwrap_or(0);
+        let new = level.max(detect(&title)).max(place);
+        if new > level {
+            conn.execute(
+                "UPDATE units SET sensitivity = ?2 WHERE id = ?1",
+                params![id, new],
+            )?;
+        }
+    }
+    // (a note is as sensitive as its excerpts, and each excerpt as its note, as an import of this version keeps them
+    // (`put_document`): a note hidden by a property or by one section hides all of its excerpts; an entity as the
+    // note that stands for it, not as a mirror of it)
+    conn.execute_batch(
+        "UPDATE documents SET sensitivity = max(sensitivity,
+             coalesce((SELECT max(u.sensitivity) FROM units u WHERE u.document_id = documents.id), 0));
+         UPDATE units SET sensitivity = max(sensitivity,
+             (SELECT d.sensitivity FROM documents d WHERE d.id = units.document_id))
+           WHERE document_id IS NOT NULL;
+         UPDATE entities SET sensitivity = max(sensitivity,
+             coalesce((SELECT max(d.sensitivity) FROM documents d
+                       WHERE d.entity_id = entities.id AND d.kind <> 'gerada'), 0));",
+    )?;
+    // a fact as its own words (what is not a link: a link's words are names, classified as its ends below)
+    let facts: Vec<(String, String, i64)> = conn
+        .prepare("SELECT id, text, sensitivity FROM assertions WHERE kind <> 'link'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (id, text, level) in facts {
+        let new = level.max(detect(&text));
+        if new > level {
+            conn.execute(
+                "UPDATE assertions SET sensitivity = ?2 WHERE id = ?1",
+                params![id, new],
+            )?;
+        }
+    }
+    // an entity as its own face (its name, kind and aliases are shown with it), and, when no note stands for it, as
+    // the first fact about it (the one that made it)
+    let entities: Vec<(String, String, String, i64)> = conn
+        .prepare("SELECT id, name, kind, sensitivity FROM entities")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    let mut aliases = conn.prepare("SELECT alias FROM aliases WHERE entity_id = ?1")?;
+    for (id, name, kind, level) in entities {
+        let mut new = level.max(detect(&name)).max(detect(&kind));
+        for a in aliases.query_map([&id], |r| r.get::<_, String>(0))? {
+            new = new.max(detect(&a?));
+        }
+        let made_by: Option<i64> = conn
+            .query_row(
+                "SELECT a.sensitivity FROM assertions a WHERE a.subject_id = ?1 AND a.kind <> 'link'
+                   AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.entity_id = ?1 AND d.kind <> 'gerada')
+                 ORDER BY a.recorded_ns, a.id LIMIT 1",
+                [&id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        new = new.max(made_by.unwrap_or(0));
+        if new > level {
+            conn.execute(
+                "UPDATE entities SET sensitivity = ?2 WHERE id = ?1",
+                params![id, new],
+            )?;
+        }
+    }
+    // a fact never more open than whom it is about; a link as both of its ends
+    conn.execute_batch(
+        "UPDATE assertions SET sensitivity = max(sensitivity,
+             coalesce((SELECT e.sensitivity FROM entities e WHERE e.id = assertions.subject_id), 0))
+           WHERE kind <> 'link';
+         UPDATE assertions SET sensitivity = max(sensitivity,
+             coalesce((SELECT e.sensitivity FROM entities e WHERE e.id = assertions.object_id), 0),
+             coalesce((SELECT e.sensitivity FROM entities e WHERE e.id = assertions.subject_id), 0))
+           WHERE kind = 'link';",
+    )?;
+    Ok(())
+}
+
+/// The note files' hashes the earlier versions kept plain, keyed (`Store::file_key`): once, when a database is first
+/// opened with the key (`meta.file_hashes_keyed`).
+fn key_file_hashes(conn: &Connection) -> Result<()> {
+    for (table, key, column) in [
+        ("documents", "id", "sha256"),
+        ("blocks", "id", "sha256"),
+        ("evidence", "id", "source_sha256"),
+    ] {
+        let rows: Vec<(rusqlite::types::Value, String)> = conn
+            .prepare(&format!(
+                "SELECT {key}, {column} FROM {table} WHERE {column} <> ''"
+            ))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        for (k, sha) in rows {
+            conn.execute(
+                &format!("UPDATE {table} SET {column} = ?2 WHERE {key} = ?1"),
+                params![k, file_key_in(conn, &sha)?],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Every text the store keeps, cleaned again by this version's cleaner (`know_core::privacy::CLEANER`, once per
+/// version: `meta.cleaned_with`). A secret an earlier cleaner left (`senha::…` with no blank after the `::`, a field it
+/// took for code) comes out of what is stored, not only of what is written from now on: a note that did not change is
+/// not read again. Each text as it is stored ([`clean_in`]; a property's value with its key, a review's detail text by
+/// text); a quote and an excerpt with their hashes, an alias with its folded form, and the names searched written again
+/// from the cleaned ones.
+fn reclean_stored_texts(conn: &Connection) -> Result<()> {
+    const TEXTS: &[(&str, &str)] = &[
+        ("units", "title"),
+        ("units", "body"),
+        ("assertions", "text"),
+        ("assertions", "object_value"),
+        ("entities", "name"),
+        ("entities", "kind"),
+        ("links", "raw"),
+        ("links", "display"),
+        ("tags", "tag"),
+        ("tags", "tag_norm"),
+        ("blocks", "block_ref"),
+        ("blocks", "heading_path"),
+        ("properties", "key"),
+        ("evidence", "source_ref"),
+        ("quarantine", "source_ref"),
+        ("reviews", "ref"),
+    ];
+    let rows = |sql: &str| -> Result<Vec<(i64, String, String)>> {
+        Ok(conn
+            .prepare(sql)?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    for (table, col) in TEXTS {
+        for (rowid, v, _) in rows(&format!(
+            "SELECT rowid, {col}, '' FROM {table} WHERE {col} IS NOT NULL"
+        ))? {
+            let c = clean_in(conn, &v)?;
+            if c != v {
+                conn.execute(
+                    &format!("UPDATE OR REPLACE {table} SET {col} = ?2 WHERE rowid = ?1"),
+                    params![rowid, c],
+                )?;
+            }
+        }
+    }
+    for (rowid, key, v) in rows("SELECT rowid, key, value_json FROM properties")? {
+        let c = clean_property_value_in(conn, &key, &v)?;
+        if c != v {
+            conn.execute(
+                "UPDATE properties SET value_json = ?2 WHERE rowid = ?1",
+                params![rowid, c],
+            )?;
+        }
+    }
+    for (rowid, d, _) in rows("SELECT rowid, detail_json, '' FROM reviews")? {
+        let c = clean_json_in(conn, &d)?;
+        if c != d {
+            conn.execute(
+                "UPDATE reviews SET detail_json = ?2 WHERE rowid = ?1",
+                params![rowid, c],
+            )?;
+        }
+    }
+    for (rowid, q, _) in rows("SELECT rowid, quote, '' FROM evidence")? {
+        let c = know_core::evidence::clip_quote(&clean_in(conn, &q)?);
+        if c != q {
+            conn.execute(
+                "UPDATE evidence SET quote = ?2, quote_sha256 = ?3 WHERE rowid = ?1",
+                params![rowid, c, know_core::sha256_hex(c.as_bytes())],
+            )?;
+        }
+    }
+    for (rowid, x, _) in rows("SELECT rowid, excerpt, '' FROM quarantine")? {
+        let c = clean_in(conn, &x)?;
+        if c != x {
+            conn.execute(
+                "UPDATE quarantine SET excerpt = ?2, excerpt_sha256 = ?3 WHERE rowid = ?1",
+                params![rowid, c, know_core::sha256_hex(c.as_bytes())],
+            )?;
+        }
+    }
+    for (rowid, al, _) in rows("SELECT rowid, alias, '' FROM aliases")? {
+        let c = clean_in(conn, &al)?;
+        if c != al {
+            conn.execute(
+                "UPDATE OR REPLACE aliases SET alias = ?2, norm = ?3 WHERE rowid = ?1",
+                params![rowid, c, know_core::fold(&c)],
+            )?;
+        }
+    }
+    // the names searched, as `upsert_entity` writes them: the name, then each alias
+    conn.execute(
+        "UPDATE entity_names SET names = (SELECT e.name || coalesce((SELECT group_concat(' | ' || a.alias, '')
+            FROM aliases a WHERE a.entity_id = e.id), '') FROM entities e WHERE e.id = entity_names.entity_id)
+         WHERE entity_id IN (SELECT id FROM entities)",
+        [],
+    )?;
+    Ok(())
+}
+
+/// What the earlier versions kept, and this one cleans, taken out once (`meta.earlier_versions_swept`):
+/// - a merge base kept what the engine wrote raw, after a merge the merged file (her lines and a secret she typed in
+///   it, its check line a plain hash of that body), with its plain hash as "what was written"; and the lines of facts
+///   forgotten since (each line's id leaves a key, as a forget now does: the next merge takes the line out of the file
+///   too). Each base is now the engine's own text (`forget::engine_text_of`), keyed: taken as the engine's, her lines
+///   would be overwritten by the next export and deleted with the file when she forgets the entity;
+/// - a fusion proposal or a person-edit request kept the line of a fact no longer there;
+/// - a link fact's evidence kept the quote of a paragraph forgotten with `forget unit:N` (an earlier forget did not
+///   follow quotes): a quote of a forgotten text goes, and so does a clipped quote no excerpt has any more;
+/// - a mirror she had edited (or renamed), of an entity forgotten since, was read again by the next sync as a note of
+///   its own (its name, its heading, her lines) in every agent's reach: only she sees it now;
+/// - the line of a fact forgotten while its mirror was open stayed indexed (only the fact went): a claim line of a
+///   mirror whose fact is gone goes, and its id leaves a key;
+/// - a merge base kept a paragraph forgotten since, and a forgotten paragraph's links, tags and block stayed;
+/// - a mirror's `kalango-hash` (a plain hash of the body she may have typed a secret into), a property's name with a
+///   secret in it and a property's value with a secret its key marks (`senha: …`, cleaned alone) were kept as typed, and the vault's settings kept the notes open in Obsidian (a forgotten one too)
+///   and a secret in a property's name (Obsidian's `types.json`).
+fn sweep_earlier_versions(conn: &Connection) -> Result<()> {
+    let live: HashSet<String> = conn
+        .prepare("SELECT id FROM assertions")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .map(|a| a.map(|a| forget::claim_id(&a)))
+        .collect::<std::result::Result<_, _>>()?;
+    let now = now_ns();
+    let tomb = |kind: &str, key: &str| -> Result<()> {
+        conn.execute(
+            "INSERT OR IGNORE INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, ?2, ?3)",
+            params![tombstone_key(conn, kind, key)?, kind, now],
+        )?;
+        Ok(())
+    };
+    // (only she sees it from now on: the mirror is hers, but its name and heading are of an entity she forgot. Which
+    // entity a mirror shows is its `kalango-id`, whatever the file is named)
+    let mirrors: Vec<i64> = conn
+        .prepare(
+            "SELECT d.id FROM documents d JOIN properties p ON p.document_id = d.id AND p.key = 'kalango-id'
+             WHERE d.kind = 'gerada' AND d.writer = 'agente:kalango-mind'
+               AND NOT EXISTS (SELECT 1 FROM entities e
+                               WHERE e.id = CASE WHEN json_valid(p.value_json) THEN json_extract(p.value_json, '$') END)",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for id in mirrors {
+        conn.execute("UPDATE documents SET sensitivity = 2 WHERE id = ?1", [id])?;
+        conn.execute(
+            "UPDATE units SET sensitivity = 2 WHERE document_id = ?1",
+            [id],
+        )?;
+    }
+    let mut gone: Vec<NodeRef> = Vec::new();
+    let lines: Vec<(i64, String)> = conn
+        .prepare(
+            "SELECT u.id, u.block_ref FROM units u JOIN documents d ON d.id = u.document_id
+             WHERE d.kind = 'gerada' AND d.writer = 'agente:kalango-mind' AND u.block_ref LIKE 'c-%'",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (id, claim) in lines {
+        if !live.contains(&claim) {
+            tomb("claim", &claim)?;
+            gone.push(NodeRef::Unit(id));
+        }
+    }
+    if !gone.is_empty() {
+        forget::cascade(conn, &gone, false, &[])?;
+    }
+    let orphans: Vec<(i64, i64, i64)> = conn
+        .prepare(
+            "SELECT b.document_id, b.span_start, b.span_end FROM blocks b
+             WHERE b.kind NOT IN ('cabecalho', 'comentario')
+               AND NOT EXISTS (SELECT 1 FROM units u WHERE u.document_id = b.document_id AND u.span_start = b.span_start)
+               AND NOT EXISTS (SELECT 1 FROM units u WHERE u.document_id = b.document_id AND u.span_start IS NULL
+                               AND u.body <> '')",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (doc, start, end) in orphans {
+        forget::drop_parse_of(conn, doc, start, end)?;
+    }
+    conn.execute("DELETE FROM properties WHERE key = ?1", [GENERATED_HASH])?;
+    // a property's value an earlier version cleaned alone (`senha: gatinhoazul2024` kept the secret), cleaned as this
+    // one keeps it, with its key (as it was stored: before the names below); an unchanged note is not read again
+    let values: Vec<(i64, String, String)> = conn
+        .prepare("SELECT rowid, key, value_json FROM properties")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (row, key, value) in values {
+        let clean = clean_property_value_in(conn, &key, &value)?;
+        if clean != value {
+            conn.execute(
+                "UPDATE properties SET value_json = ?2 WHERE rowid = ?1",
+                params![row, clean],
+            )?;
+        }
+    }
+    let keys: Vec<String> = conn
+        .prepare("SELECT DISTINCT key FROM properties")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for key in keys {
+        let (clean, n) = know_core::privacy::clean_for_storage(&key);
+        if n > 0 {
+            conn.execute(
+                "UPDATE properties SET key = ?2 WHERE key = ?1",
+                params![key, clean],
+            )?;
+        }
+    }
+    conn.execute(
+        "UPDATE vaults SET config_json = json_remove(config_json, '$.open_files') WHERE json_valid(config_json)",
+        [],
+    )?;
+    let settings: Vec<(i64, String)> = conn
+        .prepare("SELECT id, config_json FROM vaults")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (vault, json) in settings {
+        let (clean, n) = know_core::privacy::clean_for_storage(&json);
+        if n > 0 {
+            conn.execute(
+                "UPDATE vaults SET config_json = ?2 WHERE id = ?1",
+                params![vault, clean],
+            )?;
+        }
+    }
+    let bases: Vec<(i64, String, Vec<u8>)> = conn
+        .prepare("SELECT vault_id, path, base_blob FROM vault_writes")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (vault, path, blob) in bases {
+        let text = zstd::decode_all(&blob[..])
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        let mut kept = String::with_capacity(text.len());
+        for line in without_forgotten(conn, &know_core::privacy::clean_for_storage(&text).0)?
+            .split_inclusive('\n')
+        {
+            match forget::claim_of_line(line) {
+                Some(id) if !live.contains(id) => {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, 'claim', ?2)",
+                        params![tombstone_key(conn, "claim", id)?, now],
+                    )?;
+                }
+                _ => kept.push_str(line),
+            }
+        }
+        // (the engine's own text: what an earlier version kept after a merge was the merged file, her lines in it, and
+        // what it wrote as that file's plain hash; neither is the engine's)
+        let own = forget::engine_text_of(&kept);
+        conn.execute(
+            "UPDATE vault_writes SET base_sha256 = ?3, base_blob = ?4 WHERE vault_id = ?1 AND path = ?2",
+            params![
+                vault,
+                path,
+                file_key_in(conn, &know_core::sha256_hex(own.as_bytes()))?,
+                zstd::encode_all(own.as_bytes(), 3)?
+            ],
+        )?;
+    }
+    let reviews: Vec<(String, String)> = conn
+        .prepare("SELECT id, detail_json FROM reviews WHERE ref LIKE 'doc:%'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (id, detail) in reviews {
+        if forget::claims_named(&detail)
+            .iter()
+            .any(|c| !live.contains(*c))
+        {
+            conn.execute("DELETE FROM reviews WHERE id = ?1", [id])?;
+        }
+    }
+    let evidence: Vec<(String, String, String)> = conn
+        .prepare("SELECT e.id, e.quote, a.kind FROM evidence e JOIN assertions a ON a.id = e.assertion_id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    let clipped = know_core::evidence::MAX_QUOTE_CHARS;
+    let excerpts: HashSet<String> = if evidence
+        .iter()
+        .any(|(_, q, k)| k == "link" && q.chars().count() == clipped)
+    {
+        conn.prepare("SELECT body FROM units")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .map(|b| b.map(|b| know_core::evidence::clip_quote(&b)))
+            .collect::<std::result::Result<_, _>>()?
+    } else {
+        HashSet::new()
+    };
+    let mut gone: Vec<NodeRef> = Vec::new();
+    for (id, quote, kind) in evidence {
+        let orphan =
+            kind == "link" && quote.chars().count() == clipped && !excerpts.contains(&quote);
+        if orphan || (!quote.trim().is_empty() && text_forgotten_in(conn, &quote)?) {
+            gone.push(NodeRef::Evidence(id));
+        }
+    }
+    if !gone.is_empty() {
+        forget::cascade(conn, &gone, false, &[])?;
+    }
+    Ok(())
+}
+
+/// `text` without its paragraphs (between blank lines) and lines whose text was forgotten ([`text_forgotten_in`]).
+fn without_forgotten(conn: &Connection, text: &str) -> Result<String> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].trim().is_empty() {
+            out.push_str(lines[i]);
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < lines.len() && !lines[j].trim().is_empty() {
+            j += 1;
+        }
+        if text_forgotten_in(conn, lines[i..j].concat().trim())? {
+            // (and the blank line after it)
+            if j < lines.len() {
+                j += 1;
+            }
+        } else {
+            for l in &lines[i..j] {
+                if j - i == 1 || !text_forgotten_in(conn, l.trim())? {
+                    out.push_str(l);
+                }
+            }
+        }
+        i = j;
+    }
+    Ok(out)
+}
+
+/// A text as a tombstone keeps it: as it was stored (secrets taken out, `clean_for_storage`) and folded. What forgetting
+/// tombstones is the stored text; what a check is given is often the raw one (a note's paragraph, a Memória entry),
+/// which with a secret in it would never match.
+pub(crate) fn stored_form(text: &str) -> String {
+    know_core::norm(&know_core::privacy::clean_for_storage(text).0)
+}
+
+/// Every form a cleaner of this or an earlier version may have stored `text` in, as a tombstone keeps it
+/// ([`stored_form`]), this version's first. An earlier cleaner missed some of what this one takes out (a key with no
+/// blank after it, a field in brackets): what it stored, and what forgetting keyed then, is the text with only some of
+/// this cleaner's cuts made, the raw text among them. Forgetting keys only the stored text (the raw one is never kept),
+/// so a check given a text (a note's paragraph, a proposal) looks each of them up: what she forgot before an upgrade of
+/// the cleaner stays forgotten after it. Up to [`COMBINED_CUTS`] cuts are combined every way; past that, the text with
+/// none, with all, and with all but one. (An earlier cleaner that cut a span this one cuts differently is not found.)
+pub(crate) fn stored_forms(text: &str) -> Vec<String> {
+    use know_core::privacy::MARK;
+    let cleaned = know_core::privacy::clean_for_storage(text).0;
+    let mut forms = vec![know_core::norm(&cleaned)];
+    let mut add = |f: String| {
+        if !forms.contains(&f) {
+            forms.push(f);
+        }
+    };
+    if cleaned == text {
+        return forms;
+    }
+    // what this cleaner took out, in order: the text is the cleaned one's pieces with one cut between each two
+    let pieces: Vec<&str> = cleaned.split(MARK).collect();
+    let mut cuts: Vec<&str> = Vec::new();
+    let mut at = pieces[0].len();
+    let mut aligned = text.starts_with(pieces[0]);
+    for (i, p) in pieces.iter().enumerate().skip(1) {
+        if !aligned {
+            break;
+        }
+        let found = if i + 1 == pieces.len() {
+            // (the last piece ends the text)
+            (text.ends_with(p) && text.len() - p.len() >= at).then(|| text.len() - p.len())
+        } else {
+            text[at..].find(p).map(|k| at + k)
+        };
+        match found {
+            Some(k) => {
+                cuts.push(&text[at..k]);
+                at = k + p.len();
+            }
+            None => aligned = false,
+        }
+    }
+    if !aligned {
+        // (a cleaner that did more than cut: the raw text, as an earlier one that missed it all stored it)
+        add(know_core::norm(text));
+        return forms;
+    }
+    let n = cuts.len();
+    let made: Vec<Vec<bool>> = if n <= COMBINED_CUTS {
+        (0..1u32 << n)
+            .map(|m| (0..n).map(|i| m >> i & 1 == 1).collect())
+            .collect()
+    } else {
+        std::iter::once(vec![false; n])
+            .chain((0..n).map(|skip| (0..n).map(|i| i != skip).collect()))
+            .collect()
+    };
+    for made in made {
+        let mut f = pieces[0].to_owned();
+        for i in 0..n {
+            f.push_str(if made[i] { MARK } else { cuts[i] });
+            f.push_str(pieces[i + 1]);
+        }
+        add(know_core::norm(&f));
+    }
+    forms
+}
+
+/// How many of this cleaner's cuts in one text [`stored_forms`] combines every way (2^6 forms at most).
+const COMBINED_CUTS: usize = 6;
+
 pub(crate) fn tombstone_key(conn: &Connection, kind: &str, key: &str) -> Result<String> {
     let k: Vec<u8> = conn
         .prepare_cached("SELECT k FROM temp.kalango_tomb_key")?
@@ -748,6 +1688,18 @@ pub struct Tx<'a> {
 }
 
 impl Tx<'_> {
+    /// What others see of an entity, if it exists: its name, its kind and its sensitivity level.
+    pub fn entity_face(&self, id: &str) -> Result<Option<(String, String, i64)>> {
+        Ok(self
+            .query_conn()
+            .query_row(
+                "SELECT name, kind, sensitivity FROM entities WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?)
+    }
+
     fn conn(&self) -> &Connection {
         self.t
     }
@@ -758,15 +1710,12 @@ impl Tx<'_> {
 
     /// Secret redaction at the single choke point of every text column.
     fn clean(&self, s: &str) -> Result<String> {
-        let (out, n) = clean_for_storage(s);
-        if n > 0 {
-            self.conn().execute(
-                "INSERT INTO meta(key, value) VALUES ('secrets_discarded', ?1)
-                 ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + ?1 AS TEXT)",
-                [n.to_string()],
-            )?;
-        }
-        Ok(out)
+        clean_in(self.conn(), s)
+    }
+
+    /// A property's value as kept ([`clean_property_value_in`]).
+    fn clean_property_value(&self, key: &str, value_json: &str) -> Result<String> {
+        clean_property_value_in(self.conn(), key, value_json)
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
@@ -822,9 +1771,26 @@ impl Tx<'_> {
         if know_core::privacy::redact_secrets(&d.path).is_some() {
             return Err(StoreError::Refused("the file name holds a secret".into()));
         }
+        // the excerpts she released from the note's quarantine stay hers when the note is read again: they follow it
+        // to its new version (and go when it is forgotten)
+        let mut released: Vec<String> = Vec::new();
         if let Some(old) = self.document_id(d.vault_id, &d.path)? {
+            released = self
+                .conn()
+                .prepare(
+                    "SELECT child_id FROM derivations
+                     WHERE child_kind = 'unit' AND parent_kind = 'document' AND parent_id = ?1",
+                )?
+                .query_map([old.to_string()], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?;
+            self.conn().execute(
+                "DELETE FROM derivations WHERE child_kind = 'unit' AND parent_kind = 'document' AND parent_id = ?1",
+                [old.to_string()],
+            )?;
             forget::cascade(self.conn(), &[NodeRef::Document(old)], false, &[])?;
         }
+        // (the file's hash keyed: `Store::file_key`)
+        let sha = file_key_in(self.conn(), &d.sha256)?;
         self.conn().execute(
             "INSERT INTO documents(vault_id, path, path_norm, inode, size, mtime_ns, sha256, line_ending, bom,
                 final_newline, frontmatter_state, kind, provenance, writer, taint, scope, sensitivity, flags_json)
@@ -836,7 +1802,7 @@ impl Tx<'_> {
                 d.inode as i64,
                 d.size as i64,
                 d.mtime_ns,
-                d.sha256,
+                sha,
                 d.line_ending,
                 d.bom,
                 d.final_newline,
@@ -851,21 +1817,48 @@ impl Tx<'_> {
             ],
         )?;
         let id = self.conn().last_insert_rowid();
+        for u in &released {
+            self.conn().execute(
+                "INSERT OR IGNORE INTO derivations(child_kind, child_id, parent_kind, parent_id)
+                 VALUES ('unit', ?1, 'document', ?2)",
+                params![u, id.to_string()],
+            )?;
+        }
         for p in &d.properties {
+            // (the engine's check of a note it wrote, `kalango-hash`, is read from the file itself: never stored. It is
+            // the plain SHA-256 of the body as the file has it, her edits of a merged mirror included, so stored it would
+            // test a guess of a secret she typed, that every stored text has taken out)
+            if p.key == GENERATED_HASH {
+                continue;
+            }
             self.conn().execute(
                 "INSERT INTO properties(document_id, key, ord, type, value_json, span_start, span_end)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id, p.key, p.ord as i64, p.ptype, self.clean(&p.value_json)?, p.span.0 as i64, p.span.1 as i64],
+                params![id, self.clean(&p.key)?, p.ord as i64, p.ptype, self.clean_property_value(&p.key, &p.value_json)?, p.span.0 as i64, p.span.1 as i64],
             )?;
         }
-        for b in &d.blocks {
+        // the paragraphs she forgot are not indexed again, nor is what the parse found in them (a link, a tag, a block)
+        let mut forgotten: Vec<(usize, usize)> = Vec::new();
+        for u in &d.units {
+            if let Some(span) = u.span {
+                if !u.body.trim().is_empty() && forgotten_as(self.conn(), &["unit"], &u.body)? {
+                    forgotten.push(span);
+                }
+            }
+        }
+        let in_forgotten = |s: usize, e: usize| forgotten.iter().any(|f| f.0 <= s && e <= f.1);
+        for b in d
+            .blocks
+            .iter()
+            .filter(|b| !in_forgotten(b.span.0, b.span.1))
+        {
             self.conn().execute(
                 "INSERT INTO blocks(document_id, block_ref, heading_path, kind, span_start, span_end, sha256)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id, self.clean_opt(&b.block_ref)?, self.clean(&b.heading_path)?, b.kind, b.span.0 as i64, b.span.1 as i64, b.sha256],
+                params![id, self.clean_opt(&b.block_ref)?, self.clean(&b.heading_path)?, b.kind, b.span.0 as i64, b.span.1 as i64, file_key_in(self.conn(), &b.sha256)?],
             )?;
         }
-        for l in &d.links {
+        for l in d.links.iter().filter(|l| !in_forgotten(l.span.0, l.span.1)) {
             self.conn().execute(
                 "INSERT INTO links(from_document, raw, kind, target_path, heading, block_ref, display, state,
                     span_start, span_end) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -883,7 +1876,11 @@ impl Tx<'_> {
                 ],
             )?;
         }
-        for t in &d.tags {
+        for t in d
+            .tags
+            .iter()
+            .filter(|t| !t.span_start.is_some_and(|s| in_forgotten(s, s)))
+        {
             self.conn().execute(
                 "INSERT INTO tags(document_id, tag, tag_norm, source, span_start) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![id, self.clean(&t.tag)?, self.clean(&t.tag_norm)?, t.source, t.span_start.map(|x| x as i64)],
@@ -892,7 +1889,7 @@ impl Tx<'_> {
         let now = now_ns();
         for u in &d.units {
             // what the person forgot is not indexed again, even when a copy is still in the vault
-            if self.is_tombstoned("unit", &know_core::norm(&u.body))? && !u.body.trim().is_empty() {
+            if forgotten_as(self.conn(), &["unit"], &u.body)? && !u.body.trim().is_empty() {
                 continue;
             }
             self.conn().execute(
@@ -915,11 +1912,11 @@ impl Tx<'_> {
             )?;
         }
         for q in &d.quarantine {
-            let ex = self.clean(&q.excerpt)?;
-            // an excerpt the person forgot is not kept again
-            if self.is_tombstoned("quarantine", &know_core::norm(&ex))? {
+            // an excerpt the person forgot is not kept again (in any form a cleaner stored it: `stored_forms`)
+            if forgotten_as(self.conn(), &["quarantine"], &q.excerpt)? {
                 continue;
             }
+            let ex = self.clean(&q.excerpt)?;
             self.conn().execute(
                 "INSERT INTO quarantine(id, document_id, source_ref, reason, excerpt_sha256, excerpt, created_ns)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -970,16 +1967,22 @@ impl Tx<'_> {
         Ok(())
     }
 
-    /// Creates or updates an entity (stable `id`), its aliases and its name index.
+    /// Creates or updates an entity (stable `id`), its aliases and its name index. One that exists never becomes
+    /// more open: its scope only narrows ([`know_core::Scope::narrower`]), its sensitivity and taint only grow.
     pub fn upsert_entity(&self, id: &str, e: &NewEntity) -> Result<()> {
         let now = now_ns();
         let name = self.clean(&e.name)?;
         self.conn().execute(
-            "INSERT INTO entities(id, kind, name, scope, sensitivity, taint, prov_rank, created_ns, updated_ns)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
-             ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, scope = excluded.scope,
-                sensitivity = max(sensitivity, excluded.sensitivity), taint = taint | excluded.taint,
-                prov_rank = max(prov_rank, excluded.prov_rank), updated_ns = excluded.updated_ns",
+            &format!(
+                "INSERT INTO entities(id, kind, name, scope, sensitivity, taint, prov_rank, created_ns, updated_ns)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+                 ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name,
+                    scope = CASE WHEN {new} < {old} THEN excluded.scope ELSE scope END,
+                    sensitivity = max(sensitivity, excluded.sensitivity), taint = taint | excluded.taint,
+                    prov_rank = max(prov_rank, excluded.prov_rank), updated_ns = excluded.updated_ns",
+                new = scope_openness_sql("excluded.scope"),
+                old = scope_openness_sql("scope"),
+            ),
             params![
                 id,
                 self.clean(&e.kind)?,
@@ -1008,6 +2011,144 @@ impl Tx<'_> {
                  ON CONFLICT(entity_id) DO UPDATE SET names = excluded.names WHERE names <> excluded.names",
             )?
             .execute(params![id, names.join(" | ")])?;
+        Ok(())
+    }
+
+    /// How open a new fact about `entity` may be at most: the entity's scope when it is narrower than `scope`, its
+    /// sensitivity when higher than `sensitivity` (a fact about someone kept apart is kept apart too). As given when
+    /// the entity is not there.
+    pub fn bounded_by_entity(
+        &self,
+        entity: &str,
+        scope: &know_core::Scope,
+        sensitivity: Sensitivity,
+    ) -> Result<(know_core::Scope, Sensitivity)> {
+        let row: Option<(String, i64)> = self
+            .conn()
+            .query_row(
+                "SELECT scope, sensitivity FROM entities WHERE id = ?1",
+                [entity],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            Some((s, level)) => (
+                match s.parse::<know_core::Scope>() {
+                    Ok(there) => scope.narrower(&there),
+                    // (a scope this build does not know: the narrowest)
+                    Err(()) => know_core::Scope::Pending,
+                },
+                sensitivity.max(Sensitivity::from_level(level).unwrap_or(Sensitivity::Sensitive)),
+            ),
+            None => (scope.clone(), sensitivity),
+        })
+    }
+
+    /// An agent's proposal that is not kept (it matches what the person forgot or turned down): only a review in
+    /// her queue, with no text, that she dismisses (`agente_descartada`). To the agent it is like any proposal: an
+    /// assertion-shaped id, counted in its limit and answered as a repeat until she reviews it. `(id, review)`.
+    pub fn add_discarded_proposal(&self, agent: &str, key: &str) -> Result<(String, String)> {
+        let id = know_core::ids::new_id("asr");
+        let review = self.add_review(
+            "fato",
+            &id,
+            &serde_json::json!({ "motivo": "agente_descartada", "agente": agent, "chave": key }),
+        )?;
+        Ok((id, review))
+    }
+
+    /// Creates the entity only when `id` is not there: one that exists (the person's) is never changed by it.
+    /// Whether it was created.
+    pub fn insert_entity_if_absent(&self, id: &str, e: &NewEntity) -> Result<bool> {
+        let there: bool = self.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM entities WHERE id = ?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        if there {
+            return Ok(false);
+        }
+        self.upsert_entity(id, e)?;
+        Ok(true)
+    }
+
+    /// An agent's proposal the person is confirming (`confirmar`): out of [`know_core::Scope::Pending`] into `e.scope`, about
+    /// `entity` (created when absent, never changed when there), and the pending stand-in it was about removed when
+    /// nothing else refers to it.
+    pub fn promote_proposal(&self, assertion: &str, entity: &str, e: &NewEntity) -> Result<()> {
+        let pending = know_core::Scope::Pending.to_string();
+        let (subject, scope, text, own_level): (String, String, String, i64) = self
+            .conn()
+            .query_row(
+                "SELECT subject_id, scope, text, sensitivity FROM assertions WHERE id = ?1",
+                [assertion],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?
+            .ok_or_else(|| StoreError::NotFound(assertion.to_owned()))?;
+        if scope != pending {
+            return Err(StoreError::Refused(format!(
+                "{assertion} is not a pending proposal"
+            )));
+        }
+        // a name the person forgot never comes back through a proposal confirmed later, nor do words she forgot
+        if self.name_forgotten(&e.name)? {
+            return Err(StoreError::Refused(format!(
+                "{assertion} is about a name the person forgot"
+            )));
+        }
+        if self.text_forgotten(&text)? {
+            return Err(StoreError::Refused(format!(
+                "{assertion} says what the person forgot"
+            )));
+        }
+        // a person's entity made by this confirmation is as hidden as the fact that makes it: one an agent may not
+        // see would otherwise tell it, by its name alone, that a hidden fact about someone exists
+        let mut made = e.clone();
+        made.sensitivity = made
+            .sensitivity
+            .max(Sensitivity::from_level(own_level).unwrap_or(Sensitivity::Sensitive));
+        self.insert_entity_if_absent(entity, &made)?;
+        // (never more open than the person's entity it now is about)
+        let (scope, level) = self.bounded_by_entity(entity, &e.scope, Sensitivity::Common)?;
+        self.conn().execute(
+            "UPDATE assertions SET subject_id = ?2, scope = ?3, sensitivity = max(sensitivity, ?4) WHERE id = ?1",
+            params![assertion, entity, scope.to_string(), level.level()],
+        )?;
+        self.conn().execute(
+            "DELETE FROM entities WHERE id = ?1 AND scope = ?2
+               AND NOT EXISTS (SELECT 1 FROM assertions WHERE subject_id = ?1 OR object_id = ?1)",
+            params![subject, pending],
+        )?;
+        Ok(())
+    }
+
+    /// An agent's proposal the person turned down: its text and its stand-in go (nothing the agent wrote is kept);
+    /// its review keeps the decision, which stops the same proposal coming back. A confirmed one is left alone.
+    pub fn drop_rejected_proposal(&self, assertion: &str) -> Result<()> {
+        let pending = know_core::Scope::Pending.to_string();
+        let subject: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT subject_id FROM assertions WHERE id = ?1 AND scope = ?2",
+                params![assertion, pending],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(subject) = subject else {
+            return Ok(());
+        };
+        forget::cascade(
+            self.conn(),
+            &[NodeRef::Assertion(assertion.to_owned())],
+            false,
+            &[],
+        )?;
+        self.conn().execute(
+            "DELETE FROM entities WHERE id = ?1 AND scope = ?2
+               AND NOT EXISTS (SELECT 1 FROM assertions WHERE subject_id = ?1 OR object_id = ?1)",
+            params![subject, pending],
+        )?;
         Ok(())
     }
 
@@ -1099,7 +2240,7 @@ impl Tx<'_> {
                 self.clean(&e.source_ref)?,
                 quote,
                 know_core::sha256_hex(quote.as_bytes()),
-                e.source_sha256,
+                file_key_in(self.conn(), &e.source_sha256)?,
                 e.provenance.to_string(),
                 e.taint.bits() as i64,
                 e.captured_ns,
@@ -1210,7 +2351,24 @@ impl Tx<'_> {
         let id = know_core::ids::new_id("rev");
         self.conn().execute(
             "INSERT INTO reviews(id, kind, ref, detail_json, created_ns) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, kind, self.clean(reference)?, self.clean(&detail.to_string())?, now_ns()],
+            params![id, kind, self.clean(reference)?, clean_json_in(self.conn(), &detail.to_string())?, now_ns()],
+        )?;
+        Ok(id)
+    }
+
+    /// A review about the note at `path` of vault `vault_id` (`doc:<path>`, with the vault: another vault can hold a
+    /// note at the same path).
+    pub fn add_doc_review(
+        &self,
+        kind: &str,
+        vault_id: i64,
+        path: &str,
+        detail: &serde_json::Value,
+    ) -> Result<String> {
+        let id = self.add_review(kind, &format!("doc:{path}"), detail)?;
+        self.conn().execute(
+            "UPDATE reviews SET vault_id = ?2 WHERE id = ?1",
+            params![id, vault_id],
         )?;
         Ok(id)
     }
@@ -1227,8 +2385,8 @@ impl Tx<'_> {
     /// The engine no longer has a note at `path`: its write record and the reviews that name it go.
     pub fn drop_vault_write(&self, vault_id: i64, path: &str) -> Result<()> {
         self.conn().execute(
-            "DELETE FROM reviews WHERE ref = ?1",
-            [format!("doc:{path}")],
+            "DELETE FROM reviews WHERE ref = ?1 AND (vault_id IS NULL OR vault_id = ?2)",
+            params![format!("doc:{path}"), vault_id],
         )?;
         self.conn().execute(
             "DELETE FROM vault_writes WHERE vault_id = ?1 AND path = ?2",
@@ -1272,14 +2430,18 @@ impl Tx<'_> {
         Ok(id)
     }
 
-    /// Records what the engine wrote at `path` (the next three-way merge base).
+    /// Records what the engine wrote at `path` (the next three-way merge base). A merged mirror holds her text, and
+    /// with it maybe a secret she typed: the base keeps it with the secrets taken out, and the hash of what was
+    /// written keyed (`Store::file_key`), so neither keeps the secret nor tests a guess of it.
     pub fn record_vault_write(&self, vault_id: i64, path: &str, bytes: &[u8]) -> Result<()> {
-        let blob = zstd::encode_all(bytes, 3)?;
+        let text = know_core::privacy::clean_for_storage(&String::from_utf8_lossy(bytes)).0;
+        let blob = zstd::encode_all(text.as_bytes(), 3)?;
+        let sha = file_key_in(self.conn(), &know_core::sha256_hex(bytes))?;
         self.conn().execute(
             "INSERT INTO vault_writes(vault_id, path, base_sha256, base_blob, written_ns) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(vault_id, path) DO UPDATE SET base_sha256 = excluded.base_sha256,
                 base_blob = excluded.base_blob, written_ns = excluded.written_ns",
-            params![vault_id, path, know_core::sha256_hex(bytes), blob, now_ns()],
+            params![vault_id, path, sha, blob, now_ns()],
         )?;
         Ok(())
     }
@@ -1295,6 +2457,16 @@ impl Tx<'_> {
     /// Removes a document that disappeared from the vault (no tombstone: the person deleted the file).
     pub fn remove_document(&self, doc_id: i64) -> Result<forget::ForgetReport> {
         forget::cascade(self.conn(), &[NodeRef::Document(doc_id)], false, &[])
+    }
+
+    /// [`Store::name_forgotten`] inside the transaction.
+    pub fn name_forgotten(&self, name: &str) -> Result<bool> {
+        name_forgotten_in(self.conn(), name)
+    }
+
+    /// [`Store::text_forgotten`] inside the transaction.
+    pub fn text_forgotten(&self, text: &str) -> Result<bool> {
+        text_forgotten_in(self.conn(), text)
     }
 
     pub fn is_tombstoned(&self, kind: &str, key: &str) -> Result<bool> {

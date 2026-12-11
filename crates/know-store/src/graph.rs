@@ -611,7 +611,10 @@ mod tests {
                 "assertions_object"
             };
             assert!(p.contains(index), "{side}: {p}");
-            assert!(!p.contains("scope"), "{side}: {p}");
+            // (in by the end; the scope and the sensitivity may only narrow it, right after the end: the reach
+            // index of migration 9)
+            assert!(p.contains(&format!("({side}=?")), "{side}: {p}");
+            assert!(!p.contains("assertions_scope"), "{side}: {p}");
             // the edge filter adds conditions, never another way in (each alone too)
             let only = |predicates: usize, states: usize, floor: bool| EdgeFilter {
                 predicates: vec!["usa".into(); predicates],
@@ -628,6 +631,7 @@ mod tests {
                     f.predicates.len() + f.states.len() + usize::from(f.min_confidence.is_some());
                 let p = plan(&st, &edges_sql(side, 3, 1, &f.sql()), 3 + 1 + 1 + n);
                 assert!(p.contains(index), "{side}: {p}");
+                assert!(p.contains(&format!("({side}=?")), "{side}: {p}");
             }
         }
         // the list of scopes does use its own index, a jump per scope
