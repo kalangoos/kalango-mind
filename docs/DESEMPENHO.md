@@ -445,8 +445,10 @@ código antigo passava nela; por isso os tamanhos e o limite mudaram.)
 
 ## O que continua fora (e por quê)
 
-- **As unidades do serviço no pacote do KalangoOS** (`PATCH-KALANGOOS.md`, item 3): a lista protegida já foi
-  mesclada (#70 e #71, 27/11); as unidades do systemd ainda não estão no pacote, e o portão ainda não foi provado numa VM.
+- **Os limites da unidade na imagem do KalangoOS**: as unidades estão no pacote e o portão foi provado numa VM pelo #77
+  do KalangoOS (`b8b1de1`, 11/12; `PATCH-KALANGOOS.md`). Lá, o `IOWeight`, a classe de disco `idle` e o
+  `ManagedOOMMemoryPressure` não valem: o gerenciador de usuário não recebe o controlador `io` e a imagem não traz o
+  `systemd-oomd`. O escopo próprio do trabalho de fundo (seção 15 do `PLANO.md`) o serviço ainda não cria.
 - **Restaurar a versão da pessoa na janela entre a conferência e o `rename`** (§8): o observador existe, mas ligar
   um evento àquela janela de microssegundos não foi feito; os bytes lidos são devolvidos ao chamador para isso.
 - **Registro de escritas de agentes do `kalangod`** (procedência `vault:agent`): o tipo existe, a fonte não (depende
@@ -456,6 +458,6 @@ código antigo passava nela; por isso os tamanhos e o limite mudaram.)
   processo do mesmo usuário consegue trocar); lembrar cria item pendente e confirmar exige o código de uso único de
   `mind-confirm/`. A tela da pessoa que mostra o item e usa o código é da P6 (o app GTK); até lá o código é lido do
   arquivo. A caixa de areia que nega essa pasta aos agentes é o patch do `kalangod`, mesclado no KalangoOS em 27/11
-  (https://github.com/kalangoos/kalangoos/pull/70 e #71; falta a prova na VM, `DEFESA.md`).
+  (https://github.com/kalangoos/kalangoos/pull/70 e #71) e provado numa VM pelo #77 (`DEFESA.md`).
 - Os crates compartilhados `kalango-procedencia` e `kalango-privacidade`: o redator e as regras de ordens escondidas
   são cópias das regras do Train e do `kalango-agente` (ver NOTICE), a mudar para lá.

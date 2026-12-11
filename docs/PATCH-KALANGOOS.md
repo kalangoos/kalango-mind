@@ -22,7 +22,11 @@ O que segue aberto (seção 6.3 de lá):
   gerenciador de usuário não recebe o controlador `io` e a imagem não traz o `systemd-oomd`;
 - o Remote e o Audio não foram testados no novo ambiente da sessão (a VM só exercitou o Mind);
 - o `AppChooser` do portal do shell e o botão "Abrir o Kalango Mind" nas Configurações precisam de desenho antes do
-  código.
+  código;
+- três pendências do próprio Mind na imagem: "Ver o registro" não acha o log (na imagem o serviço sobe pelo soquete e
+  escreve no diário do systemd, e o app diz que ainda não há registro); "Salvar a exportação" pelo portal não foi
+  testado; e, ao subir, fica um aviso no diário do portal (o primeiro pedido de `Settings` chega antes de o shell
+  oferecer o backend).
 
 Um `/etc/kalango/kalangod.toml` antigo substitui a lista padrão: o `kalangod`
 acrescenta sempre `~/.local/share/kalango/mind` e `%t/kalango/mind-confirm` ao carregá-lo (com aviso no log); para tê-las no arquivo,

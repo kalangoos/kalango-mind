@@ -681,7 +681,9 @@ portal e o app abrem (`PATCH-KALANGOOS.md`). **Uma pendência**: conferir o corp
 (`OBSIDIAN.md`; `conferido_no_obsidian` segue `false`). **Aberto do lado do KalangoOS** (seção 6.3 do
 `ISO-CONTEUDO.md` de lá): a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp do `kalangod`); o
 peso de disco e o oomd da unidade não valem na imagem; o Remote e o Audio não foram testados no novo ambiente da
-sessão; o `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código.
+sessão; o `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. **Do próprio Mind
+na imagem**: "Ver o registro" não acha o log (o serviço escreve no diário do systemd); "Salvar a exportação" pelo
+portal não foi testado; e, ao subir, fica um aviso no diário do portal.
 
 ### P2 — Vetores, busca híbrida e ferramentas MCP
 `know-embed` (LFM2.5-Embedding no `llama-server --embeddings`, prefixos `query: `/`document: `, fila na GPU),
