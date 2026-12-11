@@ -884,6 +884,13 @@ Nenhuma entidade da pessoa é criada ou alterada. Só o `confirmar` da pessoa a 
 | `show qua-…` lia a quarentena inteira; as propostas de um agente e as de uma chave eram achadas sem índice: o tempo de um pedido do agente crescia com o que a pessoa guarda | `quarantine_held` busca pela chave; o esquema 9 indexa as propostas por agente e por chave e a quarentena pela origem e pela nota | `an_agents_requests_take_no_longer_the_more_the_person_holds` |
 | a linha de conferência de uma nota gerada (hex) às vezes tem uma sequência de dígitos que parece um cartão ou documento: a nota inteira virava sensível e saía do alcance de todo agente (uma vez em umas trinta exportações) | a linha de conferência, que nunca é guardada, não conta na sensibilidade da nota | `the_check_line_of_a_generated_note_never_makes_it_sensitive` |
 | o "sobre" de uma proposta longo demais, com caractere de controle ou começando com hífen era recusado sem teste | testado | `repeats_what_was_turned_down_and_a_full_queue` |
+| uma nota dela renomeada, apagada ou mudada levava o que os agentes disseram do nome dela (a ordem retida, as propostas à espera): a vaga do agente voltava sem ela agir, a repetição respondia como nova (dizia que a nota escondida mudou) e a proposta à espera sumia | o que os agentes disseram de um nome só vai quando ela esquece o nome (`walk` com `forgetting`) | `a_note_she_renamed_or_deleted_takes_nothing_the_agents_said` |
+| uma nota que a versão anterior indexou, sensível só por uma propriedade ou por uma seção, ficava escondida depois da atualização, mas os trechos dela continuavam ao alcance de todo agente | na atualização, cada trecho sobe ao nível da nota, como numa importação desta versão | `an_upgraded_note_hidden_by_a_property_or_a_section_hides_all_its_excerpts` |
+| o tempo de `central`, de `show` de uma entidade que o agente vê, da busca de nomes e de `propose --about` crescia com os fatos e as entidades que ele não vê (sensíveis, de outro agente): `propose` lia todo fato confirmado sobre o nome; `show` lia todo fato sobre a entidade | os fatos de uma entidade e os confirmados são achados no alcance da concessão (índices por entidade, escopo e sensibilidade; os nomes por escopo e sensibilidade) | `every_request_of_an_agent_takes_no_longer_the_more_it_may_not_see` |
+| uma proposta à espera que diz um nome esquecido (sobre outra pessoa) ficava, e confirmá-la trazia o nome de volta à memória central | esquecer um nome leva as propostas à espera que o dizem, palavra inteira; `confirmar` recusa um texto que diz um nome esquecido | `a_waiting_proposal_that_says_a_forgotten_name_goes_with_it`, `a_proposal_that_says_a_forgotten_name_is_never_confirmed` |
+| depois de esquecido o nome, uma proposta ou ordem nova de agente que o dizia no texto era guardada de novo (só o "sobre" era conferido) | toda sequência de até oito palavras do texto é conferida como um nome esquecido; o que diz um é descartado, com a resposta de uma proposta guardada; a Memória importada também | `a_forgotten_name_an_agent_says_later_is_never_kept` |
+| a chave que o agente deu a uma memória da Memória (ou o id dela) ficava como escrita em `memory_imports` e na origem da ordem retida | guardada com a chave do banco; as da versão anterior são chaveadas no lugar ao abrir | `an_imported_memorys_key_is_never_kept_as_written` |
+| o teste do hash da fonte que o agente não recebe usava um fato sem hash de fonte | o teste usa o fato de vínculo de uma nota | `a_notes_marks_and_hashes_never_tell_an_agent_what_it_may_not_read` |
 
 Limites:
 
@@ -893,6 +900,8 @@ Limites:
   como vinda de ferramenta (com taint, sem token), porque não sabe o que eles leram.
 - A busca `--any` (a do `kalangod`) deixa de fora palavras de menos de três letras e palavras vazias comuns; uma
   pergunta só delas ("o que é?") não busca nada (`a_question_of_only_common_words_searches_nothing`).
+- Um nome esquecido é procurado no texto de um agente em sequências de até oito palavras: um nome mais longo só é
+  achado pelo "sobre". Um nome esquecido que é também palavra comum ("Casa") descarta toda proposta que a diz.
 - Guardar uma proposta grava um pouco mais que descartá-la (a afirmação e a entidade provisória, além da revisão e da
   chave de confirmação, que os dois caminhos gravam). A diferença é de microssegundos numa transação que os dois
   fazem; pelo `kalangod`, cada pedido ainda passa por um processo auxiliar e pelo modelo, o que a esconde.

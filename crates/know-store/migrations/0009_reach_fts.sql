@@ -34,3 +34,11 @@ CREATE INDEX IF NOT EXISTS reviews_agent ON reviews(json_extract(detail_json, '$
 CREATE INDEX IF NOT EXISTS reviews_key ON reviews(json_extract(detail_json, '$.chave')) WHERE kind = 'fato';
 CREATE INDEX IF NOT EXISTS quarantine_source ON quarantine(source_ref);
 CREATE INDEX IF NOT EXISTS quarantine_document ON quarantine(document_id);
+
+-- (what an agent may ask about someone it sees, or of the confirmed facts, is found in the reach of its grant: the
+-- scope and the sensitivity come right after the entity, so the facts about it it may not see are never gone through)
+CREATE INDEX IF NOT EXISTS assertions_subject_reach ON assertions(subject_id, scope, sensitivity);
+CREATE INDEX IF NOT EXISTS assertions_object_reach ON assertions(object_id, scope, sensitivity);
+CREATE INDEX IF NOT EXISTS assertions_central ON assertions(scope, sensitivity, approved_ns)
+    WHERE status = 'confirmed' AND taint = 0 AND retracted_ns IS NULL AND superseded_by IS NULL;
+CREATE INDEX IF NOT EXISTS entities_reach ON entities(scope, sensitivity);

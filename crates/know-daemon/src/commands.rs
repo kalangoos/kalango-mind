@@ -1410,6 +1410,10 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 if st.text_forgotten(&text).map_err(err)? {
                     return Err(tr("Not confirmed: you forgot these words").into());
                 }
+                // (nor a name she forgot said in its words, about anyone)
+                if st.names_forgotten_in_text(&text).map_err(err)? {
+                    return Err(tr("Not confirmed: it is about a name you forgot").into());
+                }
             }
             st.tx(|tx| {
                 if let Some((entity, e)) = &promote {
@@ -1563,7 +1567,7 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                     .collect();
                 let folded = know_core::norm(&text);
                 known.extend(
-                    st.confirmed_about(&person_entity)
+                    st.confirmed_about(&person_entity, &f)
                         .map_err(err)?
                         .into_iter()
                         .filter(|(_, t)| know_core::norm(t) == folded)
@@ -1606,14 +1610,19 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                     &[("n", waiting.to_string())],
                 ));
             }
-            // (what the person forgot, in any of the forms forgetting leaves: `text_forgotten`, `name_forgotten`)
+            // (what the person forgot, in any of the forms forgetting leaves: `text_forgotten`, `name_forgotten`; and a
+            // name she forgot said in its words, about anyone: what forgetting a name takes of what agents said, nothing
+            // they say later keeps. Looked up whatever else decides, so the time never tells)
+            let names = st.names_forgotten_in_text(&excerpt).map_err(err)?;
             let discard = if ordered {
-                st.text_forgotten(&excerpt).map_err(err)?
+                names
+                    || st.text_forgotten(&excerpt).map_err(err)?
                     || st.text_forgotten(&text).map_err(err)?
                     // (the excerpt held keeps the name: a forgotten one is never stored again, even in the quarantine)
                     || (about != "pessoa" && st.name_forgotten(&about).map_err(err)?)
             } else {
-                st.text_forgotten(&text).map_err(err)?
+                names
+                    || st.text_forgotten(&text).map_err(err)?
                     || (about != "pessoa" && st.name_forgotten(&about).map_err(err)?)
                     || st
                         .proposals_by_key(&key)

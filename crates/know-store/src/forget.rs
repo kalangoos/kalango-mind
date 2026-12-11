@@ -76,21 +76,25 @@ fn ids(conn: &Connection, sql: &str, p: &dyn rusqlite::ToSql) -> Result<Vec<Stri
 
 /// The closure of what goes with `roots`.
 pub fn closure(conn: &Connection, roots: &[NodeRef]) -> Result<BTreeSet<NodeRef>> {
-    Ok(closure_with_quotes(conn, roots)?.0)
+    Ok(closure_with_quotes(conn, roots, true)?.0)
 }
 
 /// [`closure`], and the link facts in it that go only because every quote of theirs went (the paragraphs their link
 /// is in): the person forgot those words, not the link, so they leave no key of their own.
+///
+/// `forgetting`: the person forgets `roots` (not a note that left her vault, nor a copy made again): only then does
+/// what agents said about a name go with it.
 fn closure_with_quotes(
     conn: &Connection,
     roots: &[NodeRef],
+    forgetting: bool,
 ) -> Result<(BTreeSet<NodeRef>, BTreeSet<String>)> {
     let mut removed: BTreeSet<NodeRef> = roots.iter().cloned().collect();
     let mut queue: Vec<NodeRef> = roots.to_vec();
     let mut quoted: HashSet<i64> = HashSet::new();
     let mut unquoted_links: BTreeSet<String> = BTreeSet::new();
     loop {
-        walk(conn, &mut removed, &mut queue)?;
+        walk(conn, &mut removed, &mut queue, forgetting)?;
         // what the walk cannot see: the evidence that quotes an excerpt that goes (a link fact's quote is the
         // paragraph its link is in), then a link fact left with no quote at all
         let units: Vec<i64> = removed
@@ -189,6 +193,7 @@ fn walk(
     conn: &Connection,
     removed: &mut BTreeSet<NodeRef>,
     queue: &mut Vec<NodeRef>,
+    forgetting: bool,
 ) -> Result<()> {
     while let Some(n) = queue.pop() {
         let add = |c: NodeRef, removed: &mut BTreeSet<NodeRef>, queue: &mut Vec<NodeRef>| {
@@ -224,8 +229,10 @@ fn walk(
                     add(NodeRef::Assertion(a), removed, queue);
                 }
                 // the agents' proposals waiting about it (their stand-ins, `prop-…`, named like it or one of its
-                // aliases): forgetting a name takes what agents proposed about it
-                if !e.starts_with("prop-") {
+                // aliases): forgetting a name takes what agents proposed about it. Only when she forgets it: a note
+                // of hers that she renamed or deleted, or that changed, takes nothing of the agents' (their queue and
+                // its limit are hers to act on, and the answers they get never tell that a note changed)
+                if forgetting && !e.starts_with("prop-") {
                     for s in stand_ins_named_like(conn, e)? {
                         add(NodeRef::Entity(s), removed, queue);
                     }
@@ -233,6 +240,10 @@ fn walk(
                     // name it: what agents said about a name goes with it, held or waiting
                     for q in held_orders_naming(conn, e)? {
                         add(NodeRef::Quarantine(q), removed, queue);
+                    }
+                    // and what they proposed about anyone else that names it in its words, still waiting
+                    for a in pending_proposals_naming(conn, e)? {
+                        add(NodeRef::Assertion(a), removed, queue);
                     }
                 }
                 // the notes it stands for: the person's note that defines it and the generated notes that mirror it
@@ -292,24 +303,41 @@ fn names_of(conn: &Connection, e: &str) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Whether a text names entity `e` (its name or an alias, as whole words), or is about it (`<name>: <text>`, how a held
+/// order is kept): what forgetting a name takes of what agents said.
+fn naming(conn: &Connection, e: &str) -> Result<Option<impl Fn(&str) -> bool>> {
+    let names = names_of(conn, e)?;
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let named: Vec<Vec<String>> = names
+        .iter()
+        .map(|n| words_of(n))
+        .filter(|w| !w.is_empty())
+        .collect();
+    Ok(Some(move |text: &str| {
+        let t = know_core::norm(text);
+        let ws = words_of(&t);
+        names.iter().any(|n| t.starts_with(&format!("{n}: ")))
+            || named
+                .iter()
+                .any(|n| ws.windows(n.len()).any(|w| w == n.as_slice()))
+    }))
+}
+
+fn words_of(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The agents' held orders (`agente:…` in the quarantine) about entity `e` (`<name>: <text>`) or that name it, whole
 /// words: forgetting a name takes them.
 fn held_orders_naming(conn: &Connection, e: &str) -> Result<Vec<String>> {
-    let names = names_of(conn, e)?;
-    if names.is_empty() {
+    let Some(names_it) = naming(conn, e)? else {
         return Ok(Vec::new());
-    }
-    let words = |s: &str| -> Vec<String> {
-        s.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_owned)
-            .collect()
     };
-    let named: Vec<Vec<String>> = names
-        .iter()
-        .map(|n| words(n))
-        .filter(|w| !w.is_empty())
-        .collect();
     let mut st =
         conn.prepare_cached("SELECT id, excerpt FROM quarantine WHERE source_ref LIKE 'agente:%'")?;
     let all = st
@@ -317,14 +345,27 @@ fn held_orders_naming(conn: &Connection, e: &str) -> Result<Vec<String>> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(all
         .into_iter()
-        .filter(|(_, ex)| {
-            let ex = know_core::norm(ex);
-            let ws = words(&ex);
-            names.iter().any(|n| ex.starts_with(&format!("{n}: ")))
-                || named
-                    .iter()
-                    .any(|n| ws.windows(n.len()).any(|w| w == n.as_slice()))
-        })
+        .filter(|(_, ex)| names_it(ex))
+        .map(|(id, _)| id)
+        .collect())
+}
+
+/// The agents' proposals still waiting whose words name entity `e` (whole words), whatever they are about: forgetting
+/// a name takes them, as it takes the held orders that name it.
+fn pending_proposals_naming(conn: &Connection, e: &str) -> Result<Vec<String>> {
+    let Some(names_it) = naming(conn, e)? else {
+        return Ok(Vec::new());
+    };
+    let mut st = conn.prepare_cached(
+        "SELECT a.id, a.text FROM assertions a JOIN reviews r ON r.ref = a.id
+         WHERE a.scope = 'pendente' AND r.state = 'pendente' AND json_extract(r.detail_json, '$.motivo') = 'agente'",
+    )?;
+    let all = st
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(all
+        .into_iter()
+        .filter(|(_, t)| names_it(t))
         .map(|(id, _)| id)
         .collect())
 }
@@ -743,7 +784,7 @@ pub fn cascade(
             )?;
         }
     }
-    let (mut removed, unquoted_links) = closure_with_quotes(conn, roots)?;
+    let (mut removed, unquoted_links) = closure_with_quotes(conn, roots, tombstone)?;
     // the line of each fact that goes in the mirror of its entity (`^c-…`), even when the mirror is not rewritten now
     // (open in Obsidian: deferred) and the file stays as it was: searched until then, and indexed again from it
     for line in mirror_lines_of(conn, &removed)? {

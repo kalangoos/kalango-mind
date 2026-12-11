@@ -85,6 +85,27 @@ fn marks(n: usize) -> String {
     vec!["?"; n].join(", ")
 }
 
+/// The condition on an assertion's own scope and sensitivity that `filter` may see (` AND …`, empty for the person,
+/// who sees everything) and its parameters.
+fn reach_of(filter: &ScopeFilter) -> (String, Vec<Value>) {
+    if filter.sees_everything() {
+        return (String::new(), Vec::new());
+    }
+    let scopes: Vec<String> = filter.scopes().iter().map(Scope::to_string).collect();
+    if scopes.is_empty() {
+        return (" AND 0".to_owned(), Vec::new());
+    }
+    let mut p = texts(&scopes);
+    p.push(Value::Integer(filter.max_sensitivity().level()));
+    (
+        format!(
+            " AND scope IN ({}) AND sensitivity <= ?",
+            marks(scopes.len())
+        ),
+        p,
+    )
+}
+
 fn texts(v: &[String]) -> Vec<Value> {
     v.iter().cloned().map(Value::Text).collect()
 }
@@ -799,13 +820,45 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The confirmed, standing assertions about `entity` as `(id, text)`.
-    pub fn confirmed_about(&self, entity: &str) -> Result<Vec<(String, String)>> {
-        let mut st = self.conn().prepare(
+    /// The confirmed, standing assertions about `entity` that `filter` may see, as `(id, text)`: found in the reach of
+    /// its grant (`assertions_subject_reach`), so the facts about it the caller may not see are never gone through and
+    /// the time it takes tells nothing about them.
+    pub fn confirmed_about(
+        &self,
+        entity: &str,
+        filter: &ScopeFilter,
+    ) -> Result<Vec<(String, String)>> {
+        let (reach, mut p) = reach_of(filter);
+        let mut q = vec![Value::Text(entity.to_owned())];
+        q.append(&mut p);
+        let mut st = self.conn().prepare_cached(&format!(
             "SELECT id, text FROM assertions
-             WHERE subject_id = ?1 AND status = 'confirmed' AND retracted_ns IS NULL AND superseded_by IS NULL",
-        )?;
-        let rows = st.query_map([entity], |r| Ok((r.get(0)?, r.get(1)?)))?;
+             WHERE subject_id = ? AND status = 'confirmed' AND retracted_ns IS NULL AND superseded_by IS NULL{reach}"
+        ))?;
+        let rows = st.query_map(rusqlite::params_from_iter(q), |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Ids of the assertions about an entity (as subject or object) that `filter` may see, oldest first: found in the
+    /// reach of its grant (`assertions_subject_reach`, `assertions_object_reach`), so the facts about it the caller
+    /// may not see are never gone through and the time it takes tells nothing about them.
+    pub fn assertions_about_visible(
+        &self,
+        entity: &str,
+        filter: &ScopeFilter,
+    ) -> Result<Vec<String>> {
+        let (reach, p) = reach_of(filter);
+        let mut q = vec![
+            Value::Text(entity.to_owned()),
+            Value::Text(entity.to_owned()),
+        ];
+        q.extend(p);
+        let mut st = self.conn().prepare_cached(&format!(
+            "SELECT id FROM assertions WHERE (subject_id = ? OR object_id = ?){reach} ORDER BY recorded_ns, id"
+        ))?;
+        let rows = st.query_map(rusqlite::params_from_iter(q), |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

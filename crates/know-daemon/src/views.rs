@@ -342,7 +342,7 @@ pub fn entity_json(st: &Store, id: &str, filter: &ScopeFilter) -> Res<Value> {
     };
     let e = st.entity(id).map_err(err)?.ok_or("entity")?;
     let mut asr = Vec::new();
-    for aid in st.assertions_about(id).map_err(err)? {
+    for aid in st.assertions_about_visible(id, filter).map_err(err)? {
         if st
             .node_visible(&NodeRef::Assertion(aid.clone()), filter)
             .map_err(err)?
@@ -378,7 +378,7 @@ pub fn document_json(st: &Store, id: i64, filter: &ScopeFilter) -> Res<Value> {
             .map_err(err)?
         {
             entity = json!(eid);
-            for aid in st.assertions_about(eid).map_err(err)? {
+            for aid in st.assertions_about_visible(eid, filter).map_err(err)? {
                 if st
                     .node_visible(&NodeRef::Assertion(aid.clone()), filter)
                     .map_err(err)?

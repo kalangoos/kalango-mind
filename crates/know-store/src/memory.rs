@@ -211,6 +211,48 @@ fn origin_of(m: &Memory) -> (Provenance, Taint) {
 
 /// What tells an imported memory changed: keyed with the store's secret (as tombstones are), never a plain hash of its
 /// text, which with a secret in it would let anyone holding the database test guesses of the secret.
+/// What a memory's identity is stored as (`memory_imports.source_key`, and the source of an order of it held in the
+/// quarantine): keyed with the store's secret, as tombstones are, since the key an agent gave a memory may hold anything
+/// it wrote.
+fn stored_source_key(c: &rusqlite::Connection, m: &Memory) -> Result<String> {
+    crate::tombstone_key(c, "memoria-origem", &source_key(m))
+}
+
+/// The identities an earlier version stored as written (`memoria:…`, also after `memoria.json#` in the quarantine),
+/// keyed in place, once: the next import finds each memory as the same one.
+pub(crate) fn key_memory_sources(c: &rusqlite::Connection) -> Result<()> {
+    let raw: Vec<String> = c
+        .prepare(
+            "SELECT source_key FROM memory_imports WHERE substr(source_key, 1, 8) = 'memoria:'",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    for k in raw {
+        c.execute(
+            "UPDATE memory_imports SET source_key = ?2 WHERE source_key = ?1",
+            params![k, crate::tombstone_key(c, "memoria-origem", &k)?],
+        )?;
+    }
+    let held: Vec<(String, String)> = c
+        .prepare("SELECT id, source_ref FROM quarantine WHERE substr(source_ref, 1, 21) = 'memoria.json#memoria:'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (id, src) in held {
+        let k = &src["memoria.json#".len()..];
+        c.execute(
+            "UPDATE quarantine SET source_ref = ?2 WHERE id = ?1",
+            params![
+                id,
+                format!(
+                    "memoria.json#{}",
+                    crate::tombstone_key(c, "memoria-origem", k)?
+                )
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 fn content_sha(c: &rusqlite::Connection, m: &Memory) -> Result<String> {
     crate::tombstone_key(
         c,
@@ -237,7 +279,10 @@ impl Store {
         let now = know_core::time::now_ns();
         self.tx(|tx| {
             let c = tx.query_conn();
-            let present: HashSet<String> = list.iter().map(source_key).collect();
+            let present: HashSet<String> = list
+                .iter()
+                .map(|m| stored_source_key(c, m))
+                .collect::<Result<_>>()?;
             let mut st = c.prepare("SELECT source_key, assertion_id FROM memory_imports")?;
             let old: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
             for (k, a) in old.iter().filter(|(k, _)| !present.contains(k)) {
@@ -246,7 +291,7 @@ impl Store {
                 rep.removed += 1;
             }
             for m in list {
-                let key = source_key(m);
+                let key = stored_source_key(c, m)?;
                 let sha = content_sha(c, m)?;
                 let existing: Option<(String, String)> = c
                     .query_row(
@@ -266,8 +311,9 @@ impl Store {
                     }
                     None => {}
                 }
-                // (forgotten as a fact, an excerpt or a quarantined one: never learned back)
-                if crate::text_forgotten_in(c, &m.text)? {
+                // (forgotten as a fact, an excerpt or a quarantined one, or saying a name she forgot: never learned
+                // back)
+                if crate::text_forgotten_in(c, &m.text)? || crate::names_forgotten_in_text(c, &m.text)? {
                     rep.skipped_forgotten += 1;
                     continue;
                 }

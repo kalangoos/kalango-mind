@@ -161,6 +161,17 @@ impl Store {
             )?;
             tx.commit()?;
         }
+        // (once: the identities of imported memories an earlier version kept as written)
+        if s.meta("memory_sources_keyed")?.is_none() {
+            let tx = s.conn.transaction()?;
+            memory::key_memory_sources(&tx)?;
+            tx.execute(
+                "INSERT INTO meta(key, value) VALUES ('memory_sources_keyed', '1')
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [],
+            )?;
+            tx.commit()?;
+        }
         // (once: what the earlier versions kept of what she forgot, and of a secret, in places this one cleans)
         if s.meta("earlier_versions_swept")?.is_none() {
             let tx = s.conn.transaction()?;
@@ -576,6 +587,11 @@ impl Store {
         name_forgotten_in(&self.conn, name)
     }
 
+    /// Whether `text` says a name the person forgot, as whole words (`names_forgotten_in_text`).
+    pub fn names_forgotten_in_text(&self, text: &str) -> Result<bool> {
+        names_forgotten_in_text(&self.conn, text)
+    }
+
     /// Whether the person forgot `text` (as a fact, a note's excerpt or a quarantined one): what any decision about
     /// keeping a text that came from elsewhere asks.
     pub fn text_forgotten(&self, text: &str) -> Result<bool> {
@@ -738,7 +754,42 @@ pub(crate) fn name_forgotten_in(conn: &Connection, name: &str) -> Result<bool> {
     forgotten_as(conn, NAME_TOMBSTONES, name)
 }
 
-/// Whether `text` (folded) is a text the person forgot, as a fact, an excerpt of a note or a quarantined excerpt.
+/// Whether `text` says a name the person forgot (an entity's name or one of its aliases) as whole words: every run of
+/// up to eight of its words, split at spaces and at any sign, is looked up as a forgotten name is. What forgetting a
+/// name takes of what agents said (`forget::naming`), nothing they say later keeps. Every run is looked up, found or
+/// not, so the time never tells which.
+pub(crate) fn names_forgotten_in_text(conn: &Connection, text: &str) -> Result<bool> {
+    const LONGEST: usize = 8;
+    let folded = stored_form(text);
+    let by_space: Vec<&str> = folded.split_whitespace().collect();
+    let by_sign: Vec<&str> = folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut runs = std::collections::BTreeSet::new();
+    for words in [&by_space, &by_sign] {
+        for i in 0..words.len() {
+            for j in i + 1..=(i + LONGEST).min(words.len()) {
+                let run = words[i..j].join(" ");
+                runs.insert(run.trim_matches(|c: char| !c.is_alphanumeric()).to_owned());
+                runs.insert(run);
+            }
+        }
+    }
+    let mut found = false;
+    for run in runs.iter().filter(|r| !r.is_empty()) {
+        for kind in NAME_TOMBSTONES {
+            found |= conn
+                .prepare_cached("SELECT 1 FROM tombstones WHERE key_sha256 = ?1")?
+                .query_row([tombstone_key(conn, kind, run)?], |_| Ok(()))
+                .optional()?
+                .is_some();
+        }
+    }
+    Ok(found)
+}
+
+/// The key a file's hash is kept under (empty for no hash).
 pub(crate) fn file_key_in(conn: &Connection, sha256: &str) -> Result<String> {
     if sha256.is_empty() {
         return Ok(String::new());
@@ -746,6 +797,7 @@ pub(crate) fn file_key_in(conn: &Connection, sha256: &str) -> Result<String> {
     tombstone_key(conn, "arquivo", sha256)
 }
 
+/// Whether `text` (folded) is a text the person forgot, as a fact, an excerpt of a note or a quarantined excerpt.
 pub(crate) fn text_forgotten_in(conn: &Connection, text: &str) -> Result<bool> {
     forgotten_as(conn, TEXT_TOMBSTONES, text)
 }
@@ -811,10 +863,15 @@ fn reclassify(conn: &Connection) -> Result<()> {
             )?;
         }
     }
-    // (a note is as sensitive as its excerpts; an entity as the note that stands for it, not as a mirror of it)
+    // (a note is as sensitive as its excerpts, and each excerpt as its note, as an import of this version keeps them
+    // (`put_document`): a note hidden by a property or by one section hides all of its excerpts; an entity as the
+    // note that stands for it, not as a mirror of it)
     conn.execute_batch(
         "UPDATE documents SET sensitivity = max(sensitivity,
              coalesce((SELECT max(u.sensitivity) FROM units u WHERE u.document_id = documents.id), 0));
+         UPDATE units SET sensitivity = max(sensitivity,
+             (SELECT d.sensitivity FROM documents d WHERE d.id = units.document_id))
+           WHERE document_id IS NOT NULL;
          UPDATE entities SET sensitivity = max(sensitivity,
              coalesce((SELECT max(d.sensitivity) FROM documents d
                        WHERE d.entity_id = entities.id AND d.kind <> 'gerada'), 0));",
