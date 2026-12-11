@@ -3192,6 +3192,13 @@ impl GraphView {
                 &[("shown", shown.to_string()), ("n", node.degree.to_string())],
             ));
         }
+        if sc.graph.edges_unread {
+            // the service's read ceiling stopped the walk: the list may miss links too, and says so
+            title.push('\n');
+            title.push_str(tr(
+                "Some links among these nodes were not read (the service's reading ceiling).",
+            ));
+        }
         self.list_title.set_text(&title);
         let can_expand = sc.graph.ask(i).is_some();
         self.list_expand.set_visible(can_expand);

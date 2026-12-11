@@ -433,6 +433,7 @@ fn the_answer_has_the_documented_fields_and_starts_where_the_person_points() {
         "total",
         "total_aproximado",
         "arestas_cortadas",
+        "arestas_incompletas",
         "proximo",
         "total_nos",
     ] {

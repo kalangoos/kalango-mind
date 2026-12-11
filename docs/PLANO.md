@@ -721,7 +721,7 @@ referência (**medido**); larga, estreita e clara.
 forças numa thread com teto de 300 passos e Barnes-Hut a partir de 300 nós, nível de detalhe por zoom, teclado e lista
 dos vizinhos) e serve o Explorador e o "Por quê"; o serviço dá a vizinhança (`neighbors`, até 500 nós por página, com
 filtros de tipo de aresta, estado e confiança na própria caminhada). Medido
-no Xvfb, sem GPU: 500 nós com o `snapshot` abaixo de 3 ms por quadro e o layout na thread em 0,26 a 0,29 s sozinho,
+no Xvfb, sem GPU: 500 nós com o `snapshot` abaixo de 3 ms por quadro e o layout na thread em 0,26 a 0,28 s sozinho,
 ou em 0,8 s quando anima na tela, quadro a quadro; mas, no Xvfb, 80 a 87 % dos intervalos entre quadros passam de
 25 ms (p95 de 100 a 117 ms), porque o GTK rasteriza por software (`DESEMPENHO.md`).
 Falta medir os 60 qps com 2 mil nós na máquina de referência, com GPU.
