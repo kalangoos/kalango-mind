@@ -45,7 +45,27 @@ const NOTE_KINDS: &[&str] = &["nota", "anexo", "quadro", "desenho"];
 
 /// The `^c-…` block id of an assertion in a generated note.
 pub fn claim_id(assertion_id: &str) -> String {
-    format!("c-{}", &know_core::sha256_hex(assertion_id.as_bytes())[..6])
+    know_store::forget::claim_id(assertion_id)
+}
+
+/// A mirror's text without the engine's lines of facts the person forgot (`… ^c-…` whose id left a key): the merge
+/// base no longer has them, so a merge would keep them as lines she added.
+fn without_forgotten_lines(store: &Store, text: &str) -> Result<String, StoreError> {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let claim = line
+            .trim_end()
+            .rsplit_once(" ^")
+            .map(|(_, id)| id)
+            .filter(|id| id.starts_with("c-") && id.len() == 8);
+        if let Some(id) = claim {
+            if store.claim_forgotten(id)? {
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    Ok(out)
 }
 
 fn date_label(ns: i64) -> String {
@@ -82,6 +102,12 @@ pub fn plan_notes(
         let e = store
             .entity(&id)?
             .ok_or_else(|| StoreError::NotFound(id.clone()))?;
+        // only the person's own scope is mirrored: the vault is hers, and the next sync indexes every mirrored line as
+        // `pessoal`, in reach of every agent. An agent's, a space's or a flow's facts, and a proposal waiting for her
+        // (its stand-in, `prop-…`, in the pending scope), stay in the database only
+        if e.scope != know_core::Scope::Personal.to_string() || id.starts_with("prop-") {
+            continue;
+        }
         if (!e.taint.is_empty() && !opts.include_tainted)
             || (e.sensitivity >= Sensitivity::Sensitive && !opts.include_sensitive)
         {
@@ -97,6 +123,7 @@ pub fn plan_notes(
             if a.subject_id != id
                 || a.retracted_ns.is_some()
                 || a.kind == know_core::AssertionKind::Link
+                || a.scope != know_core::Scope::Personal.to_string()
             {
                 continue;
             }
@@ -203,14 +230,17 @@ pub fn export_to_vault(
             }
             Some(d) => {
                 let sha = know_core::sha256_hex(d);
+                // the file is still exactly what the engine wrote (the keyed hash it recorded): nothing of hers to keep
+                let as_written = store.vault_write_sha(vault_id, &rel)?.as_deref()
+                    == Some(store.file_key(&sha)?.as_str());
                 let base = store.vault_write_base(vault_id, &rel)?;
                 match base {
-                    Some(b) if &b == d => (ours.clone(), Expect::Same(sha), false),
+                    _ if as_written => (ours.clone(), Expect::Same(sha), false),
                     base => {
                         let b = base
                             .map(|b| String::from_utf8_lossy(&b).into_owned())
                             .unwrap_or_default();
-                        let theirs = String::from_utf8_lossy(d).into_owned();
+                        let theirs = without_forgotten_lines(store, &String::from_utf8_lossy(d))?;
                         let r = merge::merge3(&b, &ours, &theirs);
                         match r.outcome {
                             MergeOutcome::Merged(m) => {
@@ -219,9 +249,10 @@ pub fn export_to_vault(
                             }
                             MergeOutcome::PersonWins { proposal } => {
                                 store.tx(|tx| {
-                                    tx.add_review(
+                                    tx.add_doc_review(
                                         "cofre",
-                                        &format!("doc:{rel}"),
+                                        vault_id,
+                                        &rel,
                                         &serde_json::json!({
                                             "motivo": "proposta_de_fusao",
                                             "proposta": proposal,

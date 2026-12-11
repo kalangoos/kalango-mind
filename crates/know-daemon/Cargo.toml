@@ -27,6 +27,7 @@ test-hooks = []
 
 [dev-dependencies]
 tempfile.workspace = true
+zstd.workspace = true
 know-daemon = { path = ".", features = ["test-hooks"] }
 
 [lints]

@@ -35,6 +35,9 @@ pub struct SearchQuery {
     pub scopes: Vec<Scope>,
     pub offset: usize,
     pub limit: usize,
+    /// Any of the words matches (OR), instead of all of them: what an agent's question in plain words needs; BM25
+    /// puts the excerpts with more of the words first.
+    pub any: bool,
 }
 
 impl SearchQuery {
@@ -47,6 +50,7 @@ impl SearchQuery {
             && self.until_ns.is_none()
             && self.scopes.is_empty()
             && self.offset == 0
+            && !self.any
     }
 }
 
@@ -70,6 +74,13 @@ fn effective_scopes(filter: &ScopeFilter, asked: &[Scope]) -> Vec<String> {
         .collect()
 }
 
+/// `?k, ?k+1, …` (`n` of them): numbered placeholders, for a query that uses some parameters twice.
+fn numbered_marks(k: usize, n: usize) -> String {
+    (k..k + n)
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 fn marks(n: usize) -> String {
     vec!["?"; n].join(", ")
 }
@@ -107,28 +118,75 @@ impl Store {
         self.with_budget(budget, |deadline| {
             let mut page = empty;
             let mut capped = false;
-            if let Some(m) = fts_query(&q.text) {
-                let ranking = self.ranking_for(&q.text)?;
+            let m = if q.any {
+                crate::search::fts_query_any(&q.text)
+            } else {
+                fts_query(&q.text)
+            };
+            // (whoever does not see everything gets an order and a score that never depend on what it may not see:
+            // BM25 counts every note, so a score or an order by it tells how many hidden notes hold a word)
+            let whole = filter.sees_everything();
+            if let Some(m) = m {
+                let ranking = if whole {
+                    self.ranking_for(&q.text)?
+                } else {
+                    crate::search::Ranking::Recent
+                };
                 let (cond, cparams) = unit_conditions(q, filter, &scopes);
-                let from = "FROM text_fts CROSS JOIN units u ON u.id = text_fts.rowid
-                            LEFT JOIN documents d ON d.id = u.document_id";
+                // the excerpt's note only when the caller may see it: its kind and its entity link (the filters
+                // below) never answer for a note it may not see
+                let from = format!(
+                    "FROM text_fts CROSS JOIN units u ON u.id = text_fts.rowid
+                     LEFT JOIN documents d ON d.id = u.document_id AND d.sensitivity <= ? AND d.scope IN ({})",
+                    marks(scopes.len())
+                );
+                let mut dparams = vec![Value::Integer(filter.max_sensitivity().level())];
+                dparams.extend(texts(&scopes));
                 if limit == 0 {
                     // only the totals were asked for
-                } else if q.is_plain() {
+                } else if q.is_plain() && whole {
                     // no filter, no offset: the candidate-window search of the plain command (fast for frequent terms)
                     page.hits = self.search_inner(&q.text, &m, filter, limit, deadline)?;
                 } else {
-                    let order = match ranking {
-                        Ranking::Bm25 => "bm25(text_fts, 5.0, 1.0)",
-                        Ranking::Recent => "(u.taint <> 0) * 9.0e18 - text_fts.rowid",
+                    let (score, order, oparams) = if whole {
+                        let order = match ranking {
+                            Ranking::Bm25 => "bm25(text_fts, 5.0, 1.0)",
+                            Ranking::Recent => "(u.taint <> 0) * 9.0e18 - text_fts.rowid",
+                        };
+                        (order.to_owned(), "s".to_owned(), vec![])
+                    } else {
+                        // the person's own first, newest first; with "any of the words", the ones with more of
+                        // them first (counted on the excerpt itself, never over the database)
+                        let terms: Vec<String> = if q.any {
+                            m.split(" OR ").map(str::to_owned).collect()
+                        } else {
+                            vec![]
+                        };
+                        let matched = terms
+                            .iter()
+                            .map(|_| "(text_fts.rowid IN (SELECT rowid FROM text_fts WHERE text_fts MATCH ?))")
+                            .collect::<Vec<_>>()
+                            .join(" + ");
+                        let order = if terms.is_empty() {
+                            "(u.taint <> 0), text_fts.rowid DESC".to_owned()
+                        } else {
+                            format!("({matched}) DESC, (u.taint <> 0), text_fts.rowid DESC")
+                        };
+                        (
+                            "0.0".to_owned(),
+                            order,
+                            terms.into_iter().map(Value::Text).collect(),
+                        )
                     };
-                    let mut p = vec![Value::Text(m.clone())];
+                    let mut p = dparams.clone();
+                    p.push(Value::Text(m.clone()));
                     p.extend(cparams.clone());
+                    p.extend(oparams);
                     p.push(Value::Integer(limit as i64));
                     p.push(Value::Integer(offset as i64));
                     let sql = format!(
-                        "SELECT text_fts.rowid, {order} AS s {from} WHERE text_fts MATCH ? AND {cond}
-                         ORDER BY s LIMIT ? OFFSET ?"
+                        "SELECT text_fts.rowid, {score} AS s {from} WHERE text_fts MATCH ? AND {cond}
+                         ORDER BY {order} LIMIT ? OFFSET ?"
                     );
                     let ranked = self
                         .conn()
@@ -137,9 +195,10 @@ impl Store {
                             Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
                         })?
                         .collect::<std::result::Result<Vec<_>, _>>()?;
-                    page.hits = self.hits_for(ranked, &q.text, ranking, deadline)?;
+                    page.hits = self.hits_for(ranked, &q.text, ranking, filter, deadline)?;
                 }
-                let mut p = vec![Value::Text(m)];
+                let mut p = dparams;
+                p.push(Value::Text(m));
                 p.extend(cparams);
                 p.push(Value::Integer(COUNT_CAP as i64 + 1));
                 let n: i64 = self
@@ -161,11 +220,17 @@ impl Store {
                 p.extend(cparams.clone());
                 p.push(Value::Integer(limit as i64));
                 p.push(Value::Integer(offset as i64));
+                // (the trigram rank counts every name: whoever does not see everything gets the shorter names first)
+                let order = if whole {
+                    "rank"
+                } else {
+                    "length(e.name), e.name, e.id"
+                };
                 page.entities = self
                     .conn()
                     .prepare_cached(&format!(
                         "SELECT e.id, e.name, e.kind {from} WHERE name_fts MATCH ? AND {cond}
-                         ORDER BY rank LIMIT ? OFFSET ?"
+                         ORDER BY {order} LIMIT ? OFFSET ?"
                     ))?
                     .query_map(rusqlite::params_from_iter(p), |r| {
                         Ok(EntityHit {
@@ -221,6 +286,41 @@ impl Store {
         })
     }
 
+    /// Whether the caller may see the note a vault block's evidence points at (`path` or `path#^block`; evidence
+    /// does not say in which vault, and only a link fact has it): the note at that path that stands for the fact's
+    /// subject (the link's own note), else (rows an older version wrote) every note at that path; it may when it may
+    /// see each of them. So a note at the same path in another vault changes nothing for a link whose note is known.
+    /// When none is left (the note was deleted) only the person, who sees everything, is shown it: nobody can tell any
+    /// more whose it was.
+    pub fn source_visible(
+        &self,
+        source_ref: &str,
+        subject_id: &str,
+        filter: &ScopeFilter,
+    ) -> Result<bool> {
+        let path = source_ref.split("#^").next().unwrap_or(source_ref);
+        let rows_where = |extra: &str, p: &[&dyn rusqlite::ToSql]| -> Result<Vec<(String, i64)>> {
+            let mut st = self.conn().prepare_cached(&format!(
+                "SELECT scope, sensitivity FROM documents WHERE path = ?1{extra}"
+            ))?;
+            let rows = st
+                .query_map(p, |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            Ok(rows)
+        };
+        let mut rows = rows_where(" AND entity_id = ?2", &[&path, &subject_id])?;
+        if rows.is_empty() {
+            rows = rows_where("", &[&path])?;
+        }
+        if rows.is_empty() {
+            return Ok(filter.sees_everything());
+        }
+        Ok(rows.iter().all(|(scope, level)| {
+            filter.scopes().iter().any(|s| s.to_string() == *scope)
+                && *level <= filter.max_sensitivity().level()
+        }))
+    }
+
     /// One text excerpt (the person asked `show unit:<id>`): where it comes from and what it says, only if the
     /// caller may see it.
     pub fn unit_detail(&self, id: i64, filter: &ScopeFilter) -> Result<Option<UnitDetail>> {
@@ -230,10 +330,20 @@ impl Store {
         Ok(self
             .conn()
             .query_row(
-                "SELECT u.id, d.path, u.block_ref, u.title, u.body, u.provenance, u.taint, u.scope, u.sensitivity,
-                        u.in_facts, u.created_ns
-                 FROM units u LEFT JOIN documents d ON d.id = u.document_id WHERE u.id = ?1",
-                [id],
+                &format!(
+                    "SELECT u.id, d.path, u.block_ref, u.title, u.body, u.provenance, u.taint, u.scope, u.sensitivity,
+                            u.in_facts, u.created_ns
+                     FROM units u LEFT JOIN documents d ON d.id = u.document_id AND d.sensitivity <= ?2
+                       AND d.scope IN ({ph})
+                     WHERE u.id = ?1",
+                    // (the note's path only when the caller may see the note)
+                    ph = crate::search::scope_params(filter, 3).0
+                ),
+                rusqlite::params_from_iter(
+                    [Value::Integer(id), Value::Integer(filter.max_sensitivity().level())]
+                        .into_iter()
+                        .chain(crate::search::scope_params(filter, 3).1),
+                ),
                 |r| {
                     Ok(UnitDetail {
                         id: r.get(0)?,
@@ -285,7 +395,38 @@ impl Store {
             },
         )?;
         let scopes: Vec<String> = filter.scopes().iter().map(Scope::to_string).collect();
-        let mut taint = taint;
+        // The entity's own taint and update time grow with every write about it, in any scope: to a caller that may
+        // not see everything they come only from what it sees (the facts about it, the notes that stand for it), so
+        // a write it may not see never shows as a new mark or a new time.
+        let whole = filter.sees_everything();
+        let mut taint = if whole { taint } else { 0 };
+        let updated = if whole {
+            updated
+        } else {
+            let mut p = Vec::new();
+            for _ in 0..2 {
+                p.extend(texts(&scopes));
+                p.push(Value::Integer(filter.max_sensitivity().level()));
+            }
+            p.push(Value::Text(id.to_owned()));
+            self.conn().query_row(
+                &visible_time_sql(scopes.len(), "WHERE e.id = ?"),
+                rusqlite::params_from_iter(p),
+                |r| r.get(0),
+            )?
+        };
+        if !whole {
+            let mut st = self.conn().prepare_cached(&format!(
+                "SELECT taint FROM documents WHERE entity_id = ? AND scope IN ({}) AND sensitivity <= ?",
+                marks(scopes.len())
+            ))?;
+            let mut p = vec![Value::Text(id.to_owned())];
+            p.extend(texts(&scopes));
+            p.push(Value::Integer(filter.max_sensitivity().level()));
+            for t in st.query_map(rusqlite::params_from_iter(p), |r| r.get::<_, i64>(0))? {
+                taint |= t?;
+            }
+        }
         let mut sql_taint = self.conn().prepare_cached(&format!(
             "SELECT taint FROM assertions WHERE (subject_id = ? OR object_id = ?) AND scope IN ({}) AND sensitivity <= ?",
             marks(scopes.len())
@@ -394,7 +535,8 @@ impl Store {
                     (SELECT count(*) FROM quarantine q JOIN documents d ON d.id = q.document_id
                       WHERE d.vault_id = v.id),
                     (SELECT count(*) FROM reviews r JOIN documents d ON ('doc:' || d.path) = r.ref
-                      WHERE d.vault_id = v.id AND r.state = 'pendente')
+                      WHERE d.vault_id = v.id AND (r.vault_id IS NULL OR r.vault_id = v.id)
+                        AND r.state = 'pendente')
              FROM vaults v ORDER BY v.id",
         )?;
         let rows = st
@@ -528,6 +670,179 @@ impl Store {
             )
             .optional()?)
     }
+
+    /// What the person confirmed that `filter` sees, for the agents' fixed block (PLANO §10): confirmed, never
+    /// tainted (§6.5: nothing external enters the fixed block, not even approved), still valid now (not retracted,
+    /// not replaced, not past its end), newest approval first. Returns the page and how many there are in all.
+    pub fn confirmed_central(
+        &self,
+        filter: &ScopeFilter,
+        limit: usize,
+    ) -> Result<(Vec<CentralItem>, usize)> {
+        let scopes: Vec<String> = filter.scopes().iter().map(Scope::to_string).collect();
+        if scopes.is_empty() {
+            return Ok((Vec::new(), 0));
+        }
+        let level = filter.max_sensitivity().level();
+        let now = know_core::time::now_ns();
+        // valid now: begun (or with no start) and not ended
+        let cond = format!(
+            "a.status = 'confirmed' AND a.taint = 0 AND a.retracted_ns IS NULL AND a.superseded_by IS NULL
+             AND (a.valid_from IS NULL OR a.valid_from <= ?1) AND (a.valid_to IS NULL OR a.valid_to > ?1)
+             AND a.sensitivity <= ?2 AND a.scope IN ({})",
+            numbered_marks(3, scopes.len())
+        );
+        let mut p = vec![Value::Integer(now), Value::Integer(level)];
+        p.extend(texts(&scopes));
+        let total: i64 = self.conn().query_row(
+            &format!("SELECT COUNT(*) FROM assertions a WHERE {cond}"),
+            rusqlite::params_from_iter(p.iter()),
+            |r| r.get(0),
+        )?;
+        if limit == 0 {
+            return Ok((Vec::new(), total.max(0) as usize));
+        }
+        // the subject's name only when the caller may see that entity too
+        let n = scopes.len();
+        let sql = format!(
+            "SELECT a.id, a.text, a.kind, a.approved_ns, a.scope, e.name
+             FROM assertions a
+             LEFT JOIN entities e ON e.id = a.subject_id AND e.sensitivity <= ?2 AND e.scope IN ({m})
+             WHERE {cond}
+             ORDER BY a.approved_ns DESC, a.rowid DESC LIMIT ?{last}",
+            m = numbered_marks(3, n),
+            last = 3 + n
+        );
+        let mut q = p;
+        q.push(Value::Integer(limit.min(i64::MAX as usize) as i64));
+        let mut st = self.conn().prepare(&sql)?;
+        let rows = st.query_map(rusqlite::params_from_iter(q.iter()), |r| {
+            Ok(CentralItem {
+                id: r.get(0)?,
+                text: r.get(1)?,
+                kind: r.get(2)?,
+                approved_ns: r.get(3)?,
+                scope: r.get(4)?,
+                about: r.get(5)?,
+            })
+        })?;
+        Ok((
+            rows.collect::<rusqlite::Result<_>>()?,
+            total.max(0) as usize,
+        ))
+    }
+
+    /// Every proposal `agent` made through kalangod (reviews of kind `fato` whose reason is `agente`), with the
+    /// state of its review and of its assertion: what `propose` needs to refuse a repeat, a full queue, or what
+    /// the person already turned down.
+    pub fn agent_proposals(&self, agent: &str) -> Result<Vec<AgentProposal>> {
+        // (a discarded one has no assertion: it counts and repeats like any other, by its review)
+        let mut st = self.conn().prepare(
+            "SELECT r.id, r.state, r.ref, COALESCE(a.text, ''), COALESCE(a.status, 'descartada'),
+                    COALESCE(a.retracted_ns IS NOT NULL, 0), json_extract(r.detail_json, '$.chave')
+             FROM reviews r LEFT JOIN assertions a ON a.id = r.ref
+             WHERE r.kind = 'fato' AND json_extract(r.detail_json, '$.motivo') IN ('agente', 'agente_descartada')
+               AND json_extract(r.detail_json, '$.agente') = ?1",
+        )?;
+        let rows = st.query_map([agent], |r| {
+            Ok(AgentProposal {
+                review: r.get(0)?,
+                review_state: r.get(1)?,
+                assertion: r.get(2)?,
+                text: r.get(3)?,
+                status: r.get(4)?,
+                retracted: r.get(5)?,
+                key: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every agent's proposal with the same key (`propose`: what it is about and its text, folded), whichever agent
+    /// made it, discarded ones included: what turns down a repeat for all agents, and finds the one confirmed.
+    pub fn proposals_by_key(&self, key: &str) -> Result<Vec<KeyedProposal>> {
+        let mut st = self.conn().prepare(
+            "SELECT json_extract(r.detail_json, '$.agente'), r.id, r.state, r.decision, r.ref,
+                    COALESCE(a.status, 'descartada'), COALESCE(a.retracted_ns IS NOT NULL, 0)
+             FROM reviews r LEFT JOIN assertions a ON a.id = r.ref
+             WHERE r.kind = 'fato' AND json_extract(r.detail_json, '$.motivo') IN ('agente', 'agente_descartada')
+               AND json_extract(r.detail_json, '$.chave') = ?1",
+        )?;
+        let rows = st.query_map([key], |r| {
+            Ok(KeyedProposal {
+                agent: r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                review: r.get(1)?,
+                review_state: r.get(2)?,
+                decision: r.get(3)?,
+                assertion: r.get(4)?,
+                status: r.get(5)?,
+                retracted: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The confirmed, standing assertions about `entity` as `(id, text)`.
+    pub fn confirmed_about(&self, entity: &str) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn().prepare(
+            "SELECT id, text FROM assertions
+             WHERE subject_id = ?1 AND status = 'confirmed' AND retracted_ns IS NULL AND superseded_by IS NULL",
+        )?;
+        let rows = st.query_map([entity], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The excerpts in the quarantine that came from `source` (`agente:<id>`): every row there is open until the
+    /// person releases or forgets it.
+    pub fn quarantine_from(&self, source: &str) -> Result<Vec<String>> {
+        let mut st = self
+            .conn()
+            .prepare("SELECT excerpt FROM quarantine WHERE source_ref = ?1")?;
+        let rows = st.query_map([source], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+/// One confirmed item of [`Store::confirmed_central`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct CentralItem {
+    pub id: String,
+    pub text: String,
+    pub kind: String,
+    pub approved_ns: Option<i64>,
+    pub scope: String,
+    /// The subject's name, when the caller may see it.
+    pub about: Option<String>,
+}
+
+/// One proposal of [`Store::proposals_by_key`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyedProposal {
+    pub agent: String,
+    pub review: String,
+    pub review_state: String,
+    /// `aprovado`, `rejeitado` (decided), or none while it waits.
+    pub decision: Option<String>,
+    pub assertion: String,
+    pub status: String,
+    pub retracted: bool,
+}
+
+/// One proposal of [`Store::agent_proposals`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentProposal {
+    pub review: String,
+    /// `pendente` or `decidido`.
+    pub review_state: String,
+    /// The assertion's id (a discarded proposal's: the id its agent was given, of no assertion).
+    pub assertion: String,
+    /// Empty for a discarded one.
+    pub text: String,
+    /// The assertion's status now (`hypothesis`, `confirmed`…; `descartada` when there is none).
+    pub status: String,
+    pub retracted: bool,
+    /// The proposal's key (`chave`).
+    pub key: Option<String>,
 }
 
 impl Tx<'_> {
@@ -690,21 +1005,30 @@ fn unit_conditions(
     let mut p = vec![Value::Integer(level)];
     p.extend(texts(scopes));
     if !q.kinds.is_empty() {
+        // (the note's entity counts only when the caller may see it: a kind never tells what it may not see)
         c.push(format!(
-            "(d.kind IN ({m}) OR EXISTS (SELECT 1 FROM entities e WHERE e.id = d.entity_id AND e.kind IN ({m})))",
-            m = marks(q.kinds.len())
+            "(d.kind IN ({m}) OR EXISTS (SELECT 1 FROM entities e WHERE e.id = d.entity_id AND e.kind IN ({m}) \
+             AND e.sensitivity <= ? AND e.scope IN ({sc})))",
+            m = marks(q.kinds.len()),
+            sc = marks(scopes.len())
         ));
         p.extend(texts(&q.kinds));
         p.extend(texts(&q.kinds));
+        p.push(Value::Integer(level));
+        p.extend(texts(scopes));
     }
     if !q.states.is_empty() {
+        // (and the note's entity, as for the kind: a link the caller may not see never answers)
         c.push(format!(
-            "EXISTS (SELECT 1 FROM assertions a WHERE a.subject_id = d.entity_id AND a.status IN ({}) \
-             AND a.scope IN ({}) AND a.sensitivity <= ?)",
-            marks(q.states.len()),
-            marks(scopes.len())
+            "EXISTS (SELECT 1 FROM assertions a JOIN entities e ON e.id = a.subject_id \
+             WHERE a.subject_id = d.entity_id AND a.status IN ({st}) \
+             AND a.scope IN ({sc}) AND a.sensitivity <= ? AND e.scope IN ({sc}) AND e.sensitivity <= ?)",
+            st = marks(q.states.len()),
+            sc = marks(scopes.len())
         ));
         p.extend(q.states.iter().map(|s| Value::Text(s.as_str().to_owned())));
+        p.extend(texts(scopes));
+        p.push(Value::Integer(level));
         p.extend(texts(scopes));
         p.push(Value::Integer(level));
     }
@@ -767,13 +1091,42 @@ fn entity_conditions(
             p.push(Value::Integer(level));
         }
     }
-    if let Some(t) = q.since_ns {
-        c.push("e.updated_ns >= ?".into());
+    // (by the time of what the caller sees about it, when it may not see everything: `entity_overview`)
+    let whole = filter.sees_everything();
+    let time = |c: &mut Vec<String>, p: &mut Vec<Value>, op: &str, t: i64| {
+        if whole {
+            c.push(format!("e.updated_ns {op} ?"));
+        } else {
+            c.push(format!("({}) {op} ?", visible_time_expr(scopes.len())));
+            for _ in 0..2 {
+                p.extend(texts(scopes));
+                p.push(Value::Integer(level));
+            }
+        }
         p.push(Value::Integer(t));
+    };
+    if let Some(t) = q.since_ns {
+        time(&mut c, &mut p, ">=", t);
     }
     if let Some(t) = q.until_ns {
-        c.push("e.updated_ns < ?".into());
-        p.push(Value::Integer(t));
+        time(&mut c, &mut p, "<", t);
     }
     (c.join(" AND "), p)
+}
+
+/// The time of what a caller sees about entity `e`: when it was made, or the latest fact about it or note for it it
+/// may see (recorded or confirmed). Parameters: the caller's scopes and its sensitivity ceiling, twice.
+fn visible_time_expr(n: usize) -> String {
+    format!(
+        "max(e.created_ns,
+             coalesce((SELECT max(max(a.recorded_ns, coalesce(a.approved_ns, 0))) FROM assertions a
+                       WHERE (a.subject_id = e.id OR a.object_id = e.id) AND a.scope IN ({m}) AND a.sensitivity <= ?), 0),
+             coalesce((SELECT max(d.mtime_ns) FROM documents d
+                       WHERE d.entity_id = e.id AND d.scope IN ({m}) AND d.sensitivity <= ?), 0))",
+        m = marks(n)
+    )
+}
+
+fn visible_time_sql(n: usize, cond: &str) -> String {
+    format!("SELECT {} FROM entities e {cond}", visible_time_expr(n))
 }

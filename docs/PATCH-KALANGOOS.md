@@ -96,8 +96,15 @@ Testes a acrescentar no kalangod: uma ferramenta de agente que tenta ler um arqu
 (onde o KalangoOS já habilita os outros serviços de usuário). O serviço declara `Slice=app.slice`: ele não pode
 viver em `kalango-agentes.slice`.
 
-## 4. O que fica para a P2
+## 4. Ferramentas `conhecimento.*` no kalangod
 
-As ferramentas `conhecimento.*` no kalangod (com o escopo do chamador) e os nomes antigos `memoria.*` servidos pelo
-Mind. Até lá o `kalango-agente` continua lendo a `memoria.json` sozinho; o Mind a importa como registros
-(`kalango-mind memoria importar`).
+`conhecimento.buscar`, `conhecimento.ver` e `conhecimento.propor` (PLANO §11) falam com o socket do serviço como a
+pessoa da sessão (o kalangod roda como root: a conexão sai com o uid e o gid do chamador) e mandam o agente em cada
+pedido (`{"args": [...], "agent": "<id>"}`): o serviço aplica a concessão do agente e recusa o que não é de agente.
+Não há ferramenta de confirmar, esquecer ou exportar. A origem da proposta (`--external`) é a palavra do kalangod: a
+do motor dos agentes, que sabe o que a conversa leu; para outro chamador, `tool` (com taint). Um pedido que sai do
+cgroup do kalangod sem `agent` é recusado pelo serviço. O `kalango-agente` lê o que é relevante antes de responder
+(contexto marcado como dado, com limite de tamanho), propõe o que aprende sobre a pessoa e deixa de escrever a
+`memoria.json`, que fica só de leitura até a P5 (o conteúdo antigo é proposto uma vez à fila). Com o serviço fora do
+ar, o agente segue sem memória e diz isso. Os nomes antigos `memoria.*` e `vizinhos`, `caminho`, `porque`,
+`linha_do_tempo` ficam para a P2.

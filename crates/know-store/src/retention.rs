@@ -41,11 +41,17 @@ impl Store {
                 recompute_confidence(c, a)?;
             }
             let cutoff = now - p.hypothesis_ttl_ns;
+            // (an agent's proposal waiting for the person, in the pending scope, does not expire: it waits for her
+            // in the queue, as one she discarded or forgot does — its facade never expires — and an agent that
+            // proposes it again after the time must not tell the two apart. The pending limit per agent bounds them.)
             let mut st = c.prepare(
                 "SELECT id FROM assertions a WHERE status = 'hypothesis' AND retracted_ns IS NULL AND recorded_ns <= ?1
+                   AND scope <> ?2
                    AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.assertion_id = a.id AND e.captured_ns > ?1)",
             )?;
-            let expired: Vec<String> = st.query_map([cutoff], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
+            let expired: Vec<String> = st
+                .query_map(params![cutoff, know_core::Scope::Pending.to_string()], |r| r.get(0))?
+                .collect::<std::result::Result<_, _>>()?;
             for id in &expired {
                 c.execute("UPDATE assertions SET retracted_ns = ?2 WHERE id = ?1", params![id, now])?;
                 tx.add_review("expirada", id, &serde_json::json!({ "motivo": "hipotese_sem_evidencia_nova" }))?;

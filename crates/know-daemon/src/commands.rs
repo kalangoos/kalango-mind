@@ -54,6 +54,8 @@ pub enum Cmd {
         scope: Vec<String>,
         #[arg(long, default_value_t = 0, help = tr("Skip this many results"))]
         offset: usize,
+        #[arg(long, help = tr("Any of the words instead of all of them (the ones with more words first)"))]
+        any: bool,
     },
     #[command(about = tr("Show a note, an entity, an assertion or an excerpt (unit:<id>)"))]
     Show { target: String },
@@ -140,7 +142,32 @@ pub enum Cmd {
         #[arg(long, help = tr("The text was pasted from elsewhere: it goes to the review queue"))]
         pasted: bool,
     },
+    #[command(about = tr("What you confirmed: the facts agents may always use (newest first)"))]
+    Central {
+        #[arg(long, default_value_t = CENTRAL_DEFAULT, help = tr("Maximum number of results"))]
+        limit: usize,
+    },
+    #[command(about = tr("An agent proposes something it learned (only through kalangod; it waits for you in the review queue)"))]
+    Propose {
+        text: String,
+        #[arg(long, default_value = "pessoa", help = tr("What it is about (entity name)"))]
+        about: String,
+        #[arg(long, help = tr("Where the text came from when not from the person: web, file, mail or tool"))]
+        external: Option<String>,
+    },
 }
+
+/// `central` without `--limit`, and the most it gives.
+pub const CENTRAL_DEFAULT: usize = 20;
+pub const CENTRAL_MAX: usize = 50;
+/// The longest text an agent may propose (§11: one short sentence).
+pub const PROPOSAL_MAX_CHARS: usize = 300;
+/// Proposals of one agent waiting for the person at the same time: beyond it the agent is told to wait (§14.14,
+/// one source cannot flood the queue).
+pub const PENDING_PER_AGENT: usize = 100;
+/// Of that limit, the room only the person's own words fill (a proposal kalangod attests as hers, with no taint): what
+/// the agent proposes from what it read, or the old memory it moves, never leaves her own "lembre que…" without room.
+pub const PERSON_ROOM: usize = 20;
 
 #[derive(Subcommand, Debug)]
 pub enum QuarantineCmd {
@@ -318,8 +345,11 @@ fn sync_one(cli: &Cli, st: &mut Store, dir: &Path, mode: &str, allow_large: bool
 }
 
 /// Resolves what the person typed (an id, or a vault path) to a node.
-fn resolve_target(st: &Store, t: &str) -> Res<NodeRef> {
-    if t.starts_with("ent-") && st.entity(t).map_err(err)?.is_some() {
+/// `seen_by`: an agent's filter; a note at the place it names, in a vault, is one it may see (a note at the same
+/// place in another vault that it may not see changes nothing in what it is answered).
+fn resolve_target(st: &Store, t: &str, seen_by: Option<&ScopeFilter>) -> Res<NodeRef> {
+    // (`prop-…`: an agent's stand-in, in the pending scope: the person opens and forgets it; an agent never sees it)
+    if (t.starts_with("ent-") || t.starts_with("prop-")) && st.entity(t).map_err(err)?.is_some() {
         return Ok(NodeRef::Entity(t.into()));
     }
     if let Some(n) = t.strip_prefix("unit:") {
@@ -349,7 +379,11 @@ fn resolve_target(st: &Store, t: &str) -> Res<NodeRef> {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| t.to_owned());
         if let Some(d) = st.document_by_path(v.id, &rel).map_err(err)? {
-            return Ok(NodeRef::Document(d.id));
+            let n = NodeRef::Document(d.id);
+            match seen_by {
+                Some(f) if !st.node_visible(&n, f).map_err(err)? => {}
+                _ => return Ok(n),
+            }
         }
     }
     Err(trf("Nothing found for {target}", &[("target", t.into())]))
@@ -452,6 +486,7 @@ fn build_query(text: &str, limit: usize, offset: usize, raw: &RawFilters<'_>) ->
         scopes,
         offset,
         limit,
+        any: false,
     })
 }
 
@@ -478,12 +513,25 @@ fn review_json(
         // never: nothing here approves in bulk, and taint never leaves the person's own hands
         "pode_aprovar_em_lote": false,
     });
+    // who an agent's proposal is about (its stand-in's name): what confirming files it under
+    let about = (detail["motivo"] == "agente")
+        .then(|| st.assertion(&r.reference).ok())
+        .flatten()
+        .and_then(|a| st.entity(&a.subject_id).ok().flatten())
+        .map(|e| e.name);
+    if let Some(a) = &about {
+        j["sobre"] = serde_json::json!(a);
+    }
     if full {
         // the text of a quarantined excerpt is only ever shown by `quarantine list`
         j["detalhe"] = if r.kind == "quarentena" {
             serde_json::json!({ "motivo": detail["motivo"], "itens": detail["itens"] })
         } else {
-            detail
+            let mut d = detail;
+            if let (Some(a), Some(o)) = (&about, d.as_object_mut()) {
+                o.insert("sobre".into(), serde_json::json!(a));
+            }
+            d
         };
         if r.reference.starts_with("asr-") {
             if let Ok(a) = crate::views::assertion_json(st, &r.reference, filter) {
@@ -498,6 +546,16 @@ fn review_json(
 /// as external content (`paste`), outside the facts and never confirmed; the quarantine copy is forgotten.
 fn release_quarantined(st: &mut Store, q: &know_store::view::QuarantineFull) -> Res<i64> {
     use know_core::{ExternalKind, Provenance, Sensitivity, Taint};
+    // an agent's proposal held for giving orders is never released into her notes, where every agent would read
+    // it: she drops it, or says it herself (`remember`). Nor is what an agent wrote before the Mind (its Memória,
+    // `memoria.json#…`), nor anything else that is not a note of her vault or a text she pasted: only those are hers
+    let hers = q.document_id.is_some() || q.source_ref == "colado";
+    if !hers {
+        return Err(tr(
+            "An agent's held proposal is not released: drop it, or say it yourself with remember",
+        )
+        .into());
+    }
     let origin = match q.document_id {
         Some(d) => st.document_origin(d).map_err(err)?,
         None => None,
@@ -529,6 +587,10 @@ fn release_quarantined(st: &mut Store, q: &know_store::view::QuarantineFull) -> 
                 taint,
             )?;
             tx.keep_unit_out_of_facts(id)?;
+            // it came from that note: forgetting the note takes it too
+            if let Some(d) = q.document_id {
+                tx.add_derivation(&NodeRef::Unit(id), &NodeRef::Document(d))?;
+            }
             Ok(id)
         })
         .map_err(err)?;
@@ -540,6 +602,17 @@ fn release_quarantined(st: &mut Store, q: &know_store::view::QuarantineFull) -> 
 }
 
 fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
+    // a kalangod request for an agent: only what an agent may do, whatever path brought the command here
+    if ctx.agent.is_some() && !crate::agent_request_allowed(&cli.cmd) {
+        return Err(tr(
+            "Agents may only search, show, read the confirmed memory and propose; the rest is yours",
+        )
+        .into());
+    }
+    // nobody else runs anything: a caller that is neither the person nor an agent kalangod names (run directly
+    // inside the agents' slice, or where its cgroup cannot be read) reads, writes and counts nothing, whatever the
+    // command, one added later included
+    require_caller(ctx)?;
     match &cli.cmd {
         Cmd::Init { vault } => {
             let st = &mut *store;
@@ -659,12 +732,12 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             until,
             scope,
             offset,
+            any,
         } => {
-            // an agent reaches knowledge through kalangod's tools (with its own scope), never through the person's
-            // reads: run directly inside the agents' slice, these refuse
-            require_person(ctx)?;
+            // the person, or an agent through kalangod's tools with its own grant (`caller_filter`): run directly
+            // inside the agents' slice, this refuses
             let st = &mut *store;
-            let f = person_filter(st)?;
+            let f = caller_filter(st, ctx)?;
             let raw = RawFilters {
                 kind,
                 status,
@@ -673,7 +746,8 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 until,
                 scope,
             };
-            let q = build_query(query, *limit, *offset, &raw)?;
+            let mut q = build_query(query, *limit, *offset, &raw)?;
+            q.any = *any;
             let page = st.search_page(&q, &f).map_err(err)?;
             let (hits, ents) = (&page.hits, &page.entities);
             let mut text = String::new();
@@ -725,10 +799,28 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             );
         }
         Cmd::Show { target } => {
-            require_person(ctx)?;
             let st = &mut *store;
-            let f = person_filter(st)?;
-            let node = resolve_target(st, target)?;
+            let f = caller_filter(st, ctx)?;
+            if ctx.agent.is_some() {
+                // one answer for "not there" and "not yours" (and never the quarantine): an agent learns nothing
+                // of what it may not see, not even that it exists; and nothing of the person's queue
+                // (the quarantine is never visible to anyone but the person: `node_visible`)
+                let hidden = || -> Res<()> { Err(tr("Nothing found").into()) };
+                let Ok(node) = resolve_target(st, target, Some(&f)) else {
+                    return hidden();
+                };
+                if !st.node_visible(&node, &f).map_err(err)? {
+                    return hidden();
+                }
+                let Ok(mut json) = show(st, &node, &f) else {
+                    return hidden();
+                };
+                crate::views::strip_person_only(&mut json);
+                let text = crate::views::show_text(&json);
+                print(cli, json, text);
+                return Ok(());
+            }
+            let node = resolve_target(st, target, None)?;
             let json = show(st, &node, &f)?;
             let text = crate::views::show_text(&json);
             print(cli, json, text);
@@ -761,7 +853,7 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 .collect();
             let st = &mut *store;
             let f = person_filter(st)?;
-            let node = resolve_target(st, short_target(target)?)?;
+            let node = resolve_target(st, short_target(target)?, Some(&f))?;
             let start = crate::views::graph_start(st, &node, &f)?;
             let q = know_store::graph::NeighborQuery {
                 hops: *hops,
@@ -905,7 +997,16 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             let st = &mut *store;
             let id = short(id)?;
             let r = st
-                .tx(|tx| tx.reject_review(id, know_core::time::now_ns()))
+                .tx(|tx| {
+                    let r = tx.reject_review(id, know_core::time::now_ns())?;
+                    // an agent's proposal turned down: nothing the agent wrote is kept
+                    if r.kind == "fato"
+                        && proposal_reason(&r.detail_json).as_deref() == Some("agente")
+                    {
+                        tx.drop_rejected_proposal(&r.reference)?;
+                    }
+                    Ok(r)
+                })
                 .map_err(err)?;
             if let Ok((fd, _)) = crate::confirm::confirm_dir() {
                 crate::confirm::burn(&fd, id);
@@ -1053,7 +1154,7 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             preview: show_only,
         } => {
             let st = &mut *store;
-            let node = resolve_target(st, target)?;
+            let node = resolve_target(st, target, None)?;
             let preview = st.forget_preview(&node).map_err(err)?;
             let count = |k: &str| preview.iter().filter(|n| n.kind() == k).count();
             let summary = trf(
@@ -1159,7 +1260,7 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             pasted,
         } => {
             use know_core::model::{NewAssertion, NewEntity, Object, Predicate};
-            use know_core::{AssertionKind, Provenance, Sensitivity, Unconfirmed, Validity};
+            use know_core::{AssertionKind, Provenance, Unconfirmed, Validity};
             let st = &mut *store;
             let provenance = if *pasted {
                 Provenance::External(know_core::ExternalKind::Paste)
@@ -1167,6 +1268,15 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 Provenance::User
             };
             let taint = provenance.taint();
+            // a name that holds a secret is refused, not cut (a name with a hole in it names nothing, and the
+            // entity's id is made from it)
+            if know_core::privacy::redact_secrets(about).is_some() {
+                return Err(tr("What it is about holds a secret; nothing was kept").into());
+            }
+            // (its kind is shown with it: a secret there is refused too)
+            if know_core::privacy::redact_secrets(kind).is_some() {
+                return Err(tr("The kind holds a secret; nothing was kept").into());
+            }
             // pasted text that gives orders goes to the quarantine, never to the queue
             if *pasted && know_core::defense::hidden_order(text).is_some() {
                 let q = st
@@ -1185,34 +1295,54 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 &know_core::sha256_hex(format!("pessoa:{}", know_core::norm(about)).as_bytes())
                     [..16]
             );
-            let a = NewAssertion {
-                subject_id: entity.clone(),
-                predicate: Predicate::RelatedTo,
-                label: None,
-                object: Object::None,
-                text: text.clone(),
-                status: Unconfirmed::Fact,
-                kind: AssertionKind::Fact,
-                validity: Validity::recorded_now(),
-                scope: Scope::Personal,
-                sensitivity: know_core::privacy::detect(text).sensitivity,
-                taint,
-            };
+            let about_sensitivity = know_core::privacy::detect(about)
+                .sensitivity
+                .max(know_core::privacy::detect(kind).sensitivity);
+            let fact_sensitivity = know_core::privacy::detect(text)
+                .sensitivity
+                .max(about_sensitivity);
             // never confirmed here: whatever the caller claims, confirming needs the person-held token
             let (id, review) = st
                 .tx(|tx| {
+                    // What others see of the entity (its name and kind, that it exists) changes only by a write as
+                    // visible as it: one made by this fact is as hidden as the fact, and one that exists keeps its
+                    // name and kind when the fact is more hidden than it. (One that exists also keeps its scope and
+                    // sensitivity when they are narrower: `upsert_entity`.)
+                    let (name, kind, sensitivity) = match tx.entity_face(&entity)? {
+                        None => (about.clone(), kind.clone(), fact_sensitivity),
+                        Some((n, k, level)) if fact_sensitivity.level() > level => {
+                            (n, k, about_sensitivity)
+                        }
+                        Some(_) => (about.clone(), kind.clone(), about_sensitivity),
+                    };
                     tx.upsert_entity(
                         &entity,
                         &NewEntity {
-                            kind: kind.clone(),
-                            name: about.clone(),
+                            kind,
+                            name,
                             aliases: vec![],
                             scope: Scope::Personal,
-                            sensitivity: Sensitivity::Common,
+                            sensitivity,
                             taint,
                             prov_rank: provenance.rank(),
                         },
                     )?;
+                    // the fact is never more open than whom it is about, nor than its own words or the name
+                    let (scope, sensitivity) =
+                        tx.bounded_by_entity(&entity, &Scope::Personal, fact_sensitivity)?;
+                    let a = NewAssertion {
+                        subject_id: entity.clone(),
+                        predicate: Predicate::RelatedTo,
+                        label: None,
+                        object: Object::None,
+                        text: text.clone(),
+                        status: Unconfirmed::Fact,
+                        kind: AssertionKind::Fact,
+                        validity: Validity::recorded_now(),
+                        scope,
+                        sensitivity,
+                        taint,
+                    };
                     let id = tx.insert_assertion(&a, &[], &[])?;
                     let motivo = if *pasted { "colado" } else { "lembrar" };
                     let r = tx.add_review("fato", &id, &serde_json::json!({ "motivo": motivo }))?;
@@ -1266,7 +1396,25 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 crate::confirm::burn(&fd, review);
             }
             let user = std::env::var("USER").unwrap_or_else(|_| "pessoa".into());
+            // an agent's proposal leaves the pending scope only now, about the person's own entity
+            let promote = match proposal_reason(&row.detail_json).as_deref() {
+                Some("agente") => Some(proposal_entity(st, &row.reference)?),
+                _ => None,
+            };
+            // a name she forgot, or words she forgot, do not come back by confirming what an agent proposed
+            if let Some((_, e)) = &promote {
+                if st.name_forgotten(&e.name).map_err(err)? {
+                    return Err(tr("Not confirmed: it is about a name you forgot").into());
+                }
+                let text = st.assertion(&row.reference).map_err(err)?.text;
+                if st.text_forgotten(&text).map_err(err)? {
+                    return Err(tr("Not confirmed: you forgot these words").into());
+                }
+            }
             st.tx(|tx| {
+                if let Some((entity, e)) = &promote {
+                    tx.promote_proposal(&row.reference, entity, e)?;
+                }
                 let (_, _, _, text) = tx.candidate_parts(&row.reference)?;
                 let action = know_core::PersonAction::approve_in_queue(
                     &user,
@@ -1283,6 +1431,259 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 serde_json::json!({ "id": row.reference, "confirmado": true }),
                 trf("Confirmed: {id}", &[("id", row.reference.clone())]),
             );
+        }
+        Cmd::Central { limit } => {
+            let st = &mut *store;
+            let f = caller_filter(st, ctx)?;
+            let (items, total) = st
+                .confirmed_central(&f, (*limit).min(CENTRAL_MAX))
+                .map_err(err)?;
+            let mut text = String::new();
+            if items.is_empty() {
+                text.push_str(tr("Nothing confirmed yet"));
+            }
+            for i in &items {
+                text.push_str(&format!("✓ {} ({})\n", i.text, i.id));
+            }
+            print(
+                cli,
+                serde_json::json!({
+                    "api": crate::views::API,
+                    "total": total,
+                    "itens": items.iter().map(|i| serde_json::json!({
+                        "id": i.id, "texto": i.text, "tipo": i.kind, "sobre": i.about, "escopo": i.scope,
+                        "confirmado_em": i.approved_ns.map(crate::views::rfc3339),
+                    })).collect::<Vec<_>>(),
+                }),
+                text.trim_end().to_owned(),
+            );
+        }
+        Cmd::Propose {
+            text,
+            about,
+            external,
+        } => {
+            use know_core::model::{NewAssertion, NewEntity, Object, Predicate};
+            use know_core::{AssertionKind, Unconfirmed, Validity};
+            let Some(agent) = ctx.agent.as_deref() else {
+                return Err(tr(
+                    "Only agents propose, through kalangod; to remember something yourself use remember",
+                )
+                .into());
+            };
+            let st = &mut *store;
+            let text = proposal_text(text)?;
+            let about = proposal_about(about)?;
+            let provenance = proposal_source(external.as_deref())?;
+            let taint = provenance.taint();
+            let source = format!("agente:{agent}");
+            let mine = st.agent_proposals(agent).map_err(err)?;
+            let held = st.quarantine_from(&source).map_err(err)?;
+            // text that gives orders is no memory, wherever it came from: the quarantine, which only the person reads
+            let ordered = know_core::defense::hidden_order(&text).is_some()
+                || know_core::defense::hidden_order(&about).is_some();
+            let excerpt = if about == "pessoa" {
+                text.clone()
+            } else {
+                format!("{about}: {text}")
+            };
+            let quarantined = |cli: &Cli, repeated: bool| {
+                print(
+                    cli,
+                    serde_json::json!({ "api": crate::views::API, "quarentena": true, "confirmado": false, "repetida": repeated }),
+                    tr("The proposal gives orders to agents: it went to the quarantine, which only the person reads")
+                        .to_owned(),
+                );
+            };
+            let proposed = |cli: &Cli, id: &str| {
+                print(
+                    cli,
+                    // (not the review: the queue is the person's)
+                    serde_json::json!({
+                        "api": crate::views::API, "id": id, "confirmado": false, "taint": taint.names(),
+                    }),
+                    trf(
+                        "Proposed; it waits for the person in the review queue (not confirmed): {text}",
+                        &[("text", text.clone())],
+                    ),
+                );
+            };
+            let repeated = |cli: &Cli, id: &str| {
+                print(
+                    cli,
+                    serde_json::json!({ "api": crate::views::API, "id": id, "confirmado": false, "repetida": true }),
+                    tr("Already proposed; it still waits for the person").to_owned(),
+                );
+            };
+            // What matches something the person forgot (in any scope, of any sensitivity) or turned down for another
+            // agent is not kept: only a review with no text in her queue, which she dismisses. To the agent it is
+            // like any proposal it made (the same answer, an id of the same shape, counted in its limit, a repeat
+            // answered as a repeat, and turned down when she dismisses it): telling them apart would let an agent ask
+            // whether something it may not see ever existed. Only its own proposals turned down are refused aloud.
+            // (The key is keyed with the store's secret: it never tells what it was made from.)
+            let key = if ordered {
+                st.secret_key("proposta-ordem", &know_core::norm(&excerpt))
+            } else {
+                st.secret_key("proposta", &proposal_key(&about, &text))
+            }
+            .map_err(err)?;
+            let own_pending = mine.iter().find(|p| {
+                p.key.as_deref() == Some(key.as_str())
+                    && p.review_state == "pendente"
+                    && !p.retracted
+            });
+            if ordered {
+                // a repeat of this agent's adds nothing
+                let folded = know_core::norm(&excerpt);
+                if own_pending.is_some() || held.iter().any(|h| know_core::norm(h) == folded) {
+                    quarantined(cli, true);
+                    return Ok(());
+                }
+            } else {
+                let same = st.proposals_by_key(&key).map_err(err)?;
+                if same
+                    .iter()
+                    .any(|p| p.agent == agent && p.decision.as_deref() == Some("rejeitado"))
+                {
+                    return Err(tr("Not proposed: the person already turned this down").into());
+                }
+                // this agent's own, still waiting
+                if let Some(p) = own_pending {
+                    repeated(cli, &p.assertion);
+                    return Ok(());
+                }
+                // already the person's (proposed by any agent, or her own about the same entity): said only when
+                // this agent may see it; otherwise a new proposal, so the answer tells nothing it may not see
+                let f = caller_filter(st, ctx)?;
+                let person_entity = person_entity_id(&about);
+                let mut known: Vec<String> = same
+                    .iter()
+                    .filter(|p| p.status == "confirmed" && !p.retracted)
+                    .map(|p| p.assertion.clone())
+                    .collect();
+                let folded = know_core::norm(&text);
+                known.extend(
+                    st.confirmed_about(&person_entity)
+                        .map_err(err)?
+                        .into_iter()
+                        .filter(|(_, t)| know_core::norm(t) == folded)
+                        .map(|(id, _)| id),
+                );
+                for id in known {
+                    if st
+                        .node_visible(&NodeRef::Assertion(id.clone()), &f)
+                        .map_err(err)?
+                    {
+                        print(
+                            cli,
+                            serde_json::json!({ "api": crate::views::API, "id": id, "confirmado": true, "repetida": true }),
+                            tr("The person already confirmed this").to_owned(),
+                        );
+                        return Ok(());
+                    }
+                }
+            }
+            // one limit for all this agent left waiting for the person: its proposals (discarded ones too) and its
+            // quarantine, before anything is kept or discarded
+            let waiting = mine.iter().filter(|p| p.review_state == "pendente").count() + held.len();
+            let limit = if taint.is_empty() {
+                PENDING_PER_AGENT
+            } else {
+                PENDING_PER_AGENT - PERSON_ROOM
+            };
+            if waiting >= limit {
+                return Err(trf(
+                    "This agent already has {n} proposals waiting for the person; nothing more until she reviews them",
+                    &[("n", waiting.to_string())],
+                ));
+            }
+            // (what the person forgot, in any of the forms forgetting leaves: `text_forgotten`, `name_forgotten`)
+            let discard = if ordered {
+                st.text_forgotten(&excerpt).map_err(err)?
+                    || st.text_forgotten(&text).map_err(err)?
+                    // (the excerpt held keeps the name: a forgotten one is never stored again, even in the quarantine)
+                    || (about != "pessoa" && st.name_forgotten(&about).map_err(err)?)
+            } else {
+                st.text_forgotten(&text).map_err(err)?
+                    || (about != "pessoa" && st.name_forgotten(&about).map_err(err)?)
+                    || st
+                        .proposals_by_key(&key)
+                        .map_err(err)?
+                        .iter()
+                        .any(|p| p.decision.as_deref() == Some("rejeitado"))
+            };
+            if discard {
+                let (id, review) = st
+                    .tx(|tx| tx.add_discarded_proposal(agent, &key))
+                    .map_err(err)?;
+                // the same work as for a kept one (a key in the person's folder, which confirms nothing here: there
+                // is nothing to confirm), so neither does the time it takes tell them apart
+                if taint.is_empty() {
+                    issue_token(st, &review)?;
+                }
+                if ordered {
+                    quarantined(cli, false);
+                } else {
+                    proposed(cli, &id);
+                }
+                return Ok(());
+            }
+            if ordered {
+                st.tx(|tx| tx.add_quarantine(None, &source, "ordem_escondida", &excerpt))
+                    .map_err(err)?;
+                quarantined(cli, false);
+                return Ok(());
+            }
+            // Until the person confirms, the proposal and what it is about stay in the pending scope, in no agent's
+            // grant, about a stand-in of this agent's own (`prop-…`): no entity of the person's is created or
+            // changed, and no agent (this one included) finds it. `confirmar` moves it to her scope and entity.
+            let about_sensitivity = know_core::privacy::detect(&about).sensitivity;
+            let stand_in = proposal_stand_in(agent, &about);
+            // a model's restatement of what it learned: a hypothesis (AGENTS.md), never more until the person says so
+            let a = NewAssertion {
+                subject_id: stand_in.clone(),
+                predicate: Predicate::RelatedTo,
+                label: None,
+                object: Object::None,
+                text: text.clone(),
+                status: Unconfirmed::Hypothesis,
+                kind: AssertionKind::Fact,
+                validity: Validity::recorded_now(),
+                scope: Scope::Pending,
+                sensitivity: know_core::privacy::detect(&text)
+                    .sensitivity
+                    .max(about_sensitivity),
+                taint,
+            };
+            let (id, review) = st
+                .tx(|tx| {
+                    tx.insert_entity_if_absent(
+                        &stand_in,
+                        &NewEntity {
+                            kind: "pessoa".into(),
+                            name: about.clone(),
+                            aliases: vec![],
+                            scope: Scope::Pending,
+                            sensitivity: about_sensitivity,
+                            taint,
+                            prov_rank: provenance.rank(),
+                        },
+                    )?;
+                    let id = tx.insert_assertion(&a, &[], &[])?;
+                    let r = tx.add_review(
+                        "fato",
+                        &id,
+                        &serde_json::json!({ "motivo": "agente", "agente": agent, "origem": provenance.to_string(), "chave": key }),
+                    )?;
+                    Ok((id, r))
+                })
+                .map_err(err)?;
+            // the person confirms it in the app with a one-time token only her session reads (never the agent:
+            // kalangod's sandbox denies the folder); external text never gets one (`views::confirmable`)
+            if taint.is_empty() {
+                issue_token(st, &review)?;
+            }
+            proposed(cli, &id);
         }
     }
     Ok(())
@@ -1335,14 +1736,18 @@ fn preview_items(p: &std::collections::BTreeSet<NodeRef>) -> Vec<String> {
 }
 
 /// Who is asking.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Ctx {
     /// The command runs inside `kalango-knowd`.
     pub served: bool,
     /// The caller is the person: the service checked `SO_PEERCRED` and that the caller lives outside the agents'
-    /// slice; run directly, the process checks its own cgroup. Commands that read the review queue or the
-    /// quarantine, or decide on them, refuse a context where this is false.
+    /// slice; run directly, the process checks its own cgroup. Every command refuses a context where this is false
+    /// and no agent is named; the review queue, the quarantine and every other command of hers refuse an agent too.
     pub person: bool,
+    /// The agent a kalangod request is for (a valid id, [`crate::valid_agent_id`]): the command runs with that
+    /// agent's grant (§6.6: `pessoal` and its own scope, nothing sensitive) and only if
+    /// [`crate::agent_request_allowed`]. Never set together with `person`.
+    pub agent: Option<String>,
 }
 
 impl Ctx {
@@ -1351,6 +1756,17 @@ impl Ctx {
         Self {
             served: true,
             person: true,
+            agent: None,
+        }
+    }
+
+    /// Inside the service, for a request kalangod sent on behalf of `agent` (already checked by
+    /// [`crate::valid_agent_id`]).
+    pub fn served_agent(agent: &str) -> Self {
+        Self {
+            served: true,
+            person: false,
+            agent: Some(agent.to_owned()),
         }
     }
 
@@ -1364,16 +1780,155 @@ impl Ctx {
         Self {
             served: false,
             person,
+            agent: None,
         }
     }
 }
 
 fn require_person(ctx: &Ctx) -> Res<()> {
-    if ctx.person {
+    if ctx.person && ctx.agent.is_none() {
         Ok(())
     } else {
         Err(tr("Only you can do this: agents reach knowledge through kalangod's tools").into())
     }
+}
+
+/// Only the person or an agent kalangod names: anyone else is refused, whatever the command.
+fn require_caller(ctx: &Ctx) -> Res<()> {
+    if ctx.person || ctx.agent.is_some() {
+        Ok(())
+    } else {
+        Err(tr("Only you can do this: agents reach knowledge through kalangod's tools").into())
+    }
+}
+
+/// What the caller may see: an agent's grant (§6.6) for a kalangod request, the person's whole database for her,
+/// nothing for anyone else (fails closed, also where `run`'s own check would not have refused).
+fn caller_filter(st: &Store, ctx: &Ctx) -> Res<ScopeFilter> {
+    require_caller(ctx)?;
+    match &ctx.agent {
+        Some(a) => Ok(ScopeFilter::agent_default(a)),
+        None => person_filter(st),
+    }
+}
+
+/// An agent's proposal as it will be stored: spaces folded, secrets taken out, one short sentence, no control
+/// characters (`None` when nothing is left).
+fn proposal_text(raw: &str) -> Res<String> {
+    let folded = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if folded.is_empty() || raw.chars().any(|c| c.is_control() && !c.is_whitespace()) {
+        return Err(tr("A proposal is one short sentence of plain text").into());
+    }
+    if folded.chars().count() > PROPOSAL_MAX_CHARS {
+        return Err(trf(
+            "A proposal has at most {n} characters",
+            &[("n", PROPOSAL_MAX_CHARS.to_string())],
+        ));
+    }
+    // a secret is never kept: what is left is what the person would see in the queue
+    Ok(know_core::privacy::redact_secrets(&folded)
+        .map(|(t, _)| t)
+        .unwrap_or(folded))
+}
+
+/// What a proposal is about, as `propose` stores it: spaces folded, a short name, no control characters, never a
+/// secret (refused, not cut: a name with a hole in it names nothing).
+fn proposal_about(raw: &str) -> Res<String> {
+    let about = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if about.is_empty() || about.chars().count() > 80 || raw.chars().any(char::is_control) {
+        return Err(tr("What it is about is a short name").into());
+    }
+    // (kalangod glues it to its switch, `--about=…`; a name that starts with a dash is still refused, so no caller
+    // that splits it from the switch ever turns it into one of this command's switches)
+    if about.starts_with('-') {
+        return Err(tr("What it is about is a name: it cannot start with a dash").into());
+    }
+    if know_core::privacy::redact_secrets(&about).is_some() {
+        return Err(tr("What it is about holds a secret; nothing was proposed").into());
+    }
+    Ok(about)
+}
+
+/// The stand-in entity of an agent's proposals about `about` while they wait (`prop-…`, apart from the person's
+/// `ent-…` ids, and one per agent: no agent's stand-in is another's).
+fn proposal_stand_in(agent: &str, about: &str) -> String {
+    format!(
+        "prop-{}",
+        &know_core::sha256_hex(format!("{agent}\n{}", know_core::norm(about)).as_bytes())[..16]
+    )
+}
+
+/// A review's `motivo`.
+fn proposal_reason(detail_json: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(detail_json).ok()?["motivo"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// Issues the one-time token of an agent's proposal in the person's runtime folder (none without one).
+fn issue_token(st: &mut Store, review: &str) -> Res<()> {
+    if let Ok((fd, _)) = crate::confirm::confirm_dir() {
+        if let Ok(t) = crate::confirm::issue(&fd, review) {
+            st.tx(|tx| tx.set_review_token(review, Some(&crate::confirm::token_sha(&t))))
+                .map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
+/// The id of the person's entity named `about` (the one `remember` uses: `ent-…` of "pessoa:<about>").
+fn person_entity_id(about: &str) -> String {
+    format!(
+        "ent-{}",
+        &know_core::sha256_hex(format!("pessoa:{}", know_core::norm(about)).as_bytes())[..16]
+    )
+}
+
+/// What makes two proposals the same, for every agent: what it is about and the text, folded.
+fn proposal_key(about: &str, text: &str) -> String {
+    know_core::sha256_hex(
+        format!("{}\n{}", know_core::norm(about), know_core::norm(text)).as_bytes(),
+    )
+}
+
+/// The person's entity a confirmed proposal goes to (`ent-…` of "pessoa:<about>", the id `remember` uses), and how
+/// to create it when it is not there yet; one that exists is left as it is.
+fn proposal_entity(st: &Store, assertion: &str) -> Res<(String, know_core::model::NewEntity)> {
+    let a = st.assertion(assertion).map_err(err)?;
+    let about = st
+        .entity(&a.subject_id)
+        .map_err(err)?
+        .map(|e| e.name)
+        .unwrap_or_else(|| "pessoa".into());
+    let id = person_entity_id(&about);
+    let e = know_core::model::NewEntity {
+        kind: "pessoa".into(),
+        sensitivity: know_core::privacy::detect(&about).sensitivity,
+        name: about,
+        aliases: vec![],
+        scope: Scope::Personal,
+        taint: know_core::Taint::NONE,
+        prov_rank: know_core::Provenance::Agent.rank(),
+    };
+    Ok((id, e))
+}
+
+/// `--external` of `propose`: which outside source the text came from.
+fn proposal_source(external: Option<&str>) -> Res<know_core::Provenance> {
+    use know_core::{ExternalKind, Provenance};
+    Ok(match external.map(str::trim) {
+        None => Provenance::Agent,
+        Some("web") => Provenance::External(ExternalKind::Web),
+        Some("file" | "arquivo") => Provenance::External(ExternalKind::File),
+        Some("mail" | "email") => Provenance::External(ExternalKind::Mail),
+        Some("tool" | "ferramenta") => Provenance::External(ExternalKind::Tool),
+        Some(other) => {
+            return Err(trf(
+                "Unknown source: {value}",
+                &[("value", other.chars().take(40).collect())],
+            ))
+        }
+    })
 }
 
 /// The result of one command: what to print and whether it succeeded.
@@ -1400,5 +1955,48 @@ pub fn execute(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Output {
             out,
             err: e,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a caller may see is nothing when it is neither the person nor an agent kalangod names.
+    #[test]
+    fn a_caller_neither_the_person_nor_an_agent_sees_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let st = Store::open(&d.path().join("mind.db")).unwrap();
+        let nobody = Ctx {
+            served: true,
+            person: false,
+            agent: None,
+        };
+        assert!(caller_filter(&st, &nobody).is_err());
+        assert!(caller_filter(&st, &Ctx::served_person()).is_ok());
+        assert!(caller_filter(&st, &Ctx::served_agent("a1")).is_ok());
+    }
+
+    /// The person's own commands (behind `require_person`) are never an agent's, whatever else let the request in.
+    #[test]
+    fn what_a_proposal_is_about_never_starts_with_a_dash() {
+        for bad in ["--scope", "-x", "  --confirm", "--about=pessoal"] {
+            assert!(proposal_about(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(proposal_about("Ana --confirm").unwrap(), "Ana --confirm");
+        assert_eq!(proposal_about(" Ana  Souza ").unwrap(), "Ana Souza");
+    }
+
+    #[test]
+    fn only_the_person_passes_require_person() {
+        assert!(require_person(&Ctx::served_person()).is_ok());
+        assert!(require_person(&Ctx::served_agent("a1")).is_err());
+        // (even a context that says "person" and names an agent: an agent's request)
+        let both = Ctx {
+            served: true,
+            person: true,
+            agent: Some("a1".into()),
+        };
+        assert!(require_person(&both).is_err());
     }
 }

@@ -10,6 +10,12 @@
 //! - Each vault in the database is watched (inotify) and synced in the background.
 //!
 //! The protocol is one JSON line each way: [`Request`] (the CLI's arguments; nothing in it can confirm) and [`commands::Output`].
+//!
+//! A request may name an agent (`agent`): kalangod sends one for each `conhecimento.*` call, with the agent it
+//! resolved from the kernel. Such a request runs with that agent's grant, never the person's: only `search`,
+//! `show`, `central` and `propose`, inside the agent's scopes and sensitivity ceiling ([`agent_request_allowed`]).
+//! Naming an agent can only narrow what a caller gets (any caller the socket accepts is already the person), so the
+//! field is believed as a restriction and never as a privilege.
 
 pub mod client;
 pub mod commands;
@@ -28,6 +34,31 @@ use std::time::Duration;
 pub struct Request {
     /// Arguments after the program name, as the CLI got them.
     pub args: Vec<String>,
+    /// The agent this request is for (kalangod's `conhecimento.*` tools): the request runs with that agent's grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+/// An agent's id as kalangod sends it: 1 to 64 of `a-z 0-9 . _ -`, starting with a letter or digit (it becomes the
+/// scope `agente:<id>`, so nothing that could read as another scope or a path).
+pub fn valid_agent_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    !b.is_empty()
+        && b.len() <= 64
+        && b[0].is_ascii_alphanumeric()
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(c))
+}
+
+/// The only commands a request that names an agent may run: reading inside its grant, the confirmed memory, and
+/// proposing (which never confirms). Everything else (the queue, the quarantine, confirming, forgetting, the
+/// vaults, exporting, importing, the counts and the service's own status) is the person's.
+pub fn agent_request_allowed(cmd: &commands::Cmd) -> bool {
+    use commands::Cmd;
+    matches!(
+        cmd,
+        Cmd::Search { .. } | Cmd::Show { .. } | Cmd::Central { .. } | Cmd::Propose { .. }
+    )
 }
 
 /// `$XDG_RUNTIME_DIR/kalango/know.sock`, or `None` without a runtime folder (then there is no service).

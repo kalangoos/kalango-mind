@@ -353,6 +353,9 @@ pub fn reject_note(kind: &str) -> &'static str {
 pub fn reason_text(reason: &str) -> String {
     match reason {
         "lembrar" => tr("you asked to remember it").into(),
+        "agente" => tr("an agent proposed it; it waits for you").into(),
+        // (the service kept nothing: no text to show, only the agent's name; dismissing it clears it)
+        "agente_descartada" => tr("an agent proposed again something you forgot or turned down: nothing was kept, dismiss it").into(),
         "colado" => tr("pasted text (from outside)").into(),
         "recorte_da_web" => tr("web clipping").into(),
         "afirmacoes_de_outra_instalacao" => tr("claims from another installation").into(),
@@ -421,6 +424,15 @@ pub fn detail_fields(detail: &Value) -> Vec<(String, String)> {
                 Some(edit_texts(&words(v)).join(" · ")),
             ),
             "pergunta" => (tr("Question"), v.as_str().map(question_text)),
+            // which agent proposed it (kalangod's id for it, checked by the service: a short plain name)
+            "agente" => (tr("Proposed by"), v.as_str().map(explore::shown)),
+            // who it is about: confirming files it there
+            "sobre" => (tr("About"), v.as_str().map(explore::shown)),
+            // where the agent says it learned it (the conversation, or a page, file, e-mail or tool it read)
+            "origem" => (
+                tr("Learned from"),
+                v.as_str().map(explore::provenance_label),
+            ),
             // `kalango_id` is the engine's own id of the note: never shown
             _ => continue,
         };
@@ -550,7 +562,7 @@ pub fn approval(g: Gate) -> Result<(), String> {
                 .to_owned(),
         )
     } else if !g.service_allows {
-        Err(tr("Only a fact you asked to remember is confirmed with a key; the service does not allow this one.").to_owned())
+        Err(tr("Only a fact you asked to remember, or an agent's proposal from your conversation, is confirmed with a key; the service does not allow this one.").to_owned())
     } else {
         Ok(())
     }
@@ -1135,6 +1147,13 @@ mod tests {
         assert!(shown.contains("Outside content: web · e-mail"));
         // nothing known in a field: no row
         assert!(detail_fields(&serde_json::json!({"instancia": null, "taint": []})).is_empty());
+        // an agent's proposal says which agent and where it learned it (never the key that groups repeats)
+        // and who it is about (what confirming files it under)
+        let d = serde_json::json!({"motivo": "agente", "agente": "kalango-agente", "origem": "external:web", "chave": "ab12", "sobre": "Ana"});
+        let names: Vec<String> = detail_fields(&d).into_iter().map(|(k, _)| k).collect();
+        let mut names = names;
+        names.sort();
+        assert_eq!(names, ["About", "Learned from", "Proposed by"]);
     }
 
     #[test]

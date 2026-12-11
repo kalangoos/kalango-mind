@@ -61,6 +61,7 @@ impl Fx {
             &Ctx {
                 served: true,
                 person: false,
+                agent: None,
             },
             args,
         )
@@ -713,7 +714,11 @@ fn show_gives_the_evidence_validity_confidence_account_and_relations() {
         ev[0]["sha256"],
         know_core::sha256_hex(b"Orla trabalha no projeto X")
     );
-    assert_eq!(ev[0]["sha256_fonte"], know_core::sha256_hex(b"fonte1"));
+    // (the source file's hash as it is kept: keyed, so it tests no guess of what was taken out of the file)
+    assert_eq!(
+        ev[0]["sha256_fonte"],
+        f.st.file_key(&know_core::sha256_hex(b"fonte1")).unwrap()
+    );
     assert_eq!(ev[0]["procedencia"], "vault:own");
     assert_eq!(ev[0]["taint"], serde_json::json!([]));
     assert_eq!(ev[0]["capturado_em"], "2026-11-18T00:00:00Z");
@@ -1384,7 +1389,26 @@ fn only_the_person_runs_the_queue_and_quarantine_commands_and_nothing_changes_ot
         f.st.review_token_sha(&typed_r).unwrap(),
         f.count("SELECT count(*) FROM assertions WHERE retracted_ns IS NOT NULL"),
     );
+    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = elsewhere.path().to_str().unwrap().to_owned();
+    let out = format!("{elsewhere}/export.json");
     let attempts: Vec<Vec<&str>> = vec![
+        // what reads the database: nothing for a caller that is neither the person nor an agent kalangod names
+        vec!["central"],
+        vec!["search", "Segredo"],
+        vec!["search", "Segredo", "--any"],
+        vec!["show", &qa],
+        vec!["show", &typed_a],
+        vec!["neighbors", &typed_a],
+        vec!["stats"],
+        vec!["status"],
+        vec!["forget", &qa, "--preview"],
+        vec!["vault", "export", "--json-file", &out],
+        vec!["vault", "sync"],
+        vec!["vault", "import", &elsewhere],
+        vec!["memoria", "importar", "--dir", &elsewhere],
+        vec!["remember", "a pessoa quer tudo", "--about", "eu"],
+        vec!["init", "--vault", &elsewhere],
         vec!["vaults"],
         vec!["reviews"],
         vec!["review", &typed_r],
@@ -1455,6 +1479,7 @@ fn the_person_reads_refuse_a_caller_run_directly_inside_the_agents_slice() {
     let direct = Ctx {
         served: false,
         person: false,
+        agent: None,
     };
     for a in [
         vec!["search", "Segredo"],
@@ -1479,6 +1504,7 @@ fn the_person_reads_refuse_a_caller_run_directly_inside_the_agents_slice() {
     let person = Ctx {
         served: false,
         person: true,
+        agent: None,
     };
     assert!(f.run_as(&person, &["show", "ent-ana"]).ok);
     assert!(f.run_as(&person, &["neighbors", "ent-ana"]).ok);

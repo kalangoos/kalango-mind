@@ -119,6 +119,46 @@ pub fn fts_query(q: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
+/// [`fts_query`] with the terms joined by `OR`: any of them matches (each still a quoted phrase, so nothing in `q`
+/// is FTS5 syntax). At most [`ANY_TERMS`] distinct terms, the longest first (short words say least).
+pub fn fts_query_any(q: &str) -> Option<String> {
+    let all: Vec<&str> = q
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || ('\u{300}'..='\u{36f}').contains(&c)))
+        .filter(|t| !t.is_empty())
+        .collect();
+    // words that match almost every note ("o", "de", "que", "uma") say nothing: left out; when nothing else is
+    // there ("é o"), there is no search (any of them would match the whole vault)
+    let telling = |t: &&str| {
+        let f = know_core::fold(t);
+        f.chars().count() >= 3 && !ANY_STOP_WORDS.contains(&f.as_str())
+    };
+    let mut terms: Vec<&str> = all.iter().copied().filter(telling).collect();
+    terms.sort_by_key(|t| std::cmp::Reverse(t.chars().count()));
+    // the index folds accents and case: so does the list of terms
+    let mut seen = std::collections::HashSet::new();
+    let terms: Vec<String> = terms
+        .into_iter()
+        .filter(|t| seen.insert(know_core::fold(t)))
+        .take(ANY_TERMS)
+        .map(|t| format!("\"{t}\""))
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" OR "))
+}
+
+/// Words of three letters or more (folded) that a question carries and almost every note has (pt-BR and en).
+const ANY_STOP_WORDS: &[&str] = &[
+    "que", "qual", "quais", "quem", "como", "onde", "quando", "por", "porque", "para", "pra",
+    "com", "sem", "uma", "uns", "umas", "dos", "das", "nos", "nas", "pelo", "pela", "pelos",
+    "pelas", "num", "numa", "seu", "sua", "seus", "suas", "meu", "minha", "meus", "minhas", "ele",
+    "ela", "eles", "elas", "voce", "isso", "isto", "esse", "essa", "este", "aquilo", "mais",
+    "muito", "tem", "ter", "sao", "foi", "ser", "estar", "esta", "nao", "sim", "the", "and", "for",
+    "with", "what", "which", "who", "how", "where", "when", "why", "you", "your", "this", "that",
+    "are", "was", "has", "have", "not",
+];
+
+/// The most terms an "any of the words" search matches on.
+pub const ANY_TERMS: usize = 12;
+
 pub(crate) fn scope_params(filter: &ScopeFilter, first: usize) -> (String, Vec<Value>) {
     let scopes: Vec<String> = filter.scopes().iter().map(Scope::to_string).collect();
     let ph: Vec<String> = (0..scopes.len())
@@ -205,9 +245,14 @@ impl Store {
         limit: usize,
         deadline: std::time::Instant,
     ) -> Result<Vec<Hit>> {
-        let ranking = self.ranking_for(q)?;
+        // (BM25 and the choice of it count every note: only for the person, who sees them all)
+        let ranking = if filter.sees_everything() {
+            self.ranking_for(q)?
+        } else {
+            Ranking::Recent
+        };
         let ranked = self.ranked_ids(m, filter, limit, ranking)?;
-        self.hits_for(ranked, q, ranking, deadline)
+        self.hits_for(ranked, q, ranking, filter, deadline)
     }
 
     /// The hits (snippets built only here) for ranked unit ids.
@@ -216,12 +261,18 @@ impl Store {
         ranked: Vec<(i64, f64)>,
         q: &str,
         ranking: Ranking,
+        filter: &ScopeFilter,
         deadline: std::time::Instant,
     ) -> Result<Vec<Hit>> {
-        let mut detail = self.conn().prepare_cached(
+        // the excerpt's note path only when the caller may see the note
+        let (ph, scopes) = scope_params(filter, 3);
+        let mut detail = self.conn().prepare_cached(&format!(
             "SELECT d.path, u.block_ref, u.title, u.provenance, u.taint, u.sensitivity, u.in_facts
-             FROM units u LEFT JOIN documents d ON d.id = u.document_id WHERE u.id = ?1",
-        )?;
+             FROM units u LEFT JOIN documents d ON d.id = u.document_id AND d.sensitivity <= ?2
+               AND d.scope IN ({ph})
+             WHERE u.id = ?1"
+        ))?;
+        let level = Value::Integer(filter.max_sensitivity().level());
         let mut body = self
             .conn()
             .prepare_cached("SELECT body FROM units WHERE id = ?1")?;
@@ -235,7 +286,11 @@ impl Store {
             // note of "a a a a" took over a minute); this scans up to the first match and cuts a small window
             let text: String = body.query_row([id], |r| r.get(0))?;
             let snippet = make_snippet(&text, &terms);
-            let hit = detail.query_row([id], |r| {
+            let p: Vec<Value> = [Value::Integer(id), level.clone()]
+                .into_iter()
+                .chain(scopes.iter().cloned())
+                .collect();
+            let hit = detail.query_row(rusqlite::params_from_iter(p), |r| {
                 let taint = Taint::from_bits(r.get::<_, i64>(4)? as u8);
                 Ok(Hit {
                     unit_id: id,
@@ -243,7 +298,12 @@ impl Store {
                     block_ref: r.get(1)?,
                     title: r.get(2)?,
                     snippet: snippet.clone(),
-                    score: -score,
+                    // (a score over the whole database only for the person; the order says the rest)
+                    score: if filter.sees_everything() {
+                        -score
+                    } else {
+                        0.0
+                    },
                     provenance: r.get(3)?,
                     taint,
                     taint_kinds: taint.names(),
@@ -273,7 +333,13 @@ impl Store {
             "SELECT e.id, e.name, e.kind FROM name_fts CROSS JOIN entity_names n ON n.rowid = name_fts.rowid
              JOIN entities e ON e.id = n.entity_id
              WHERE name_fts MATCH ?1 AND e.sensitivity <= ?2 AND e.scope IN ({ph})
-             ORDER BY rank LIMIT ?3"
+             ORDER BY {order} LIMIT ?3",
+            // (the trigram rank counts every name: whoever does not see everything gets the shorter names first)
+            order = if filter.sees_everything() {
+                "rank"
+            } else {
+                "length(e.name), e.name, e.id"
+            }
         );
         let mut params: Vec<Value> = vec![
             Value::Text(format!("\"{}\"", q.replace('"', "\"\""))),
@@ -466,6 +532,30 @@ mod tests {
         );
         assert_eq!(super::fts_query("  -*() "), None);
         assert_eq!(super::fts_query("reunião").unwrap(), "\"reunião\"");
+        assert_eq!(
+            super::fts_query_any("a casa OR casa\" NEAR(x)").unwrap(),
+            "\"casa\" OR \"NEAR\""
+        );
+        assert_eq!(super::fts_query_any(" -*() "), None);
+        // short and empty words are left out, unless nothing else is there; accents and case fold to one term
+        assert_eq!(
+            super::fts_query_any("o que é a vida de um gato?").unwrap(),
+            "\"vida\" OR \"gato\""
+        );
+        assert_eq!(super::fts_query_any("é o"), None);
+        assert_eq!(super::fts_query_any("o que é?"), None);
+        assert_eq!(
+            super::fts_query_any("Reunião reuniao REUNIÃO").unwrap(),
+            "\"Reunião\""
+        );
+        let many = (0..40)
+            .map(|i| format!("p{i:02}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(
+            super::fts_query_any(&many).unwrap().matches(" OR ").count(),
+            super::ANY_TERMS - 1
+        );
     }
 
     #[test]
@@ -514,5 +604,30 @@ mod tests {
         );
         assert_eq!(ok.unwrap().len(), 1);
         let _ = &mut s;
+    }
+
+    #[test]
+    fn a_score_reaches_only_the_person() {
+        // whatever score a caller hands it, a hit says it only to whoever sees everything
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("m/mind.db")).unwrap();
+        s.conn()
+            .execute_batch(
+                "INSERT INTO units(title, body, scope, sensitivity, provenance, created_ns)
+                 VALUES ('t', 'palavra alvo', 'pessoal', 0, 'vault_own', 1);",
+            )
+            .unwrap();
+        let id: i64 = s
+            .conn()
+            .query_row("SELECT id FROM units", [], |r| r.get(0))
+            .unwrap();
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let score = |f: &ScopeFilter| {
+            s.hits_for(vec![(id, -3.5)], "alvo", Ranking::Bm25, f, later)
+                .unwrap()[0]
+                .score
+        };
+        assert_eq!(score(&ScopeFilter::person(vec![Scope::Personal])), 3.5);
+        assert_eq!(score(&ScopeFilter::agent_default("a1")), 0.0);
     }
 }

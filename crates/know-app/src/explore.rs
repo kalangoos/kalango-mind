@@ -377,6 +377,7 @@ pub fn scope_label(scope: &str) -> String {
     match scope {
         "pessoal" => tr("Personal").to_owned(),
         "compartilhado" => tr("Shared").to_owned(),
+        "pendente" => tr("Waiting for your review").to_owned(),
         s => {
             if let Some(n) = s.strip_prefix("espaco:").filter(|n| !n.is_empty()) {
                 cap(n)

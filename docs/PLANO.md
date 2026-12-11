@@ -510,6 +510,23 @@ serviço com o escopo do chamador. Com `__` no lugar do ponto para o modelo.
 As ferramentas `memoria.lembrar` e `memoria.esquecer` de hoje viram nomes antigos que chamam as novas (P2), para os
 Fluxos que já as usam. Não há ferramenta para confirmar, mudar concessões, exportar ou ler a quarentena.
 
+**O que já existe (2026-12-10).** O pedido ao serviço leva o agente (`Request.agent`, um nome curto validado): o
+serviço então roda o comando com a concessão do agente (`pessoal` e o escopo `agente:<id>`, nada sensível, aplicada
+no SQL) e só aceita `search`, `show`, `central` e `propose`; qualquer outro comando é recusado antes de rodar, e um
+pedido sem agente continua sendo da pessoa (clientes antigos não mudam). O `kalangod` manda o agente em cada
+chamada de `conhecimento.buscar` (observar: `search`, pedaços até 400 caracteres), `conhecimento.ver` (observar:
+`show`, com a procedência) e `conhecimento.propor` (usuario: `propose`). `propor` substitui o `lembrar` da tabela
+para agentes: o que o agente aprendeu nasce `hypothesis`, com procedência `agent` (ou `external:<tipo>` e taint,
+quando o texto veio de fora), numa revisão `fato` com motivo `agente` na fila da pessoa, no escopo `pendente` (de
+nenhum agente) e sobre uma entidade substituta `prop-…` do próprio agente; só o `confirmar` da pessoa a leva para
+`pessoal` e para a entidade dela. Texto que dá ordens vai para a quarentena; a repetição do mesmo agente não acrescenta
+nada; o que a pessoa recusou ou esqueceu não volta por agente nenhum (vira uma revisão sem texto que a pessoa dispensa,
+e o agente a vê igual a uma proposta nova, para não virar oráculo do que existiu); propostas pendentes e quarentena do mesmo agente
+somam no limite de 100; segredos saem do texto e, no "sobre", recusam. Só a pessoa confirma (o token fica na pasta
+dela, que a caixa de areia nega), e só o que não tem taint. `central` dá ao construtor de contexto (§10) o que a pessoa confirmou, sem taint,
+dentro da concessão: a única memória que orienta o agente. Agentes não ganham `esquecer`: esquecer é da pessoa, no
+app. `vizinhos`, `caminho`, `porque` e `linha_do_tempo` ficam para a P2.
+
 ## 12. Cofre do Obsidian (`know-vault`)
 
 Resumo; a especificação completa (sintaxe, ida e volta, conflitos, corpus) é o [`OBSIDIAN.md`](OBSIDIAN.md).
@@ -648,9 +665,11 @@ congelados no repositório (`know-eval/suite/`, versão selada como a avaliaçã
 
 A `memoria.json`/`memoria.bin` (lista de lembranças com `origem` `voce`/`observado`/`marcado`/`arquivo`, categorias
 `preferencias`/`rotinas`/`projetos`/`pessoas`, por espaço, modo anônimo, chaves "ligada", "aprender", "nuvem",
-"por espaço") é importada na P1: `voce` e `marcado` → `Confirmed` (procedência `user`), `observado` → `Fact` com
-procedência de observação do sistema e a chave como identidade (a mesma chave substitui a versão antiga, como hoje),
-`arquivo` → `Fact` com a pasta como fonte. Os ajustes viram os ajustes da Mente. A página "Agentes › Memória" do shell
+"por espaço") é importada na P1 como **registros** no escopo `pendente`, que só a pessoa lê: o que um agente
+escreveu na Memória não é a palavra dela, e nenhum agente o lê de volta por aqui. `observado` guarda a procedência de
+observação do sistema e a chave como identidade (a mesma chave substitui a versão antiga, como hoje); `arquivo` tem
+a pasta como fonte e o taint de arquivo. Chega aos agentes só o que ela confirma: o motor do KalangoOS propõe a
+Memória antiga uma vez à fila de revisão dela. Os ajustes viram os ajustes da Mente. A página "Agentes › Memória" do shell
 passa a mostrar um resumo e "Abrir no Kalango Mind" (sem duas telas para a mesma coisa); o modo anônimo continua
 valendo para tudo (nada novo é aprendido). A `memoria.json` fica de leitura até a P5 e depois é removida com
 confirmação.

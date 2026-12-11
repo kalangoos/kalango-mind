@@ -1477,3 +1477,35 @@ fn a_forget_with_the_vault_watcher_running_leaves_no_trace_even_if_the_file_just
         }
     }
 }
+
+#[test]
+fn a_request_from_kalangod_that_names_no_agent_is_refused() {
+    let e = Env::new();
+    // the test process plays kalangod: its own cgroup leaf becomes kalangod's unit
+    let cg = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+    let leaf = cg
+        .lines()
+        .last()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert!(!leaf.is_empty());
+    // (stopped even when an assertion fails, so no service outlives the test)
+    struct Stop(Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _d = Stop(e.daemon(30, &[("KALANGO_KNOWD_BROKER_UNIT", &leaf)]));
+    // with no agent named it would run as the person: refused
+    let o = raw(&e.sock(), r#"{"args":["--json","status"]}"#);
+    assert_eq!(o["ok"], false, "{o}");
+    assert!(o["err"].as_str().unwrap().contains("agent"), "{o}");
+    // naming its agent, it runs within that agent's grant
+    let o = raw(&e.sock(), r#"{"args":["--json","central"],"agent":"a1"}"#);
+    assert_eq!(o["ok"], true, "{o}");
+}

@@ -27,7 +27,7 @@ kalango-mind search "prazo orla"          # FTS5, com o escopo da pessoa
 kalango-mind show Projetos/Orla.md        # nota, entidade (ent-…) ou afirmação (asr-…)
 kalango-mind forget Projetos/Orla.md      # pede para digitar "esquecer"; apaga do disco do banco
 kalango-mind vault export                 # escreve só em Kalango/ do cofre
-kalango-mind memoria importar             # a Memória atual do agente, como registros
+kalango-mind memoria importar             # a Memória atual do agente, como registros que só a pessoa lê
 kalango-mind stats
 ```
 

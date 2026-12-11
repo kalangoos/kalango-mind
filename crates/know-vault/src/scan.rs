@@ -583,23 +583,33 @@ fn analyze(
             .as_ref()
             .map(|c| c.text.clone())
             .unwrap_or_default();
+        let title = name.trim_end_matches(".canvas").to_owned();
+        let sensitivity = [c.as_str(), title.as_str(), rel]
+            .iter()
+            .map(|t| know_core::privacy::detect(t).sensitivity)
+            .max()
+            .unwrap_or_default();
         a.units.push(UnitText {
             block_ref: None,
-            title: name.trim_end_matches(".canvas").to_owned(),
-            sensitivity: know_core::privacy::detect(&c).sensitivity,
+            title,
+            sensitivity,
             body: c,
             span: None,
         });
+        a.sensitivity = a.sensitivity.max(sensitivity);
         return Ok(Some(a));
     }
     if !is_note_path(rel) {
+        // (an attachment is found and shown by its name and folders: they are what counts)
+        let sensitivity = know_core::privacy::detect(rel).sensitivity;
         a.units.push(UnitText {
             block_ref: None,
             title: name.to_owned(),
             body: String::new(),
-            sensitivity: Sensitivity::Common,
+            sensitivity,
             span: None,
         });
+        a.sensitivity = a.sensitivity.max(sensitivity);
         return Ok(Some(a));
     }
     let Ok(text) = std::str::from_utf8(&bytes) else {
@@ -732,6 +742,8 @@ fn analyze(
     // block of a clipping gives orders)
     let mut quarantined_set: std::collections::HashSet<(usize, usize)> =
         std::collections::HashSet::new();
+    // the note's place (its folders and file name) goes with every excerpt of it: sensitive there, sensitive all
+    let path_sensitivity = know_core::privacy::detect(&a.path).sensitivity;
     let mut title_base = a.stem().to_owned();
     if gives_orders(&title_base) {
         a.quarantine.push(("ordem_escondida", title_base.clone()));
@@ -773,11 +785,17 @@ fn analyze(
                 props.push(line);
             }
         }
+        let body = props.join("\n");
+        // (the properties are searched and shown as any text of the note)
+        let sensitivity = know_core::privacy::detect(&body)
+            .sensitivity
+            .max(know_core::privacy::detect(&title_base).sensitivity)
+            .max(path_sensitivity);
         a.units.push(UnitText {
             block_ref: None,
             title: title_base.clone(),
-            body: props.join("\n"),
-            sensitivity: Sensitivity::Common,
+            body,
+            sensitivity,
             span: None,
         });
     } else {
@@ -830,7 +848,11 @@ fn analyze(
             } else {
                 format!("{title_base} > {}", b.heading_path)
             };
-            let sensitivity = know_core::privacy::detect(raw).sensitivity;
+            // (a heading or the file's name is shown with the excerpt and searched with it: it counts as the body does)
+            let sensitivity = know_core::privacy::detect(raw)
+                .sensitivity
+                .max(know_core::privacy::detect(&title).sensitivity)
+                .max(path_sensitivity);
             a.units.push(UnitText {
                 block_ref: b.block_ref.clone(),
                 title,
@@ -899,9 +921,11 @@ fn analyze(
         if a.units.is_empty() {
             a.units.push(UnitText {
                 block_ref: None,
+                sensitivity: know_core::privacy::detect(&title_base)
+                    .sensitivity
+                    .max(path_sensitivity),
                 title: title_base,
                 body: String::new(),
-                sensitivity: Sensitivity::Common,
                 span: None,
             });
         }
@@ -922,7 +946,16 @@ fn analyze(
         .iter()
         .map(|u| u.sensitivity)
         .max()
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .max(path_sensitivity)
+        // (and its properties: kept with the note, they are its text too)
+        .max(
+            fm.props
+                .iter()
+                .map(|p| know_core::privacy::detect(&format!("{}: {}", p.key, p.value)).sensitivity)
+                .max()
+                .unwrap_or_default(),
+        );
     a.frontmatter = Some(fm);
     Ok(Some(a))
 }

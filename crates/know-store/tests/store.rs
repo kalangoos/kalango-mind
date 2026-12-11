@@ -26,15 +26,15 @@ fn folder_0700_files_0600_and_migrations_once() {
         let p = std::path::PathBuf::from(format!("{}{f}", db.display()));
         assert_eq!(mode(&p), 0o600, "{}", p.display());
     }
-    assert_eq!(s.schema_version().unwrap(), 6);
+    assert_eq!(s.schema_version().unwrap(), 8);
     drop(s);
     let s = Store::open(&db).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 6);
+    assert_eq!(s.schema_version().unwrap(), 8);
     let n: i64 = s
         .conn()
         .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 6);
+    assert_eq!(n, 8);
     let sd: i64 = s
         .conn()
         .query_row("PRAGMA secure_delete", [], |r| r.get(0))
@@ -297,7 +297,7 @@ fn a_schema_1_database_is_migrated_in_place() {
         .unwrap();
     }
     let mut s = Store::open(&db).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 6);
+    assert_eq!(s.schema_version().unwrap(), 8);
     let f = ScopeFilter::person(vec![Scope::Personal]);
     assert_eq!(
         s.search_entities("perativ", &f, 5).unwrap()[0].entity_id,
@@ -552,7 +552,7 @@ fn opening_a_database_in_someone_elses_folder_does_not_change_its_mode() {
 }
 
 #[test]
-fn re_upserting_an_entity_never_lowers_its_taint_or_sensitivity() {
+fn re_upserting_an_entity_never_lowers_its_taint_or_sensitivity_nor_opens_its_scope() {
     use know_core::model::NewEntity;
     use know_core::ExternalKind;
     let (_d, mut s) = store();
@@ -595,6 +595,27 @@ fn re_upserting_an_entity_never_lowers_its_taint_or_sensitivity() {
     .unwrap();
     let x = s.entity("ent-a").unwrap().unwrap();
     assert!(x.taint.contains(ExternalKind::Web) && x.taint.contains(ExternalKind::Mail));
+    // nor its scope more open: narrowed (personal to one agent's), never widened nor moved to another context's
+    let with_scope = |scope: Scope| NewEntity {
+        scope,
+        ..e(Taint::NONE, Sensitivity::Common)
+    };
+    let a1 = Scope::Agent("a1".into());
+    s.tx(|tx| tx.upsert_entity("ent-a", &with_scope(a1.clone())))
+        .unwrap();
+    assert_eq!(s.entity("ent-a").unwrap().unwrap().scope, a1.to_string());
+    for wider in [Scope::Personal, Scope::Shared, Scope::Agent("a2".into())] {
+        s.tx(|tx| tx.upsert_entity("ent-a", &with_scope(wider.clone())))
+            .unwrap();
+        assert_eq!(
+            s.entity("ent-a").unwrap().unwrap().scope,
+            a1.to_string(),
+            "{wider}"
+        );
+    }
+    s.tx(|tx| tx.upsert_entity("ent-a", &with_scope(Scope::Pending)))
+        .unwrap();
+    assert_eq!(s.entity("ent-a").unwrap().unwrap().scope, "pendente");
 }
 
 #[test]
@@ -834,4 +855,166 @@ fn keyword_led_secrets_without_a_known_shape_are_not_stored() {
             assert!(!contains(&b, x.as_bytes()), "{x} in {f}");
         }
     }
+}
+
+#[test]
+fn a_proposal_about_a_forgotten_name_or_saying_forgotten_words_is_never_promoted() {
+    let (_d, mut s) = store();
+    let pending = |s: &Store, a: &str| {
+        s.conn()
+            .execute(
+                "UPDATE assertions SET scope = 'pendente' WHERE id = ?1",
+                [a],
+            )
+            .unwrap();
+    };
+    let (words, name, fine, mine, bia) = s
+        .tx(|tx| {
+            entity(tx, "prop-1", "Ana", Scope::Pending);
+            entity(tx, "ent-eu", "Eu", Scope::Personal);
+            entity(tx, "ent-bia", "Bia", Scope::Personal);
+            let new = |text: &str| {
+                assertion(
+                    tx,
+                    "prop-1",
+                    None,
+                    text,
+                    AssertionKind::Fact,
+                    Unconfirmed::Fact,
+                    Taint::NONE,
+                    "agente:a1",
+                    &[],
+                )
+            };
+            let words = new("Toca flauta doce");
+            let name = new("Mora em Olinda");
+            let fine = new("Gosta de chá");
+            let mine = assertion(
+                tx,
+                "ent-eu",
+                None,
+                "Toca flauta doce",
+                AssertionKind::Fact,
+                Unconfirmed::Fact,
+                Taint::NONE,
+                "pessoa",
+                &[],
+            );
+            Ok((words, name, fine, mine, "ent-bia".to_owned()))
+        })
+        .unwrap();
+    for a in [&words, &name, &fine] {
+        pending(&s, a);
+    }
+    // the person forgets her own words (no review: the proposal is not swept) and a name
+    s.forget(&know_store::NodeRef::Assertion(mine)).unwrap();
+    s.forget(&know_store::NodeRef::Entity(bia)).unwrap();
+    let person = |name: &str| know_core::model::NewEntity {
+        kind: "pessoa".into(),
+        name: name.into(),
+        aliases: vec![],
+        scope: Scope::Personal,
+        sensitivity: Sensitivity::Common,
+        taint: Taint::NONE,
+        prov_rank: 1,
+    };
+    let promote = |s: &mut Store, a: &str, id: &str, name: &str| {
+        let e = person(name);
+        s.tx(|tx| tx.promote_proposal(a, id, &e))
+    };
+    let err = promote(&mut s, &words, "ent-ana", "Ana")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("forgot"), "{err}");
+    let err = promote(&mut s, &name, "ent-bia2", "Bia")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("name the person forgot"), "{err}");
+    promote(&mut s, &fine, "ent-ana", "Ana").unwrap();
+    let scope: String = s
+        .conn()
+        .query_row("SELECT scope FROM assertions WHERE id = ?1", [&fine], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(scope, "pessoal");
+}
+
+#[test]
+fn the_stores_search_never_ranks_or_scores_by_what_the_caller_may_not_see() {
+    // the same notes and names a caller may see, next to none, many short or many long hidden ones: BM25 counts the
+    // whole table, so its order and score would move with them
+    let look = |hidden: &str, filter: &ScopeFilter| {
+        let (_d, mut s) = store();
+        s.tx(|tx| {
+            let v = tx.ensure_vault("/c", "i", "{}", "pasta_kalango")?;
+            let visible = [
+                "Fulano Fulano Fulano disse que a reunião foi longa demais para todos nós hoje",
+                "Fulano mandou o relatório ontem",
+                "Fulano",
+            ];
+            for (i, b) in visible.iter().enumerate() {
+                tx.put_document(&doc(
+                    v,
+                    &format!("v{i}.md"),
+                    &[b],
+                    Scope::Personal,
+                    Taint::NONE,
+                ))?;
+            }
+            entity(
+                tx,
+                "ent-a",
+                "Fulano Fulano Costa Lima Rocha",
+                Scope::Personal,
+            );
+            entity(tx, "ent-b", "Fulano Silva", Scope::Personal);
+            let long = "palavra ".repeat(40);
+            for i in 0..12 {
+                let (text, name) = match hidden {
+                    "short" => (format!("Fulano {i}"), format!("Lia {i}")),
+                    "long" => (
+                        format!("{long} {i}"),
+                        format!("Zélia Albuquerque Figueiredo Nascimento Vasconcelos {i}"),
+                    ),
+                    _ => break,
+                };
+                let space = Scope::Space("trabalho".into());
+                tx.put_document(&doc(
+                    v,
+                    &format!("h{i}.md"),
+                    &[&text],
+                    space.clone(),
+                    Taint::NONE,
+                ))?;
+                entity(tx, &format!("ent-h{i}"), &name, space);
+            }
+            Ok(())
+        })
+        .unwrap();
+        let hits: Vec<(String, f64)> = s
+            .search("Fulano", filter, 10)
+            .unwrap()
+            .into_iter()
+            .map(|h| (h.snippet, h.score))
+            .collect();
+        let names: Vec<String> = s
+            .search_entities("Fulano", filter, 10)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        (hits, names)
+    };
+    let agent = ScopeFilter::agent_default("a1");
+    let alone = look("", &agent);
+    assert_eq!((alone.0.len(), alone.1.len()), (3, 2), "{alone:?}");
+    assert!(alone.0.iter().all(|(_, score)| *score == 0.0), "{alone:?}");
+    for hidden in ["short", "long"] {
+        assert_eq!(look(hidden, &agent), alone, "{hidden}");
+    }
+    // the person's ranking counts everything: a score, and an order that moves with the table
+    let person = ScopeFilter::person(vec![Scope::Personal, Scope::Space("trabalho".into())]);
+    let (hits, _) = look("long", &person);
+    assert!(hits.iter().all(|(_, score)| *score != 0.0), "{hits:?}");
 }

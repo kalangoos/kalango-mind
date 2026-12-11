@@ -8,13 +8,15 @@
 //!    "espaco": null, "chave": null}]}
 //! ```
 //!
-//! Each memory becomes a **record** (what the Memória held, not a confirmed fact about the world: confirming stays
-//! with the person, in the review queue) with provenance `tool_local` (`arquivo` memories keep their file as an
-//! external source: `external:file`, tainted), an evidence pointing at `memoria.json#<id>`,
+//! Each memory becomes a **record** in the pending scope, which only the person reads (what an agent wrote in its
+//! Memória, not her word nor a confirmed fact: no agent reads it back from here; the engine proposes the old
+//! Memória to her review queue once, and only what she confirms there reaches the agents) with provenance
+//! `tool_local` (`arquivo` memories keep their file as an external source: `external:file`, tainted), an evidence
+//! pointing at `memoria.json#<id>`,
 //! and a searchable text unit derived from it. Re-importing is idempotent (an observed memory is identified by its `chave`, §17): unchanged memories are skipped, edited
 //! ones are replaced, deleted ones leave the database, and what the person forgot in the Mind is not learned again.
 
-use crate::{forget, tombstone_key, NodeRef, Result, Store, StoreError};
+use crate::{forget, NodeRef, Result, Store, StoreError};
 use know_core::evidence::{NewEvidence, SourceKind};
 use know_core::model::{NewAssertion, NewEntity, Object, Predicate};
 use know_core::{AssertionKind, Provenance, Scope, Sensitivity, Taint, Unconfirmed, Validity};
@@ -207,13 +209,16 @@ fn origin_of(m: &Memory) -> (Provenance, Taint) {
     }
 }
 
-fn content_sha(m: &Memory) -> String {
-    know_core::sha256_hex(
-        format!(
+/// What tells an imported memory changed: keyed with the store's secret (as tombstones are), never a plain hash of its
+/// text, which with a secret in it would let anyone holding the database test guesses of the secret.
+fn content_sha(c: &rusqlite::Connection, m: &Memory) -> Result<String> {
+    crate::tombstone_key(
+        c,
+        "memoria-conteudo",
+        &format!(
             "{}\u{1f}{}\u{1f}{}\u{1f}{:?}",
             m.text, m.category, m.origin, m.space
-        )
-        .as_bytes(),
+        ),
     )
 }
 
@@ -242,7 +247,7 @@ impl Store {
             }
             for m in list {
                 let key = source_key(m);
-                let sha = content_sha(m);
+                let sha = content_sha(c, m)?;
                 let existing: Option<(String, String)> = c
                     .query_row(
                         "SELECT content_sha, assertion_id FROM memory_imports WHERE source_key = ?1",
@@ -261,15 +266,8 @@ impl Store {
                     }
                     None => {}
                 }
-                if c
-                    .query_row(
-                        "SELECT 1 FROM tombstones WHERE key_sha256 = ?1",
-                        [tombstone_key(c, "assertion", &know_core::norm(&m.text))?],
-                        |_| Ok(()),
-                    )
-                    .optional()?
-                    .is_some()
-                {
+                // (forgotten as a fact, an excerpt or a quarantined one: never learned back)
+                if crate::text_forgotten_in(c, &m.text)? {
                     rep.skipped_forgotten += 1;
                     continue;
                 }
@@ -280,15 +278,19 @@ impl Store {
                         .optional()?
                         .is_some();
                     let (clean_text, _) = know_core::privacy::clean_for_storage(&m.text);
-                    let forgotten = tx.is_tombstoned("quarantine", &know_core::norm(&clean_text))?;
+                    let forgotten = tx.text_forgotten(&clean_text)?;
                     if !seen && !forgotten {
                         tx.add_quarantine(None, &src, "ordem_escondida", &m.text)?;
                         rep.quarantined += 1;
                     }
                     continue;
                 }
-                let scope = scope_of(m);
-                let subject = format!("ent-memoria-{}", &know_core::sha256_hex(scope.to_string().as_bytes())[..12]);
+                // what an agent wrote in its Memória is not the person's word: it stays where only she reads it (the
+                // pending scope, in no agent's grant) until she says it herself; the engine proposes the old
+                // Memória to her review queue once (KalangoOS), and that is how it reaches the agents. Grouped by
+                // the space it was written in.
+                let subject = format!("ent-memoria-{}", &know_core::sha256_hex(scope_of(m).to_string().as_bytes())[..12]);
+                let scope = Scope::Pending;
                 tx.upsert_entity(
                     &subject,
                     &NewEntity {
