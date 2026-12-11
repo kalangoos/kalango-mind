@@ -256,6 +256,65 @@ pub fn parse_hood(v: &serde_json::Value) -> Result<Hood, String> {
     })
 }
 
+/// Marks `hypotheses` % of the nodes and of the edges as hypotheses and `records` % as records, the same ones every
+/// time (by a hash of their id); a hypothesis without a confidence gets 0,6. For the measurement of a graph with the
+/// states a real one has (`KALANGO_MIND_GRAFO_ESTADOS`, docs/DESEMPENHO.md: the invented corpus's links are all
+/// facts), never in the real app.
+pub fn mark_states(hood: &mut Hood, hypotheses: u32, records: u32) {
+    // FNV-1a: a share of 100 that stays the same from run to run
+    let share = |id: &str| {
+        let h = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        (h % 100) as u32
+    };
+    let pick = |id: &str| match share(id) {
+        k if k < hypotheses => Some(Status::Hypothesis),
+        k if k < hypotheses.saturating_add(records) => Some(Status::Record),
+        _ => None,
+    };
+    for n in &mut hood.nodes {
+        if let Some(st) = pick(&n.id) {
+            if st == Status::Hypothesis && n.confidence.is_none() {
+                n.confidence = Some(0.6);
+            }
+            n.state = Some(st);
+        }
+    }
+    for e in &mut hood.edges {
+        if let Some(st) = pick(&e.id) {
+            if st == Status::Hypothesis {
+                e.confidence = e.confidence.min(0.6);
+            }
+            e.state = st;
+        }
+    }
+}
+
+/// Adds another answer to `into`, up to `cap` nodes: a node already there stays as it is, a new one counts its hop
+/// from `base`, and only the edges between nodes it has come along (once each). For the measurement of a graph
+/// larger than one walk brings (`KALANGO_MIND_GRAFO_NOS`, docs/DESEMPENHO.md), never in the real app.
+pub fn absorb(into: &mut Hood, more: Hood, base: u32, cap: usize) {
+    let mut have: HashSet<String> = into.nodes.iter().map(|n| n.id.clone()).collect();
+    for mut n in more.nodes {
+        if into.nodes.len() >= cap {
+            break;
+        }
+        if have.insert(n.id.clone()) {
+            n.hop += base;
+            into.nodes.push(n);
+        }
+    }
+    let mut seen: HashSet<String> = into.edges.iter().map(|e| e.id.clone()).collect();
+    into.edges.extend(
+        more.edges.into_iter().filter(|e| {
+            have.contains(&e.from) && have.contains(&e.to) && seen.insert(e.id.clone())
+        }),
+    );
+    into.edges_cut += more.edges_cut;
+    into.edges_unread |= more.edges_unread;
+}
+
 /// A request for more of the graph: `neighbors <target> --hops <hops> --offset <offset>`, merged around the node
 /// `around`.
 #[derive(Clone, Debug, PartialEq)]
@@ -1561,6 +1620,80 @@ mod tests {
             "limit": 50, "max_arestas": 200, "nos": nodes, "arestas": edges, "total": 9, "total_aproximado": false,
             "arestas_cortadas": 0, "proximo": null, "total_nos": 1284}))
         .unwrap()
+    }
+
+    #[test]
+    fn marking_states_takes_the_same_share_every_time() {
+        let nodes: Vec<serde_json::Value> = (0..1000)
+            .map(|k| node(&format!("ent-{k}"), 1, "nota"))
+            .collect();
+        let edges: Vec<serde_json::Value> = (1..1000)
+            .map(|k| edge(&format!("asr-{k}"), "ent-0", &format!("ent-{k}")))
+            .collect();
+        let mut a = hood(&["ent-0"], nodes, edges);
+        for n in &mut a.nodes {
+            n.confidence = None;
+        }
+        let mut b = a.clone();
+        mark_states(&mut a, 30, 15);
+        mark_states(&mut b, 30, 15);
+        assert_eq!(a, b);
+        let count = |st: Status| {
+            a.nodes
+                .iter()
+                .filter(|n| n.state == Some(st.clone()))
+                .count()
+        };
+        let (h, r) = (count(Status::Hypothesis), count(Status::Record));
+        assert!((250..350).contains(&h), "{h} hypotheses of 1000");
+        assert!((100..200).contains(&r), "{r} records of 1000");
+        let eh = a
+            .edges
+            .iter()
+            .filter(|e| e.state == Status::Hypothesis)
+            .count();
+        assert!((250..350).contains(&eh), "{eh} hypothesis edges of 999");
+        // a hypothesis writes its number
+        assert!(a
+            .nodes
+            .iter()
+            .filter(|n| n.state == Some(Status::Hypothesis))
+            .all(|n| n.confidence.is_some()));
+        // none asked: nothing changes
+        let mut c = b.clone();
+        mark_states(&mut c, 0, 0);
+        assert_eq!(c, b);
+    }
+
+    #[test]
+    fn absorbing_another_walk_keeps_the_nodes_there_and_stops_at_the_cap() {
+        let mut h = hood(
+            &["a"],
+            vec![node("a", 0, "projeto"), node("b", 1, "pessoa")],
+            vec![edge("x1", "a", "b")],
+        );
+        // the walk around b (its hops from b): a again, c and d new; the cap leaves d out, and its edge with it
+        let more = hood(
+            &["b"],
+            vec![
+                node("b", 0, "pessoa"),
+                node("a", 1, "projeto"),
+                node("c", 1, "nota"),
+                node("d", 2, "lugar"),
+            ],
+            vec![
+                edge("x1", "a", "b"),
+                edge("x2", "b", "c"),
+                edge("x3", "c", "d"),
+            ],
+        );
+        absorb(&mut h, more, 1, 3);
+        let ids: Vec<(&str, u32)> = h.nodes.iter().map(|n| (n.id.as_str(), n.hop)).collect();
+        assert_eq!(ids, [("a", 0), ("b", 1), ("c", 2)]);
+        let edges: Vec<&str> = h.edges.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(edges, ["x1", "x2"]);
+        let g = Graph::new(h);
+        assert_eq!((g.nodes.len(), g.edges.len()), (3, 2));
     }
 
     #[test]

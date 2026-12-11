@@ -1,15 +1,21 @@
-//! The graph (docs/TELAS.md §3.2 and §8.4): a native widget drawn with the snapshot — GSK paths for the edges and
-//! the nodes, Pango layouts kept in a cache for the words — never a web view, a script library or a picture. The
-//! force layout runs on its own thread with an iteration cap and sends the positions back by channel; the interface
-//! thread only draws them. Drag a node or the background, scroll or pinch to zoom, click to select, double-click (or
-//! Space) to bring a node's neighbours, Enter to open it; the arrows move between the nodes, and a list of the
-//! neighbours stands in for the canvas (keyboard and screen readers). The Explorer and the "Why" page use this same
-//! widget. The data, the layout and the camera are plain functions in [`crate::graph_model`].
+//! The graph (docs/TELAS.md §3.2 and §8.4): a native widget drawn with the snapshot — only what the GPU draws by itself
+//! (rounded rectangles, borders, linear gradients for the edges, textures for the dashed rings and the icons; see
+//! "drawing on the GPU" below), Pango layouts kept in a cache for the words — never a web view, a script library or one
+//! picture of the whole graph. The force layout runs on its own thread with an iteration cap and sends the positions
+//! back by channel; the interface thread only draws them. Drag a node or the background, scroll or pinch to zoom, click
+//! to select, double-click (or Space) to bring a node's neighbours, Enter to open it; the arrows move between the
+//! nodes, and a list of the neighbours stands in for the canvas (keyboard and screen readers). The Explorer and the
+//! "Why" page use this same widget. The data, the layout and the camera are plain functions in [`crate::graph_model`].
 //!
 //! Development and measurement aids (never on in the real app): `KALANGO_MIND_GRAFO_MEDIR=<file.json>` writes the
-//! layout time and the frame times; `KALANGO_MIND_GRAFO_EXERCICIO=<s>` zooms and pans by itself for that long once
-//! the layout ends (the frames of a person moving around, measured the same way): the first half about the opening
-//! view, the second close up about zoom 1, where the edges' words are drawn.
+//! layout time and, by stretch (the layout's animation, then the exercise's), the frame intervals, the canvas's
+//! snapshot, the whole frame and what was drawn, with the renderer GTK picked. The others only work along with it,
+//! once the layout ends: `KALANGO_MIND_GRAFO_EXERCICIO=<s>` drags and zooms by itself for that long (the frames of a
+//! person moving around, measured the same way; see [`exercise_camera`]); `KALANGO_MIND_GRAFO_BANCO=<n>` draws an
+//! exercise of `n / 60` s as `n` frames off the screen with the window's renderer, and
+//! `KALANGO_MIND_GRAFO_FOTO=<prefix>` keeps a picture of each stretch. `KALANGO_MIND_GRAFO_NOS=<n>` and
+//! `KALANGO_MIND_GRAFO_ESTADOS=<h>,<r>` (in `browse`) bring a graph of `n` nodes and mark `h` % of its nodes and edges
+//! as hypotheses and `r` % as records. docs/DESEMPENHO.md has the numbers.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -59,17 +65,6 @@ pub const CSS: &str = r#"
 .graph-list row:selected, .graph-list row:hover { background: @k_control; }
 .graph-status { padding: 14px 18px; }
 "#;
-
-/// The edges drawn with one style, as one path: (the style's key, colour, width, dash, opacity, the path, how many).
-type EdgeBatch = (
-    (u32, u32, u32, u32, u32, usize),
-    gdk::RGBA,
-    f64,
-    &'static [f32],
-    f64,
-    gsk::PathBuilder,
-    usize,
-);
 
 /// Below this zoom the faded context is drawn without names (a sea of dots); the nodes drawn in full keep theirs
 /// ([`NEAR_SCALE`]). A narrow canvas lays the nodes out closer (`graph_model::spread_for`), so a neighbourhood the
@@ -182,7 +177,7 @@ impl Palette {
 }
 
 /// How a node's border is drawn, by its state (the design's "Estado"): colour, width, dashes.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Ring {
     Fact,
     Confirmed,
@@ -221,7 +216,6 @@ impl Ring {
             Ring::Record => p.dim,
         }
     }
-    const ALL: [Ring; 4] = [Ring::Fact, Ring::Confirmed, Ring::Hypothesis, Ring::Record];
 }
 
 fn font(family: &str, weight: pango::Weight, px: f64) -> pango::FontDescription {
@@ -387,15 +381,122 @@ fn tag(w: &impl IsA<gtk::Widget>, words: &str, steps: Option<&str>) -> Tag {
     }
 }
 
-/// The frame times, for `KALANGO_MIND_GRAFO_MEDIR`.
+/// What one frame of the canvas drew (the size of its snapshot), for `KALANGO_MIND_GRAFO_MEDIR`.
+#[derive(Clone, Copy, Default)]
+struct Drawn {
+    /// Nodes drawn in full (pill, circle, icon, name).
+    full: usize,
+    /// Nodes drawn as a dot (far out).
+    dots: usize,
+    edges: usize,
+    /// The edges' words.
+    words: usize,
+    /// Pango layouts appended (each a text node).
+    texts: usize,
+    /// The time the edges and their words took in the snapshot, and the nodes (microseconds).
+    edges_us: usize,
+    nodes_us: usize,
+    /// The render nodes of the whole frame (counted in `KALANGO_MIND_GRAFO_BANCO` only).
+    nodes: NodeCount,
+}
+
+/// A frame's render nodes: all of them, and of those the gradients, textures, colours and texts.
+#[derive(Clone, Copy, Default)]
+struct NodeCount {
+    all: usize,
+    gradients: usize,
+    textures: usize,
+    colors: usize,
+    texts: usize,
+}
+
+/// Counts `n` and the nodes under it into `c`.
+fn count_nodes(n: &gsk::RenderNode, c: &mut NodeCount) {
+    use gsk::RenderNodeType as T;
+    c.all += 1;
+    match n.node_type() {
+        T::LinearGradientNode | T::RepeatingLinearGradientNode => c.gradients += 1,
+        T::TextureNode | T::TextureScaleNode => c.textures += 1,
+        T::ColorNode => c.colors += 1,
+        T::TextNode => c.texts += 1,
+        _ => {}
+    }
+    if let Some(n) = n.downcast_ref::<gsk::ContainerNode>() {
+        for i in 0..n.n_children() {
+            count_nodes(&n.child(i), c);
+        }
+    } else if let Some(n) = n.downcast_ref::<gsk::OpacityNode>() {
+        count_nodes(&n.child(), c);
+    } else if let Some(n) = n.downcast_ref::<gsk::ClipNode>() {
+        count_nodes(&n.child(), c);
+    } else if let Some(n) = n.downcast_ref::<gsk::RoundedClipNode>() {
+        count_nodes(&n.child(), c);
+    } else if let Some(n) = n.downcast_ref::<gsk::TransformNode>() {
+        count_nodes(&n.child(), c);
+    } else if let Some(n) = n.downcast_ref::<gsk::DebugNode>() {
+        count_nodes(&n.child(), c);
+    }
+}
+
+/// The frames of one stretch (the layout's animation, a drag, a zoom), for `KALANGO_MIND_GRAFO_MEDIR`.
+#[derive(Default)]
+struct Stretch {
+    /// The canvas's `snapshot` (ms).
+    snapshots: Vec<f64>,
+    /// The whole frame on the interface thread, from the frame clock's "before-paint" to its "after-paint": the
+    /// tick, the size allocation, every widget's snapshot and the renderer's work (ms).
+    frames: Vec<f64>,
+    /// From one frame to the next, by the frame clock (ms). GTK smooths its frame time onto the display's refresh,
+    /// so these are whole refreshes (16,7 ms, 33,3 ms…).
+    intervals: Vec<f64>,
+    /// From one frame's end to the next one's, by the wall clock (ms): with `GDK_DEBUG=no-vsync` (frames as fast as
+    /// they can be drawn) the frame clock's intervals say nothing, these say how fast.
+    walls: Vec<f64>,
+    drawn: Vec<Drawn>,
+}
+
+/// The frame times, for `KALANGO_MIND_GRAFO_MEDIR`: by stretch, in the order they came.
 #[derive(Default)]
 struct Stats {
-    snapshots: Vec<f64>,
-    intervals: Vec<f64>,
+    stretches: Vec<(&'static str, Stretch)>,
+    /// The stretch the frames go to now (none: they are not kept).
+    phase: Option<&'static str>,
     last_frame: Option<i64>,
+    frame_start: Option<Instant>,
+    /// When the last frame the canvas drew in ended (none: the next one starts a run).
+    last_paint: Option<Instant>,
+    /// The canvas drew in the frame under way.
+    drew: bool,
+    /// The display's refresh interval, as the frame clock last said (ms).
+    refresh_ms: f64,
+    renderer: String,
     layout_ms: f64,
     layout_steps: usize,
     looks_ms: f64,
+}
+
+impl Stats {
+    /// The frames go to stretch `phase` from now on (none: they are not kept). A new stretch starts its intervals
+    /// afresh: the time between two stretches (the wait after the layout, say) is no frame's.
+    fn enter(&mut self, phase: Option<&'static str>) {
+        if self.phase != phase {
+            self.last_frame = None;
+            self.last_paint = None;
+        }
+        self.phase = phase;
+    }
+
+    /// The stretch under way, when one is.
+    fn now(&mut self) -> Option<&mut Stretch> {
+        let name = self.phase?;
+        match self.stretches.iter().position(|(n, _)| *n == name) {
+            Some(i) => Some(&mut self.stretches[i].1),
+            None => {
+                self.stretches.push((name, Stretch::default()));
+                self.stretches.last_mut().map(|s| &mut s.1)
+            }
+        }
+    }
 }
 
 fn percentile(v: &[f64], p: f64) -> f64 {
@@ -405,6 +506,16 @@ fn percentile(v: &[f64], p: f64) -> f64 {
     let mut s = v.to_vec();
     s.sort_by(f64::total_cmp);
     s[((s.len() as f64 - 1.0) * p).round() as usize]
+}
+
+/// p50, p95, p99 and the largest, for the measurement's JSON.
+fn spread_of(v: &[f64]) -> serde_json::Value {
+    serde_json::json!({
+        "p50": percentile(v, 0.5),
+        "p95": percentile(v, 0.95),
+        "p99": percentile(v, 0.99),
+        "max": v.iter().copied().fold(0.0, f64::max),
+    })
 }
 
 /// Everything the canvas draws.
@@ -446,6 +557,22 @@ struct Scene {
     /// edge.
     step_hits: Vec<(Rect, usize, f64)>,
     layout_running: bool,
+    /// What the last frame drew (for the measurement).
+    drawn: Drawn,
+    /// Device pixels per canvas pixel (the surface's scale, fractional under a fractional monitor scale).
+    device_scale: f64,
+    /// Where the canvas's corner sits on its surface (canvas pixels): with the scale, where a point falls on the
+    /// device's pixels.
+    device_origin: P,
+    /// The icons as pictures, by size, colour and offset (see [`IconCache`]).
+    icons: RefCell<IconCache>,
+    /// The dashed rings as pictures (see [`RingCache`]).
+    rings: RefCell<RingCache>,
+    /// The zoom and the device's scale the last frame was drawn at: when they move, the icons' stand-ins.
+    drawn_zoom: Option<(f64, f64)>,
+    /// The camera and the canvas's place on the surface the last frame was drawn at: when they move (or the layout
+    /// runs), the rings are not put on whole pixels ([`RingCache`]).
+    drawn_view: Option<(Camera, P)>,
 }
 
 impl Scene {
@@ -474,6 +601,13 @@ impl Scene {
             palette: Palette::load(),
             step_hits: Vec::new(),
             layout_running: false,
+            drawn: Drawn::default(),
+            device_scale: 1.0,
+            device_origin: (0.0, 0.0),
+            icons: RefCell::new(IconCache::default()),
+            rings: RefCell::new(RingCache::default()),
+            drawn_zoom: None,
+            drawn_view: None,
         }
     }
 
@@ -714,12 +848,22 @@ impl Scene {
             ),
             5.0,
         ));
+        self.drawn = Drawn::default();
         if !self.pos.is_empty() {
             // the minimap is drawn, not a widget: the words keep out from under it too
             if let Some(m) = self.minimap_area(w, h) {
                 self.covers.push(m);
             }
             let cam = self.camera;
+            let zoom = (cam.zoom, self.device_scale);
+            let loose = self.drawn_zoom.is_some_and(|z| z != zoom);
+            self.icons.get_mut().loose = loose;
+            let view_now = (cam, self.device_origin);
+            let rings = self.rings.get_mut();
+            rings.loose = loose;
+            rings.moving = self.layout_running || self.drawn_view != Some(view_now);
+            self.drawn_zoom = Some(zoom);
+            self.drawn_view = Some(view_now);
             let vis = cam.visible(&view);
             let vis = Rect {
                 x: vis.x - 60.0,
@@ -731,8 +875,15 @@ impl Scene {
             s.translate(&graphene::Point::new(cam.ox as f32, cam.oy as f32));
             s.scale(cam.zoom as f32, cam.zoom as f32);
             let detail = cam.zoom >= NAMES_FROM;
+            let t0 = Instant::now();
             let steps = self.draw_edges(s, &vis, cam.zoom >= 0.6);
-            self.draw_nodes(s, &vis, detail);
+            let t1 = Instant::now();
+            let (dots, full, texts) = self.draw_nodes(s, &vis, detail);
+            self.drawn.edges_us += (t1 - t0).as_micros() as usize;
+            self.drawn.nodes_us += t1.elapsed().as_micros() as usize;
+            self.drawn.dots += dots;
+            self.drawn.full += full;
+            self.drawn.texts += texts;
             // the "Why" path's numbers over everything: a step never hides under a node
             for (e, at, on_edge) in steps {
                 let gap = self.draw_leader(s, on_edge, at, e);
@@ -749,8 +900,8 @@ impl Scene {
     /// The edges and their words; the path's steps come back, with the point of their edge they belong to, to be
     /// drawn over the nodes.
     fn draw_edges(&mut self, s: &gtk::Snapshot, vis: &Rect, labels: bool) -> Vec<(usize, P, P)> {
-        // one path per style: a few GSK nodes for every edge
-        let mut batches: Vec<EdgeBatch> = Vec::new();
+        // the faded ones first, the ones drawn in full over them
+        let mut lines: Vec<EdgeLine> = Vec::new();
         let mut label_list: Vec<(usize, (P, P, P))> = Vec::new();
         for e in 0..self.graph.edges.len() {
             let ed = &self.graph.edges[e];
@@ -766,25 +917,19 @@ impl Scene {
                 continue;
             }
             let (color, width, dash, alpha) = self.edge_style(e);
-            let key = (
-                (color.red() * 255.0) as u32,
-                (color.green() * 255.0) as u32,
-                (color.blue() * 255.0) as u32,
-                (width * 100.0) as u32,
-                (alpha * 100.0) as u32,
-                dash.len(),
-            );
-            let slot = match batches.iter().position(|b| b.0 == key && b.3 == dash) {
-                Some(i) => i,
-                None => {
-                    batches.push((key, color, width, dash, alpha, gsk::PathBuilder::new(), 0));
-                    batches.len() - 1
-                }
+            // the edges drawn in full stay a pixel wide on screen however far out the camera is
+            let width = if alpha >= 1.0 {
+                width.max(1.0 / self.camera.zoom.max(0.01))
+            } else {
+                width
             };
-            let pb = &batches[slot].5;
-            pb.move_to(a.0 as f32, a.1 as f32);
-            pb.quad_to(c.1 .0 as f32, c.1 .1 as f32, b.0 as f32, b.1 as f32);
-            batches[slot].6 += 1;
+            lines.push(EdgeLine {
+                alpha: alpha.min(1.0),
+                curve: c,
+                color,
+                width,
+                dash,
+            });
             let on_path = self.mode == Mode::Why && self.path.edges.contains_key(&e);
             // "Why": only the path's words and those of the edges that touch it (the context stays quiet)
             let worded = match self.mode {
@@ -798,28 +943,32 @@ impl Scene {
                 label_list.push((e, c));
             }
         }
-        for (_, color, width, dash, alpha, pb, count) in batches {
-            if count == 0 {
-                continue;
-            }
-            // the edges drawn in full stay a pixel wide on screen however far out the camera is
-            let width = if alpha >= 1.0 {
-                width.max(1.0 / self.camera.zoom.max(0.01))
-            } else {
-                width
-            };
-            let stroke = gsk::Stroke::new(width as f32);
-            if !dash.is_empty() {
-                stroke.set_dash(dash);
-            }
-            stroke.set_line_cap(gsk::LineCap::Round);
+        self.drawn.edges += lines.len();
+        let px = self.camera.zoom * self.device_scale;
+        // the faded ones first, under the rest, each fade in one group (as the drawing with paths faded them): inside
+        // it the colours are opaque, so where lines a pixel wide or more cross or crowd under a far dot they do not add
+        // up; a line under a pixel is drawn a pixel wide and as much fainter, and those add up where they cross, as a
+        // stroke's antialiasing does
+        lines.sort_by(|a, b| a.alpha.total_cmp(&b.alpha));
+        let mut k = 0;
+        while k < lines.len() {
+            let alpha = lines[k].alpha;
+            // by the bits: a NaN is a run of its own too, and the loop always moves on
+            let run = lines[k..]
+                .iter()
+                .take_while(|l| l.alpha.to_bits() == alpha.to_bits())
+                .count()
+                .max(1);
             if alpha < 1.0 {
                 s.push_opacity(alpha);
             }
-            s.append_stroke(&pb.to_path(), &stroke, &color);
+            for l in &lines[k..k + run] {
+                draw_curve(s, &l.curve, l.width, &l.color, l.dash, px, vis);
+            }
             if alpha < 1.0 {
                 s.pop();
             }
+            k += run;
         }
         self.step_hits.clear();
         // the path's and the accent edges' words first; a label that would cover another label or a node is left
@@ -830,7 +979,7 @@ impl Scene {
         });
         // what floats over the canvas counts as taken: no word hides under the focus bar or the list
         let cam = self.camera;
-        let mut taken: Vec<Rect> = self
+        let taken: Vec<Rect> = self
             .covers
             .iter()
             .map(|r| {
@@ -856,48 +1005,34 @@ impl Scene {
                 .collect();
             gm::twin_words(&self.graph.edges, &order)
         };
-        let over_node = |r: &Rect| (0..self.pos.len()).any(|i| self.node_rect(i).intersects(r));
-        let mut placed: Vec<(usize, P)> = Vec::new();
-        let mut steps: Vec<(usize, P, P)> = Vec::new();
-        for (e, c) in label_list {
-            let Some(size) = self.tags.get(e).and_then(|t| t.as_ref()).map(|t| t.size) else {
-                continue;
-            };
-            let on_path = self.mode == Mode::Why && self.path.edges.contains_key(&e);
-            if on_path {
-                // a step's number always shows, on its edge or right beside it: off the nodes and the other
-                // words when there is room, else where it covers least (it is drawn over the nodes)
-                let (at, on_edge, _) = gm::label_place(&c, size, true, |r| {
-                    u32::from(over_node(r))
-                        + 2 * taken.iter().filter(|t| t.intersects(r)).count() as u32
-                });
-                taken.push(Rect::around(at, size));
-                steps.push((e, at, on_edge));
-                continue;
-            }
-            if crowded || twins.contains(&e) {
-                continue;
-            }
-            let blocked = |r: &Rect| taken.iter().any(|t| t.intersects(r)) || over_node(r);
-            let mid = if self.edge_style(e).3 >= 1.0 {
-                // a word of the neighbourhood drawn in full: along its edge or right beside it, where it is clear
-                match gm::label_place(&c, size, false, |r| u32::from(blocked(r))) {
-                    (at, _, 0) => at,
-                    _ => continue,
+        // every node a word could cover (a word's place does not hang on the view), looked up by area
+        let boxes = if label_list.is_empty() {
+            RectGrid::default()
+        } else {
+            RectGrid::new((0..self.pos.len()).map(|i| self.node_rect(i)))
+        };
+        let (placed, steps) = place_words(
+            &label_list,
+            &boxes,
+            taken,
+            |e| self.tags.get(e).and_then(|t| t.as_ref()).map(|t| t.size),
+            |e| {
+                if self.mode == Mode::Why && self.path.edges.contains_key(&e) {
+                    Word::Step
+                } else if crowded || twins.contains(&e) {
+                    Word::Left
+                } else if self.edge_style(e).3 >= 1.0 {
+                    Word::Full
+                } else {
+                    Word::Faded
                 }
-            } else {
-                // the faded context's: halfway or not at all
-                let mid = gm::curve_mid(&c);
-                if blocked(&Rect::around(mid, size)) {
-                    continue;
-                }
-                mid
-            };
-            taken.push(Rect::around(mid, size));
-            placed.push((e, mid));
-        }
+            },
+        );
         for (e, mid) in placed {
-            self.draw_tag(s, e, mid, 0.0);
+            let size = self.tags.get(e).and_then(|t| t.as_ref()).map(|t| t.size);
+            if size.is_some_and(|size| Rect::around(mid, size).intersects(vis)) {
+                self.draw_tag(s, e, mid, 0.0);
+            }
         }
         steps
     }
@@ -915,12 +1050,14 @@ impl Scene {
         if gap < 0.5 {
             return 0.0;
         }
-        let pb = gsk::PathBuilder::new();
-        pb.move_to(from.0 as f32, from.1 as f32);
-        pb.line_to(end.0 as f32, end.1 as f32);
-        let stroke = gsk::Stroke::new(1.0);
-        stroke.set_line_cap(gsk::LineCap::Round);
-        s.append_stroke(&pb.to_path(), &stroke, &self.palette.accent);
+        line(
+            s,
+            from,
+            end,
+            1.0,
+            &self.palette.accent,
+            self.camera.zoom * self.device_scale,
+        );
         gap
     }
 
@@ -932,6 +1069,8 @@ impl Scene {
             self.tags.resize_with(self.graph.edges.len(), || None);
         }
         let Some(t) = &self.tags[e] else { return };
+        self.drawn.words += 1;
+        self.drawn.texts += 1 + usize::from(t.number.is_some());
         let p = &self.palette;
         let r = Rect::around(mid, t.size);
         let (alpha, stroke_color, text_color, stroke_w, radius) = match &steps {
@@ -965,29 +1104,9 @@ impl Scene {
         if alpha < 1.0 {
             s.push_opacity(alpha);
         }
-        let inset = stroke_w / 2.0;
-        let outer = gsk::RoundedRect::from_rect(
-            graphene::Rect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32),
-            radius as f32,
-        );
-        let fill = gsk::PathBuilder::new();
-        fill.add_rounded_rect(&outer);
-        s.append_fill(&fill.to_path(), gsk::FillRule::Winding, &p.base);
-        let line = gsk::PathBuilder::new();
-        line.add_rounded_rect(&gsk::RoundedRect::from_rect(
-            graphene::Rect::new(
-                (r.x + inset) as f32,
-                (r.y + inset) as f32,
-                (r.w - 2.0 * inset) as f32,
-                (r.h - 2.0 * inset) as f32,
-            ),
-            (radius - inset).max(0.0) as f32,
-        ));
-        s.append_stroke(
-            &line.to_path(),
-            &gsk::Stroke::new(stroke_w as f32),
-            &stroke_color,
-        );
+        let outer = rrect(r.x, r.y, r.w, r.h, radius);
+        rounded_fill(s, &outer, &p.base);
+        rounded_ring(s, &outer, stroke_w as f32, &stroke_color);
         let mut x = r.x
             + if steps.is_some() {
                 1.5 + 4.0
@@ -996,17 +1115,11 @@ impl Scene {
             };
         if let Some((nl, ns)) = &t.number {
             let circle = (ns.0.ceil() + 8.0).max(18.0);
-            let cb = gsk::PathBuilder::new();
-            cb.add_rounded_rect(&gsk::RoundedRect::from_rect(
-                graphene::Rect::new(
-                    x as f32,
-                    (r.y + (r.h - 18.0) / 2.0) as f32,
-                    circle as f32,
-                    18.0,
-                ),
-                9.0,
-            ));
-            s.append_fill(&cb.to_path(), gsk::FillRule::Winding, &stroke_color);
+            rounded_fill(
+                s,
+                &rrect(x, r.y + (r.h - 18.0) / 2.0, circle, 18.0, 9.0),
+                &stroke_color,
+            );
             place_text(
                 s,
                 nl,
@@ -1035,14 +1148,22 @@ impl Scene {
         }
     }
 
-    fn draw_nodes(&self, s: &gtk::Snapshot, vis: &Rect, detail: bool) {
+    /// Returns what it drew: (dots, nodes in full, words).
+    fn draw_nodes(&self, s: &gtk::Snapshot, vis: &Rect, detail: bool) -> (usize, usize, usize) {
         let n = self.pos.len();
+        let mut drawn = (0, 0, 0);
+        let mut count = |b: &NodeBatch| {
+            drawn.0 += b.counts.0;
+            drawn.1 += b.counts.1;
+            drawn.2 += b.texts.len();
+        };
         let top: Vec<usize> = self.selected.into_iter().collect();
         // the faded ones first, under the rest; the selected one last, on top
         let mut far = NodeBatch::default();
         let mut near = NodeBatch::default();
         // the nodes drawn larger than the zoom (`node_scale`), each in its own scale about its centre, over the rest
         let mut larger = Vec::new();
+        let world = self.to_device(None);
         for i in 0..n {
             if top.contains(&i) {
                 continue;
@@ -1055,15 +1176,18 @@ impl Scene {
                 continue;
             }
             let b = if self.faded[i] { &mut far } else { &mut near };
-            self.add_node(b, i, detail);
+            self.add_node(b, i, detail, world);
         }
+        count(&far);
+        count(&near);
         far.flush(s, &self.palette, 0.32);
         near.flush(s, &self.palette, 1.0);
         // drawn at a readable scale, they keep their names however far out the camera is
         for i in larger {
             self.scaled(s, i, |s| {
                 let mut one = NodeBatch::default();
-                self.add_node(&mut one, i, true);
+                self.add_node(&mut one, i, true, self.to_device(Some(i)));
+                count(&one);
                 one.flush(s, &self.palette, 1.0);
             });
         }
@@ -1071,23 +1195,17 @@ impl Scene {
             let full = detail || self.node_scale(i) > 1.0;
             self.scaled(s, i, |s| {
                 let mut one = NodeBatch::default();
-                self.add_node(&mut one, i, full);
-                one.flush(s, &self.palette, if self.faded[i] { 0.32 } else { 1.0 });
+                self.add_node(&mut one, i, full, self.to_device(Some(i)));
+                count(&one);
+                let alpha = if self.faded[i] { 0.32 } else { 1.0 };
+                one.flush(s, &self.palette, alpha);
                 // the selection ring: 4 px out, 1,5 px, the accent
                 let r = Rect::around(self.pos[i], self.looks[i].size);
-                let ring = gsk::PathBuilder::new();
-                let (x, y, w, h) = (r.x - 4.75, r.y - 4.75, r.w + 9.5, r.h + 9.5);
-                ring.add_rounded_rect(&gsk::RoundedRect::from_rect(
-                    graphene::Rect::new(x as f32, y as f32, w as f32, h as f32),
-                    (h / 2.0) as f32,
-                ));
-                s.append_stroke(
-                    &ring.to_path(),
-                    &gsk::Stroke::new(1.5),
-                    &self.palette.accent,
-                );
+                let (x, y, w, h) = (r.x - 5.5, r.y - 5.5, r.w + 11.0, r.h + 11.0);
+                rounded_ring(s, &rrect(x, y, w, h, h / 2.0), 1.5, &self.palette.accent);
             });
         }
+        drawn
     }
 
     /// Draws with `f` in node `i`'s own scale ([`Self::node_scale`]) about its centre.
@@ -1105,49 +1223,85 @@ impl Scene {
         s.restore();
     }
 
-    fn add_node(&self, b: &mut NodeBatch, i: usize, detail: bool) {
+    /// From the units node `i` is drawn in (its own scale, [`Self::scaled`]; the world's for `None`) to the device's
+    /// pixels: the icons' pictures sit on whole pixels.
+    fn to_device(&self, i: Option<usize>) -> ToDevice {
+        let (cam, sf, (gx, gy)) = (self.camera, self.device_scale, self.device_origin);
+        match i {
+            Some(i) if self.node_scale(i) != 1.0 => {
+                let (k, (x, y)) = (self.node_scale(i), self.pos[i]);
+                ToDevice {
+                    a: sf * cam.zoom * k,
+                    b: (
+                        sf * (gx + cam.ox + cam.zoom * x * (1.0 - k)),
+                        sf * (gy + cam.oy + cam.zoom * y * (1.0 - k)),
+                    ),
+                }
+            }
+            _ => ToDevice {
+                a: sf * cam.zoom,
+                b: (sf * (gx + cam.ox), sf * (gy + cam.oy)),
+            },
+        }
+    }
+
+    fn add_node(&self, b: &mut NodeBatch, i: usize, detail: bool, dev: ToDevice) {
         let l = &self.looks[i];
         let node = &self.graph.nodes[i];
         let r = Rect::around(self.pos[i], l.size);
         let sw = l.ring.width();
         let cy = r.y + r.h / 2.0;
+        let g = group_index(node.group);
         if !detail {
-            // far out: a dot of the type's colour, the state's ring around it
-            let c = graphene::Point::new(self.pos[i].0 as f32, self.pos[i].1 as f32);
-            b.circles[group_index(node.group)].add_circle(&c, (l.d / 2.0 + 3.0) as f32);
+            // far out: a dot of the type's colour
+            let (x, y) = self.pos[i];
+            let rad = l.d / 2.0 + 3.0;
+            b.circles
+                .push((rrect(x - rad, y - rad, 2.0 * rad, 2.0 * rad, rad), g));
             b.counts.0 += 1;
             return;
         }
-        let pill = gsk::RoundedRect::from_rect(
-            graphene::Rect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32),
-            (r.h / 2.0) as f32,
-        );
-        b.fill.add_rounded_rect(&pill);
-        let inset = sw / 2.0;
-        b.rings[ring_index(l.ring)].add_rounded_rect(&gsk::RoundedRect::from_rect(
-            graphene::Rect::new(
-                (r.x + inset) as f32,
-                (r.y + inset) as f32,
-                (r.w - sw) as f32,
-                (r.h - sw) as f32,
-            ),
-            (r.h / 2.0 - inset) as f32,
-        ));
+        let pill = rrect(r.x, r.y, r.w, r.h, r.h / 2.0);
+        b.pills.push(pill);
+        match l.ring {
+            Ring::Hypothesis | Ring::Record => {
+                // a stroke of the pill inset by half the width, with dashes: a picture ([`RingCache`])
+                let inset = sw / 2.0;
+                let outline = Rect {
+                    x: r.x + inset,
+                    y: r.y + inset,
+                    w: r.w - sw,
+                    h: r.h - sw,
+                };
+                b.dashed.extend(self.rings.borrow_mut().place(
+                    i,
+                    l.ring,
+                    outline,
+                    &l.ring.color(&self.palette),
+                    dev,
+                ));
+            }
+            _ => b.rings.push((pill, sw as f32, l.ring)),
+        }
         let cx = r.x + sw + l.pad.3 + l.d / 2.0;
-        b.circles[group_index(node.group)].add_circle(
-            &graphene::Point::new(cx as f32, cy as f32),
-            (l.d / 2.0) as f32,
-        );
+        b.circles.push((
+            rrect(cx - l.d / 2.0, cy - l.d / 2.0, l.d, l.d, l.d / 2.0),
+            g,
+        ));
         let (iw, ih) = node.group.icon_size();
         let k = l.d / 20.0;
-        add_icon(
-            &b.icons,
+        let icons = &mut self.icons.borrow_mut();
+        b.marks.extend(icons.place(
             node.group.icon(),
-            cx - iw * k / 2.0,
-            cy - ih * k / 2.0,
-            iw * k,
-            ih * k,
-        );
+            Rect {
+                x: cx - iw * k / 2.0,
+                y: cy - ih * k / 2.0,
+                w: iw * k,
+                h: ih * k,
+            },
+            &self.palette.accent_fg,
+            dev,
+        ));
         let mut x = r.x + sw + l.pad.3 + l.d + GAP;
         b.texts
             .push((l.name.clone(), x, cy - l.name_size.1 / 2.0, Ink::Text));
@@ -1162,21 +1316,28 @@ impl Scene {
             x += ns.0.ceil() + GAP;
         }
         if l.check {
-            add_icon(&b.checks, "check", x, cy - CHECK.1 / 2.0, CHECK.0, CHECK.1);
+            let at = Rect {
+                x,
+                y: cy - CHECK.1 / 2.0,
+                w: CHECK.0,
+                h: CHECK.1,
+            };
+            b.marks
+                .extend(icons.place("check", at, &self.palette.teal, dev));
             x += CHECK.0 + GAP;
         }
         if let Some((cl, cs)) = &l.chip {
             let w = chip_width(cs.0);
-            b.chips.add_rounded_rect(&gsk::RoundedRect::from_rect(
-                graphene::Rect::new(
-                    x as f32,
-                    (cy - CHIP_H / 2.0) as f32,
-                    w as f32,
-                    CHIP_H as f32,
-                ),
-                (CHIP_H / 2.0) as f32,
-            ));
-            add_icon(&b.chip_icons, "alert", x + 5.0, cy - 3.33, 7.5, 6.66);
+            b.chips
+                .push(rrect(x, cy - CHIP_H / 2.0, w, CHIP_H, CHIP_H / 2.0));
+            let at = Rect {
+                x: x + 5.0,
+                y: cy - 3.33,
+                w: 7.5,
+                h: 6.66,
+            };
+            b.chip_marks
+                .extend(icons.place("alert", at, &self.palette.accent_fg, dev));
             b.texts.push((
                 cl.clone(),
                 x + 5.0 + 7.5 + 3.0,
@@ -1203,25 +1364,9 @@ impl Scene {
         let Some(world) = gm::bounds(&self.pos, &self.sizes()) else {
             return;
         };
-        let rr = gsk::RoundedRect::from_rect(
-            graphene::Rect::new(area.x as f32, area.y as f32, area.w as f32, area.h as f32),
-            6.0,
-        );
-        let bg = gsk::PathBuilder::new();
-        bg.add_rounded_rect(&rr);
-        let bg = bg.to_path();
-        s.append_fill(&bg, gsk::FillRule::Winding, &p.surface);
-        let line = gsk::PathBuilder::new();
-        line.add_rounded_rect(&gsk::RoundedRect::from_rect(
-            graphene::Rect::new(
-                (area.x + 0.5) as f32,
-                (area.y + 0.5) as f32,
-                (area.w - 1.0) as f32,
-                (area.h - 1.0) as f32,
-            ),
-            5.5,
-        ));
-        s.append_stroke(&line.to_path(), &gsk::Stroke::new(1.0), &p.border);
+        let rr = rrect(area.x, area.y, area.w, area.h, 6.0);
+        rounded_fill(s, &rr, &p.surface);
+        rounded_ring(s, &rr, 1.0, &p.border);
         let mm = gm::minimap(&world, &area);
         // the context's dots small and dim, the nodes drawn in full over them: the neighbourhood stands out
         let (a, b) = (
@@ -1236,26 +1381,17 @@ impl Scene {
         };
         let r = gm::minimap_dot(self.pos.len(), &used) as f32;
         for near in [false, true] {
-            let dots: [gsk::PathBuilder; 6] = Default::default();
+            if !near {
+                s.push_opacity(0.5);
+            }
+            let rad = f64::from(if near { r.max(1.5) } else { r });
             for (i, pos) in self.pos.iter().enumerate() {
                 if self.faded.get(i).copied().unwrap_or(false) == near {
                     continue;
                 }
                 let (x, y) = mm.to_screen(*pos);
-                dots[group_index(self.graph.nodes[i].group)].add_circle(
-                    &graphene::Point::new(x as f32, y as f32),
-                    if near { r.max(1.5) } else { r },
-                );
-            }
-            if !near {
-                s.push_opacity(0.5);
-            }
-            for g in Group::ALL {
-                s.append_fill(
-                    &dots[group_index(g)].to_path(),
-                    gsk::FillRule::Winding,
-                    p.group(g),
-                );
+                let dot = rrect(x - rad, y - rad, 2.0 * rad, 2.0 * rad, rad);
+                rounded_fill(s, &dot, p.group(self.graph.nodes[i].group));
             }
             if !near {
                 s.pop();
@@ -1279,20 +1415,153 @@ impl Scene {
             y1.min(area.y + area.h - INSET),
         );
         if cx1 - cx0 > 2.0 && cy1 - cy0 > 2.0 {
-            let radius = 4.0f32.min(((cx1 - cx0).min(cy1 - cy0) / 2.0) as f32);
-            let f = gsk::PathBuilder::new();
-            f.add_rounded_rect(&gsk::RoundedRect::from_rect(
-                graphene::Rect::new(
-                    cx0 as f32,
-                    cy0 as f32,
-                    (cx1 - cx0) as f32,
-                    (cy1 - cy0) as f32,
-                ),
+            // a 1 px line centred on the frame: a border on the frame half a pixel out
+            let radius = 4.0f64.min((cx1 - cx0).min(cy1 - cy0) / 2.0) + 0.5;
+            let frame = rrect(
+                cx0 - 0.5,
+                cy0 - 0.5,
+                cx1 - cx0 + 1.0,
+                cy1 - cy0 + 1.0,
                 radius,
-            ));
-            s.append_stroke(&f.to_path(), &gsk::Stroke::new(1.0), &p.accent);
+            );
+            rounded_ring(s, &frame, 1.0, &p.accent);
         }
     }
+}
+
+/// The words [`place_words`] placed (edge, centre) and the path's steps (edge, centre, the point on its edge it is
+/// tied to).
+type Words = (Vec<(usize, P)>, Vec<(usize, P, P)>);
+
+/// How an edge's word is placed ([`place_words`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Word {
+    /// A step's number of the "Why": always shown.
+    Step,
+    /// A word of the neighbourhood drawn in full: along its edge or right beside it, where it is clear.
+    Full,
+    /// A word of the faded context: halfway, where it is clear.
+    Faded,
+    /// None (too many words in view, or the twin of one before it).
+    Left,
+}
+
+/// Where the edges' words go, in the order of `list` (each edge and its curve; [`Word`] says how). A word is clear
+/// where it covers no node (`nodes`) and nothing in `taken` (what floats over the canvas, then every word placed before
+/// it); a word with no clear place is left out, and zooming in brings it back. A step's number always shows: off the
+/// nodes and the other words when there is room, else where it covers least (it is drawn over the nodes). Nothing
+/// here hangs on the view but the list and the floats: a word goes where it would in any view with the same edges
+/// before it, and one placed off the view takes its room all the same.
+fn place_words(
+    list: &[(usize, (P, P, P))],
+    nodes: &RectGrid,
+    mut taken: Vec<Rect>,
+    size_of: impl Fn(usize) -> Option<P>,
+    word: impl Fn(usize) -> Word,
+) -> Words {
+    let mut placed: Vec<(usize, P)> = Vec::new();
+    let mut steps: Vec<(usize, P, P)> = Vec::new();
+    for &(e, c) in list {
+        let Some(size) = size_of(e) else {
+            continue;
+        };
+        let how = word(e);
+        if how == Word::Step {
+            let (at, on_edge, _) = gm::label_place(&c, size, true, |r| {
+                u32::from(nodes.hits(r))
+                    + 2 * taken.iter().filter(|t| t.intersects(r)).count() as u32
+            });
+            taken.push(Rect::around(at, size));
+            steps.push((e, at, on_edge));
+            continue;
+        }
+        let blocked = |r: &Rect| taken.iter().any(|t| t.intersects(r)) || nodes.hits(r);
+        let mid = match how {
+            Word::Full => match gm::label_place(&c, size, false, |r| u32::from(blocked(r))) {
+                (at, _, 0) => at,
+                _ => continue,
+            },
+            Word::Faded => {
+                let mid = gm::curve_mid(&c);
+                if blocked(&Rect::around(mid, size)) {
+                    continue;
+                }
+                mid
+            }
+            Word::Step | Word::Left => continue,
+        };
+        taken.push(Rect::around(mid, size));
+        placed.push((e, mid));
+    }
+    (placed, steps)
+}
+
+/// Rectangles looked up by area: each is kept in the cells of a square grid it meets, so a question about a small
+/// rectangle looks at the few rectangles near it, not at all of them.
+#[derive(Default)]
+struct RectGrid {
+    cells: HashMap<(i64, i64), Vec<Rect>>,
+    /// Those too large for the cells (or not finite), looked at every time.
+    big: Vec<Rect>,
+}
+
+impl RectGrid {
+    /// The grid's cell (local units): about a node's width.
+    const CELL: f64 = 160.0;
+
+    fn new(rects: impl Iterator<Item = Rect>) -> Self {
+        let mut g = Self::default();
+        for r in rects {
+            match Self::span(&r) {
+                Some((x0, y0, x1, y1)) => {
+                    for i in x0..=x1 {
+                        for j in y0..=y1 {
+                            g.cells.entry((i, j)).or_default().push(r);
+                        }
+                    }
+                }
+                None => g.big.push(r),
+            }
+        }
+        g
+    }
+
+    /// The cells `r` meets (none for a rectangle that is not finite or spans too many of them to keep).
+    fn span(r: &Rect) -> Option<(i64, i64, i64, i64)> {
+        let c = |v: f64| (v / Self::CELL).floor();
+        let (x0, y0, x1, y1) = (c(r.x), c(r.y), c(r.x + r.w), c(r.y + r.h));
+        let ok = [x0, y0, x1, y1]
+            .iter()
+            .all(|v| v.is_finite() && v.abs() < 1e12);
+        (ok && x1 - x0 <= 64.0 && y1 - y0 <= 64.0)
+            .then_some((x0 as i64, y0 as i64, x1 as i64, y1 as i64))
+    }
+
+    /// Whether `r` meets any rectangle kept.
+    fn hits(&self, r: &Rect) -> bool {
+        if self.big.iter().any(|b| b.intersects(r)) {
+            return true;
+        }
+        let Some((x0, y0, x1, y1)) = Self::span(r) else {
+            return self.cells.values().flatten().any(|b| b.intersects(r));
+        };
+        (x0..=x1).any(|i| {
+            (y0..=y1).any(|j| {
+                self.cells
+                    .get(&(i, j))
+                    .is_some_and(|v| v.iter().any(|b| b.intersects(r)))
+            })
+        })
+    }
+}
+
+/// An edge to draw: its fade (1: drawn in full), curve, colour, width and dash.
+struct EdgeLine {
+    alpha: f64,
+    curve: (P, P, P),
+    color: gdk::RGBA,
+    width: f64,
+    dash: &'static [f32],
 }
 
 #[derive(Clone, Copy)]
@@ -1303,74 +1572,67 @@ enum Ink {
     OnCoral,
 }
 
-/// One layer of nodes, drawn as a handful of GSK nodes: one fill for every pill, one stroke per state, one fill per
-/// type colour, one stroke for the icons; only the words are one node each.
+/// One layer of nodes, drawn kind by kind (every pill, then every ring, every circle…): the GPU renderers draw a run of
+/// one kind in one go. The pills, the solid rings, the circles and the taint marks are GSK's rounded rectangles, the
+/// dashed rings and the icons textures ([`RingCache`], [`IconCache`]), the words glyphs.
 #[derive(Default)]
 struct NodeBatch {
-    fill: gsk::PathBuilder,
-    rings: [gsk::PathBuilder; 4],
-    circles: [gsk::PathBuilder; 6],
-    icons: gsk::PathBuilder,
-    checks: gsk::PathBuilder,
-    chips: gsk::PathBuilder,
-    chip_icons: gsk::PathBuilder,
+    pills: Vec<gsk::RoundedRect>,
+    /// The solid rings (a border on the pill): width and state.
+    rings: Vec<(gsk::RoundedRect, f32, Ring)>,
+    /// The dashed rings (hypothesis, record): their pictures ([`RingCache`]) and where they go.
+    dashed: Vec<(gdk::Texture, graphene::Rect)>,
+    /// The type circles and the far dots, with their type's index.
+    circles: Vec<(gsk::RoundedRect, usize)>,
+    /// The icons and the checks, then the taint marks and their icons.
+    marks: Vec<(gdk::Texture, graphene::Rect)>,
+    chips: Vec<gsk::RoundedRect>,
+    chip_marks: Vec<(gdk::Texture, graphene::Rect)>,
     texts: Vec<(pango::Layout, f64, f64, Ink)>,
     /// (dots, full nodes)
     counts: (usize, usize),
 }
 
 impl NodeBatch {
+    /// Draws the layer, faded to `alpha`.
     fn flush(self, s: &gtk::Snapshot, p: &Palette, alpha: f64) {
         if self.counts == (0, 0) {
             return;
         }
         // the pill's ground stays opaque (the edges behind a faded node do not show through it, as in the
         // design); only what is drawn on it fades
-        if self.counts.1 > 0 {
-            s.append_fill(&self.fill.to_path(), gsk::FillRule::Winding, &p.surface);
+        for r in &self.pills {
+            rounded_fill(s, r, &p.surface);
         }
         if alpha < 1.0 {
             s.push_opacity(alpha);
         }
-        let round = |w: f32| {
-            let st = gsk::Stroke::new(w);
-            st.set_line_cap(gsk::LineCap::Round);
-            st.set_line_join(gsk::LineJoin::Round);
-            st
-        };
-        if self.counts.1 > 0 {
-            for (k, r) in Ring::ALL.iter().enumerate() {
-                let st = gsk::Stroke::new(r.width() as f32);
-                if !r.dash().is_empty() {
-                    st.set_dash(r.dash());
-                    if *r == Ring::Record {
-                        st.set_line_cap(gsk::LineCap::Round);
-                    }
-                }
-                s.append_stroke(&self.rings[k].to_path(), &st, &r.color(p));
-            }
+        for (r, w, ring) in &self.rings {
+            rounded_ring(s, r, *w, &ring.color(p));
         }
-        for g in Group::ALL {
-            s.append_fill(
-                &self.circles[group_index(g)].to_path(),
-                gsk::FillRule::Winding,
-                p.group(g),
-            );
+        for (t, r) in &self.dashed {
+            s.append_texture(t, r);
         }
-        if self.counts.1 > 0 {
-            s.append_stroke(&self.icons.to_path(), &round(1.5), &p.accent_fg);
-            s.append_stroke(&self.checks.to_path(), &round(1.5), &p.teal);
-            s.append_fill(&self.chips.to_path(), gsk::FillRule::Winding, &p.coral);
-            s.append_stroke(&self.chip_icons.to_path(), &round(1.5), &p.accent_fg);
-            for (l, x, y, ink) in &self.texts {
-                let c = match ink {
-                    Ink::Text => &p.text,
-                    Ink::Muted => &p.muted,
-                    Ink::Gold => &p.gold,
-                    Ink::OnCoral => &p.accent_fg,
-                };
-                place_text(s, l, *x, *y, c);
-            }
+        for (r, g) in &self.circles {
+            rounded_fill(s, r, p.group(Group::ALL[*g]));
+        }
+        for (t, r) in &self.marks {
+            s.append_texture(t, r);
+        }
+        for r in &self.chips {
+            rounded_fill(s, r, &p.coral);
+        }
+        for (t, r) in &self.chip_marks {
+            s.append_texture(t, r);
+        }
+        for (l, x, y, ink) in &self.texts {
+            let c = match ink {
+                Ink::Text => &p.text,
+                Ink::Muted => &p.muted,
+                Ink::Gold => &p.gold,
+                Ink::OnCoral => &p.accent_fg,
+            };
+            place_text(s, l, *x, *y, c);
         }
         if alpha < 1.0 {
             s.pop();
@@ -1378,12 +1640,925 @@ impl NodeBatch {
     }
 }
 
+/// A widget's surface scale (device pixels per widget pixel, fractional under a fractional monitor scale) and where its
+/// corner sits on the surface (widget pixels).
+fn device_frame(w: &impl IsA<gtk::Widget>) -> (f64, P) {
+    let fallback = f64::from(w.scale_factor().max(1));
+    let Some(native) = w.native() else {
+        return (fallback, (0.0, 0.0));
+    };
+    let scale = native
+        .surface()
+        .map(|s| s.scale())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or(fallback);
+    let (nx, ny) = native.surface_transform();
+    let corner = w
+        .compute_point(&native, &graphene::Point::new(0.0, 0.0))
+        .map(|p| (f64::from(p.x()), f64::from(p.y())))
+        .unwrap_or((0.0, 0.0));
+    (scale, (nx + corner.0, ny + corner.1))
+}
+
+/// From local units to the device's pixels: `a·p + b`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ToDevice {
+    a: f64,
+    b: P,
+}
+
+/// The icons as pictures: a texture is drawn by the GPU (and GSK keeps it uploaded), where the same icon as a path
+/// would go to the renderer as a path again in every frame. Each icon is drawn once per size, line width, colour and
+/// offset within a pixel (to a quarter of a pixel), and placed on whole pixels, so it lands where the path would have.
+///
+/// A zoom asks for new sizes in every frame. While it moves (`loose`), a size not drawn yet is not drawn: the icon's
+/// last picture in that colour stands in, scaled to the box (a little soft for those frames), and the canvas is drawn
+/// again sharp once the zoom stands still. The pictures are kept in two generations of at most [`ICON_BYTES`] each:
+/// when the newer fills up it becomes the older one and the older one is dropped; a picture used again from the older
+/// one moves back to the newer. What a still view uses stays, as long as it fits in one generation (past that, some
+/// pictures are drawn again in every frame); the memory stays under twice the budget, plus one picture per icon and
+/// colour (`last`).
+#[derive(Default)]
+struct IconCache {
+    now: HashMap<IconKey, gdk::Texture>,
+    before: HashMap<IconKey, gdk::Texture>,
+    /// The bytes of the pictures in `now`.
+    bytes: usize,
+    /// The last picture placed of each icon in each colour: its key, margin and picture.
+    last: HashMap<(&'static str, [u8; 4]), (IconKey, f64, gdk::Texture)>,
+    /// The zoom is moving: stand-ins instead of new pictures.
+    loose: bool,
+    /// How many pictures stood in since this was last taken.
+    stood_in: usize,
+}
+
+/// The dashed rings (hypothesis, record) as pictures, as the icons are ([`IconCache`]): cairo strokes the outline with
+/// the ring's dashes and ends once per size, kind, colour, scale and place within the pixel (what the drawing with
+/// paths asked of the renderer in every frame), and the GPU puts the picture on whole pixels where the ring goes. Drawn
+/// as render nodes of their own, a ring would take one per dash: 39 to 68 on a 120 × 28 pill at zoom 1. While the view
+/// moves (`moving`: the camera, the layout), the picture drawn at the start of a pixel goes where the ring is, within
+/// the pixel by the GPU's linear filtering, so a ring is not drawn again for every new place; while the zoom moves
+/// (`loose`), a size not drawn yet is not drawn: the node's last ring stands in, scaled. Both count in `stood_in`, and
+/// the canvas is drawn again sharp once the view stands still ([`SHARP_AFTER`]). Two generations of at most
+/// [`RING_BYTES`] each, as the icons'; `last` holds one picture per node, at most [`RING_LAST`] of them and
+/// [`RING_BYTES`] of their own, and forgets them when the graph is swapped for another ([`RingCache::forget_nodes`]; a
+/// graph that only grows keeps its nodes' indices, and their pictures).
+#[derive(Default)]
+struct RingCache {
+    now: HashMap<RingKey, gdk::Texture>,
+    before: HashMap<RingKey, gdk::Texture>,
+    /// The bytes of the pictures in `now`.
+    bytes: usize,
+    /// Each node's last ring: its key and picture.
+    last: HashMap<usize, (RingKey, gdk::Texture)>,
+    /// The bytes of the pictures in `last`.
+    last_bytes: usize,
+    /// The zoom is moving: stand-ins instead of new pictures.
+    loose: bool,
+    /// The view is moving: pictures off whole pixels instead of new ones.
+    moving: bool,
+    /// How many pictures stood in since this was last taken.
+    stood_in: usize,
+}
+
+/// The ring pictures' memory per generation of [`RingCache`].
+const RING_BYTES: usize = 8 << 20;
+
+/// How many nodes' last rings [`RingCache`] keeps (it forgets them all past that).
+const RING_LAST: usize = 4096;
+
+/// The clear margin about a ring's picture (whole device pixels).
+const RING_MARGIN: f64 = 1.0;
+
+/// A ring's picture: its kind; its outline's width and height in sixteenths of a device pixel; the device pixels a
+/// local unit, in 1/1024 (the line's width and the dashes scale with it); its colour; where the line's outer edge
+/// starts within the picture's first whole pixel past the margin, in quarters of a pixel.
+type RingKey = (Ring, u32, u32, u32, [u8; 4], (u8, u8));
+
+/// A picture's memory.
+fn texture_bytes(t: &gdk::Texture) -> usize {
+    4 * t.width().max(0) as usize * t.height().max(0) as usize
+}
+
+impl RingCache {
+    /// The picture of node `i`'s ring `ring` along `outline` (the pill inset by half the ring's width, local units),
+    /// and where it goes (local units). None for an outline under a pixel or too large to draw.
+    fn place(
+        &mut self,
+        i: usize,
+        ring: Ring,
+        outline: Rect,
+        c: &gdk::RGBA,
+        dev: ToDevice,
+    ) -> Option<(gdk::Texture, graphene::Rect)> {
+        let (exact, at) = ring_key(ring, outline, c, dev)?;
+        let key = if self.moving {
+            (exact.0, exact.1, exact.2, exact.3, exact.4, (0, 0))
+        } else {
+            exact
+        };
+        let tex = match self.now.get(&key) {
+            Some(t) => t.clone(),
+            None => {
+                let t = match self.before.remove(&key) {
+                    Some(t) => t,
+                    None => {
+                        if self.loose {
+                            if let Some((k, t)) = self.last.get(&i) {
+                                if (k.0, k.4) == (key.0, key.4) {
+                                    self.stood_in += 1;
+                                    return Some((t.clone(), ring_rect(*k, t, outline, dev, None)));
+                                }
+                            }
+                        }
+                        ring_picture(key)?
+                    }
+                };
+                self.keep(key, t.clone());
+                t
+            }
+        };
+        if self.last.get(&i).is_none_or(|(k, _)| *k != key) {
+            // full: start over, unless the node only gets a new ring in its own place
+            let new_node = !self.last.contains_key(&i);
+            if (new_node && self.last.len() >= RING_LAST) || self.last_bytes > RING_BYTES {
+                self.last.clear();
+                self.last_bytes = 0;
+            }
+            self.last_bytes += texture_bytes(&tex);
+            if let Some((_, old)) = self.last.insert(i, (key, tex.clone())) {
+                self.last_bytes = self.last_bytes.saturating_sub(texture_bytes(&old));
+            }
+        }
+        let whole = key == exact;
+        if !whole {
+            self.stood_in += 1;
+        }
+        let at = ring_rect(key, &tex, outline, dev, whole.then_some(at));
+        Some((tex, at))
+    }
+
+    /// The graph changed: an index may be another node's now, so no node's last ring stands in for it.
+    fn forget_nodes(&mut self) {
+        self.last.clear();
+        self.last_bytes = 0;
+    }
+
+    fn keep(&mut self, key: RingKey, t: gdk::Texture) {
+        self.bytes += texture_bytes(&t);
+        self.now.insert(key, t);
+        if self.bytes > RING_BYTES {
+            self.before = std::mem::take(&mut self.now);
+            self.bytes = 0;
+        }
+    }
+}
+
+/// The key of ring `ring`'s picture along `outline` (local units) on the device ([`ToDevice`]), and the device pixel
+/// the picture starts at ([`on_pixels`]); None for an outline under a pixel or over 4 096 pixels.
+fn ring_key(ring: Ring, outline: Rect, c: &gdk::RGBA, dev: ToDevice) -> Option<(RingKey, P)> {
+    let (w, h) = (outline.w * dev.a, outline.h * dev.a);
+    let fits = |v: f64| v.is_finite() && (1.0..=4096.0).contains(&v);
+    if !(dev.a.is_finite() && dev.a > 0.0 && dev.a < 1024.0 && fits(w) && fits(h)) {
+        return None;
+    }
+    let a = (dev.a * 1024.0).round() as u32;
+    // the line's outer edge, where the picture's content starts
+    let half = ring.width() * f64::from(a) / 1024.0 / 2.0;
+    let (x, y) = (
+        dev.a * outline.x + dev.b.0 - half,
+        dev.a * outline.y + dev.b.1 - half,
+    );
+    if !(x.is_finite() && y.is_finite()) {
+        return None;
+    }
+    let ((ox, fx), (oy, fy)) = (on_pixels(x, RING_MARGIN), on_pixels(y, RING_MARGIN));
+    let rgba = [c.red(), c.green(), c.blue(), c.alpha()]
+        .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let q = |v: f64| (v * 16.0).round() as u32;
+    Some(((ring, q(w), q(h), a, rgba, (fx, fy)), (ox, oy)))
+}
+
+/// Where picture `t`, drawn for `key`, goes for a ring along `outline` (local units): at the device pixel `whole` as it
+/// is, when it is the ring's own picture; else scaled and moved so that the outline it was drawn along covers
+/// `outline` on the device (a stand-in from another zoom, or a picture for the start of a pixel off it).
+fn ring_rect(
+    (ring, w, h, a, _, (fx, fy)): RingKey,
+    t: &gdk::Texture,
+    outline: Rect,
+    dev: ToDevice,
+    whole: Option<P>,
+) -> graphene::Rect {
+    let (tw, th) = (f64::from(t.width()), f64::from(t.height()));
+    let (x, y, dw, dh) = match whole {
+        Some((x, y)) => (x, y, tw, th),
+        None => {
+            let (pw, ph) = (f64::from(w) / 16.0, f64::from(h) / 16.0);
+            let half = ring.width() * f64::from(a) / 1024.0 / 2.0;
+            // where the outline starts in the picture, and the device pixels per picture pixel
+            let start = (
+                RING_MARGIN + f64::from(fx) / 4.0 + half,
+                RING_MARGIN + f64::from(fy) / 4.0 + half,
+            );
+            let (sx, sy) = (outline.w * dev.a / pw, outline.h * dev.a / ph);
+            (
+                dev.a * outline.x + dev.b.0 - start.0 * sx,
+                dev.a * outline.y + dev.b.1 - start.1 * sy,
+                tw * sx,
+                th * sy,
+            )
+        }
+    };
+    graphene::Rect::new(
+        ((x - dev.b.0) / dev.a) as f32,
+        ((y - dev.b.1) / dev.a) as f32,
+        (dw / dev.a) as f32,
+        (dh / dev.a) as f32,
+    )
+}
+
+/// Draws a ring's picture with cairo: the pill's outline (`key`'s size, a half circle at each end) [`RING_MARGIN`] plus
+/// the quarter-pixel offset plus half the line in, stroked with the ring's width and dashes from the top side's left
+/// end, clockwise (as GSK's rounded rectangle path starts), with round ends for the record's dots and square ones for
+/// the hypothesis's dashes (as the design draws them).
+fn ring_picture((ring, w, h, a, rgba, (fx, fy)): RingKey) -> Option<gdk::Texture> {
+    use gtk::cairo;
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let (w, h, a) = (
+        f64::from(w) / 16.0,
+        f64::from(h) / 16.0,
+        f64::from(a) / 1024.0,
+    );
+    let line = ring.width() * a;
+    let (x, y) = (
+        RING_MARGIN + f64::from(fx) / 4.0 + line / 2.0,
+        RING_MARGIN + f64::from(fy) / 4.0 + line / 2.0,
+    );
+    let tw = (x + w + line / 2.0 + RING_MARGIN).ceil() as i32;
+    let th = (y + h + line / 2.0 + RING_MARGIN).ceil() as i32;
+    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, tw, th).ok()?;
+    {
+        let cr = cairo::Context::new(&surface).ok()?;
+        let r = w.min(h) / 2.0;
+        cr.move_to(x + r, y);
+        cr.line_to(x + w - r, y);
+        cr.arc(x + w - r, y + r, r, -FRAC_PI_2, FRAC_PI_2);
+        cr.line_to(x + r, y + h);
+        cr.arc(x + r, y + r, r, FRAC_PI_2, PI + FRAC_PI_2);
+        cr.close_path();
+        let [red, green, blue, alpha] = rgba.map(|v| f64::from(v) / 255.0);
+        cr.set_source_rgba(red, green, blue, alpha);
+        cr.set_line_width(line);
+        let dash: Vec<f64> = ring.dash().iter().map(|d| f64::from(*d) * a).collect();
+        cr.set_dash(&dash, 0.0);
+        cr.set_line_cap(if ring == Ring::Record {
+            cairo::LineCap::Round
+        } else {
+            cairo::LineCap::Butt
+        });
+        cr.stroke().ok()?;
+    }
+    surface.flush();
+    let stride = surface.stride() as usize;
+    let bytes = glib::Bytes::from(&*surface.data().ok()?);
+    Some(
+        gdk::MemoryTexture::new(
+            tw,
+            th,
+            gdk::MemoryFormat::B8g8r8a8Premultiplied,
+            &bytes,
+            stride,
+        )
+        .upcast(),
+    )
+}
+
+/// How long after the last frame with a stand-in picture the canvas is drawn again sharp ([`IconCache`]).
+const SHARP_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// The pictures' memory per generation of [`IconCache`].
+const ICON_BYTES: usize = 4 << 20;
+
+/// An icon's picture: its name; its box's width, height and line width in sixteenths of a device pixel; its offset
+/// within the pixel in quarters; its colour.
+type IconKey = (&'static str, u32, u32, u32, (u8, u8), [u8; 4]);
+
+/// The icons' line width (local units, as the Design System draws them).
+const ICON_LINE: f64 = 1.5;
+
+impl IconCache {
+    /// The picture of icon `name` drawn into `at` (local units), and where to put it (local units, on whole device
+    /// pixels). None for an unknown icon or a box under a pixel.
+    fn place(
+        &mut self,
+        name: &'static str,
+        at: Rect,
+        c: &gdk::RGBA,
+        dev: ToDevice,
+    ) -> Option<(gdk::Texture, graphene::Rect)> {
+        let ic = ICONS.iter().find(|i| i.name == name)?;
+        let (key, margin, (ox, oy)) = icon_spot(name, at, c, dev)?;
+        let look = (name, key.5);
+        let tex = match self.now.get(&key) {
+            Some(t) => t.clone(),
+            None => {
+                let t = match self.before.remove(&key) {
+                    Some(t) => t,
+                    None => {
+                        if self.loose {
+                            if let Some((k, m, t)) = self.last.get(&look) {
+                                self.stood_in += 1;
+                                return Some((t.clone(), stand_in_rect(*k, *m, t, at, dev)));
+                            }
+                        }
+                        icon_picture(ic, key, margin, c)?
+                    }
+                };
+                self.keep(key, t.clone());
+                t
+            }
+        };
+        if self.last.get(&look).is_none_or(|(k, ..)| *k != key) {
+            self.last.insert(look, (key, margin, tex.clone()));
+        }
+        let (tw, th) = (f64::from(tex.width()), f64::from(tex.height()));
+        let r = graphene::Rect::new(
+            ((ox - dev.b.0) / dev.a) as f32,
+            ((oy - dev.b.1) / dev.a) as f32,
+            (tw / dev.a) as f32,
+            (th / dev.a) as f32,
+        );
+        Some((tex, r))
+    }
+
+    fn keep(&mut self, key: IconKey, t: gdk::Texture) {
+        self.bytes += 4 * t.width().max(0) as usize * t.height().max(0) as usize;
+        self.now.insert(key, t);
+        if self.bytes > ICON_BYTES {
+            self.before = std::mem::take(&mut self.now);
+            self.bytes = 0;
+        }
+    }
+}
+
+/// Where picture `t`, drawn for `key` with `margin` pixels about its box, goes to stand in for an icon drawn into `at`
+/// (local units): scaled so that its box covers `at` on the device ([`ToDevice`]).
+fn stand_in_rect(
+    (_, w, h, _, (fx, fy), _): IconKey,
+    margin: f64,
+    t: &gdk::Texture,
+    at: Rect,
+    dev: ToDevice,
+) -> graphene::Rect {
+    let (bw, bh) = (f64::from(w) / 16.0, f64::from(h) / 16.0);
+    // device pixels per picture pixel
+    let (sx, sy) = (at.w * dev.a / bw, at.h * dev.a / bh);
+    let x = dev.a * at.x + dev.b.0 - (margin + f64::from(fx) / 4.0) * sx;
+    let y = dev.a * at.y + dev.b.1 - (margin + f64::from(fy) / 4.0) * sy;
+    graphene::Rect::new(
+        ((x - dev.b.0) / dev.a) as f32,
+        ((y - dev.b.1) / dev.a) as f32,
+        (f64::from(t.width()) * sx / dev.a) as f32,
+        (f64::from(t.height()) * sy / dev.a) as f32,
+    )
+}
+
+/// Where icon `name`, drawn into `at` (local units), goes on the device ([`ToDevice`]): its picture's key (the box and
+/// the line width in sixteenths of a device pixel, the offset within the pixel in quarters, the colour), the margin
+/// around the box (whole pixels: the line's round ends need it) and the picture's corner (whole device pixels). None
+/// for a box under a pixel.
+fn icon_spot(
+    name: &'static str,
+    at: Rect,
+    c: &gdk::RGBA,
+    dev: ToDevice,
+) -> Option<(IconKey, f64, P)> {
+    let (bw, bh) = (at.w * dev.a, at.h * dev.a);
+    if !(dev.a.is_finite() && bw.is_finite() && bh.is_finite())
+        || dev.a <= 0.0
+        || bw < 1.0
+        || bh <= 0.0
+    {
+        return None;
+    }
+    let q = |v: f64| (v * 16.0).round().clamp(1.0, 65_536.0) as u32;
+    let (w, h, line) = (q(at.w * dev.a), q(at.h * dev.a), q(ICON_LINE * dev.a));
+    let margin = (f64::from(line) / 32.0).ceil() + 1.0;
+    let (x, y) = (dev.a * at.x + dev.b.0, dev.a * at.y + dev.b.1);
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let ((ox, fx), (oy, fy)) = (on_pixels(x, margin), on_pixels(y, margin));
+    let rgba = [c.red(), c.green(), c.blue(), c.alpha()]
+        .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    Some(((name, w, h, line, (fx, fy), rgba), margin, (ox, oy)))
+}
+
+/// Where a picture goes whose content starts at device coordinate `v`, with `margin` whole pixels around the content:
+/// its first whole pixel, and the content's offset within it in quarters of a pixel.
+fn on_pixels(v: f64, margin: f64) -> (f64, u8) {
+    let o = (v - margin).floor();
+    let f = ((v - margin - o) * 4.0).round();
+    if f >= 4.0 {
+        (o + 1.0, 0)
+    } else {
+        (o, f as u8)
+    }
+}
+
+/// Draws an icon's picture with cairo: its box (`key`'s size, sixteenths of a pixel) `margin` pixels in plus the
+/// quarter-pixel offset, the icon scaled into it (its proportions kept) and centred, stroked round.
+fn icon_picture(
+    ic: &crate::icon_data::IconData,
+    (_, w, h, line, (fx, fy), _): IconKey,
+    margin: f64,
+    c: &gdk::RGBA,
+) -> Option<gdk::Texture> {
+    use gtk::cairo;
+    let (bw, bh) = (f64::from(w) / 16.0, f64::from(h) / 16.0);
+    let (ox, oy) = (margin + f64::from(fx) / 4.0, margin + f64::from(fy) / 4.0);
+    let tw = (ox + bw + margin).ceil() as i32;
+    let th = (oy + bh + margin).ceil() as i32;
+    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, tw, th).ok()?;
+    {
+        let cr = cairo::Context::new(&surface).ok()?;
+        let k = if ic.height > 0.0 {
+            (bw / ic.width).min(bh / ic.height)
+        } else {
+            bw / ic.width
+        };
+        let x = ox + (bw - ic.width * k) / 2.0;
+        let y = oy + (bh - ic.height * k) / 2.0;
+        let mut last: Option<(f64, f64)> = None;
+        for sg in ic.segments {
+            if last != Some((sg[0], sg[1])) {
+                cr.move_to(x + sg[0] * k, y + sg[1] * k);
+            }
+            cr.curve_to(
+                x + sg[2] * k,
+                y + sg[3] * k,
+                x + sg[4] * k,
+                y + sg[5] * k,
+                x + sg[6] * k,
+                y + sg[7] * k,
+            );
+            last = Some((sg[6], sg[7]));
+        }
+        cr.set_source_rgba(
+            f64::from(c.red()),
+            f64::from(c.green()),
+            f64::from(c.blue()),
+            f64::from(c.alpha()),
+        );
+        cr.set_line_width(f64::from(line) / 16.0);
+        cr.set_line_cap(cairo::LineCap::Round);
+        cr.set_line_join(cairo::LineJoin::Round);
+        cr.stroke().ok()?;
+    }
+    surface.flush();
+    let stride = surface.stride() as usize;
+    let bytes = glib::Bytes::from(&*surface.data().ok()?);
+    Some(
+        gdk::MemoryTexture::new(
+            tw,
+            th,
+            gdk::MemoryFormat::B8g8r8a8Premultiplied,
+            &bytes,
+            stride,
+        )
+        .upcast(),
+    )
+}
+
 fn group_index(g: Group) -> usize {
     Group::ALL.iter().position(|x| *x == g).unwrap_or(0)
 }
 
-fn ring_index(r: Ring) -> usize {
-    Ring::ALL.iter().position(|x| *x == r).unwrap_or(0)
+// ---- drawing on the GPU
+//
+// With 2 000 nodes, the edges, rings, circles and icons as paths (`append_fill`, `append_stroke`) made the median frame
+// 5 to 35 times longer than now on the screen in GTK 4.14's default renderer, ngl, nearly all of it in the renderer,
+// not in the snapshot (docs/DESEMPENHO.md; why the renderer takes so long with paths was not looked into). So the graph
+// draws with what the GPU draws itself: rounded rectangles (a rounded clip over a colour, a border), linear gradients
+// for the lines (a stretch of the line over a box cut across an axis, [`polyline_strips`]), textures for the dashed
+// rings and the icons (cairo draws each once, [`RingCache`], [`IconCache`]), glyphs for the words. No path is drawn in
+// a frame.
+
+/// A rounded rectangle filled with `c` (the GPU's rounded colour).
+fn rounded_fill(s: &gtk::Snapshot, r: &gsk::RoundedRect, c: &gdk::RGBA) {
+    s.push_rounded_clip(r);
+    s.append_color(c, r.bounds());
+    s.pop();
+}
+
+/// A rounded rectangle's outline, `width` wide inside its edge (the same as a stroke of the rectangle inset by half
+/// the width).
+fn rounded_ring(s: &gtk::Snapshot, r: &gsk::RoundedRect, width: f32, c: &gdk::RGBA) {
+    s.append_border(r, &[width; 4], &[*c; 4]);
+}
+
+fn rrect(x: f64, y: f64, w: f64, h: f64, radius: f64) -> gsk::RoundedRect {
+    gsk::RoundedRect::from_rect(
+        graphene::Rect::new(x as f32, y as f32, w as f32, h as f32),
+        radius.max(0.0) as f32,
+    )
+}
+
+/// How a line `wide` pixels wide is drawn across: its colour's share (a line under a pixel is drawn a pixel wide and as
+/// much fainter), how far the band reaches from the middle (pixels) and where its ramps end (`edge`, a share of the
+/// band). The band is clear at its ends and full from `edge` to `1 - edge`: a pixel of antialiasing about each side,
+/// so the ink across it is `wide` pixels of colour, as a stroke's.
+fn band(wide: f64) -> (f64, f64, f64) {
+    let share = wide.min(1.0);
+    let half = wide.max(1.0) / 2.0;
+    let reach = half + 0.5;
+    (share, reach, 1.0 / (2.0 * reach))
+}
+
+/// [`band`]'s gradient stops: clear at the band's ends, `c` times `share` from `edge` to `1 - edge`.
+fn band_stops(c: &gdk::RGBA, share: f64, edge: f64) -> [gsk::ColorStop; 4] {
+    let on = gdk::RGBA::new(c.red(), c.green(), c.blue(), c.alpha() * share as f32);
+    let off = gdk::RGBA::new(c.red(), c.green(), c.blue(), 0.0);
+    let edge = edge as f32;
+    [
+        gsk::ColorStop::new(0.0, off),
+        gsk::ColorStop::new(edge, on),
+        gsk::ColorStop::new(1.0 - edge, on),
+        gsk::ColorStop::new(1.0, off),
+    ]
+}
+
+/// A straight line from `a` to `b`, `width` wide (local units, `px` pixels each), with round ends as the drawing with
+/// paths had them: cut square to its axis, as far out as a round end's ink ([`polyline_strips`]).
+fn line(s: &gtk::Snapshot, a: P, b: P, width: f64, c: &gdk::RGBA, px: f64) {
+    stroke_polyline(s, &[a, b], width, c, (&[], true), px, None);
+}
+
+/// A cut across a line, square to an axis: `X(x)` the vertical line at x, `Y(y)` the horizontal one at y. A band cut
+/// so is a linear gradient over a box, with no turned frame: an experiment that turned one per piece drew the zoom
+/// and the close-up drag about 3 ms slower a frame (an earlier bench, without the read-back, 2 000 nodes on ngl; why
+/// was not looked into).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cut {
+    X(f64),
+    Y(f64),
+}
+
+impl Cut {
+    /// Square to the axis the unit `u` runs closer to, through `p`: at most 45° off square to the line.
+    fn across(p: P, u: P) -> Cut {
+        if u.0.abs() >= u.1.abs() {
+            Cut::X(p.0)
+        } else {
+            Cut::Y(p.1)
+        }
+    }
+}
+
+/// The least sine of the angle between a piece and a cut it shares at a joint (20°): flatter, the band's box would
+/// reach far along the piece.
+const MIN_CROSS: f64 = 0.342;
+
+/// Where two pieces of a polyline meet at `c`, from the unit `u` to the unit `v`: the one cut both share, square to the
+/// axis their mean direction runs closer to. The band of the one ends where the other's starts, so nothing is drawn
+/// twice and nothing is left out across the band. None where the turn is too sharp to share one ([`MIN_CROSS`]).
+fn joint_cut(c: P, u: P, v: P) -> Option<Cut> {
+    let d = (u.0 + v.0, u.1 + v.1);
+    if d.0.abs() >= d.1.abs() {
+        (u.0.abs().min(v.0.abs()) >= MIN_CROSS).then_some(Cut::X(c.0))
+    } else {
+        (u.1.abs().min(v.1.abs()) >= MIN_CROSS).then_some(Cut::Y(c.1))
+    }
+}
+
+/// Where the piece along `w` is cut at a joint `c` its neighbour cannot share a cut at (a turn too sharp, from the
+/// unit `u` to the unit `v`): square to its own axis, past `c` (on along `w` for the piece that ends there, `ahead`;
+/// back for the one that starts there) by as much as closes the corner's outer side, `reach·tan(turn/2)` (at most
+/// `reach·√3`), and the cut's slant across the band. The two pieces overlap a little there.
+fn sharp_cut(c: P, (u, v): (P, P), reach: f64, ahead: bool) -> Cut {
+    let w = if ahead { u } else { v };
+    let cos = (u.0 * v.0 + u.1 * v.1).clamp(-1.0, 1.0);
+    // tan(θ/2) = √((1 − cos θ) / (1 + cos θ))
+    let corner = ((1.0 - cos) / (1.0 + cos).max(1e-12))
+        .sqrt()
+        .min(3f64.sqrt());
+    let (major, minor) = (w.0.abs().max(w.1.abs()), w.0.abs().min(w.1.abs()));
+    let reach_on = reach * (corner + if major > 0.0 { minor / major } else { 0.0 });
+    let k = if ahead { reach_on } else { -reach_on };
+    Cut::across((c.0 + w.0 * k, c.1 + w.1 * k), w)
+}
+
+/// A stretch of a line's band ([`band`]) between two cuts: the box it is drawn over (the band between the cuts is all
+/// of the band inside it) and the gradient's ends, across the line at the band's two edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Strip {
+    bounds: Rect,
+    from: P,
+    to: P,
+}
+
+/// The strip of the line through `a` along the unit `u`, its band reaching `reach` from the middle, from cut `start` to
+/// cut `end` (in the order of `u`). None where nothing is left between them or a cut runs along the line.
+fn strip(a: P, u: P, reach: f64, start: Cut, end: Cut) -> Option<Strip> {
+    let n = (-u.1, u.0);
+    // the band's two edges meet each cut: the four corners of the stretch
+    let mut corners = [(0.0, 0.0); 4];
+    for (k, cut) in [start, end].into_iter().enumerate() {
+        for (m, side) in [-1.0, 1.0].into_iter().enumerate() {
+            let o = (a.0 + n.0 * reach * side, a.1 + n.1 * reach * side);
+            let t = match cut {
+                Cut::X(x) => (x - o.0) / u.0,
+                Cut::Y(y) => (y - o.1) / u.1,
+            };
+            if !t.is_finite() {
+                return None;
+            }
+            corners[2 * k + m] = (o.0 + u.0 * t, o.1 + u.1 * t);
+        }
+    }
+    let (mut x0, mut y0) = (f64::INFINITY, f64::INFINITY);
+    let (mut x1, mut y1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (x, y) in corners {
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    // the cuts are sides of the box: what lies past one is never drawn (where they cross inside the band, the box is
+    // the corner left between them)
+    for (cut, ahead) in [(start, 1.0), (end, -1.0)] {
+        match cut {
+            Cut::X(x) if u.0 * ahead > 0.0 => x0 = x0.max(x),
+            Cut::X(x) => x1 = x1.min(x),
+            Cut::Y(y) if u.1 * ahead > 0.0 => y0 = y0.max(y),
+            Cut::Y(y) => y1 = y1.min(y),
+        }
+    }
+    let bounds = Rect {
+        x: x0,
+        y: y0,
+        w: x1 - x0,
+        h: y1 - y0,
+    };
+    (bounds.w > 0.0 && bounds.h > 0.0 && bounds.w.is_finite() && bounds.h.is_finite()).then_some(
+        Strip {
+            bounds,
+            from: (a.0 - n.0 * reach, a.1 - n.1 * reach),
+            to: (a.0 + n.0 * reach, a.1 + n.1 * reach),
+        },
+    )
+}
+
+/// How many straight pieces keep a quadratic within a third of a pixel of the curve (`px` pixels a local unit): the
+/// curve strays from its chord by half the control point's distance from the chord's middle, and `n` pieces bring
+/// that down by `n²`.
+fn curve_pieces(c: &(P, P, P), px: f64) -> usize {
+    let (a, ctl, b) = *c;
+    let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    let stray = ((ctl.0 - mid.0).powi(2) + (ctl.1 - mid.1).powi(2)).sqrt() / 2.0 * px;
+    if !stray.is_finite() {
+        return 1;
+    }
+    ((stray / 0.33).sqrt().ceil() as usize).clamp(1, 24)
+}
+
+/// An edge's curve (a quadratic) as straight pieces ([`curve_pieces`]), stroked by [`stroke_polyline`] with round
+/// ends (as the stroke of the drawing with paths had them).
+#[allow(clippy::too_many_arguments)]
+fn draw_curve(
+    s: &gtk::Snapshot,
+    c: &(P, P, P),
+    width: f64,
+    color: &gdk::RGBA,
+    dash: &[f32],
+    px: f64,
+    vis: &Rect,
+) {
+    let pieces = curve_pieces(c, px);
+    let points: Vec<P> = (0..=pieces)
+        .map(|k| gm::curve_at(c, k as f64 / pieces as f64))
+        .collect();
+    stroke_polyline(s, &points, width, color, (dash, true), px, Some(vis));
+}
+
+/// How a line is put down ([`pen`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pen {
+    /// Solid, its colour's alpha times this share (1; or, for dashes too close to tell apart, their share of ink).
+    Solid(f64),
+    /// Dashes `on` long, one every `on + off` (local units), each grown by `cap` at its own two ends.
+    Dashed { on: f64, off: f64, cap: f64 },
+}
+
+/// How a line `width` wide (local units) with the dash pattern `dash` (on, off; none: solid) is put down at `px`
+/// pixels a local unit. A round end (`round`, as a stroke's round cap) is half a disc of the width: drawn square, the
+/// same ink is π·width/8 long, and at most half the gap, so two ends that meet join (as a stroke's caps do) and, on a
+/// straight piece, nothing is inked twice. Where the dashes would come under three pixels apart, they are drawn solid
+/// and as much fainter as their share of the length (with their ends).
+fn pen(dash: &[f32], width: f64, round: bool, px: f64) -> Pen {
+    let [on, off, ..] = dash else {
+        return Pen::Solid(1.0);
+    };
+    let (on, off) = (f64::from(*on), f64::from(*off));
+    if !(on.is_finite() && off.is_finite()) || on <= 0.0 || off <= 0.0 {
+        return Pen::Solid(1.0);
+    }
+    let cap = if round && width.is_finite() && width > 0.0 {
+        (std::f64::consts::PI * width / 8.0).min(off / 2.0)
+    } else {
+        0.0
+    };
+    if (on + off) * px >= 3.0 {
+        Pen::Dashed { on, off, cap }
+    } else {
+        Pen::Solid(((on + 2.0 * cap) / (on + off)).min(1.0))
+    }
+}
+
+/// A polyline `width` wide (local units, `px` pixels each), as [`pen`] says: [`band`]'s gradient across each of its
+/// [`polyline_strips`] about `vis` (local units).
+fn stroke_polyline(
+    s: &gtk::Snapshot,
+    points: &[P],
+    width: f64,
+    color: &gdk::RGBA,
+    (dash, round): (&[f32], bool),
+    px: f64,
+    vis: Option<&Rect>,
+) {
+    let (share, strips) = polyline_strips(points, width, (dash, round), px);
+    if strips.is_empty() {
+        return;
+    }
+    let stops = band_stops(color, share, band(width * px).2);
+    for st in strips {
+        if vis.is_none_or(|v| st.bounds.intersects(v)) {
+            let b = st.bounds;
+            s.append_linear_gradient(
+                &graphene::Rect::new(b.x as f32, b.y as f32, b.w as f32, b.h as f32),
+                &graphene::Point::new(st.from.0 as f32, st.from.1 as f32),
+                &graphene::Point::new(st.to.0 as f32, st.to.1 as f32),
+                &stops,
+            );
+        }
+    }
+}
+
+/// A polyline's band `width` wide (local units, `px` pixels each) as strips ([`Strip`]), with the share of the colour
+/// they are drawn in ([`band`]'s, times [`pen`]'s). Solid: a strip a piece; dashed: a strip a dash's run on a piece
+/// ([`dash_runs`]), each dash grown by its round ends (`round`, π·width/8, at most half the gap: [`pen`]). Where two
+/// pieces meet, both are cut at the one cut they share ([`joint_cut`]; a turn too sharp for one, [`sharp_cut`]); a
+/// dash's own ends and the polyline's are cut square to their piece's axis, so the gaps keep their length along the
+/// line at any slant.
+fn polyline_strips(
+    points: &[P],
+    width: f64,
+    (dash, round): (&[f32], bool),
+    px: f64,
+) -> (f64, Vec<Strip>) {
+    if !(width.is_finite() && px.is_finite()) || width <= 0.0 || px <= 0.0 {
+        return (0.0, Vec::new());
+    }
+    let (share, reach, _) = band(width * px);
+    let reach = reach / px;
+    // the points that start a piece with a length
+    let mut pts: Vec<P> = Vec::with_capacity(points.len());
+    for &p in points {
+        if !(p.0.is_finite() && p.1.is_finite()) {
+            return (0.0, Vec::new());
+        }
+        if pts
+            .last()
+            .is_none_or(|q: &P| (p.0 - q.0).hypot(p.1 - q.1) > 1e-9)
+        {
+            pts.push(p);
+        }
+    }
+    if pts.len() < 2 {
+        return (0.0, Vec::new());
+    }
+    let units: Vec<P> = pts
+        .windows(2)
+        .map(|w| {
+            let len = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+            ((w[1].0 - w[0].0) / len, (w[1].1 - w[0].1) / len)
+        })
+        .collect();
+    let last = units.len() - 1;
+    // the cut at the joint where piece i starts (i > 0), and where it ends (i < last)
+    let joint = |j: usize| joint_cut(pts[j], units[j - 1], units[j]);
+    let starts = |i: usize| {
+        joint(i).unwrap_or_else(|| sharp_cut(pts[i], (units[i - 1], units[i]), reach, false))
+    };
+    let ends = |i: usize| {
+        joint(i + 1).unwrap_or_else(|| sharp_cut(pts[i + 1], (units[i], units[i + 1]), reach, true))
+    };
+    let on_piece = |i: usize, d: f64| (pts[i].0 + units[i].0 * d, pts[i].1 + units[i].1 * d);
+    let mut out = Vec::new();
+    match pen(dash, width, round, px) {
+        Pen::Solid(k) => {
+            let cap = if round {
+                std::f64::consts::PI * width / 8.0
+            } else {
+                0.0
+            };
+            for (i, &u) in units.iter().enumerate() {
+                let start = if i == 0 {
+                    Cut::across(on_piece(0, -cap), u)
+                } else {
+                    starts(i)
+                };
+                let len = (pts[i + 1].0 - pts[i].0).hypot(pts[i + 1].1 - pts[i].1);
+                let end = if i == last {
+                    Cut::across(on_piece(i, len + cap), u)
+                } else {
+                    ends(i)
+                };
+                out.extend(strip(pts[i], u, reach, start, end));
+            }
+            (share * k, out)
+        }
+        Pen::Dashed { on, off, cap } => {
+            for r in dash_runs(&pts, on, off) {
+                let (i, u) = (r.piece, units[r.piece]);
+                let start = if r.open.0 {
+                    starts(i)
+                } else {
+                    Cut::across(on_piece(i, r.from - cap), u)
+                };
+                let end = if r.open.1 {
+                    ends(i)
+                } else {
+                    Cut::across(on_piece(i, r.to + cap), u)
+                };
+                out.extend(strip(pts[i], u, reach, start, end));
+            }
+            (share, out)
+        }
+    }
+}
+
+/// One dash's run along one piece of a polyline (from `points[piece]` to `points[piece + 1]`): from `from` to `to`,
+/// lengths along the piece. `open`: the dash goes on before the run (from the piece before) / after it (into the piece
+/// after); a dash across a corner is two runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DashRun {
+    piece: usize,
+    from: f64,
+    to: f64,
+    open: (bool, bool),
+}
+
+/// The dashes along a polyline as runs on its pieces ([`DashRun`]): dashes `on` long, `on + off` from the start of one
+/// to the next, from the polyline's start. Counted by length along the polyline, so it always ends: one dash per
+/// period, the last one cut at the end; a piece with no length has no run.
+fn dash_runs(points: &[P], on: f64, off: f64) -> Vec<DashRun> {
+    let period = on + off;
+    if points.len() < 2 || !period.is_finite() || on <= 0.0 || off < 0.0 {
+        return Vec::new();
+    }
+    // the length along the polyline at each point
+    let mut along = Vec::with_capacity(points.len());
+    let mut total = 0.0;
+    along.push(0.0);
+    for w in points.windows(2) {
+        total += ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+        along.push(total);
+    }
+    if !total.is_finite() || total <= 1e-9 {
+        return Vec::new();
+    }
+    let last = points.len() - 2;
+    let count = (total / period).ceil().min(1e6) as usize;
+    let mut out = Vec::new();
+    let mut i = 0;
+    for k in 0..count {
+        let d0 = k as f64 * period;
+        let d1 = (d0 + on).min(total);
+        if d1 <= d0 {
+            break;
+        }
+        while i < last && along[i + 1] <= d0 {
+            i += 1;
+        }
+        // from the dash's start, piece by piece to its end
+        let (mut j, mut start) = (i, d0);
+        loop {
+            let corner = j < last && along[j + 1] < d1;
+            let end = if corner { along[j + 1] } else { d1 };
+            if end > start {
+                out.push(DashRun {
+                    piece: j,
+                    from: start - along[j],
+                    to: end - along[j],
+                    open: (start > d0, corner),
+                });
+            }
+            if !corner {
+                break;
+            }
+            start = end;
+            j += 1;
+        }
+    }
+    out
 }
 
 fn place_text(s: &gtk::Snapshot, l: &pango::Layout, x: f64, y: f64, c: &gdk::RGBA) {
@@ -1391,31 +2566,6 @@ fn place_text(s: &gtk::Snapshot, l: &pango::Layout, x: f64, y: f64, c: &gdk::RGB
     s.translate(&graphene::Point::new(x as f32, y as f32));
     s.append_layout(l, c);
     s.restore();
-}
-
-/// A Design System icon scaled into `w × h` at `(x, y)` (its segments as cubic curves).
-fn add_icon(b: &gsk::PathBuilder, name: &str, x: f64, y: f64, w: f64, h: f64) {
-    let Some(ic) = ICONS.iter().find(|i| i.name == name) else {
-        return;
-    };
-    let k = if ic.height > 0.0 {
-        (w / ic.width).min(h / ic.height)
-    } else {
-        w / ic.width
-    };
-    let ox = x + (w - ic.width * k) / 2.0;
-    let oy = y + (h - ic.height * k) / 2.0;
-    let mut last: Option<(f64, f64)> = None;
-    for sg in ic.segments {
-        let p = |i: usize| ((ox + sg[i] * k) as f32, (oy + sg[i + 1] * k) as f32);
-        if last != Some((sg[0], sg[1])) {
-            let (mx, my) = p(0);
-            b.move_to(mx, my);
-        }
-        let ((ax, ay), (bx, by), (cx, cy)) = (p(2), p(4), p(6));
-        b.cubic_to(ax, ay, bx, by, cx, cy);
-        last = Some((sg[6], sg[7]));
-    }
 }
 
 // ---- the canvas widget
@@ -1449,6 +2599,11 @@ mod imp {
         pub(super) resized: RefCell<Option<OnResize>>,
         /// The spread the last layout used (see `graph_model::spread_for`).
         pub(super) spread: Cell<f64>,
+        /// `KALANGO_MIND_GRAFO_MEDIR`: the frame clock's signals are connected (once).
+        pub(super) clock_hooked: Cell<bool>,
+        /// A sharp redraw is due (pictures stood in while the zoom moved): when the last frame with a stand-in was
+        /// drawn.
+        pub(super) sharp_due: Cell<Option<Instant>>,
     }
 
     impl Default for Canvas {
@@ -1466,6 +2621,8 @@ mod imp {
                 exercise: RefCell::new(None),
                 resized: RefCell::new(None),
                 spread: Cell::new(1.0),
+                clock_hooked: Cell::new(false),
+                sharp_due: Cell::new(None),
             }
         }
     }
@@ -1514,14 +2671,68 @@ mod imp {
             let covers = w.covers();
             let mut sc = self.scene.borrow_mut();
             sc.covers = covers;
+            (sc.device_scale, sc.device_origin) = device_frame(&*w);
             sc.draw(s, width, height);
+            let drawn = sc.drawn;
+            let stood_in = std::mem::take(&mut sc.icons.get_mut().stood_in)
+                + std::mem::take(&mut sc.rings.get_mut().stood_in);
             drop(sc);
-            if measuring() {
-                self.stats
-                    .borrow_mut()
-                    .snapshots
-                    .push(t.elapsed().as_secs_f64() * 1000.0);
+            if stood_in > 0 {
+                w.redraw_sharp();
             }
+            if measuring() {
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                let mut st = self.stats.borrow_mut();
+                st.drew = true;
+                if let Some(now) = st.now() {
+                    now.snapshots.push(ms);
+                    now.drawn.push(drawn);
+                }
+            }
+        }
+
+        fn realize(&self) {
+            self.parent_realize();
+            if !measuring() || self.clock_hooked.replace(true) {
+                return;
+            }
+            // the whole frame (every widget's snapshot and the renderer's work), from the frame clock
+            let w = self.obj();
+            let Some(clock) = w.frame_clock() else { return };
+            let me = w.downgrade();
+            clock.connect_before_paint(move |_| {
+                if let Some(me) = me.upgrade() {
+                    me.imp().stats.borrow_mut().frame_start = Some(Instant::now());
+                }
+            });
+            let me = w.downgrade();
+            clock.connect_after_paint(move |clock| {
+                let Some(me) = me.upgrade() else { return };
+                let mut st = me.imp().stats.borrow_mut();
+                let start = st.frame_start.take();
+                let (refresh, _) = clock.refresh_info(clock.frame_time());
+                if refresh > 0 {
+                    st.refresh_ms = refresh as f64 / 1000.0;
+                }
+                if st.renderer.is_empty() {
+                    if let Some(r) = me.native().and_then(|n| n.renderer()) {
+                        st.renderer = r.type_().name().to_owned();
+                    }
+                }
+                if !std::mem::take(&mut st.drew) {
+                    return;
+                }
+                let end = Instant::now();
+                let last = st.last_paint.replace(end);
+                if let Some(now) = st.now() {
+                    if let Some(start) = start {
+                        now.frames.push((end - start).as_secs_f64() * 1000.0);
+                    }
+                    if let Some(last) = last {
+                        now.walls.push((end - last).as_secs_f64() * 1000.0);
+                    }
+                }
+            });
         }
     }
 }
@@ -2063,10 +3274,22 @@ impl Canvas {
         let id = self.add_tick_callback(|w, clock| {
             let imp = w.imp();
             let now = clock.frame_time();
-            {
+            // the exercise's stretch for this frame first, so the frame's interval goes to the stretch it is in
+            let ex = *imp.exercise.borrow();
+            let step = ex.map(|(start, seconds, base)| {
+                let t = start.elapsed().as_secs_f64();
+                let (cw, ch) = (f64::from(w.width()), f64::from(w.height()));
+                (t < seconds).then(|| exercise_camera(base, t, seconds, (cw / 2.0, ch / 2.0)))
+            });
+            if let Some(Some((name, _))) = step {
+                imp.stats.borrow_mut().enter(Some(name));
+            }
+            if measuring() {
                 let mut st = imp.stats.borrow_mut();
-                if let (Some(last), true) = (st.last_frame, measuring()) {
-                    st.intervals.push((now - last) as f64 / 1000.0);
+                if let Some(last) = st.last_frame {
+                    if let Some(s) = st.now() {
+                        s.intervals.push((now - last) as f64 / 1000.0);
+                    }
                 }
                 st.last_frame = Some(now);
             }
@@ -2084,31 +3307,26 @@ impl Canvas {
                 }
                 moving |= sc.layout_running;
             }
-            let ex = *imp.exercise.borrow();
-            if let Some((start, seconds, base)) = ex {
-                let t = start.elapsed().as_secs_f64();
-                if t < seconds {
-                    let (cw, ch) = (f64::from(w.width()), f64::from(w.height()));
-                    let mut cam = base;
-                    // the second half close up (zoom 1 about the same centre): the edges' words are drawn, the
-                    // costliest frames
-                    if t >= seconds / 2.0 && cam.zoom > 0.0 {
-                        cam.zoom_at(1.0 / cam.zoom, (cw / 2.0, ch / 2.0));
-                    }
-                    cam.zoom_at(1.0 + 0.6 * (t * 1.7).sin(), (cw / 2.0, ch / 2.0));
-                    cam.pan(120.0 * (t * 0.9).cos(), 80.0 * (t * 1.3).sin());
+            match step {
+                Some(Some((_, cam))) => {
                     imp.scene.borrow_mut().camera = cam;
                     moving = true;
-                } else {
+                }
+                Some(None) => {
                     *imp.exercise.borrow_mut() = None;
+                    imp.stats.borrow_mut().enter(None);
                     w.write_stats();
                 }
+                None => {}
             }
             w.queue_draw();
             if moving {
                 glib::ControlFlow::Continue
             } else {
-                imp.stats.borrow_mut().last_frame = None;
+                let mut st = imp.stats.borrow_mut();
+                st.last_frame = None;
+                st.last_paint = None;
+                drop(st);
                 *imp.ticking.borrow_mut() = None;
                 glib::ControlFlow::Break
             }
@@ -2228,6 +3446,9 @@ impl Canvas {
         if spawned.is_err() {
             return;
         }
+        if measuring() {
+            self.imp().stats.borrow_mut().enter(Some("layout"));
+        }
         self.imp().scene.borrow_mut().layout_running = true;
         self.tick();
         let weak = self.downgrade();
@@ -2288,19 +3509,154 @@ impl Canvas {
         self.queue_draw();
     }
 
+    /// `KALANGO_MIND_GRAFO_BANCO=<n>`: an exercise of `n / 60` s ([`exercise_camera`]) as `n` frames drawn back to
+    /// back off the screen with the window's own renderer, each its snapshot and then the renderer's whole work (the
+    /// GPU's included: the picture is read back into memory, which waits for it), by stretch (`banco_arrasto`, …),
+    /// with the render nodes each frame asked for. Unlike the frames on the screen, this does not wait for the display
+    /// or the compositor. `KALANGO_MIND_GRAFO_FOTO=<prefix>` keeps the middle picture of each stretch.
+    fn bench(&self, frames: usize) {
+        let Some(renderer) = self.native().and_then(|n| n.renderer()) else {
+            return;
+        };
+        let (w, h) = self.size();
+        let base = self.imp().scene.borrow().camera;
+        // at the device's scale and on its pixels, as the window draws it: the picture starts where a device pixel
+        // starts, as the drawing snaps to them from the canvas's place on the window
+        let (scale, (gx, gy)) = device_frame(self);
+        let sf = scale as f32;
+        let within = |g: f64| ((g * scale).floor() - g * scale) as f32;
+        let viewport = graphene::Rect::new(within(gx), within(gy), w as f32 * sf, h as f32 * sf);
+        let seconds = frames as f64 / 60.0;
+        let at = |k: usize| exercise_camera(base, k as f64 / 60.0, seconds, (w / 2.0, h / 2.0));
+        // the picture read back, the same memory every frame
+        let mut back: Vec<u8> = Vec::new();
+        // the middle frame of each stretch (its picture: the zoom moving, the drags at their zoom)
+        let names: Vec<&str> = (0..frames).map(|k| at(k).0).collect();
+        let middles: Vec<usize> = names
+            .chunk_by(|a, b| a == b)
+            .scan(0, |from, run| {
+                let mid = *from + run.len() / 2;
+                *from += run.len();
+                Some(mid)
+            })
+            .collect();
+        for k in 0..frames {
+            let (name, cam) = at(k);
+            self.imp().scene.borrow_mut().camera = cam;
+            self.imp().stats.borrow_mut().enter(Some(match name {
+                "arrasto" => "banco_arrasto",
+                "zoom" => "banco_zoom",
+                "arrasto_perto" => "banco_arrasto_perto",
+                _ => "banco_denso",
+            }));
+            let t = Instant::now();
+            let snap = gtk::Snapshot::new();
+            snap.scale(sf, sf);
+            self.imp().snapshot(&snap);
+            let node = snap.to_node();
+            let picture = node
+                .as_ref()
+                .map(|node| renderer.render_texture(node, Some(&viewport)));
+            if let Some(p) = &picture {
+                let stride = 4 * p.width().max(0) as usize;
+                back.resize(stride * p.height().max(0) as usize, 0);
+                p.download(&mut back, stride);
+            }
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            // `KALANGO_MIND_GRAFO_FOTO=<prefix>`: the middle frame of each stretch as `<prefix>-<stretch>.png`
+            if let (Some(prefix), Some(p), true) = (
+                std::env::var_os("KALANGO_MIND_GRAFO_FOTO"),
+                &picture,
+                middles.contains(&k),
+            ) {
+                let mut path = std::path::PathBuf::from(prefix).into_os_string();
+                path.push(format!("-{name}.png"));
+                let _ = p.save_to_png(path);
+            }
+            // what the frame asked of the renderer (counted after the time is taken)
+            let mut count = NodeCount::default();
+            if let Some(node) = &node {
+                count_nodes(node, &mut count);
+            }
+            let mut st = self.imp().stats.borrow_mut();
+            st.drew = false;
+            if let Some(now) = st.now() {
+                now.frames.push(ms);
+                if let Some(d) = now.drawn.last_mut() {
+                    d.nodes = count;
+                }
+            }
+        }
+        self.imp().stats.borrow_mut().enter(None);
+        self.imp().scene.borrow_mut().camera = base;
+        self.queue_draw();
+    }
+
+    /// Pictures stood in for their size while the zoom moved ([`IconCache`]): 150 ms after the last frame that had
+    /// one, the canvas is drawn again with their own pictures.
+    fn redraw_sharp(&self) {
+        if self.imp().sharp_due.replace(Some(Instant::now())).is_none() {
+            self.wait_sharp(SHARP_AFTER);
+        }
+    }
+
+    fn wait_sharp(&self, wait: std::time::Duration) {
+        let me = self.downgrade();
+        glib::timeout_add_local_once(wait, move || {
+            let Some(me) = me.upgrade() else { return };
+            let Some(last) = me.imp().sharp_due.get() else {
+                return;
+            };
+            // another frame stood in since: wait on from it
+            let since = last.elapsed();
+            if since < SHARP_AFTER {
+                me.wait_sharp(SHARP_AFTER - since);
+            } else {
+                me.imp().sharp_due.set(None);
+                me.queue_draw();
+            }
+        });
+    }
+
     fn layout_ended(&self) {
+        if !measuring() {
+            return;
+        }
+        // a small graph's layout can end before the window's first frame: the measurement waits for it (the canvas
+        // at its size, the camera at rest), 10 s at most
+        let me = self.downgrade();
+        let mut waited = 0;
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            let Some(me) = me.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            waited += 1;
+            let shown = !me.imp().stats.borrow().renderer.is_empty() && me.width() > 0;
+            if !shown && waited < 100 {
+                return glib::ControlFlow::Continue;
+            }
+            me.measure_after_layout();
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// `KALANGO_MIND_GRAFO_BANCO` and `KALANGO_MIND_GRAFO_EXERCICIO` once a layout ended (else the numbers so far).
+    fn measure_after_layout(&self) {
+        if let Some(n) = std::env::var("KALANGO_MIND_GRAFO_BANCO")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+        {
+            self.bench(n);
+        }
         if let Some(s) = std::env::var("KALANGO_MIND_GRAFO_EXERCICIO")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
         {
             let cam = self.imp().scene.borrow().camera;
             *self.imp().exercise.borrow_mut() = Some((Instant::now(), s, cam));
-            let mut st = self.imp().stats.borrow_mut();
-            st.snapshots.clear();
-            st.intervals.clear();
-            drop(st);
             self.tick();
         } else {
+            self.imp().stats.borrow_mut().enter(None);
             self.write_stats();
         }
     }
@@ -2312,19 +3668,82 @@ impl Canvas {
         };
         let st = self.imp().stats.borrow();
         let sc = self.imp().scene.borrow();
-        let over = st.intervals.iter().filter(|&&v| v > 16.7 * 1.5).count();
+        let mut stretches = serde_json::Map::new();
+        for (name, s) in &st.stretches {
+            let over = |ms: f64| s.intervals.iter().filter(|&&v| v > ms).count();
+            let share = |k: usize| 100.0 * k as f64 / s.intervals.len().max(1) as f64;
+            let drawn = |f: fn(&Drawn) -> usize| {
+                let v: Vec<f64> = s.drawn.iter().map(|d| f(d) as f64).collect();
+                serde_json::json!({"p50": percentile(&v, 0.5), "max": v.iter().copied().fold(0.0, f64::max)})
+            };
+            stretches.insert(
+                (*name).to_owned(),
+                serde_json::json!({
+                    // the frame clock's ticks (a tick may draw nothing: the canvas not shown yet) and the frames
+                    // the canvas drew
+                    "ticks": s.intervals.len(),
+                    "quadros_desenhados": s.snapshots.len(),
+                    "intervalo_ms": spread_of(&s.intervals),
+                    "acima_de_16_7ms": over(16.7),
+                    "acima_de_16_7ms_pct": share(over(16.7)),
+                    "acima_de_25ms": over(25.0),
+                    "intervalo_relogio_ms": spread_of(&s.walls),
+                    "relogio_acima_de_16_7ms_pct":
+                        100.0 * s.walls.iter().filter(|&&v| v > 16.7).count() as f64 / s.walls.len().max(1) as f64,
+                    "snapshot_ms": spread_of(&s.snapshots),
+                    "quadro_ms": spread_of(&s.frames),
+                    "desenhado": {
+                        "nos_inteiros": drawn(|d| d.full),
+                        "pontos": drawn(|d| d.dots),
+                        "arestas": drawn(|d| d.edges),
+                        "rotulos": drawn(|d| d.words),
+                        "textos": drawn(|d| d.texts),
+                        "nos_de_render": drawn(|d| d.nodes.all),
+                        "gradientes": drawn(|d| d.nodes.gradients),
+                        "texturas": drawn(|d| d.nodes.textures),
+                        "cores": drawn(|d| d.nodes.colors),
+                        "nos_de_texto": drawn(|d| d.nodes.texts),
+                        "arestas_us": drawn(|d| d.edges_us),
+                        "nos_us": drawn(|d| d.nodes_us),
+                    },
+                }),
+            );
+        }
+        // a window hidden under others (or minimized) draws a frame every 2 s: the numbers say so
+        let surface = self.native().and_then(|n| n.surface());
+        let window = surface
+            .clone()
+            .and_then(|s| s.downcast::<gdk::Toplevel>().ok())
+            .map(|t| format!("{:?}", t.state()))
+            .unwrap_or_default();
+        let monitor = surface
+            .and_then(|s| s.display().monitor_at_surface(&s))
+            .map(|m| {
+                let g = m.geometry();
+                format!(
+                    "{} {}×{}+{}+{} {} mHz",
+                    m.connector().unwrap_or_default(),
+                    g.width(),
+                    g.height(),
+                    g.x(),
+                    g.y(),
+                    m.refresh_rate()
+                )
+            })
+            .unwrap_or_default();
         let v = serde_json::json!({
+            "renderizador": st.renderer,
+            "janela": window,
+            "monitor": monitor,
+            "atualizacao_da_tela_ms": st.refresh_ms,
             "nos": sc.graph.nodes.len(),
             "arestas": sc.graph.edges.len(),
             "medir_textos_ms": st.looks_ms,
             "layout_ms": st.layout_ms,
             "layout_passos": st.layout_steps,
-            "quadros": st.intervals.len(),
-            "snapshot_ms": {"p50": percentile(&st.snapshots, 0.5), "p95": percentile(&st.snapshots, 0.95),
-                "max": st.snapshots.iter().copied().fold(0.0, f64::max)},
-            "intervalo_ms": {"p50": percentile(&st.intervals, 0.5), "p95": percentile(&st.intervals, 0.95),
-                "max": st.intervals.iter().copied().fold(0.0, f64::max)},
-            "quadros_acima_de_25ms": over,
+            "canvas": [self.width(), self.height()],
+            "escala": self.scale_factor(),
+            "trechos": stretches,
         });
         let _ = std::fs::write(path, serde_json::to_string_pretty(&v).unwrap_or_default());
     }
@@ -2911,6 +4330,7 @@ impl GraphView {
             sc.big = graph.focus.iter().copied().collect();
             sc.looks.clear();
             sc.tags.clear();
+            sc.rings.get_mut().forget_nodes();
             sc.graph = graph;
             (places.clone(), moved)
         };
@@ -3508,8 +4928,38 @@ pub fn nothing_found(e: &crate::api::ApiError) -> bool {
         if m.contains("Nothing found") || m.contains(tr("Nothing found")))
 }
 
-/// `KALANGO_MIND_GRAFO_MEDIR` is on: only then are the frame times kept (they would grow for as long as the app runs).
-fn measuring() -> bool {
+/// `KALANGO_MIND_GRAFO_EXERCICIO`'s camera `t` seconds into an exercise of `seconds`, from the opening camera
+/// `base`, about the canvas's centre `c`, in four quarters: dragged about the opening view; zooming in to 150% and out
+/// again (twice); dragged close up at zoom 1, where the edges' words are drawn; dragged at the farthest zoom every
+/// node is still drawn in full at ([`NAMES_FROM`]), the view with the most of them.
+fn exercise_camera(base: Camera, t: f64, seconds: f64, c: P) -> (&'static str, Camera) {
+    let quarter = seconds / 4.0;
+    let mut cam = base;
+    let drag = |cam: &mut Camera| cam.pan(160.0 * (t * 2.0).sin(), 100.0 * (t * 2.6).sin());
+    if t < quarter || base.zoom <= 0.0 {
+        drag(&mut cam);
+        ("arrasto", cam)
+    } else if t < 2.0 * quarter {
+        let u = (t - quarter) / quarter;
+        let f = (1.0 - (4.0 * std::f64::consts::PI * u).cos()) / 2.0;
+        cam.zoom_at((1.5 / base.zoom).powf(f), c);
+        ("zoom", cam)
+    } else if t < 3.0 * quarter {
+        cam.zoom_at(1.0 / base.zoom, c);
+        drag(&mut cam);
+        ("arrasto_perto", cam)
+    } else {
+        // the densest view with every node drawn in full: just over the zoom the faded context keeps its names at
+        cam.zoom_at((NAMES_FROM + 0.05) / base.zoom, c);
+        drag(&mut cam);
+        ("denso", cam)
+    }
+}
+
+/// `KALANGO_MIND_GRAFO_MEDIR` is on: only then are the frame times kept (they would grow for as long as the app runs),
+/// and only then do the other measurement aids work (`KALANGO_MIND_GRAFO_NOS` and `KALANGO_MIND_GRAFO_ESTADOS` in
+/// `browse` too).
+pub(crate) fn measuring() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("KALANGO_MIND_GRAFO_MEDIR").is_some())
 }
@@ -3538,6 +4988,955 @@ mod tests {
         assert_eq!(percentile(&v, 0.95), 95.0);
         assert_eq!(percentile(&[], 0.5), 0.0);
         assert_eq!(percentile(&[3.0], 0.95), 3.0);
+    }
+
+    fn run(piece: usize, from: f64, to: f64, open: (bool, bool)) -> DashRun {
+        DashRun {
+            piece,
+            from,
+            to,
+            open,
+        }
+    }
+
+    #[test]
+    fn dashes_keep_the_pattern_across_a_bend() {
+        // 10 along x, then 10 down; 3 on, 1 off: the third dash runs over the corner, in two runs
+        let d = dash_runs(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)], 3.0, 1.0);
+        assert_eq!(
+            d,
+            [
+                run(0, 0.0, 3.0, (false, false)),
+                run(0, 4.0, 7.0, (false, false)),
+                run(0, 8.0, 10.0, (false, true)),
+                run(1, 0.0, 1.0, (true, false)),
+                run(1, 2.0, 5.0, (false, false)),
+                run(1, 6.0, 9.0, (false, false)),
+            ]
+        );
+        // a piece with no length has no run, and the dash still goes on across it
+        let d = dash_runs(&[(0.0, 0.0), (2.0, 0.0), (2.0, 0.0), (5.0, 0.0)], 3.0, 1.0);
+        assert_eq!(
+            d,
+            [
+                run(0, 0.0, 2.0, (false, true)),
+                run(2, 0.0, 1.0, (true, false)),
+                run(2, 2.0, 3.0, (false, false)),
+            ]
+        );
+        // a point (no length) has no dashes
+        assert!(dash_runs(&[(1.0, 1.0), (1.0, 1.0)], 3.0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn dashes_end_and_cover_their_share_on_any_curve() {
+        // the patterns the graph draws (edges with their round ends grown, rings), on curves with no round numbers
+        let patterns = [
+            (7.0, 2.0),
+            (4.0, 1.0),
+            (6.25, 2.75),
+            (3.25, 1.75),
+            (4.0, 3.0),
+            (2.5, 1.5),
+        ];
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % 1_000_000) as f64 / 997.0 - 400.0
+        };
+        for _ in 0..400 {
+            let c = ((next(), next()), (next(), next()), (next(), next()));
+            let points: Vec<P> = (0..=17)
+                .map(|k| gm::curve_at(&c, k as f64 / 17.0))
+                .collect();
+            let total: f64 = points
+                .windows(2)
+                .map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt())
+                .sum();
+            for (on, off) in patterns {
+                let d = dash_runs(&points, on, off);
+                let drawn: f64 = d.iter().map(|r| r.to - r.from).sum();
+                // every whole period has `on` of dash; the last one what is left of it
+                let period = on + off;
+                let whole = (total / period).floor();
+                let want = whole * on + (total - whole * period).min(on);
+                assert!(
+                    (drawn - want).abs() < 1e-6,
+                    "{drawn} vs {want} ({on}, {off}, {total})"
+                );
+                assert!(d.len() <= (total / period).ceil() as usize * points.len());
+            }
+        }
+        // the stuck case a walk by phase met: an end that lands within an ulp of a period
+        let d = dash_runs(&[(0.0, 0.0), (16.28, 0.0)], 7.0, 2.0);
+        assert_eq!(d.len(), 2);
+        assert!(dash_runs(&[(0.0, 0.0), (f64::NAN, 1.0)], 7.0, 2.0).is_empty());
+        assert!(dash_runs(&[(0.0, 0.0), (1.0, 1.0)], 0.0, 2.0).is_empty());
+    }
+
+    /// How many of `strips` put ink at `q`: inside a strip's box and within its band's reach of its line.
+    fn inked(strips: &[Strip], q: P) -> usize {
+        strips
+            .iter()
+            .filter(|st| {
+                let b = st.bounds;
+                let mid = ((st.from.0 + st.to.0) / 2.0, (st.from.1 + st.to.1) / 2.0);
+                let (nx, ny) = (st.to.0 - mid.0, st.to.1 - mid.1);
+                let reach = nx.hypot(ny);
+                let across = ((q.0 - mid.0) * nx + (q.1 - mid.1) * ny) / reach;
+                across.abs() < reach && q.0 > b.x && q.0 < b.x + b.w && q.1 > b.y && q.1 < b.y + b.h
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_dash_keeps_its_gap_at_any_slant() {
+        // a record's edge drawn in full (2 on, 3 off, 1,75 wide, round ends) at zoom 1: cut across an axis, its
+        // dashes leave the same gap along the line, across the whole band, at 0°, 20°, 45° and 70°: the 3 off less
+        // the two round ends' ink (π·1,75/4), where boxes grown along the line closed it at 45°
+        let Pen::Dashed { off, cap, .. } = pen(&[2.0, 3.0], 1.75, true, 1.0) else {
+            panic!("a record's dashes at zoom 1 are dashes");
+        };
+        let reach = band(1.75).1;
+        let want = off - 2.0 * cap;
+        assert!((want - 1.6256).abs() < 1e-3, "{want}");
+        for deg in [0.0f64, 20.0, 45.0, 70.0] {
+            let (c, s) = (deg.to_radians().cos(), deg.to_radians().sin());
+            let points = [(3.0, 4.0), (3.0 + 100.0 * c, 4.0 + 100.0 * s)];
+            let (share, strips) = polyline_strips(&points, 1.75, (&[2.0, 3.0], true), 1.0);
+            assert_eq!(share, 1.0);
+            for side in [-0.99, 0.0, 0.99] {
+                // walk along the line, `side` of the reach off its middle: the stretches with no ink between dashes
+                let (mut gaps, mut clear, mut seen_ink) = (Vec::new(), 0.0, false);
+                let step = 0.001;
+                for k in 0..(100.0 / step) as usize {
+                    let t = k as f64 * step;
+                    let q = (
+                        points[0].0 + t * c - side * reach * s,
+                        points[0].1 + t * s + side * reach * c,
+                    );
+                    let n = inked(&strips, q);
+                    assert!(n <= 1, "{deg}°: two dashes at {q:?}");
+                    if n == 1 {
+                        if seen_ink && clear > 0.0 {
+                            gaps.push(clear);
+                        }
+                        (seen_ink, clear) = (true, 0.0);
+                    } else {
+                        clear += step;
+                    }
+                }
+                assert!(gaps.len() >= 18, "{deg}°: {} gaps", gaps.len());
+                for g in &gaps {
+                    assert!(
+                        (g - want).abs() < 0.01,
+                        "{deg}°, {side}: a gap of {g}, not {want}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Over a fine grid about the joint of a polyline turning from `a1` to `a2` degrees (10 units each way), `reach`
+    /// from the middle: the share of the points within the reach of either piece that no strip inks, and of all the
+    /// points those two strips ink.
+    fn bend_ink(a1: f64, a2: f64, dash: &[f32]) -> (f64, usize) {
+        let (r1, r2) = (a1.to_radians(), a2.to_radians());
+        // 1,75 wide at zoom 1: the band reaches 1,375 from the middle
+        let points = [
+            (-10.0 * r1.cos(), -10.0 * r1.sin()),
+            (0.0, 0.0),
+            (10.0 * r2.cos(), 10.0 * r2.sin()),
+        ];
+        let (_, strips) = polyline_strips(&points, 1.75, (dash, false), 1.0);
+        let reach = band(1.75).1;
+        let near = |q: P, a: P, b: P| {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let t = (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            (q.0 - a.0 - t * dx).hypot(q.1 - a.1 - t * dy) < reach
+        };
+        let (mut inside, mut missed, mut twice) = (0, 0, 0);
+        // an offset no cut or edge falls on
+        let k = 300;
+        for i in -k..=k {
+            for j in -k..=k {
+                let q = (i as f64 * 0.01 + 0.000_37, j as f64 * 0.01 + 0.000_29);
+                let n = inked(&strips, q);
+                if near(q, points[0], points[1]) || near(q, points[1], points[2]) {
+                    inside += 1;
+                    missed += usize::from(n == 0);
+                }
+                twice += usize::from(n > 1);
+            }
+        }
+        (missed as f64 / inside as f64, twice)
+    }
+
+    #[test]
+    fn a_line_round_a_bend_is_inked_once_with_no_hole() {
+        // both pieces are cut at the one cut they share at the joint: nothing twice, and little missed (against a round
+        // join: the outer corner's wedge, more the farther the cut is from square to the turn's middle, most at 45°
+        // off it), for turns either way, across 45° (where a piece's own cut changes axis) and off the axes
+        for (a1, a2, most) in [
+            (0.0, 3.0, 0.001),
+            (44.0, 47.0, 0.003),
+            (-40.0, -50.0, 0.01),
+            (80.0, 100.0, 0.001),
+            (135.0, 140.0, 0.005),
+            (10.0, -10.0, 0.002),
+            (0.0, 20.0, 0.002),
+            (0.0, 40.0, 0.01),
+            (30.0, 60.0, 0.035),
+            (60.0, 30.0, 0.035),
+        ] {
+            let (missed, twice) = bend_ink(a1, a2, &[]);
+            assert_eq!(twice, 0, "{a1}° to {a2}°: inked twice");
+            assert!(missed <= most, "{a1}° to {a2}°: {missed} missed");
+            // a dash over the joint, on from 10 units before it to 6 after (past the 3 units looked at, even where its
+            // end is cut 45° off square): its pieces share the line's cut, so it is inked as the line is
+            let (missed_dash, twice) = bend_ink(a1, a2, &[16.0, 3.0]);
+            assert_eq!(twice, 0, "{a1}° to {a2}°, dashed: inked twice");
+            assert!(
+                (missed_dash - missed).abs() < 1e-12,
+                "{a1}° to {a2}°: the dash missed {missed_dash}, the line {missed}"
+            );
+        }
+        // too sharp a turn to share a cut: each piece goes on past the joint and they overlap, with no hole
+        let (missed, twice) = bend_ink(0.0, 120.0, &[]);
+        assert!(missed < 1e-3 && twice > 0, "{missed}, {twice}");
+        // the shared cut: square to the axis of the mean direction; none when a piece would run within 20° of it
+        let c = (1.0, 2.0);
+        let deg = |a: f64| (a.to_radians().cos(), a.to_radians().sin());
+        assert_eq!(joint_cut(c, deg(44.0), deg(47.0)), Some(Cut::Y(2.0)));
+        assert_eq!(joint_cut(c, deg(10.0), deg(30.0)), Some(Cut::X(1.0)));
+        assert_eq!(joint_cut(c, deg(0.0), deg(80.0)), None);
+    }
+
+    #[test]
+    fn a_line_is_one_strip_its_band_wide_between_cuts_square_to_its_axis() {
+        // a solid line 2 wide at zoom 1,5 (3 px: the band reaches 2 px, 4/3 units), square ends
+        for deg in [0.0f64, 30.0, 45.0, 60.0, 90.0, 200.0] {
+            let u = (deg.to_radians().cos(), deg.to_radians().sin());
+            let (a, b) = ((5.0, 7.0), (5.0 + 40.0 * u.0, 7.0 + 40.0 * u.1));
+            let (share, strips) = polyline_strips(&[a, b], 2.0, (&[], false), 1.5);
+            assert_eq!((share, strips.len()), (1.0, 1), "{deg}°");
+            let st = strips[0];
+            let reach = 2.0 / 1.5;
+            // the gradient runs across the line, from one edge of the band to the other
+            let mid = ((st.from.0 + st.to.0) / 2.0, (st.from.1 + st.to.1) / 2.0);
+            let g = (st.to.0 - st.from.0, st.to.1 - st.from.1);
+            assert!((g.0 * u.0 + g.1 * u.1).abs() < 1e-9, "{deg}°: not across");
+            assert!((g.0.hypot(g.1) - 2.0 * reach).abs() < 1e-9, "{deg}°");
+            let off = (mid.0 - a.0) * -u.1 + (mid.1 - a.1) * u.0;
+            assert!(off.abs() < 1e-9, "{deg}°: off the line");
+            // the box: the band between the two cuts, the cuts square to the axis the line runs closer to
+            let bx = st.bounds;
+            if u.0.abs() >= u.1.abs() {
+                assert!(
+                    (bx.x - a.0.min(b.0)).abs() < 1e-9 && (bx.w - (a.0 - b.0).abs()).abs() < 1e-9
+                );
+                assert!((bx.h - ((a.1 - b.1).abs() + 2.0 * reach / u.0.abs())).abs() < 1e-9);
+            } else {
+                assert!(
+                    (bx.y - a.1.min(b.1)).abs() < 1e-9 && (bx.h - (a.1 - b.1).abs()).abs() < 1e-9
+                );
+                assert!((bx.w - ((a.0 - b.0).abs() + 2.0 * reach / u.1.abs())).abs() < 1e-9);
+            }
+        }
+        // round ends grow it by π·width/8 each; nothing for a point or a broken one
+        let (_, st) = polyline_strips(&[(0.0, 0.0), (10.0, 0.0)], 2.0, (&[], true), 1.0);
+        let cap = std::f64::consts::PI * 2.0 / 8.0;
+        assert!(
+            (st[0].bounds.x + cap).abs() < 1e-9 && (st[0].bounds.w - 10.0 - 2.0 * cap).abs() < 1e-9
+        );
+        assert!(
+            polyline_strips(&[(1.0, 1.0), (1.0, 1.0)], 2.0, (&[], false), 1.0)
+                .1
+                .is_empty()
+        );
+        assert!(
+            polyline_strips(&[(0.0, 0.0), (f64::NAN, 1.0)], 2.0, (&[], false), 1.0)
+                .1
+                .is_empty()
+        );
+        assert!(
+            polyline_strips(&[(0.0, 0.0), (1.0, 1.0)], 2.0, (&[], false), 0.0)
+                .1
+                .is_empty()
+        );
+        // a line under a pixel: a pixel wide and as much fainter; dashes too close: solid and fainter by their share
+        assert_eq!(
+            polyline_strips(&[(0.0, 0.0), (9.0, 0.0)], 0.5, (&[], false), 1.0).0,
+            0.5
+        );
+        let (share, st) =
+            polyline_strips(&[(0.0, 0.0), (9.0, 0.0)], 2.0, (&[4.0, 3.0], false), 0.1);
+        assert!(
+            (share - 0.2 * 4.0 / 7.0).abs() < 1e-12 && st.len() == 1,
+            "{share}"
+        );
+    }
+
+    #[test]
+    fn the_pen_takes_dashes_round_ends_and_close_dashes_as_faint_lines() {
+        let cap = std::f64::consts::PI * 1.75 / 8.0;
+        assert_eq!(pen(&[], 1.75, true, 1.0), Pen::Solid(1.0));
+        assert_eq!(
+            pen(&[2.0, 3.0], 1.75, true, 1.0),
+            Pen::Dashed {
+                on: 2.0,
+                off: 3.0,
+                cap
+            }
+        );
+        // a wide line's round ends grow into the gap no further than halfway: the dashes meet, and do not overlap
+        assert_eq!(
+            pen(&[4.0, 4.0], 12.0, true, 1.0),
+            Pen::Dashed {
+                on: 4.0,
+                off: 4.0,
+                cap: 2.0
+            }
+        );
+        // a ring's square ends grow nothing
+        assert_eq!(
+            pen(&[4.0, 3.0], 2.0, false, 1.0),
+            Pen::Dashed {
+                on: 4.0,
+                off: 3.0,
+                cap: 0.0
+            }
+        );
+        // dashes 3 px apart are still dashes; closer, a solid line with their share of ink (the ends' too)
+        assert!(matches!(
+            pen(&[2.0, 3.0], 1.75, true, 0.6),
+            Pen::Dashed { .. }
+        ));
+        let Pen::Solid(share) = pen(&[2.0, 3.0], 1.75, true, 0.59) else {
+            panic!("dashes under 3 px apart are drawn solid");
+        };
+        assert!((share - (2.0 + 2.0 * cap) / 5.0).abs() < 1e-12, "{share}");
+        assert_eq!(pen(&[4.0, 3.0], 2.0, false, 0.1), Pen::Solid(4.0 / 7.0));
+        // a broken zoom draws faint, a broken pattern solid
+        assert!(matches!(
+            pen(&[2.0, 3.0], 1.75, true, f64::NAN),
+            Pen::Solid(_)
+        ));
+        assert_eq!(pen(&[0.0, 3.0], 1.75, true, 1.0), Pen::Solid(1.0));
+        assert_eq!(pen(&[2.0, f32::NAN], 1.75, true, 1.0), Pen::Solid(1.0));
+    }
+
+    #[test]
+    fn a_node_drawn_larger_maps_to_the_device_as_it_is_drawn() {
+        // zoom 0,5 under the near scale (0,75): a node drawn in full is drawn 1,5 times about its centre
+        let mut sc = Scene::new(Mode::Explorer);
+        sc.pos = vec![(100.0, 50.0), (10.0, 20.0)];
+        sc.faded = vec![false, true];
+        sc.camera = Camera {
+            zoom: 0.5,
+            ox: 30.0,
+            oy: 40.0,
+        };
+        (sc.device_scale, sc.device_origin) = (2.0, (10.5, 5.0));
+        assert_eq!(sc.node_scale(0), 1.5);
+        assert_eq!(sc.node_scale(1), 1.0);
+        let (sf, g, cam) = (2.0, (10.5, 5.0), sc.camera);
+        for (i, p) in [
+            (Some(0), (90.0, 47.0)),
+            (None, (90.0, 47.0)),
+            (Some(1), (3.0, -4.0)),
+        ] {
+            let dev = sc.to_device(i);
+            // the snapshot's own steps: the canvas on the surface, the camera, the node's scale about its centre
+            let k = i.map_or(1.0, |i| sc.node_scale(i));
+            let (x, y) = i.map_or((0.0, 0.0), |i| sc.pos[i]);
+            let local = (x + k * (p.0 - x), y + k * (p.1 - y));
+            let want = (
+                sf * (g.0 + cam.ox + cam.zoom * local.0),
+                sf * (g.1 + cam.oy + cam.zoom * local.1),
+            );
+            let got = (dev.a * p.0 + dev.b.0, dev.a * p.1 + dev.b.1);
+            assert!(
+                (got.0 - want.0).abs() < 1e-9 && (got.1 - want.1).abs() < 1e-9,
+                "{i:?}: {got:?} vs {want:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_puts_down_its_width_of_ink() {
+        // across the band: clear at its ends, full from `edge` to `1 - edge`; the ink is the width (in pixels), and a
+        // line under a pixel is a pixel wide and as much fainter
+        for wide in [0.1, 0.35, 0.5, 1.0, 1.5, 2.0, 3.25, 10.0] {
+            let (share, reach, edge) = band(wide);
+            let steps = 100_000;
+            let ink: f64 = (0..steps)
+                .map(|k| {
+                    let u = (k as f64 + 0.5) / steps as f64;
+                    let ramp = if u < edge {
+                        u / edge
+                    } else if u > 1.0 - edge {
+                        (1.0 - u) / edge
+                    } else {
+                        1.0
+                    };
+                    share * ramp * 2.0 * reach / steps as f64
+                })
+                .sum();
+            assert!((ink - wide).abs() < 1e-3, "{wide}: {ink}");
+            // a pixel of ramp each side
+            assert!((edge * 2.0 * reach - 1.0).abs() < 1e-12);
+        }
+    }
+
+    /// A picture's alpha, row by row (0 to 1).
+    fn alpha_of(t: &gdk::Texture) -> Vec<Vec<f64>> {
+        let (w, h) = (t.width() as usize, t.height() as usize);
+        let mut px = vec![0u8; 4 * w * h];
+        t.download(&mut px, 4 * w);
+        (0..h)
+            .map(|y| {
+                (0..w)
+                    .map(|x| f64::from(px[4 * (y * w + x) + 3]) / 255.0)
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_ring_picture_lands_on_whole_pixels_where_its_outline_is() {
+        let c = gdk::RGBA::new(0.2, 0.4, 0.8, 1.0);
+        // zoom 1,5, the canvas 10,3 and 4,6 px in; a pill 80 × 20 (120 × 30 px)
+        let dev = ToDevice {
+            a: 1.5,
+            b: (10.3, 4.6),
+        };
+        let outline = Rect {
+            x: 20.1,
+            y: 7.7,
+            w: 80.0,
+            h: 20.0,
+        };
+        let (key, at) = ring_key(Ring::Hypothesis, outline, &c, dev).expect("a ring");
+        assert_eq!((key.1, key.2, key.3), (120 * 16, 30 * 16, 1536));
+        // the line's outer edge on the device, half of 2,25 px out of the outline
+        let edge = (1.5 * 20.1 + 10.3 - 1.125, 1.5 * 7.7 + 4.6 - 1.125);
+        assert_eq!((at.0.fract(), at.1.fract()), (0.0, 0.0));
+        let starts = (
+            at.0 + RING_MARGIN + f64::from(key.5 .0) / 4.0,
+            at.1 + RING_MARGIN + f64::from(key.5 .1) / 4.0,
+        );
+        assert!(
+            (starts.0 - edge.0).abs() <= 0.125 + 1e-9,
+            "{starts:?} {edge:?}"
+        );
+        assert!(
+            (starts.1 - edge.1).abs() <= 0.125 + 1e-9,
+            "{starts:?} {edge:?}"
+        );
+        let t = ring_picture(key).expect("a picture");
+        let alpha = alpha_of(&t);
+        // the margin is clear, and the ink is the dashes' share of the line along the outline (4 on, 3 off)
+        assert!(alpha[0].iter().all(|a| *a == 0.0));
+        assert!(alpha.iter().all(|row| row[0] == 0.0));
+        let ink: f64 = alpha.iter().flatten().sum();
+        let around = 2.0 * (120.0 - 30.0) + std::f64::consts::PI * 30.0;
+        let want = around * 2.25 * 4.0 / 7.0;
+        assert!((ink / want - 1.0).abs() < 0.03, "{ink} vs {want}");
+        // its own picture goes on the whole pixel, as large as it is
+        let r = ring_rect(key, &t, outline, dev, Some(at));
+        let x = f64::from(r.x()) * dev.a + dev.b.0;
+        assert!((x - at.0).abs() < 1e-3, "{x}");
+        assert!((f64::from(r.width()) * dev.a - f64::from(t.width())).abs() < 1e-3);
+        // at zoom 3 it stands in twice as large, its outline over the outline
+        let dev2 = ToDevice { a: 3.0, ..dev };
+        let r2 = ring_rect(key, &t, outline, dev2, None);
+        assert!((f64::from(r2.width()) / f64::from(r.width()) - 1.0).abs() < 1e-3);
+        let x2 = f64::from(r2.x()) * dev2.a + dev2.b.0;
+        let start2 = x2 + 2.0 * (RING_MARGIN + f64::from(key.5 .0) / 4.0 + 1.125);
+        assert!((start2 - (3.0 * 20.1 + 10.3)).abs() < 1e-3, "{start2}");
+        // nothing for a broken camera, a pill under a pixel or one too large
+        assert!(ring_key(
+            Ring::Hypothesis,
+            outline,
+            &c,
+            ToDevice { a: f64::NAN, ..dev }
+        )
+        .is_none());
+        assert!(ring_key(Ring::Record, Rect { w: 0.5, ..outline }, &c, dev).is_none());
+        assert!(ring_key(
+            Ring::Record,
+            Rect {
+                w: 5000.0,
+                ..outline
+            },
+            &c,
+            dev
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn a_ring_is_drawn_once_and_stands_in_while_the_view_moves() {
+        let c = gdk::RGBA::new(0.9, 0.5, 0.1, 1.0);
+        let outline = Rect {
+            x: 3.0,
+            y: 4.0,
+            w: 60.0,
+            h: 18.0,
+        };
+        let dev = ToDevice {
+            a: 2.0,
+            b: (0.0, 0.0),
+        };
+        let mut cache = RingCache::default();
+        let (t1, _) = cache
+            .place(7, Ring::Record, outline, &c, dev)
+            .expect("a ring");
+        let (t2, _) = cache
+            .place(7, Ring::Record, outline, &c, dev)
+            .expect("a ring");
+        assert!(t1 == t2, "drawn again");
+        assert_eq!((cache.now.len(), cache.stood_in), (1, 0));
+        // dragged a third of a pixel: while moving, the picture for the start of a pixel (here the one drawn), off the
+        // whole pixels: the outline (6,33 px in) less the margin and half the 2 px line
+        cache.moving = true;
+        let moved = ToDevice {
+            b: (0.33, 0.0),
+            ..dev
+        };
+        let (t3, r3) = cache
+            .place(7, Ring::Record, outline, &c, moved)
+            .expect("a ring");
+        assert_eq!(cache.stood_in, 1);
+        let key = ring_key(Ring::Record, outline, &c, moved).expect("a key").0;
+        assert_eq!(key.5, (1, 0));
+        assert!(t3 == t1 && cache.now.len() == 1);
+        assert!(
+            (f64::from(r3.x()) * 2.0 + 0.33 - 4.33).abs() < 1e-3,
+            "{}",
+            r3.x()
+        );
+        // zooming: the node's last ring stands in, scaled, and nothing new is drawn
+        cache.loose = true;
+        let zoomed = ToDevice { a: 2.5, ..moved };
+        let (t4, r4) = cache
+            .place(7, Ring::Record, outline, &c, zoomed)
+            .expect("a ring");
+        assert!(t4 == t3 && cache.stood_in == 2 && cache.now.len() == 1);
+        assert!((f64::from(r4.width()) - f64::from(r3.width())).abs() < 0.05);
+        // standing still: its own picture
+        (cache.loose, cache.moving) = (false, false);
+        let (t5, _) = cache
+            .place(7, Ring::Record, outline, &c, zoomed)
+            .expect("a ring");
+        assert!(t5 != t4 && cache.stood_in == 2 && cache.now.len() == 2);
+        // another colour does not stand in for it
+        cache.loose = true;
+        let other = gdk::RGBA::new(0.1, 0.5, 0.9, 1.0);
+        let _ = cache
+            .place(7, Ring::Record, outline, &other, dev)
+            .expect("a ring");
+        assert_eq!(cache.stood_in, 2);
+    }
+
+    #[test]
+    fn a_ring_cache_stays_within_its_memory_and_forgets_nodes_when_the_graph_changes() {
+        let c = gdk::RGBA::new(0.9, 0.5, 0.1, 1.0);
+        let dev = ToDevice {
+            a: 1.0,
+            b: (0.0, 0.0),
+        };
+        // pictures of about 4 MB each: a generation of 8 MiB fills with the third
+        let large = |k: usize| Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1000.0 + k as f64,
+            h: 1000.0,
+        };
+        let mut cache = RingCache::default();
+        let mut most = 0;
+        for i in 0..7 {
+            let (t, _) = cache
+                .place(i, Ring::Hypothesis, large(i), &c, dev)
+                .expect("a ring");
+            most = most.max(texture_bytes(&t));
+            let kept: usize = cache
+                .now
+                .values()
+                .chain(cache.before.values())
+                .map(texture_bytes)
+                .sum();
+            assert!(
+                cache.bytes <= RING_BYTES && kept <= 2 * RING_BYTES + most,
+                "{kept}"
+            );
+            let last: usize = cache.last.values().map(|(_, t)| texture_bytes(t)).sum();
+            assert!(
+                last == cache.last_bytes && last <= RING_BYTES + most,
+                "{last}"
+            );
+        }
+        assert!(!cache.before.is_empty(), "a generation was handed down");
+        // one small ring for many nodes: the nodes' last rings stop at their count
+        let small = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 6.0,
+            h: 3.0,
+        };
+        for i in 0..RING_LAST + 10 {
+            let _ = cache
+                .place(i, Ring::Record, small, &c, dev)
+                .expect("a ring");
+            assert!(cache.last.len() <= RING_LAST);
+        }
+        // full: a node that only gets a new ring keeps the other nodes' last rings, and a new node starts over
+        cache.forget_nodes();
+        for i in 0..RING_LAST {
+            let _ = cache
+                .place(i, Ring::Record, small, &c, dev)
+                .expect("a ring");
+        }
+        assert_eq!(cache.last.len(), RING_LAST);
+        let _ = cache
+            .place(0, Ring::Record, Rect { w: 9.0, ..small }, &c, dev)
+            .expect("a ring");
+        assert_eq!(cache.last.len(), RING_LAST);
+        let _ = cache
+            .place(RING_LAST, Ring::Record, small, &c, dev)
+            .expect("a ring");
+        assert_eq!(cache.last.len(), 1);
+        // the graph changed: node 0's index is another node's now, so no last ring stands in for it while zooming
+        let _ = cache
+            .place(0, Ring::Record, small, &c, dev)
+            .expect("a ring");
+        cache.forget_nodes();
+        assert!(cache.last.is_empty() && cache.last_bytes == 0);
+        cache.loose = true;
+        let stood = cache.stood_in;
+        // a size not drawn yet: node 0's last ring would stand in for it, had it not been forgotten
+        let _ = cache
+            .place(0, Ring::Record, Rect { w: 11.0, ..small }, &c, dev)
+            .expect("a ring");
+        assert_eq!((cache.stood_in, cache.last.len()), (stood, 1));
+    }
+
+    #[test]
+    fn a_rect_grid_meets_what_every_rectangle_would() {
+        // the same rectangles every run (a small linear congruential generator)
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = |span: f64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * span
+        };
+        let mut kept: Vec<Rect> = (0..300)
+            .map(|_| Rect {
+                x: next(4000.0) - 2000.0,
+                y: next(4000.0) - 2000.0,
+                w: next(200.0),
+                h: next(60.0),
+            })
+            .collect();
+        // one too wide for the cells, one on a cell's corner, one not finite
+        kept.push(Rect {
+            x: -20_000.0,
+            y: 500.0,
+            w: 40_000.0,
+            h: 2.0,
+        });
+        kept.push(Rect {
+            x: 160.0,
+            y: 320.0,
+            w: 5.0,
+            h: 5.0,
+        });
+        kept.push(Rect {
+            x: f64::NAN,
+            y: 0.0,
+            w: 10.0,
+            h: 10.0,
+        });
+        let grid = RectGrid::new(kept.iter().copied());
+        for _ in 0..3000 {
+            let q = Rect {
+                x: next(4400.0) - 2200.0,
+                y: next(4400.0) - 2200.0,
+                w: next(300.0),
+                h: next(80.0),
+            };
+            assert_eq!(
+                grid.hits(&q),
+                kept.iter().any(|b| b.intersects(&q)),
+                "{q:?}"
+            );
+        }
+        // a question too large for the cells looks at every rectangle
+        let all = Rect {
+            x: -1e5,
+            y: -1e5,
+            w: 2e5,
+            h: 2e5,
+        };
+        assert!(grid.hits(&all));
+        let corner = Rect {
+            x: 150.0,
+            y: 310.0,
+            w: 10.5,
+            h: 10.5,
+        };
+        assert!(grid.hits(&corner));
+    }
+
+    #[test]
+    fn a_word_stays_put_while_the_view_moves() {
+        // faded edges along a row, their words 40 × 12 halfway; a node where edge 2's word would go
+        let along = |x: f64| ((x, 0.0), (x + 50.0, 0.0), (x + 100.0, 0.0));
+        let nodes = RectGrid::new(std::iter::once(Rect {
+            x: 290.0,
+            y: -10.0,
+            w: 20.0,
+            h: 20.0,
+        }));
+        let size = |_| Some((40.0, 12.0));
+        let words = |list: &[(usize, (P, P, P))], taken: Vec<Rect>| {
+            place_words(list, &nodes, taken, size, |_| Word::Faded).0
+        };
+        let (e0, e1, e2, e3) = (
+            (0, along(0.0)),
+            (1, along(20.0)),
+            (2, along(250.0)),
+            (3, along(400.0)),
+        );
+        // edge 0's word takes the room of edge 1's (their middles 20 apart), the node that of edge 2's
+        assert_eq!(
+            words(&[e0, e1, e2, e3], vec![]),
+            vec![(0, (50.0, 0.0)), (3, (450.0, 0.0))]
+        );
+        // the view moved and edge 0 left it: edge 1's word shows, and edge 3's stays where it was
+        assert_eq!(
+            words(&[e1, e2, e3], vec![]),
+            vec![(1, (70.0, 0.0)), (3, (450.0, 0.0))]
+        );
+        // under the focus bar, a word is left out
+        let bar = Rect {
+            x: 400.0,
+            y: -20.0,
+            w: 100.0,
+            h: 40.0,
+        };
+        assert_eq!(words(&[e1, e2, e3], vec![bar]), vec![(1, (70.0, 0.0))]);
+        // a step's number shows even where it covers the node; a word left out never does
+        let (none, steps) = place_words(&[e2], &nodes, vec![], size, |_| Word::Step);
+        assert!(none.is_empty() && steps.len() == 1 && steps[0].0 == 2);
+        let (none, steps) = place_words(&[e3], &nodes, vec![], size, |_| Word::Left);
+        assert!(none.is_empty() && steps.is_empty());
+        // a word drawn in full goes along its edge where it is clear
+        let (full, _) = place_words(&[e3], &nodes, vec![], size, |_| Word::Full);
+        assert_eq!(full.len(), 1);
+        assert!(full[0].1 .1.abs() < 1e-9 && (400.0..=500.0).contains(&full[0].1 .0));
+    }
+
+    #[test]
+    fn a_curve_takes_more_pieces_the_more_it_bends_on_screen() {
+        let straight = ((0.0, 0.0), (50.0, 0.0), (100.0, 0.0));
+        assert_eq!(curve_pieces(&straight, 1.0), 1);
+        let bent = ((0.0, 0.0), (50.0, 40.0), (100.0, 0.0));
+        // 20 units off the chord: 20 px at zoom 1, 50 at 2,5 (each piece within a third of a pixel)
+        assert_eq!(curve_pieces(&bent, 1.0), 8);
+        assert_eq!(curve_pieces(&bent, 2.5), 13);
+        assert_eq!(curve_pieces(&bent, 0.15), 4);
+        assert_eq!(curve_pieces(&((0.0, 0.0), (1e9, 1e9), (1.0, 0.0)), 1.0), 24);
+        assert_eq!(
+            curve_pieces(&((0.0, 0.0), (f64::NAN, 0.0), (1.0, 0.0)), 1.0),
+            1
+        );
+    }
+
+    #[test]
+    fn an_icon_lands_on_whole_pixels_where_its_box_is() {
+        let c = gdk::RGBA::new(1.0, 0.5, 0.25, 1.0);
+        // zoom 1,5 on a scale-2 surface, the canvas 282,5 px in: 3 device pixels a unit
+        let dev = ToDevice {
+            a: 3.0,
+            b: (2.0 * 282.5 + 3.0 * 7.1, 2.0 * 60.0),
+        };
+        let at = Rect {
+            x: 10.3,
+            y: 4.9,
+            w: 16.0,
+            h: 13.0,
+        };
+        let (key, margin, (ox, oy)) = icon_spot("note", at, &c, dev).unwrap();
+        // the box and the line in sixteenths of a device pixel, the colour in bytes
+        assert_eq!((key.1, key.2, key.3), (768, 624, 72));
+        assert_eq!(key.5, [255, 128, 64, 255]);
+        // the line's round ends need 3 px (4,5 px wide), a pixel more for the antialiasing
+        assert_eq!(margin, 4.0);
+        // the picture's corner is a whole pixel; with its quarter offset and the margin, the box's corner
+        let (x, y) = (dev.a * at.x + dev.b.0, dev.a * at.y + dev.b.1);
+        assert_eq!((ox.fract(), oy.fract()), (0.0, 0.0));
+        assert!((ox + margin + f64::from(key.4 .0) / 4.0 - x).abs() <= 0.125);
+        assert!((oy + margin + f64::from(key.4 .1) / 4.0 - y).abs() <= 0.125);
+        // under a pixel, or a broken transform: nothing
+        assert!(icon_spot("note", Rect { w: 0.2, ..at }, &c, dev).is_none());
+        assert!(icon_spot("note", at, &c, ToDevice { a: f64::NAN, ..dev }).is_none());
+    }
+
+    #[test]
+    fn the_icon_cache_stays_under_its_budget() {
+        let mut cache = IconCache::default();
+        let picture = |n: i32| -> gdk::Texture {
+            let bytes = glib::Bytes::from(&vec![0u8; (n * n * 4) as usize][..]);
+            gdk::MemoryTexture::new(
+                n,
+                n,
+                gdk::MemoryFormat::B8g8r8a8Premultiplied,
+                &bytes,
+                (n * 4) as usize,
+            )
+            .upcast()
+        };
+        let c = [0u8; 4];
+        for k in 0..2000u32 {
+            cache.keep(("note", k, k, 24, (0, 0), c), picture(64));
+            let held: usize = cache
+                .now
+                .values()
+                .chain(cache.before.values())
+                .map(|t| 4 * t.width() as usize * t.height() as usize)
+                .sum();
+            assert!(held <= 2 * ICON_BYTES + 4 * 64 * 64, "{held}");
+        }
+        assert!(cache.bytes <= ICON_BYTES);
+    }
+
+    #[test]
+    fn an_icon_from_the_older_generation_comes_back_without_being_drawn_again() {
+        let mut cache = IconCache::default();
+        let c = gdk::RGBA::new(0.1, 0.6, 0.5, 1.0);
+        let dev = ToDevice {
+            a: 2.0,
+            b: (3.0, 7.0),
+        };
+        let at = Rect {
+            x: 10.0,
+            y: 4.0,
+            w: 8.0,
+            h: 6.0,
+        };
+        let (first, r1) = cache.place("check", at, &c, dev).unwrap();
+        let key = icon_spot("check", at, &c, dev).unwrap().0;
+        // the newer generation fills up: the picture is in the older one now
+        let filler = || -> gdk::Texture {
+            let bytes = glib::Bytes::from(&vec![0u8; 64 * 64 * 4][..]);
+            gdk::MemoryTexture::new(
+                64,
+                64,
+                gdk::MemoryFormat::B8g8r8a8Premultiplied,
+                &bytes,
+                256,
+            )
+            .upcast()
+        };
+        let mut k = 0;
+        while cache.now.contains_key(&key) {
+            cache.keep(("note", k, k, 24, (0, 0), [0; 4]), filler());
+            k += 1;
+        }
+        assert!(cache.before.contains_key(&key));
+        // asked again: the same picture, moved back to the newer generation, at the same place
+        let (again, r2) = cache.place("check", at, &c, dev).unwrap();
+        assert_eq!(again, first);
+        assert!(cache.now.contains_key(&key) && !cache.before.contains_key(&key));
+        assert_eq!((r1.x(), r1.y(), r1.width()), (r2.x(), r2.y(), r2.width()));
+    }
+
+    #[test]
+    fn while_the_zoom_moves_the_last_picture_stands_in_scaled() {
+        let mut cache = IconCache::default();
+        let c = gdk::RGBA::new(0.1, 0.6, 0.5, 1.0);
+        let dev = ToDevice {
+            a: 2.0,
+            b: (3.0, 7.0),
+        };
+        let at = Rect {
+            x: 10.0,
+            y: 4.0,
+            w: 8.0,
+            h: 6.0,
+        };
+        let (first, sharp) = cache.place("check", at, &c, dev).unwrap();
+        let (key, margin, _) = icon_spot("check", at, &c, dev).unwrap();
+        // standing in at its own size: where the picture itself goes, to within its quarter-pixel offset
+        let same = stand_in_rect(key, margin, &first, at, dev);
+        assert!(
+            (same.x() - sharp.x()).abs() <= 0.125 / 2.0
+                && (same.y() - sharp.y()).abs() <= 0.125 / 2.0
+        );
+        assert!((same.width() - sharp.width()).abs() < 1e-4);
+        // zooming: a new size is not drawn, the last picture stands in, its box over the new box
+        cache.loose = true;
+        let big = Rect {
+            x: 9.0,
+            y: 3.0,
+            w: 12.0,
+            h: 9.0,
+        };
+        let held = cache.now.len();
+        let (t, r) = cache.place("check", big, &c, dev).unwrap();
+        assert_eq!(t, first);
+        assert_eq!((cache.now.len(), cache.stood_in), (held, 1));
+        let (bw, fx) = (f64::from(key.1) / 16.0, f64::from(key.4 .0) / 4.0);
+        let scale = big.w * dev.a / bw;
+        let box_x = dev.a * f64::from(r.x()) + dev.b.0 + (margin + fx) * scale;
+        assert!((box_x - (dev.a * big.x + dev.b.0)).abs() < 1e-3, "{box_x}");
+        assert!((f64::from(r.width()) - f64::from(t.width()) * scale / dev.a).abs() < 1e-3);
+        // still again: the new size is drawn
+        cache.loose = false;
+        let (t, _) = cache.place("check", big, &c, dev).unwrap();
+        assert_ne!(t, first);
+        assert_eq!(cache.now.len(), held + 1);
+    }
+
+    #[test]
+    fn icons_land_on_whole_pixels_with_their_quarter_offset() {
+        assert_eq!(on_pixels(10.3, 2.0), (8.0, 1));
+        assert_eq!(on_pixels(10.5, 2.0), (8.0, 2));
+        // past seven eighths, the next pixel
+        assert_eq!(on_pixels(10.9, 2.0), (9.0, 0));
+        assert_eq!(on_pixels(-0.3, 1.0), (-2.0, 3));
+    }
+
+    #[test]
+    fn the_exercise_drags_then_zooms_then_drags_close_up_then_dense() {
+        let base = Camera {
+            zoom: 0.3,
+            ox: 10.0,
+            oy: 20.0,
+        };
+        let c = (400.0, 300.0);
+        // 12 s: four quarters of 3 s
+        let (name, cam) = exercise_camera(base, 0.0, 12.0, c);
+        assert_eq!((name, cam.zoom), ("arrasto", 0.3));
+        // a quarter into the zoom: all the way in
+        let (name, cam) = exercise_camera(base, 3.75, 12.0, c);
+        assert_eq!(name, "zoom");
+        assert!((cam.zoom - 1.5).abs() < 1e-9, "{}", cam.zoom);
+        let (name, cam) = exercise_camera(base, 7.0, 12.0, c);
+        assert_eq!(name, "arrasto_perto");
+        assert!((cam.zoom - 1.0).abs() < 1e-9, "{}", cam.zoom);
+        let (name, cam) = exercise_camera(base, 10.0, 12.0, c);
+        assert_eq!(name, "denso");
+        assert!(
+            (cam.zoom - (NAMES_FROM + 0.05)).abs() < 1e-9,
+            "{}",
+            cam.zoom
+        );
     }
 
     #[test]
