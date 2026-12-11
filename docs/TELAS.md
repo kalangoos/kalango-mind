@@ -501,9 +501,22 @@ código, saiu daqui):
   notas. Ele só aparece numa hipótese, onde diz quão firme é a ligação.
 - No "Por quê" não há inspetor: o nó escolhido aparece embaixo à esquerda com "Abrir detalhe". A lista de vizinhos
   tem "Trazer os vizinhos" e "Abrir detalhe", e o botão dela fica também no "Por quê" estreito.
+- **Sem desenho (dívida com o FigCraft)**: estas peças do grafo não estão em nenhum ouro e foram feitas com as peças
+  vizinhas do próprio desenho (a superfície flutuante, os botões pequenos):
+  - o botão e o painel da lista de vizinhos (a alternativa ao canvas para o teclado e o leitor de tela);
+  - o cartão do nó escolhido com "Abrir detalhe" no "Por quê";
+  - a barra de foco no Explorador de 480 px (o nome e "Sair do foco": sem ela não há volta aos resultados);
+  - o traço que liga um número de passo à sua aresta.
+
+  Precisam ser desenhadas no FigCraft e virar ouro antes de mudar.
+- Arestas nos dois sentidos entre os mesmos nós (A → B e B → A) ficam em curvas de lados opostos, e as que dizem a
+  mesma coisa levam uma palavra só. Ao abrir a lista de vizinhos ao lado do canvas, a vizinhança vai para o espaço à
+  direita dela. As palavras das arestas não ficam sob o que flutua por cima (barra de foco, zoom, legenda, lista,
+  minimapa).
 - A barra de foco diz "vizinhança de 1 salto" como o desenho: em cheio ficam os vizinhos diretos, e esmaecido o
-  contexto até os saltos pedidos (o tooltip diz quantos). O total de nós diz "pelo menos" quando a contagem do serviço
-  foi cortada, e as ligações que o teto da página deixou de fora aparecem no tooltip e na lista de vizinhos.
+  contexto até os saltos pedidos (o tooltip diz quantos). Depois de expandir um nó, ela diz até quantos saltos vão os
+  nós em cheio ("vizinhança de 2 saltos"). O total de nós diz "pelo menos" quando a contagem do serviço foi cortada, e
+  as ligações que o teto da página deixou de fora aparecem no tooltip e na lista de vizinhos.
 - Os orçamentos de desempenho (8.4) não foram medidos para o app, exceto o grafo (`DESEMPENHO.md`, medido no Xvfb, sem
   GPU).
 - Nada foi testado no KalangoOS de verdade (diálogos do sistema, portal, Editor): o §5.4 diz o que a sessão faz, lido

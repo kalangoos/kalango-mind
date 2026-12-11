@@ -186,13 +186,19 @@ impl FactPage {
                     let (Some(g), Some(r)) = (&p.graph, extra::take::<Answer>(payload)) else {
                         return;
                     };
+                    // a failed first answer is asked again the next time the page draws this fact (after "Ligar
+                    // motor", a new window size…): the graph is no longer this fact's
+                    let failed = |p: &FactPage| *p.graph_for.borrow_mut() = None;
                     let a = match r {
                         Ok(a) => a,
                         // the service could not be reached: the graph on screen (if any) stays
                         Err(e) if g.has_graph() => {
                             return p.ctx.toast(&explore::error_text(&e), Tone::Error);
                         }
-                        Err(e) => return g.set_failed(&explore::error_text(&e)),
+                        Err(e) => {
+                            failed(&p);
+                            return g.set_failed(&explore::error_text(&e));
+                        }
                     };
                     match (a.around, a.hood) {
                         (None, Ok(hood)) => {
@@ -206,7 +212,10 @@ impl FactPage {
                             tr("Nothing around it"),
                             tr("The belief's ends have no other links yet."),
                         ),
-                        (None, Err(e)) => g.set_failed(&explore::error_text(&e)),
+                        (None, Err(e)) => {
+                            failed(&p);
+                            g.set_failed(&explore::error_text(&e));
+                        }
                     }
                 }),
             );

@@ -1646,7 +1646,6 @@ impl Browse {
         });
     }
 
-    /// "Sair do foco": the graph empties (on a narrow window the list comes back).
     /// What the results say when there are none (the search, or the filters, found nothing; or it failed).
     fn empty_text(&self) -> Option<(String, String)> {
         let filtered = !self.filters.borrow().is_default();
@@ -1658,6 +1657,7 @@ impl Browse {
         }
     }
 
+    /// "Sair do foco": the graph empties (on a narrow window the list comes back).
     fn leave_focus(self: &Rc<Self>) {
         let from = self.focused.borrow_mut().take();
         self.graph_gen.set(self.graph_gen.get() + 1);

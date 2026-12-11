@@ -662,19 +662,58 @@ impl Camera {
     }
 }
 
-/// The edge's curve: a quadratic from one centre to the other, bent to one side by 12 % of its length (the design's
-/// gentle arcs); the side alternates with the edge so parallel edges do not overlap. Returns `(start, control, end)`.
-pub fn curve(a: P, b: P, index: usize) -> (P, P, P) {
+/// The edge's curve: a quadratic from one centre to the other, bent to one side by `bend` × 12 % of its length (the
+/// design's gentle arcs; [`pair_bends`] gives each edge of a pair its own side). Returns `(start, control, end)`.
+pub fn curve(a: P, b: P, bend: f64) -> (P, P, P) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = (dx * dx + dy * dy).sqrt();
     if len < 1e-6 {
         return (a, a, b);
     }
-    let side = if index.is_multiple_of(2) { 1.0 } else { -1.0 };
-    let bend = 0.12 * len * side;
+    let bend = 0.12 * len * bend;
     let (nx, ny) = (-dy / len, dx / len);
     let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
     (a, (mid.0 + nx * bend, mid.1 + ny * bend), b)
+}
+
+/// How much, and to which side, each edge bends (for [`curve`]): the edges between the same two nodes, in either
+/// direction, take turns on the two sides of the line between them (+1, −1, +2, −2…), measured from the node that
+/// comes first, so A → B and B → A never fall on one line.
+pub fn pair_bends(edges: &[Edge]) -> Vec<f64> {
+    let mut seen: HashMap<(usize, usize), usize> = HashMap::new();
+    edges
+        .iter()
+        .map(|e| {
+            let key = (e.from.min(e.to), e.from.max(e.to));
+            let k = seen.entry(key).or_insert(0);
+            let slot = *k;
+            *k += 1;
+            let side = if slot.is_multiple_of(2) { 1.0 } else { -1.0 };
+            let m = (slot / 2 + 1) as f64 * side;
+            // the side is the pair's, from its first node: going the other way flips the curve's own normal
+            if e.from <= e.to {
+                m
+            } else {
+                -m
+            }
+        })
+        .collect()
+}
+
+/// The edges between the same two nodes (either direction) whose words are the same as an earlier edge's: only the
+/// first one carries the label (one "liga a" for A → B and B → A, not two stacked). `order` is the order labels are
+/// given out (the most important first).
+pub fn twin_words(edges: &[Edge], order: &[usize]) -> HashSet<usize> {
+    let mut first: HashSet<(usize, usize, String)> = HashSet::new();
+    let mut twins = HashSet::new();
+    for &e in order {
+        let Some(ed) = edges.get(e) else { continue };
+        let key = (ed.from.min(ed.to), ed.from.max(ed.to), ed.words());
+        if !first.insert(key) {
+            twins.insert(e);
+        }
+    }
+    twins
 }
 
 /// The point halfway along a quadratic (where the edge's label sits).
@@ -1423,8 +1462,52 @@ mod tests {
     }
 
     #[test]
+    fn edges_both_ways_between_two_nodes_bend_apart_and_share_one_label() {
+        // a → b, b → a, a → b again, and a → c: the three of the pair on three different curves
+        let g = Graph::new(hood(
+            &["a"],
+            vec![
+                node("a", 0, "nota"),
+                node("b", 1, "nota"),
+                node("c", 1, "nota"),
+            ],
+            vec![
+                edge("x1", "a", "b"),
+                edge("x2", "b", "a"),
+                edge("x3", "a", "b"),
+                edge("x4", "a", "c"),
+            ],
+        ));
+        let bends = pair_bends(&g.edges);
+        let (a, b) = ((0.0, 0.0), (100.0, 0.0));
+        let ends = |e: usize| {
+            let ed = &g.edges[e];
+            let at = |i: usize| if i == g.index("a").unwrap() { a } else { b };
+            (at(ed.from), at(ed.to))
+        };
+        let mids: Vec<P> = (0..3)
+            .map(|e| {
+                let (p, q) = ends(e);
+                curve_mid(&curve(p, q, bends[e]))
+            })
+            .collect();
+        // the first two on opposite sides, the third farther out on the first one's side
+        assert!(mids[0].1 * mids[1].1 < 0.0, "{mids:?}");
+        assert!(
+            mids[2].1 * mids[0].1 > 0.0 && mids[2].1.abs() > mids[0].1.abs() + 1.0,
+            "{mids:?}"
+        );
+        assert_eq!(bends[3], 1.0);
+        // one "liga a" for the pair: the later ones of the same words are twins
+        let twins = twin_words(&g.edges, &[0, 1, 2, 3]);
+        assert_eq!(twins, HashSet::from([1, 2]));
+        // the order decides which one keeps it
+        assert_eq!(twin_words(&g.edges, &[2, 0, 1, 3]), HashSet::from([0, 1]));
+    }
+
+    #[test]
     fn a_step_label_moves_off_the_nodes_along_or_beside_its_edge() {
-        let c = curve((0.0, 0.0), (200.0, 0.0), 0);
+        let c = curve((0.0, 0.0), (200.0, 0.0), 1.0);
         let size = (40.0, 16.0);
         let mid = curve_mid(&c);
         // nothing in the way: halfway, on the edge
@@ -1794,11 +1877,11 @@ mod tests {
         assert_eq!(step_towards(&pos, 0, (1.0, 0.0), &all), Some(1));
         assert_eq!(step_towards(&pos, 0, (0.0, 1.0), &all), Some(2));
         assert_eq!(step_towards(&pos, 2, (0.0, 1.0), &all), None);
-        let c = curve((0.0, 0.0), (100.0, 0.0), 0);
+        let c = curve((0.0, 0.0), (100.0, 0.0), 1.0);
         let m = curve_mid(&c);
         assert!((m.0 - 50.0).abs() < 1e-9 && m.1.abs() > 1.0);
-        let c2 = curve((0.0, 0.0), (100.0, 0.0), 1);
-        assert!(curve_mid(&c2).1 * m.1 < 0.0, "alternate sides");
+        let c2 = curve((0.0, 0.0), (100.0, 0.0), -1.0);
+        assert!(curve_mid(&c2).1 * m.1 < 0.0, "the other side");
         let mm = minimap(
             &Rect {
                 x: 0.0,

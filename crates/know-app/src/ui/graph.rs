@@ -70,9 +70,10 @@ type EdgeBatch = (
     usize,
 );
 
-/// The smallest zoom a graph opens with: the nodes' names still read (12 px × 0.7 ≈ 8 px). A narrow canvas lays the
-/// nodes out closer (`graph_model::spread_for`), so a neighbourhood the size of the design's fits above it.
-const READABLE: f64 = 0.7;
+/// Below this zoom the nodes are drawn without their names (a sea of dots): the opening view never goes under it. A
+/// narrow canvas lays the nodes out closer (`graph_model::spread_for`), so a neighbourhood the size of the design's
+/// opens near 1.
+const NAMES_FROM: f64 = 0.45;
 
 /// The opening view takes the faded context in too when the whole graph fits at this zoom or more (the canvas is
 /// filled, the nodes about the design's size).
@@ -404,6 +405,11 @@ struct Scene {
     pos: Vec<P>,
     looks: Vec<Look>,
     tags: Vec<Option<Tag>>,
+    /// Each edge's bend ([`gm::pair_bends`]): the edges between two nodes, either way, on different curves.
+    bends: Vec<f64>,
+    /// What floats over the canvas (focus bar, zoom, legend, list…), in canvas coordinates: the edges' words keep
+    /// out from under it.
+    covers: Vec<Rect>,
     /// Nodes drawn faded (the context: farther than the focus's neighbours, or off the "Why" path).
     faded: Vec<bool>,
     /// Nodes drawn a size up (the focus).
@@ -422,8 +428,8 @@ struct Scene {
     step: Option<usize>,
     narrow: bool,
     palette: Palette,
-    /// Where the step pills were last drawn (world), for a click on one.
-    /// The steps' words as drawn (world units), their step, and how far each sits from its edge.
+    /// The steps' words as last drawn (world units, for a click on one), their step, and how far each sits from its
+    /// edge.
     step_hits: Vec<(Rect, usize, f64)>,
     layout_running: bool,
 }
@@ -436,6 +442,8 @@ impl Scene {
             pos: Vec::new(),
             looks: Vec::new(),
             tags: Vec::new(),
+            bends: Vec::new(),
+            covers: Vec::new(),
             faded: Vec::new(),
             big: HashSet::new(),
             pinned: Vec::new(),
@@ -487,8 +495,9 @@ impl Scene {
 
     /// The camera a graph opens with: the whole graph when it fits at [`WHOLE_FROM`]; else the nodes drawn in full
     /// (the focus's neighbourhood, the "Why" path) in view, the faded context running past the edges as in the
-    /// design; never smaller than [`READABLE`], centred on the focus (or the path) when they do not fit at that zoom
-    /// (a neighbourhood far bigger than the design's: the list of neighbours names them all).
+    /// design. A neighbourhood that only fits with small words (hundreds of nodes pushing the neighbours out) is
+    /// still framed, down to [`NAMES_FROM`]: seeing where the neighbours are beats a readable focus alone. Past that,
+    /// centred on the focus (or the path) at [`NAMES_FROM`]; the list of neighbours names them all.
     fn fitted(&self, w: f64, h: f64) -> Camera {
         let whole = self.fitted_whole(w, h);
         if whole.zoom >= WHOLE_FROM {
@@ -509,7 +518,7 @@ impl Scene {
         };
         let area = self.fit_area(w, h);
         let cam = Camera::fit(&b, &area);
-        if cam.zoom >= READABLE {
+        if cam.zoom >= NAMES_FROM {
             return cam;
         }
         let centre = match self.mode {
@@ -526,9 +535,9 @@ impl Scene {
         }
         .unwrap_or(b);
         let mut c = Camera::fit(&centre, &area);
-        if c.zoom > READABLE {
+        if c.zoom > NAMES_FROM {
             c.zoom_at(
-                READABLE / c.zoom,
+                NAMES_FROM / c.zoom,
                 (area.x + area.w / 2.0, area.y + area.h / 2.0),
             );
         }
@@ -618,6 +627,10 @@ impl Scene {
             5.0,
         ));
         if !self.pos.is_empty() {
+            // the minimap is drawn, not a widget: the words keep out from under it too
+            if let Some(m) = self.minimap_area(w, h) {
+                self.covers.push(m);
+            }
             let cam = self.camera;
             let vis = cam.visible(&view);
             let vis = Rect {
@@ -629,7 +642,7 @@ impl Scene {
             s.save();
             s.translate(&graphene::Point::new(cam.ox as f32, cam.oy as f32));
             s.scale(cam.zoom as f32, cam.zoom as f32);
-            let detail = cam.zoom >= 0.45;
+            let detail = cam.zoom >= NAMES_FROM;
             let steps = self.draw_edges(s, &vis, cam.zoom >= 0.6);
             self.draw_nodes(s, &vis, detail);
             // the "Why" path's numbers over everything: a step never hides under a node
@@ -654,7 +667,7 @@ impl Scene {
         for e in 0..self.graph.edges.len() {
             let ed = &self.graph.edges[e];
             let (a, b) = (self.pos[ed.from], self.pos[ed.to]);
-            let c = gm::curve(a, b, e);
+            let c = gm::curve(a, b, self.bends.get(e).copied().unwrap_or(1.0));
             let bx = Rect {
                 x: a.0.min(b.0).min(c.1 .0),
                 y: a.1.min(b.1).min(c.1 .1),
@@ -721,8 +734,34 @@ impl Scene {
             let on_path = self.mode == Mode::Why && self.path.edges.contains_key(e);
             (!on_path, self.edge_style(*e).3 < 1.0)
         });
-        let mut taken: Vec<Rect> = Vec::new();
+        // what floats over the canvas counts as taken: no word hides under the focus bar or the list
+        let cam = self.camera;
+        let mut taken: Vec<Rect> = self
+            .covers
+            .iter()
+            .map(|r| {
+                let (x, y) = cam.to_world((r.x, r.y));
+                Rect {
+                    x,
+                    y,
+                    w: r.w / cam.zoom,
+                    h: r.h / cam.zoom,
+                }
+            })
+            .collect();
         let crowded = label_list.len() > 600;
+        // one word for the edges between the same two nodes that say the same thing (A → B and B → A): the first in
+        // the order above keeps it; the path's steps always keep theirs
+        let twins = if crowded {
+            HashSet::new()
+        } else {
+            let order: Vec<usize> = label_list
+                .iter()
+                .map(|(e, _)| *e)
+                .filter(|e| !(self.mode == Mode::Why && self.path.edges.contains_key(e)))
+                .collect();
+            gm::twin_words(&self.graph.edges, &order)
+        };
         let over_node = |r: &Rect| {
             (0..self.pos.len()).any(|i| Rect::around(self.pos[i], self.looks[i].size).intersects(r))
         };
@@ -744,7 +783,7 @@ impl Scene {
                 steps.push((e, at, on_edge));
                 continue;
             }
-            if crowded {
+            if crowded || twins.contains(&e) {
                 continue;
             }
             let blocked = |r: &Rect| taken.iter().any(|t| t.intersects(r)) || over_node(r);
@@ -1319,7 +1358,11 @@ mod imp {
             let t = Instant::now();
             let w = self.obj();
             let (width, height) = (f64::from(w.width()), f64::from(w.height()));
-            self.scene.borrow_mut().draw(s, width, height);
+            let covers = w.covers();
+            let mut sc = self.scene.borrow_mut();
+            sc.covers = covers;
+            sc.draw(s, width, height);
+            drop(sc);
             if measuring() {
                 self.stats
                     .borrow_mut()
@@ -1336,6 +1379,30 @@ glib::wrapper! {
 }
 
 impl Canvas {
+    /// What floats over the canvas now (the overlay's other children that show), in its coordinates.
+    fn covers(&self) -> Vec<Rect> {
+        let mut out = Vec::new();
+        let Some(parent) = self.parent() else {
+            return out;
+        };
+        let me = self.upcast_ref::<gtk::Widget>();
+        let mut child = parent.first_child();
+        while let Some(c) = child {
+            if &c != me && c.is_visible() && c.is_mapped() {
+                if let Some(b) = c.compute_bounds(me) {
+                    out.push(Rect {
+                        x: f64::from(b.x()),
+                        y: f64::from(b.y()),
+                        w: f64::from(b.width()),
+                        h: f64::from(b.height()),
+                    });
+                }
+            }
+            child = c.next_sibling();
+        }
+        out
+    }
+
     fn new(mode: Mode) -> Canvas {
         let c: Canvas = glib::Object::new();
         c.imp().scene.borrow_mut().mode = mode;
@@ -1749,6 +1816,45 @@ impl Canvas {
         }
     }
 
+    /// The list of neighbours opened over the canvas's left, up to `left`: the nodes drawn in full move into the
+    /// room right of it (zooming out when they must), so the list hides none of them.
+    fn make_room(&self, left: f64) {
+        let (w, h) = self.size();
+        let mut sc = self.imp().scene.borrow_mut();
+        let main: Vec<usize> = (0..sc.pos.len())
+            .filter(|&i| !sc.faded.get(i).copied().unwrap_or(false))
+            .collect();
+        if !main.iter().any(|&i| sc.screen_rect(i).x < left + 8.0) {
+            return;
+        }
+        let pos: Vec<P> = main.iter().map(|&i| sc.pos[i]).collect();
+        let sizes: Vec<P> = main.iter().map(|&i| sc.looks[i].size).collect();
+        let Some(b) = gm::bounds(&pos, &sizes) else {
+            return;
+        };
+        let mut area = sc.fit_area(w, h);
+        let x0 = area.x.max(left + 16.0);
+        area.w = (area.x + area.w - x0).max(40.0);
+        area.x = x0;
+        let from = sc.camera;
+        let mut to = Camera::fit(&b, &area);
+        if to.zoom > from.zoom {
+            // it fits at this zoom: only move it
+            to.zoom = from.zoom;
+            to.ox = area.x + area.w / 2.0 - (b.x + b.w / 2.0) * from.zoom;
+            to.oy = area.y + area.h / 2.0 - (b.y + b.h / 2.0) * from.zoom;
+        }
+        sc.moved = true;
+        if crate::motion::reduced() {
+            sc.camera = to;
+            drop(sc);
+            self.queue_draw();
+        } else {
+            drop(sc);
+            self.ease(from, to);
+        }
+    }
+
     fn ease(&self, from: Camera, to: Camera) {
         self.imp().scene.borrow_mut().easing = Some((from, to, Instant::now()));
         self.tick();
@@ -1851,6 +1957,7 @@ impl Canvas {
                 tags.push(Some(tag(self, &words, steps.as_deref())));
             }
             sc.tags = tags;
+            sc.bends = gm::pair_bends(&sc.graph.edges);
             let sizes = sc.sizes();
             let (w, h) = (f64::from(self.width()), f64::from(self.height()));
             let start = gm::seed(&sc.graph, &sizes, kept, spread(w, h));
@@ -2039,6 +2146,9 @@ pub struct GraphView {
     me: std::rc::Weak<GraphView>,
 }
 
+/// The list of neighbours' width (wide: it floats at the canvas's left).
+const LIST_WIDTH: i32 = 280;
+
 /// The nodes a page's filters let through (the focus always shows).
 pub type Keep = Rc<dyn Fn(&gm::Node) -> bool>;
 
@@ -2183,7 +2293,7 @@ impl GraphView {
         list_panel.set_margin_start(12);
         list_panel.set_margin_top(12);
         list_panel.set_margin_bottom(12);
-        list_panel.set_size_request(280, -1);
+        list_panel.set_size_request(LIST_WIDTH, -1);
         let list_title = widgets::wrapping("", &["graph-list-title"]);
         list_title.set_max_width_chars(1);
         list_panel.append(&list_title);
@@ -2298,9 +2408,15 @@ impl GraphView {
         view.list_toggle.connect_toggled(move |t| {
             if let Some(v) = w.upgrade() {
                 v.list_panel.set_visible(t.is_active());
+                v.canvas.queue_draw();
                 if t.is_active() {
                     v.render_list();
                     v.list.grab_focus();
+                    // beside the list (wide), the neighbourhood moves into the room right of it
+                    if !v.narrow.get() {
+                        v.canvas
+                            .make_room(f64::from(v.list_panel.margin_start() + LIST_WIDTH));
+                    }
                 }
             }
         });
@@ -2410,6 +2526,8 @@ impl GraphView {
     /// The floating parts where the design puts them: wide, the focus bar top left, the zoom top right, the legend
     /// bottom left and the minimap bottom right; narrow, the zoom bottom right and "Legenda" bottom left.
     fn place_overlays(&self) {
+        // the words under what floats move out at the next frame
+        self.canvas.queue_draw();
         let narrow = self.narrow.get();
         let has = !self.canvas.imp().scene.borrow().pos.is_empty();
         self.zoom.set_valign(if narrow {
@@ -2712,13 +2830,30 @@ impl GraphView {
             .join(" → ");
         self.focus_name.set_text(&name);
         self.focus_name.set_tooltip_text(Some(&name));
-        // the design's words: the nodes drawn in full are the direct neighbours; the farther hops of the walk are
-        // the faded context, said in the tooltip
-        self.focus_hops.set_text(tr("· neighbourhood of 1 hop"));
-        self.focus_hops.set_tooltip_text(Some(&trf(
-            "In full, the direct neighbours; faded, the context up to {n} hops.",
-            &[("n", sc.graph.hops.to_string())],
-        )));
+        // the design's words: the nodes drawn in full are the direct neighbours (the farther hops of the walk are
+        // the faded context, said in the tooltip); after an expansion, they reach as far as the nodes drawn in full
+        let reach = (0..sc.graph.nodes.len())
+            .filter(|&i| sc.graph.is_near(i))
+            .map(|i| sc.graph.nodes[i].hop)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        if reach == 1 {
+            self.focus_hops.set_text(tr("· neighbourhood of 1 hop"));
+            self.focus_hops.set_tooltip_text(Some(&trf(
+                "In full, the direct neighbours; faded, the context up to {n} hops.",
+                &[("n", sc.graph.hops.to_string())],
+            )));
+        } else {
+            self.focus_hops.set_text(&trf(
+                "· neighbourhood of {n} hops",
+                &[("n", reach.to_string())],
+            ));
+            self.focus_hops.set_tooltip_text(Some(&trf(
+                "In full, the neighbours up to {n} hops, through the nodes you expanded; faded, the rest of the walk.",
+                &[("n", reach.to_string())],
+            )));
+        }
         let total = sc.graph.graph_total.max(sc.graph.nodes.len() as u64);
         self.focus_count.set_text(&trf(
             "{shown} of {total} nodes",
@@ -2731,7 +2866,6 @@ impl GraphView {
             .set_tooltip_text(Some(&walk_words(&sc.graph)));
     }
 
-    /// The list of the selected node's neighbours (the focus's when nothing is selected).
     /// Puts the keyboard on the list's row for node `id` (the first row when it is not there).
     fn focus_row(&self, id: Option<&str>) {
         let mut row = self.list.first_child();
@@ -2756,6 +2890,7 @@ impl GraphView {
         }
     }
 
+    /// The list of the selected node's neighbours (the focus's when nothing is selected).
     fn render_list(&self) {
         while let Some(r) = self.list.first_child() {
             self.list.remove(&r);
