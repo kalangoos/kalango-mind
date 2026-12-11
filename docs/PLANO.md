@@ -61,6 +61,7 @@ uso único lido pela sessão da pessoa: nada que o chamador diz prova que foi el
 
 | Pergunta | Decisão | Por quê |
 |---|---|---|
+| Índice de código | **Próprio do KalangoOS, em Rust** (crate `know-code`, tree-sitter), no serviço do Mind e num arquivo separado (`codigo.db`); o Mind não copia a árvore do código, só aponta para símbolos e avisa quando o código citado mudou. Desenho completo em [`CODIGO.md`](CODIGO.md) | Pedido do mantenedor ("pode criar esse índice próprio"). A estrutura do código é exata e muda a cada commit; o Mind guarda o que não se calcula (decisões, lições, procedimentos) |
 | Procedimentos | **Entram no Mind** com forma própria (6.8): os passos de uma tarefa, escritos ou aprovados pela pessoa, que orientam os agentes e podem apontar para um Fluxo da plataforma de agentes. Não são código nem permissão | Pedido do mantenedor ("sim, coloca os procedimentos no plano do mind"). O Mind guarda o como e o porquê; quem executa é o agente, passo a passo, ou o Fluxo |
 
 ### Suposições anteriores
@@ -163,6 +164,8 @@ kalango-knowledge/
     know-reflect   reflexão pós-tarefa e consolidação em segundo plano (lições como hipóteses)
     know-context   construtor de contexto para o kalango-agente: busca híbrida, fusão, orçamento, citações, manifesto
     know-daemon    kalango-knowd: serviço de usuário, socket Unix, SO_PEERCRED + cgroup, agendador que cede à pessoa
+    know-code      índice de código: tree-sitter, símbolos e ligações, resolução por nome, incremental por hash,
+                   banco próprio codigo.db (docs/CODIGO.md)
     know-app       kalango-mind-app: o Explorador (GTK 4), cliente fino do serviço
     know-cli       kalango-mind: importar/exportar, buscar, esquecer, estatísticas (para testes e para quem usa terminal)
     know-eval      suíte congelada (seção 16), métricas de recuperação, citação, calibração
@@ -171,9 +174,9 @@ kalango-knowledge/
 ```
 
 Dependências: `core` ← `store` ← `graph`/`vault`/`embed` ← `extract`/`episodes`/`reflect`/`context` ← `daemon` ←
-`app`/`cli`. `core`, `store`, `graph` e `vault` não dependem de GTK, de rede nem de modelo. O `know-context` é
-publicado também como biblioteca que o `kalango-agente` usa do lado dele (só a montagem do texto e o orçamento; a busca
-é chamada ao serviço).
+`app`/`cli`; o `know-code` depende só do `core` e é usado pelo `daemon`. `core`, `store`, `graph` e `vault` não
+dependem de GTK, de rede nem de modelo. O `know-context` é publicado também como biblioteca que o `kalango-agente` usa
+do lado dele (só a montagem do texto e o orçamento; a busca é chamada ao serviço).
 
 ### 5.2 Processos
 
@@ -810,6 +813,12 @@ uso pelos agentes espera o construtor de contexto (P5).
 de propriedade "nada com taint vira procedimento confirmado"; teste de que um Fluxo mudado tira a ligação; teste de que
 seguir um procedimento nunca dispensa uma aprovação do `kalangod`.
 
+### Índice de código (C1 a C4)
+
+Fases próprias, descritas em [`CODIGO.md`](CODIGO.md) §9: C1 (leitor e banco) e C2 (serviço e ferramentas `codigo.*`)
+não dependem das fases do conhecimento; C3 (ligação com o Mind) usa a evidência e o construtor de contexto (P5); C4
+são as telas, FigCraft primeiro.
+
 ### P6 — Explorador e grafo
 `know-app` em GTK como no FigCraft; widget de grafo nativo (GSK, layout de forças Barnes-Hut numa thread, nível de
 detalhe por zoom, molas do `kalango-movimento`); integrações com o shell (seção 13, item 14).
@@ -858,6 +867,8 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
 - **Procedimentos** (6.8): se o LFM3 1.7B segue os passos de um procedimento no bloco da tarefa melhor do que sem ele,
   e se a escolha pelo "quando usar" acerta: não medido. O `fluxos.executar` existe no `kalangod`; o hash de versão de
   um Fluxo, que a ligação usa, não foi conferido na plataforma de agentes.
+- **Índice de código**: licenças das gramáticas, qualidade da resolução por nome e os alvos de desempenho
+  ([`CODIGO.md`](CODIGO.md) §10).
 - Todos os números de latência, RAM, VRAM e disco deste documento são **alvos**.
 
 ## 20. Perguntas ao mantenedor
