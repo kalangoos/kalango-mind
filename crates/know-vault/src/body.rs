@@ -701,6 +701,14 @@ fn scan_fields(text: &str, vis: &[u8], s: usize, e: usize, out: &mut Vec<InlineF
 pub const HEADING_PATH_MAX: usize = 256;
 
 /// Parses the body of a note. `text` is the whole file as UTF-8 (BOM included); `from` is where the body starts.
+/// The raw text of every link in `line`, one line of plain text (nothing to mask), in order.
+pub fn link_raws(line: &str) -> Vec<String> {
+    scan_links(line, line.as_bytes(), 0, line.len())
+        .into_iter()
+        .map(|l| l.raw)
+        .collect()
+}
+
 pub fn parse(text: &str, from: usize) -> Body {
     let m = mask(text, from);
     let vis = &m.visible;

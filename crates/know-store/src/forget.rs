@@ -370,12 +370,13 @@ fn pending_proposals_naming(conn: &Connection, e: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-/// The agents' pending stand-ins (`prop-…`) whose folded name is entity `e`'s name or one of its aliases.
+/// The agents' pending stand-ins (`prop-…`) whose name says entity `e`'s name or one of its aliases, as whole words
+/// (`Ana Souza` when she forgets `Ana`): what `propose` discards once the name is forgotten (`<about>: <text>`), a
+/// proposal made before takes with it.
 fn stand_ins_named_like(conn: &Connection, e: &str) -> Result<Vec<String>> {
-    let names = names_of(conn, e)?;
-    if names.is_empty() {
+    let Some(names_it) = naming(conn, e)? else {
         return Ok(Vec::new());
-    }
+    };
     let mut st = conn.prepare_cached(
         "SELECT id, name FROM entities WHERE id LIKE 'prop-%' AND scope = 'pendente'",
     )?;
@@ -384,7 +385,7 @@ fn stand_ins_named_like(conn: &Connection, e: &str) -> Result<Vec<String>> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(all
         .into_iter()
-        .filter(|(_, n)| names.contains(&know_core::norm(n)))
+        .filter(|(_, n)| names_it(n))
         .map(|(id, _)| id)
         .collect())
 }

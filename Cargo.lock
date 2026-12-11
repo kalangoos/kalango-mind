@@ -746,6 +746,7 @@ dependencies = [
  "know-store",
  "know-vault",
  "libc",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",

@@ -26,6 +26,7 @@ libc.workspace = true
 test-hooks = []
 
 [dev-dependencies]
+rusqlite.workspace = true
 tempfile.workspace = true
 zstd.workspace = true
 know-daemon = { path = ".", features = ["test-hooks"] }

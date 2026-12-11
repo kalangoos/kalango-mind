@@ -777,7 +777,7 @@ impl Store {
         // (a discarded one has no assertion: it counts and repeats like any other, by its review)
         let mut st = self.conn().prepare(
             "SELECT r.id, r.state, r.ref, COALESCE(a.text, ''), COALESCE(a.status, 'descartada'),
-                    COALESCE(a.retracted_ns IS NOT NULL, 0), json_extract(r.detail_json, '$.chave')
+                    COALESCE(a.retracted_ns IS NOT NULL, 0), json_extract(r.detail_json, '$.chave'), r.decision
              FROM reviews r LEFT JOIN assertions a ON a.id = r.ref
              WHERE r.kind = 'fato' AND json_extract(r.detail_json, '$.motivo') IN ('agente', 'agente_descartada')
                AND json_extract(r.detail_json, '$.agente') = ?1",
@@ -791,6 +791,7 @@ impl Store {
                 status: r.get(4)?,
                 retracted: r.get(5)?,
                 key: r.get(6)?,
+                decision: r.get(7)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -913,6 +914,8 @@ pub struct AgentProposal {
     pub retracted: bool,
     /// The proposal's key (`chave`).
     pub key: Option<String>,
+    /// `aprovado`, `rejeitado` (decided), or none while it waits.
+    pub decision: Option<String>,
 }
 
 impl Tx<'_> {

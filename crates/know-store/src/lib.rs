@@ -804,17 +804,17 @@ pub(crate) fn text_forgotten_in(conn: &Connection, text: &str) -> Result<bool> {
 
 fn forgotten_as(conn: &Connection, kinds: &[&str], key: &str) -> Result<bool> {
     let n = stored_form(key);
+    // (every kind is looked up, whatever an earlier one found: the time never tells which form she forgot)
+    let mut found = false;
     for kind in kinds {
         let there = conn
             .prepare_cached("SELECT 1 FROM tombstones WHERE key_sha256 = ?1")?
             .query_row([tombstone_key(conn, kind, &n)?], |_| Ok(()))
             .optional()?
             .is_some();
-        if there {
-            return Ok(true);
-        }
+        found |= there;
     }
-    Ok(false)
+    Ok(found)
 }
 
 /// Schema 7's part in Rust: what the earlier versions indexed, classified by the current rules without waiting for its
@@ -1331,6 +1331,48 @@ impl Tx<'_> {
         Ok(out)
     }
 
+    /// A property's value as kept: each text or number in it cleaned with its key in front, as the line reads in the
+    /// note (`senha: gatinhoazul2024` is a secret only with its key), then the whole value on its own.
+    fn clean_property_value(&self, key: &str, value_json: &str) -> Result<String> {
+        let Ok(mut v) = serde_json::from_str::<serde_json::Value>(value_json) else {
+            return self.clean(value_json);
+        };
+        self.clean_with_key(key, &mut v)?;
+        self.clean(&v.to_string())
+    }
+
+    fn clean_with_key(&self, key: &str, v: &mut serde_json::Value) -> Result<()> {
+        use serde_json::Value;
+        let leaf = match v {
+            Value::String(s) => s.clone(),
+            Value::Number(n) => n.to_string(),
+            Value::Array(a) => {
+                for x in a.iter_mut() {
+                    self.clean_with_key(key, x)?;
+                }
+                return Ok(());
+            }
+            Value::Object(o) => {
+                for (k, x) in o.iter_mut() {
+                    self.clean_with_key(k, x)?;
+                }
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
+        let line = format!("{key}: {leaf}");
+        let cleaned = self.clean(&line)?;
+        if cleaned != line {
+            // (the value's part of the cleaned line; when the key's part changed too, the whole value goes)
+            let rest = cleaned
+                .strip_prefix(&format!("{key}: "))
+                .map(str::to_owned)
+                .unwrap_or_else(|| know_core::privacy::MARK.to_owned());
+            *v = Value::String(rest);
+        }
+        Ok(())
+    }
+
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
         self.conn().execute(
             "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -1447,7 +1489,7 @@ impl Tx<'_> {
             self.conn().execute(
                 "INSERT INTO properties(document_id, key, ord, type, value_json, span_start, span_end)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id, self.clean(&p.key)?, p.ord as i64, p.ptype, self.clean(&p.value_json)?, p.span.0 as i64, p.span.1 as i64],
+                params![id, self.clean(&p.key)?, p.ord as i64, p.ptype, self.clean_property_value(&p.key, &p.value_json)?, p.span.0 as i64, p.span.1 as i64],
             )?;
         }
         // the paragraphs she forgot are not indexed again, nor is what the parse found in them (a link, a tag, a block)

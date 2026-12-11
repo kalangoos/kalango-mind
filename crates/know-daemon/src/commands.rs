@@ -1410,8 +1410,13 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                 if st.text_forgotten(&text).map_err(err)? {
                     return Err(tr("Not confirmed: you forgot these words").into());
                 }
-                // (nor a name she forgot said in its words, about anyone)
-                if st.names_forgotten_in_text(&text).map_err(err)? {
+                // (nor a name she forgot said in its words or in whom it is about, as `propose` reads it)
+                let excerpt = if e.name == "pessoa" {
+                    text.clone()
+                } else {
+                    format!("{}: {text}", e.name)
+                };
+                if st.names_forgotten_in_text(&excerpt).map_err(err)? {
                     return Err(tr("Not confirmed: it is about a name you forgot").into());
                 }
             }
@@ -1586,19 +1591,35 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                         return Ok(());
                     }
                 }
-                // one of its own she confirmed into what it may not see (an entity hidden from agents): answered as
-                // while it waited, so the answer never tells that she acted, nor that what she made it is hidden
+                // one of its own she confirmed, that it may not see now (confirmed into an entity hidden from agents, and
+                // whatever became of it since: forgotten, retracted): answered as while it waited, so the answer never
+                // tells that she acted, nor what she did with it after
                 if let Some(p) = same
                     .iter()
-                    .find(|p| p.agent == agent && p.status == "confirmed" && !p.retracted)
+                    .find(|p| p.agent == agent && p.decision.as_deref() == Some("aprovado"))
                 {
                     repeated(cli, &p.assertion);
                     return Ok(());
                 }
             }
             // one limit for all this agent left waiting for the person: its proposals (discarded ones too) and its
-            // quarantine, before anything is kept or discarded
-            let waiting = mine.iter().filter(|p| p.review_state == "pendente").count() + held.len();
+            // quarantine, before anything is kept or discarded. One she confirmed counts as still waiting unless the
+            // agent sees it confirmed: to the agent it is waiting (a repeat answers so), and a slot it freed would tell
+            // that she acted on what it may not see. (Each of its own is looked up, whatever its state: the time tells
+            // only how many it made.)
+            let f = caller_filter(st, ctx)?;
+            let mut waiting = held.len();
+            for p in &mine {
+                let seen = st
+                    .node_visible(&NodeRef::Assertion(p.assertion.clone()), &f)
+                    .map_err(err)?;
+                let seen_confirmed = seen && p.status == "confirmed" && !p.retracted;
+                if p.review_state == "pendente"
+                    || (p.decision.as_deref() == Some("aprovado") && !seen_confirmed)
+                {
+                    waiting += 1;
+                }
+            }
             let limit = if taint.is_empty() {
                 PENDING_PER_AGENT
             } else {
@@ -1613,22 +1634,21 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             // (what the person forgot, in any of the forms forgetting leaves: `text_forgotten`, `name_forgotten`; and a
             // name she forgot said in its words, about anyone: what forgetting a name takes of what agents said, nothing
             // they say later keeps. Looked up whatever else decides, so the time never tells)
+            // (each looked up before any decides: none is skipped because another already said so)
             let names = st.names_forgotten_in_text(&excerpt).map_err(err)?;
+            let excerpt_forgotten = st.text_forgotten(&excerpt).map_err(err)?;
+            let text_forgotten = st.text_forgotten(&text).map_err(err)?;
+            let name_forgotten = about != "pessoa" && st.name_forgotten(&about).map_err(err)?;
+            let turned_down = st
+                .proposals_by_key(&key)
+                .map_err(err)?
+                .iter()
+                .any(|p| p.decision.as_deref() == Some("rejeitado"));
             let discard = if ordered {
-                names
-                    || st.text_forgotten(&excerpt).map_err(err)?
-                    || st.text_forgotten(&text).map_err(err)?
-                    // (the excerpt held keeps the name: a forgotten one is never stored again, even in the quarantine)
-                    || (about != "pessoa" && st.name_forgotten(&about).map_err(err)?)
+                // (the excerpt held keeps the name: a forgotten one is never stored again, even in the quarantine)
+                names || excerpt_forgotten || text_forgotten || name_forgotten
             } else {
-                names
-                    || st.text_forgotten(&text).map_err(err)?
-                    || (about != "pessoa" && st.name_forgotten(&about).map_err(err)?)
-                    || st
-                        .proposals_by_key(&key)
-                        .map_err(err)?
-                        .iter()
-                        .any(|p| p.decision.as_deref() == Some("rejeitado"))
+                names || text_forgotten || name_forgotten || turned_down
             };
             if discard {
                 let (id, review) = st
