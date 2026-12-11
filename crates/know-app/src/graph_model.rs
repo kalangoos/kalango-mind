@@ -95,6 +95,8 @@ pub struct Node {
     pub taint: Vec<String>,
     /// Edges it has in the whole neighbourhood the service walked (more than the screen may show).
     pub degree: u32,
+    /// `pessoal`, `compartilhado` or a space; empty when the service did not say.
+    pub scope: String,
 }
 
 impl Node {
@@ -149,6 +151,8 @@ pub struct RawEdge {
 /// One page of `neighbors --json`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hood {
+    /// What was asked for (an entity, a note's path, an assertion): the next page asks the same.
+    pub target: String,
     pub start: Vec<String>,
     pub hops: u32,
     pub nodes: Vec<Node>,
@@ -202,6 +206,11 @@ pub fn parse_hood(v: &serde_json::Value) -> Result<Hood, String> {
             confidence: n.get("confianca").and_then(|x| x.as_f64()),
             taint: strings(n.get("taint").unwrap_or(&serde_json::Value::Null)),
             degree: n.get("grau").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+            scope: n
+                .get("escopo")
+                .and_then(|x| x.as_str())
+                .unwrap_or_default()
+                .to_owned(),
         });
     }
     let mut edges = Vec::new();
@@ -222,6 +231,11 @@ pub fn parse_hood(v: &serde_json::Value) -> Result<Hood, String> {
         });
     }
     Ok(Hood {
+        target: v
+            .get("alvo")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_owned(),
         start: strings(v.get("inicio").ok_or("neighbors: missing “inicio”")?),
         hops: u("saltos") as u32,
         nodes,
@@ -237,6 +251,34 @@ pub fn parse_hood(v: &serde_json::Value) -> Result<Hood, String> {
     })
 }
 
+/// A request for more of the graph: `neighbors <target> --hops <hops> --offset <offset>`, merged around the node
+/// `around`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    pub around: String,
+    pub target: String,
+    pub hops: u32,
+    pub offset: u64,
+}
+
+impl Ask {
+    /// The page after `h`, when the service said there is one.
+    fn after(h: &Hood) -> Option<Ask> {
+        let offset = h.next?;
+        let target = if h.target.is_empty() {
+            h.start.first()?.clone()
+        } else {
+            h.target.clone()
+        };
+        Some(Ask {
+            around: String::new(),
+            target,
+            hops: h.hops.max(1),
+            offset,
+        })
+    }
+}
+
 /// The graph on screen: the focus's neighbourhood plus what the person expanded.
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
@@ -250,30 +292,55 @@ pub struct Graph {
     pub focus: Vec<usize>,
     /// Nodes whose neighbours were asked for (the focus first): their neighbours show in full, the rest faded.
     pub expanded: HashSet<usize>,
-    /// The next page of an expanded node's neighbourhood, when the service has more.
-    pub more: HashMap<usize, u64>,
+    /// The next page of an expanded node's neighbourhood, when the service has more: the same walk (target and
+    /// hops) from where the last page stopped.
+    pub more: HashMap<usize, Ask>,
     /// Nodes the caller sees in the whole database.
     pub graph_total: u64,
+    /// Edges the pages left out (the page's ceiling of edges).
     pub edges_cut: u64,
+    /// The focus's walk: its hops, and the nodes in its whole neighbourhood (a floor when `around_approx`).
+    pub hops: u32,
+    pub around_total: u64,
+    pub around_approx: bool,
 }
 
 impl Graph {
     pub fn new(h: Hood) -> Graph {
         let mut g = Graph {
             graph_total: h.graph_total,
+            hops: h.hops.max(1),
+            around_total: h.total,
+            around_approx: h.approx,
             ..Graph::default()
         };
         let start = h.start.clone();
-        let next = h.next;
+        let page = Ask::after(&h);
         g.add(h, 0);
         g.focus = start.iter().filter_map(|id| g.index(id)).collect();
         for &f in &g.focus.clone() {
             g.expanded.insert(f);
         }
-        if let (Some(&f), Some(n)) = (g.focus.first(), next) {
-            g.more.insert(f, n);
+        if let (Some(&f), Some(mut p)) = (g.focus.first(), page) {
+            p.around = g.nodes[f].id.clone();
+            g.more.insert(f, p);
         }
         g
+    }
+
+    /// What to ask for more around node `i`: its own neighbours the first time, then the next page of the walk that
+    /// brought them (the focus's: the same target and hops as the first answer). None when there is no more.
+    pub fn ask(&self, i: usize) -> Option<Ask> {
+        let node = self.nodes.get(i)?;
+        if !self.expanded.contains(&i) {
+            return Some(Ask {
+                around: node.id.clone(),
+                target: node.id.clone(),
+                hops: 1,
+                offset: 0,
+            });
+        }
+        self.more.get(&i).cloned()
     }
 
     pub fn index(&self, id: &str) -> Option<usize> {
@@ -329,18 +396,64 @@ impl Graph {
     /// The neighbourhood of node `around` (expanded by the person), or its next page. Returns the new nodes.
     pub fn merge(&mut self, h: Hood, around: usize) -> Vec<usize> {
         let base = self.nodes.get(around).map_or(0, |n| n.hop);
-        let next = h.next;
+        let page = Ask::after(&h);
         let fresh = self.add(h, base);
         self.expanded.insert(around);
-        match next {
-            Some(n) => {
-                self.more.insert(around, n);
+        match page {
+            Some(mut p) => {
+                p.around = self.nodes[around].id.clone();
+                self.more.insert(around, p);
             }
             None => {
                 self.more.remove(&around);
             }
         }
         fresh
+    }
+
+    /// The graph with only the nodes `keep` takes (the focus always stays) and the edges between them; the
+    /// expansions and their next pages follow their nodes. Nodes and edges keep their order, so a page merged into
+    /// `self` only appends to the filtered graph too.
+    pub fn filtered(&self, keep: impl Fn(&Node) -> bool) -> Graph {
+        let mut map = vec![None; self.nodes.len()];
+        let mut g = Graph {
+            graph_total: self.graph_total,
+            edges_cut: self.edges_cut,
+            hops: self.hops,
+            around_total: self.around_total,
+            around_approx: self.around_approx,
+            ..Graph::default()
+        };
+        for (i, n) in self.nodes.iter().enumerate() {
+            if self.focus.contains(&i) || keep(n) {
+                map[i] = Some(g.nodes.len());
+                g.by_id.insert(n.id.clone(), g.nodes.len());
+                g.nodes.push(n.clone());
+                g.adjacent.push(Vec::new());
+            }
+        }
+        for e in &self.edges {
+            let (Some(from), Some(to)) = (map[e.from], map[e.to]) else {
+                continue;
+            };
+            let k = g.edges.len();
+            g.adjacent[from].push(k);
+            g.adjacent[to].push(k);
+            g.edge_ids.insert(e.id.clone());
+            g.edges.push(Edge {
+                from,
+                to,
+                ..e.clone()
+            });
+        }
+        g.focus = self.focus.iter().filter_map(|&f| map[f]).collect();
+        g.expanded = self.expanded.iter().filter_map(|&i| map[i]).collect();
+        g.more = self
+            .more
+            .iter()
+            .filter_map(|(&i, a)| Some((map[i]?, a.clone())))
+            .collect();
+        g
     }
 
     pub fn edges_of(&self, i: usize) -> &[usize] {
@@ -574,6 +687,38 @@ pub fn curve_mid(c: &(P, P, P)) -> P {
     )
 }
 
+/// The point at `t` (0 to 1) along a quadratic.
+pub fn curve_at(c: &(P, P, P), t: f64) -> P {
+    let ((ax, ay), (cx, cy), (bx, by)) = *c;
+    let u = 1.0 - t;
+    (
+        u * u * ax + 2.0 * u * t * cx + t * t * bx,
+        u * u * ay + 2.0 * u * t * cy + t * t * by,
+    )
+}
+
+/// Where a label that must show (a step of the "Why" path) sits on its edge: halfway when that is clear, else
+/// farther along the edge, else beside it (across the edge, either side), so it never covers a node; halfway when
+/// nothing is clear. `blocked` says whether a label's rectangle would cover something.
+pub fn label_place(c: &(P, P, P), size: P, blocked: impl Fn(&Rect) -> bool) -> P {
+    let mid = curve_mid(c);
+    let (a, b) = (c.0, c.2);
+    let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt().max(1e-6);
+    let (nx, ny) = (-(b.1 - a.1) / len, (b.0 - a.0) / len);
+    // across the edge: far enough that the label's own box clears the line whatever its slope
+    let reach = |k: f64| k * (size.0 * nx.abs() + size.1 * ny.abs()) / 2.0 + k * 6.0;
+    let along = [0.5, 0.38, 0.62, 0.28, 0.72].map(|t| curve_at(c, t));
+    let across = [1.0, -1.0, 2.0, -2.0].map(|k: f64| {
+        let d = reach(k.abs()) * k.signum();
+        (mid.0 + nx * d, mid.1 + ny * d)
+    });
+    along
+        .into_iter()
+        .chain(across)
+        .find(|&p| !blocked(&Rect::around(p, size)))
+        .unwrap_or(mid)
+}
+
 /// The node under `p` (world units): the last drawn wins (they are drawn in index order, the selection last).
 pub fn hit(pos: &[P], sizes: &[P], p: P, on_top: Option<usize>) -> Option<usize> {
     if let Some(t) = on_top {
@@ -621,7 +766,8 @@ const GAP: P = (18.0, 14.0);
 /// Starting places: kept ones stay; the focus at the centre (several side by side); the first ring around it, the
 /// strongest first from the top, clockwise; a farther node out from its nearer neighbour. Deterministic: the same
 /// graph always starts the same (the captures and the tests rely on it).
-pub fn seed(g: &Graph, sizes: &[P], kept: &HashMap<String, P>) -> Vec<P> {
+/// The rings are `spread` times as wide as the design's (a narrow canvas: see [`spread_for`]).
+pub fn seed(g: &Graph, sizes: &[P], kept: &HashMap<String, P>, spread: f64) -> Vec<P> {
     let n = g.nodes.len();
     let mut pos: Vec<Option<P>> = g.nodes.iter().map(|x| kept.get(&x.id).copied()).collect();
     let focus: Vec<usize> = g
@@ -631,11 +777,12 @@ pub fn seed(g: &Graph, sizes: &[P], kept: &HashMap<String, P>) -> Vec<P> {
         .filter(|&f| pos[f].is_none())
         .collect();
     if !focus.is_empty() {
-        let width: f64 = focus.iter().map(|&f| sizes[f].0 + 160.0).sum::<f64>() - 160.0;
+        let apart = 160.0 * spread;
+        let width: f64 = focus.iter().map(|&f| sizes[f].0 + apart).sum::<f64>() - apart;
         let mut x = -width / 2.0;
         for &f in &focus {
             pos[f] = Some((x + sizes[f].0 / 2.0, 0.0));
-            x += sizes[f].0 + 160.0;
+            x += sizes[f].0 + apart;
         }
     }
     // rings by hop, each node out from the nearer node that reached it
@@ -671,7 +818,8 @@ pub fn seed(g: &Graph, sizes: &[P], kept: &HashMap<String, P>) -> Vec<P> {
                 Some((centre.0 / l, centre.1 / l))
             };
             let room: f64 = kids.iter().map(|&k| sizes[k].0 * 0.6 + 40.0).sum();
-            let radius = (room / std::f64::consts::TAU).max(if hop == 1 { 240.0 } else { 190.0 });
+            let radius =
+                (room / std::f64::consts::TAU).max(if hop == 1 { 240.0 } else { 190.0 }) * spread;
             let count = kids.len() as f64;
             for (j, &k) in kids.iter().enumerate() {
                 let angle = match out {
@@ -709,11 +857,23 @@ pub fn seed(g: &Graph, sizes: &[P], kept: &HashMap<String, P>) -> Vec<P> {
         .collect()
 }
 
+/// How far apart a canvas `w` × `h` lays the nodes: the design's distances on its 902 × 827 canvas, closer on a
+/// narrower one (down to 0,55: a 458 px canvas), so a neighbourhood still fits at a zoom that reads. The nodes keep
+/// their size and never overlap (the layout pushes overlaps apart at any spread).
+pub fn spread_for(w: f64, h: f64) -> f64 {
+    if w <= 0.0 || h <= 0.0 {
+        return 1.0;
+    }
+    (w.min(h * 1.1) / 800.0).clamp(0.55, 1.0)
+}
+
 /// The force layout of one graph, run step by step on a worker thread.
 pub struct Layout {
     pub pos: Vec<P>,
     sizes: Vec<P>,
     springs: Vec<(usize, usize, f64)>,
+    /// The pairs' push (smaller with a smaller spread, so the springs' rest lengths hold).
+    repulsion: f64,
     pinned: Vec<bool>,
     pub iteration: usize,
     pub cap: usize,
@@ -739,11 +899,21 @@ impl Layout {
             pos,
             sizes,
             springs,
+            repulsion: 90_000.0,
             pinned,
             iteration: 0,
             cap: cap.min(MAX_ITERATIONS),
             moved: f64::INFINITY,
         }
+    }
+
+    /// The nodes `spread` times as far apart as the design's (see [`spread_for`]).
+    pub fn with_spread(mut self, spread: f64) -> Layout {
+        for s in &mut self.springs {
+            s.2 *= spread;
+        }
+        self.repulsion *= spread * spread;
+        self
     }
 
     pub fn done(&self) -> bool {
@@ -760,11 +930,11 @@ impl Layout {
             return;
         }
         let mut force = vec![(0.0f64, 0.0f64); n];
-        const REPULSION: f64 = 90_000.0;
+        let repulsion = self.repulsion;
         if n >= BARNES_HUT_FROM {
             let tree = QuadTree::build(&self.pos);
             for (i, f) in force.iter_mut().enumerate() {
-                let (fx, fy) = tree.force(&self.pos, i, REPULSION);
+                let (fx, fy) = tree.force(&self.pos, i, repulsion);
                 f.0 += fx;
                 f.1 += fy;
             }
@@ -773,7 +943,7 @@ impl Layout {
                 for j in (i + 1)..n {
                     let (dx, dy) = delta(self.pos[i], self.pos[j], i, j);
                     let d2 = (dx * dx + dy * dy).max(100.0);
-                    let k = REPULSION / d2;
+                    let k = repulsion / d2;
                     let d = d2.sqrt();
                     let (fx, fy) = (dx / d * k, dy / d * k);
                     force[i].0 += fx;
@@ -1063,9 +1233,14 @@ impl QuadTree {
 pub fn run(
     layout: &mut Layout,
     every: usize,
+    alive: impl Fn() -> bool,
     mut frame: impl FnMut(&[P], bool, usize) -> bool,
 ) -> usize {
     while !layout.done() {
+        // a newer layout (or a closed graph) stops this one at the next step, frames or not
+        if !alive() {
+            return layout.iteration;
+        }
         layout.step();
         if layout.iteration.is_multiple_of(every.max(1))
             && !layout.done()
@@ -1227,6 +1402,94 @@ mod tests {
     }
 
     #[test]
+    fn a_step_label_moves_off_the_nodes_along_or_beside_its_edge() {
+        let c = curve((0.0, 0.0), (200.0, 0.0), 0);
+        let size = (40.0, 16.0);
+        // nothing in the way: halfway
+        assert_eq!(label_place(&c, size, |_| false), curve_mid(&c));
+        // a node over the middle: farther along the edge, clear of it
+        let node = Rect::around(curve_mid(&c), (30.0, 30.0));
+        let p = label_place(&c, size, |r| r.intersects(&node));
+        assert!(!Rect::around(p, size).intersects(&node), "{p:?}");
+        // a short edge between two wide nodes: beside the edge
+        let left = Rect::around((40.0, 0.0), (120.0, 30.0));
+        let right = Rect::around((160.0, 0.0), (120.0, 30.0));
+        let p = label_place(&c, size, |r| r.intersects(&left) || r.intersects(&right));
+        let r = Rect::around(p, size);
+        assert!(!r.intersects(&left) && !r.intersects(&right), "{p:?}");
+        // nowhere clear: halfway, as before
+        assert_eq!(label_place(&c, size, |_| true), curve_mid(&c));
+    }
+
+    #[test]
+    fn a_filter_hides_nodes_but_never_the_focus_and_keeps_the_order() {
+        let g = star();
+        // only "pessoa" kept: the focus stays whatever its kind, the others go with their edges
+        let f = g.filtered(|n| n.kind == "pessoa");
+        assert_eq!(f.focus, vec![0]);
+        assert!(f
+            .nodes
+            .iter()
+            .all(|n| n.kind == "pessoa" || n.id == g.nodes[0].id));
+        assert!(f
+            .edges
+            .iter()
+            .all(|e| e.from < f.nodes.len() && e.to < f.nodes.len()));
+        // the same nodes in the same order, and the expansion bookkeeping follows the nodes
+        let all = g.filtered(|_| true);
+        assert_eq!(
+            all.nodes.iter().map(|n| &n.id).collect::<Vec<_>>(),
+            g.nodes.iter().map(|n| &n.id).collect::<Vec<_>>()
+        );
+        assert_eq!(all.edges.len(), g.edges.len());
+        assert_eq!(all.expanded, g.expanded);
+        assert_eq!(all.ask(1), g.ask(1));
+        assert_eq!(f.nodes[0].scope, "pessoal");
+    }
+
+    #[test]
+    fn the_next_page_asks_the_same_walk_and_a_node_first_asks_its_own() {
+        // an assertion's walk (two ends, 2 hops) with more to come: the next page asks the assertion again
+        let mut v = serde_json::json!({"api": 1, "alvo": "asr-1", "inicio": ["a", "b"], "saltos": 2, "offset": 0,
+            "limit": 2, "max_arestas": 200, "nos": [node("a", 0, "pessoa"), node("b", 0, "projeto")],
+            "arestas": [edge("asr-1", "a", "b")], "total": 9, "total_aproximado": false, "arestas_cortadas": 0,
+            "proximo": 2, "total_nos": 1284});
+        let g = Graph::new(parse_hood(&v).unwrap());
+        let next = g.ask(g.focus[0]).unwrap();
+        assert_eq!(
+            next,
+            Ask {
+                around: "a".into(),
+                target: "asr-1".into(),
+                hops: 2,
+                offset: 2
+            }
+        );
+        // a node never expanded asks its own first hop; one expanded with nothing more asks nothing
+        let mut g = star();
+        assert_eq!(g.ask(1).unwrap().target, "b");
+        assert_eq!((g.ask(1).unwrap().hops, g.ask(1).unwrap().offset), (1, 0));
+        assert_eq!(g.ask(0), None);
+        // the page after an expansion's first page: the same node, its own walk, from the offset given
+        v["alvo"] = "b".into();
+        v["inicio"] = serde_json::json!(["b"]);
+        v["saltos"] = 1.into();
+        v["nos"] = serde_json::json!([node("b", 0, "pessoa"), node("z", 1, "nota")]);
+        v["arestas"] = serde_json::json!([edge("y1", "b", "z")]);
+        v["proximo"] = 50.into();
+        g.merge(parse_hood(&v).unwrap(), 1);
+        assert_eq!(
+            g.ask(1).unwrap(),
+            Ask {
+                around: "b".into(),
+                target: "b".into(),
+                hops: 1,
+                offset: 50
+            }
+        );
+    }
+
+    #[test]
     fn the_answer_is_read_and_the_kinds_fall_in_the_six_types() {
         let g = star();
         assert_eq!(g.nodes.len(), 5);
@@ -1279,8 +1542,8 @@ mod tests {
     fn the_seed_is_deterministic_and_puts_the_focus_in_the_middle() {
         let g = star();
         let sizes = vec![(100.0, 33.0); 5];
-        let a = seed(&g, &sizes, &HashMap::new());
-        let b = seed(&g, &sizes, &HashMap::new());
+        let a = seed(&g, &sizes, &HashMap::new(), 1.0);
+        let b = seed(&g, &sizes, &HashMap::new(), 1.0);
         assert_eq!(a, b);
         assert_eq!(a[0], (0.0, 0.0));
         // the first neighbour starts on top
@@ -1291,7 +1554,7 @@ mod tests {
         // a kept place stays
         let mut kept = HashMap::new();
         kept.insert("c".to_owned(), (5.0, 6.0));
-        assert_eq!(seed(&g, &sizes, &kept)[2], (5.0, 6.0));
+        assert_eq!(seed(&g, &sizes, &kept, 1.0)[2], (5.0, 6.0));
     }
 
     fn overlaps(pos: &[P], sizes: &[P]) -> usize {
@@ -1320,10 +1583,15 @@ mod tests {
             120,
         );
         let mut frames = 0;
-        let steps = run(&mut l, 10, |_, _, _| {
-            frames += 1;
-            true
-        });
+        let steps = run(
+            &mut l,
+            10,
+            || true,
+            |_, _, _| {
+                frames += 1;
+                true
+            },
+        );
         assert!(steps <= 120);
         assert!(frames >= 1);
         assert_eq!(l.pos[0], (0.0, 0.0), "the focus is pinned");
@@ -1339,11 +1607,36 @@ mod tests {
         let start: Vec<P> = (0..30).map(|i| (i as f64, 0.0)).collect();
         let mut l = Layout::new(start, sizes, &[], vec![false; 30], MAX_ITERATIONS);
         let mut calls = 0;
-        let steps = run(&mut l, 5, |_, last, _| {
-            calls += 1;
-            last || calls < 3
-        });
+        let steps = run(
+            &mut l,
+            5,
+            || true,
+            |_, last, _| {
+                calls += 1;
+                last || calls < 3
+            },
+        );
         assert_eq!(steps, 15);
+        // with no frames between (a capture, reduced motion) the generation still stops it at once
+        let start: Vec<P> = (0..30).map(|i| (i as f64, 0.0)).collect();
+        let mut l = Layout::new(
+            start,
+            vec![(80.0, 33.0); 30],
+            &[],
+            vec![false; 30],
+            MAX_ITERATIONS,
+        );
+        let left = std::cell::Cell::new(4);
+        let steps = run(
+            &mut l,
+            usize::MAX,
+            || {
+                left.set(left.get() - 1);
+                left.get() > 0
+            },
+            |_, _, _| true,
+        );
+        assert_eq!(steps, 3);
     }
 
     #[test]
@@ -1364,7 +1657,7 @@ mod tests {
         pinned[0] = true;
         let mut l = Layout::new(start, sizes.clone(), &edges, pinned, MAX_ITERATIONS);
         let t = std::time::Instant::now();
-        run(&mut l, 30, |_, _, _| true);
+        run(&mut l, 30, || true, |_, _, _| true);
         let took = t.elapsed();
         assert!(l.iteration <= MAX_ITERATIONS);
         assert!(l.pos.iter().all(|p| p.0.is_finite() && p.1.is_finite()));

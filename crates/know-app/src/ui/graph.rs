@@ -24,7 +24,9 @@ use gtk::{gdk, graphene, gsk, pango};
 
 use super::widgets::{self, hbox, icon, label, vbox};
 use crate::explore::{self, Status};
-use crate::graph_model::{self as gm, Camera, Graph, Group, Hood, Rect, StepTarget, WhyPath, P};
+use crate::graph_model::{
+    self as gm, Ask, Camera, Graph, Group, Hood, Rect, StepTarget, WhyPath, P,
+};
 use crate::i18n::{tr, trf};
 use crate::icon_data::ICONS;
 
@@ -67,8 +69,13 @@ type EdgeBatch = (
     usize,
 );
 
-/// The smallest zoom a graph opens with: the nodes' names still read (12 px × 0.7 ≈ 8 px).
+/// The smallest zoom a graph opens with: the nodes' names still read (12 px × 0.7 ≈ 8 px). A narrow canvas lays the
+/// nodes out closer (`graph_model::spread_for`), so a neighbourhood the size of the design's fits above it.
 const READABLE: f64 = 0.7;
+
+/// The opening view takes the faded context in too when the whole graph fits at this zoom or more (the canvas is
+/// filled, the nodes about the design's size).
+const WHOLE_FROM: f64 = 0.85;
 
 /// What the person did in the graph, for the page around it.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,8 +84,9 @@ pub enum GraphEvent {
     Selected(String),
     /// Open the node's detail (Enter, the list's button).
     Open(String),
-    /// Bring the node's neighbours (double click, Space): the next page when it was expanded before.
-    Expand(String, u64),
+    /// Bring the node's neighbours (double click, Space, the list's button): its own first hop the first time, then
+    /// the next page of the same walk.
+    Expand(Ask),
     /// "Sair do foco".
     Leave,
     /// A step of the "Why" path was picked (from 0).
@@ -408,7 +416,6 @@ struct Scene {
     /// The person asked for the whole graph (the fit button): a resize keeps it whole.
     whole: bool,
     selected: Option<usize>,
-    hovered: Option<usize>,
     path: WhyPath,
     /// The "Why" page's current step on a narrow window (from 0): earlier steps are done, later ones faded.
     step: Option<usize>,
@@ -435,7 +442,6 @@ impl Scene {
             moved: false,
             whole: false,
             selected: None,
-            hovered: None,
             path: WhyPath::default(),
             step: None,
             narrow: false,
@@ -463,9 +469,11 @@ impl Scene {
     fn fit_area(&self, w: f64, h: f64) -> Rect {
         let (left, top, right, bottom) = match (self.mode, self.narrow) {
             (Mode::Explorer, false) => (24.0, 60.0, 64.0, 150.0),
-            (Mode::Explorer, true) => (14.0, 14.0, 58.0, 48.0),
+            // under the focus bar; clear of the zoom (bottom right) and of "Legenda" (bottom left)
+            (Mode::Explorer, true) => (14.0, 58.0, 58.0, 48.0),
             (Mode::Why, false) => (28.0, 28.0, 64.0, 28.0),
-            (Mode::Why, true) => (14.0, 14.0, 58.0, 14.0),
+            // the narrow "Why" has no controls over it
+            (Mode::Why, true) => (14.0, 14.0, 14.0, 14.0),
         };
         Rect {
             x: left,
@@ -475,10 +483,15 @@ impl Scene {
         }
     }
 
-    /// The camera a graph opens with: the nodes drawn in full (the focus's neighbourhood, the "Why" path) in view,
-    /// the faded context running past the edges as in the design; never smaller than [`READABLE`], centred on the
-    /// focus (or the path) when they do not fit at that zoom (a narrow canvas, a big neighbourhood).
+    /// The camera a graph opens with: the whole graph when it fits at [`WHOLE_FROM`]; else the nodes drawn in full
+    /// (the focus's neighbourhood, the "Why" path) in view, the faded context running past the edges as in the
+    /// design; never smaller than [`READABLE`], centred on the focus (or the path) when they do not fit at that zoom
+    /// (a neighbourhood far bigger than the design's: the list of neighbours names them all).
     fn fitted(&self, w: f64, h: f64) -> Camera {
+        let whole = self.fitted_whole(w, h);
+        if whole.zoom >= WHOLE_FROM {
+            return whole;
+        }
         let main: Vec<usize> = (0..self.pos.len())
             .filter(|&i| !self.faded.get(i).copied().unwrap_or(false))
             .collect();
@@ -628,7 +641,7 @@ impl Scene {
     fn draw_edges(&mut self, s: &gtk::Snapshot, vis: &Rect, labels: bool) {
         // one path per style: a few GSK nodes for every edge
         let mut batches: Vec<EdgeBatch> = Vec::new();
-        let mut label_list: Vec<(usize, P)> = Vec::new();
+        let mut label_list: Vec<(usize, (P, P, P))> = Vec::new();
         for e in 0..self.graph.edges.len() {
             let ed = &self.graph.edges[e];
             let (a, b) = (self.pos[ed.from], self.pos[ed.to]);
@@ -672,7 +685,7 @@ impl Scene {
                 }
             };
             if worded || on_path {
-                label_list.push((e, gm::curve_mid(&c)));
+                label_list.push((e, c));
             }
         }
         for (_, color, width, dash, alpha, pb, count) in batches {
@@ -701,23 +714,32 @@ impl Scene {
         });
         let mut taken: Vec<Rect> = Vec::new();
         let crowded = label_list.len() > 600;
-        for (e, mid) in label_list {
+        let over_node = |r: &Rect| {
+            (0..self.pos.len()).any(|i| Rect::around(self.pos[i], self.looks[i].size).intersects(r))
+        };
+        let mut placed: Vec<(usize, P)> = Vec::new();
+        for (e, c) in label_list {
             let Some(size) = self.tags.get(e).and_then(|t| t.as_ref()).map(|t| t.size) else {
                 continue;
             };
-            let r = Rect::around(mid, size);
             let on_path = self.mode == Mode::Why && self.path.edges.contains_key(&e);
-            if !on_path {
-                if crowded || taken.iter().any(|t| t.intersects(&r)) {
+            let mid = if on_path {
+                // a step's number always shows: off the nodes and the other steps when there is room nearby
+                gm::label_place(&c, size, |r| {
+                    over_node(r) || taken.iter().any(|t| t.intersects(r))
+                })
+            } else {
+                let mid = gm::curve_mid(&c);
+                let r = Rect::around(mid, size);
+                if crowded || taken.iter().any(|t| t.intersects(&r)) || over_node(&r) {
                     continue;
                 }
-                let over_node = (0..self.pos.len())
-                    .any(|i| Rect::around(self.pos[i], self.looks[i].size).intersects(&r));
-                if over_node {
-                    continue;
-                }
-            }
-            taken.push(r);
+                mid
+            };
+            taken.push(Rect::around(mid, size));
+            placed.push((e, mid));
+        }
+        for (e, mid) in placed {
             self.draw_tag(s, e, mid);
         }
     }
@@ -1012,15 +1034,25 @@ impl Scene {
         });
         let (x0, y0) = mm.to_screen((seen.x, seen.y));
         let (x1, y1) = mm.to_screen((seen.x + seen.w, seen.y + seen.h));
-        let (cx0, cy0) = (x0.max(area.x + 2.0), y0.max(area.y + 2.0));
-        let (cx1, cy1) = (x1.min(area.x + area.w - 2.0), y1.min(area.y + area.h - 2.0));
-        if cx1 > cx0 && cy1 > cy0 {
+        // held 3 px inside the minimap's rounded edge, with rounded corners of its own, so where the view runs past
+        // the graph the frame never meets the minimap's border
+        const INSET: f64 = 3.5;
+        let (cx0, cy0) = (x0.max(area.x + INSET), y0.max(area.y + INSET));
+        let (cx1, cy1) = (
+            x1.min(area.x + area.w - INSET),
+            y1.min(area.y + area.h - INSET),
+        );
+        if cx1 - cx0 > 2.0 && cy1 - cy0 > 2.0 {
+            let radius = 4.0f32.min(((cx1 - cx0).min(cy1 - cy0) / 2.0) as f32);
             let f = gsk::PathBuilder::new();
-            f.add_rect(&graphene::Rect::new(
-                cx0 as f32,
-                cy0 as f32,
-                (cx1 - cx0) as f32,
-                (cy1 - cy0) as f32,
+            f.add_rounded_rect(&gsk::RoundedRect::from_rect(
+                graphene::Rect::new(
+                    cx0 as f32,
+                    cy0 as f32,
+                    (cx1 - cx0) as f32,
+                    (cy1 - cy0) as f32,
+                ),
+                radius,
             ));
             s.append_stroke(&f.to_path(), &gsk::Stroke::new(1.0), &p.accent);
         }
@@ -1056,6 +1088,11 @@ impl NodeBatch {
         if self.counts == (0, 0) {
             return;
         }
+        // the pill's ground stays opaque (the edges behind a faded node do not show through it, as in the
+        // design); only what is drawn on it fades
+        if self.counts.1 > 0 {
+            s.append_fill(&self.fill.to_path(), gsk::FillRule::Winding, &p.surface);
+        }
         if alpha < 1.0 {
             s.push_opacity(alpha);
         }
@@ -1066,7 +1103,6 @@ impl NodeBatch {
             st
         };
         if self.counts.1 > 0 {
-            s.append_fill(&self.fill.to_path(), gsk::FillRule::Winding, &p.surface);
             for (k, r) in Ring::ALL.iter().enumerate() {
                 let st = gsk::Stroke::new(r.width() as f32);
                 if !r.dash().is_empty() {
@@ -1157,8 +1193,8 @@ mod imp {
     pub(super) type Exercise = (Instant, f64, Camera);
     /// Where the graph's events go (the page around it).
     pub(super) type OnEvent = Rc<dyn Fn(GraphEvent)>;
-    /// Told the canvas's width after each allocation.
-    pub(super) type OnResize = Box<dyn Fn(i32)>;
+    /// Told the canvas's size after each allocation.
+    pub(super) type OnResize = Box<dyn Fn(i32, i32)>;
 
     pub struct Canvas {
         pub(super) scene: RefCell<Scene>,
@@ -1173,6 +1209,8 @@ mod imp {
         pub(super) exercise: RefCell<Option<Exercise>>,
         /// Told the canvas's width after each allocation (the view arranges its controls by it).
         pub(super) resized: RefCell<Option<OnResize>>,
+        /// The spread the last layout used (see `graph_model::spread_for`).
+        pub(super) spread: Cell<f64>,
     }
 
     impl Default for Canvas {
@@ -1188,6 +1226,7 @@ mod imp {
                 pinch: Cell::new(None),
                 exercise: RefCell::new(None),
                 resized: RefCell::new(None),
+                spread: Cell::new(1.0),
             }
         }
     }
@@ -1223,7 +1262,7 @@ mod imp {
             }
             drop(sc);
             if let Some(f) = &*self.resized.borrow() {
-                f(width);
+                f(width, height);
             }
         }
 
@@ -1232,10 +1271,12 @@ mod imp {
             let w = self.obj();
             let (width, height) = (f64::from(w.width()), f64::from(w.height()));
             self.scene.borrow_mut().draw(s, width, height);
-            self.stats
-                .borrow_mut()
-                .snapshots
-                .push(t.elapsed().as_secs_f64() * 1000.0);
+            if measuring() {
+                self.stats
+                    .borrow_mut()
+                    .snapshots
+                    .push(t.elapsed().as_secs_f64() * 1000.0);
+            }
         }
     }
 }
@@ -1369,7 +1410,6 @@ impl Canvas {
             });
             drop(sc);
             me.set_cursor_from_name(Some(if over.is_some() { "pointer" } else { "default" }));
-            me.imp().scene.borrow_mut().hovered = over.filter(|&o| o != usize::MAX);
         });
         self.add_controller(motion);
 
@@ -1438,18 +1478,16 @@ impl Canvas {
             .iter()
             .find(|(r, _)| r.contains(w))
             .map(|(_, k)| *k);
-        let id = node.map(|i| sc.graph.nodes[i].id.clone());
-        let more = node.and_then(|i| sc.graph.more.get(&i).copied());
-        let expanded = node.is_some_and(|i| sc.graph.expanded.contains(&i));
+        let ask = node.and_then(|i| sc.graph.ask(i));
         drop(sc);
-        match (node, id) {
-            (Some(i), Some(id)) => {
+        match node {
+            Some(i) => {
                 self.select(Some(i), true);
-                if n == 2 && (!expanded || more.is_some()) {
-                    self.emit(GraphEvent::Expand(id, more.unwrap_or(0)));
+                if let (2, Some(a)) = (n, ask) {
+                    self.emit(GraphEvent::Expand(a));
                 }
             }
-            _ => {
+            None => {
                 if let Some(k) = step {
                     self.emit(GraphEvent::Step(k));
                 }
@@ -1483,27 +1521,19 @@ impl Canvas {
             }
             return glib::Propagation::Stop;
         }
-        let target = from.map(|i| {
-            (
-                sc.graph.nodes[i].id.clone(),
-                sc.graph.more.get(&i).copied(),
-                sc.graph.expanded.contains(&i),
-            )
-        });
+        let target = from.map(|i| (sc.graph.nodes[i].id.clone(), sc.graph.ask(i)));
         let focus = sc.graph.focus.first().copied();
         drop(sc);
         match key {
             gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
-                if let Some((id, _, _)) = target {
+                if let Some((id, _)) = target {
                     self.emit(GraphEvent::Open(id));
                 }
                 glib::Propagation::Stop
             }
             gdk::Key::space | gdk::Key::KP_Space => {
-                if let Some((id, more, expanded)) = target {
-                    if !expanded || more.is_some() {
-                        self.emit(GraphEvent::Expand(id, more.unwrap_or(0)));
-                    }
+                if let Some((_, Some(a))) = target {
+                    self.emit(GraphEvent::Expand(a));
                 }
                 glib::Propagation::Stop
             }
@@ -1586,6 +1616,8 @@ impl Canvas {
             "Graph: {n} nodes around {name}.",
             &[("n", sc.graph.nodes.len().to_string()), ("name", around)],
         );
+        text.push(' ');
+        text.push_str(&walk_words(&sc.graph));
         if let Some(i) = sc.selected {
             let n = &sc.graph.nodes[i];
             text.push(' ');
@@ -1666,7 +1698,7 @@ impl Canvas {
             let now = clock.frame_time();
             {
                 let mut st = imp.stats.borrow_mut();
-                if let Some(last) = st.last_frame {
+                if let (Some(last), true) = (st.last_frame, measuring()) {
                     st.intervals.push((now - last) as f64 / 1000.0);
                 }
                 st.last_frame = Some(now);
@@ -1712,6 +1744,25 @@ impl Canvas {
         *self.imp().ticking.borrow_mut() = Some(id);
     }
 
+    /// The canvas changed size a lot: the nodes are laid out again for it from where they are (the ones the person
+    /// dropped stay).
+    fn respread(&self) {
+        let kept: HashMap<String, P> = {
+            let sc = self.imp().scene.borrow();
+            sc.graph
+                .nodes
+                .iter()
+                .zip(&sc.pos)
+                .map(|(n, p)| (n.id.clone(), *p))
+                .collect()
+        };
+        let apart = spread(f64::from(self.width()), f64::from(self.height()));
+        if kept.is_empty() || (apart - self.imp().spread.get()).abs() <= 0.1 {
+            return;
+        }
+        self.relayout(&kept, &HashSet::new());
+    }
+
     /// Measures the nodes' words (Pango, on this thread), then starts the layout on its own thread. `kept` places
     /// stay where they are and `hold` nodes do not move (an expansion moves only the new nodes).
     fn relayout(&self, kept: &HashMap<String, P>, hold: &HashSet<usize>) {
@@ -1719,12 +1770,14 @@ impl Canvas {
         let (sizes, edges, start, pinned, n) = {
             let mut sc = self.imp().scene.borrow_mut();
             let big = sc.big.clone();
-            let looks: Vec<Look> = (0..sc.graph.nodes.len())
-                .map(|i| look(self, &sc.graph.nodes[i], big.contains(&i)))
-                .collect();
+            // the words are measured once: an expansion appends nodes and edges, the old ones keep theirs
+            let mut looks = std::mem::take(&mut sc.looks);
+            for i in looks.len()..sc.graph.nodes.len() {
+                looks.push(look(self, &sc.graph.nodes[i], big.contains(&i)));
+            }
             sc.looks = looks;
-            let mut tags = Vec::with_capacity(sc.graph.edges.len());
-            for e in 0..sc.graph.edges.len() {
+            let mut tags = std::mem::take(&mut sc.tags);
+            for e in tags.len()..sc.graph.edges.len() {
                 let words = sc.graph.edges[e].words();
                 let steps = (sc.mode == Mode::Why)
                     .then(|| sc.path.edges.get(&e).map(|s| gm::step_numbers(s)))
@@ -1733,7 +1786,8 @@ impl Canvas {
             }
             sc.tags = tags;
             let sizes = sc.sizes();
-            let start = gm::seed(&sc.graph, &sizes, kept);
+            let (w, h) = (f64::from(self.width()), f64::from(self.height()));
+            let start = gm::seed(&sc.graph, &sizes, kept, spread(w, h));
             let mut pinned: Vec<bool> = (0..sc.graph.nodes.len())
                 .map(|i| sc.pinned.get(i).copied().unwrap_or(false) || hold.contains(&i))
                 .collect();
@@ -1776,15 +1830,17 @@ impl Canvas {
             gm::MAX_ITERATIONS / 2
         };
         let current = self.imp().layout_gen.clone();
+        let apart = spread(f64::from(self.width()), f64::from(self.height()));
+        self.imp().spread.set(apart);
         let (tx, rx) = async_channel::bounded::<(Vec<P>, bool, usize)>(2);
         let started = Instant::now();
         let spawned = std::thread::Builder::new()
             .name("mind-graph-layout".into())
             .spawn(move || {
-                let mut l = gm::Layout::new(start, sizes, &edges, pinned, cap);
-                gm::run(&mut l, every, |pos, last, steps| {
-                    current.load(Ordering::SeqCst) == generation
-                        && tx.send_blocking((pos.to_vec(), last, steps)).is_ok()
+                let mut l = gm::Layout::new(start, sizes, &edges, pinned, cap).with_spread(apart);
+                let alive = || current.load(Ordering::SeqCst) == generation;
+                gm::run(&mut l, every, alive, |pos, last, steps| {
+                    alive() && tx.send_blocking((pos.to_vec(), last, steps)).is_ok()
                 });
             });
         if spawned.is_err() {
@@ -1892,6 +1948,7 @@ pub struct GraphView {
     focus_name: gtk::Label,
     focus_hops: gtk::Label,
     focus_count: gtk::Label,
+    focus_divider: gtk::Box,
     zoom: gtk::Box,
     tools: gtk::Box,
     list_toggle: gtk::ToggleButton,
@@ -1905,9 +1962,16 @@ pub struct GraphView {
     /// [`COMPACT_BELOW`] in a wide one.
     narrow: Cell<bool>,
     window_narrow: Cell<bool>,
-    hops: Cell<u32>,
+    /// Everything the service sent (the canvas draws it through `keep`, the page's filters).
+    full: RefCell<Graph>,
+    keep: RefCell<Option<Keep>>,
+    /// Where hidden nodes were, for when a filter shows them again.
+    places: RefCell<HashMap<String, P>>,
     me: std::rc::Weak<GraphView>,
 }
+
+/// The nodes a page's filters let through (the focus always shows).
+pub type Keep = Rc<dyn Fn(&gm::Node) -> bool>;
 
 /// Below this canvas width the wide design's controls do not fit (the focus bar and the zoom side by side, the legend
 /// beside the minimap): the narrow design's take their place.
@@ -2070,6 +2134,7 @@ impl GraphView {
             focus_name,
             focus_hops,
             focus_count,
+            focus_divider: divider,
             zoom,
             tools,
             list_toggle,
@@ -2081,12 +2146,25 @@ impl GraphView {
             list_expand,
             narrow: Cell::new(false),
             window_narrow: Cell::new(false),
-            hops: Cell::new(1),
+            full: RefCell::new(Graph::default()),
+            keep: RefCell::new(None),
+            places: RefCell::new(HashMap::new()),
             me: me.clone(),
         });
         let w = view.me.clone();
-        *view.canvas.imp().resized.borrow_mut() = Some(Box::new(move |width| {
+        *view.canvas.imp().resized.borrow_mut() = Some(Box::new(move |width, height| {
             let Some(v) = w.upgrade() else { return };
+            // a canvas much narrower or wider than the one the nodes were laid out for: lay them out again for it
+            let laid = v.canvas.imp().spread.get();
+            let fits = gm::spread_for(f64::from(width), f64::from(height));
+            if (fits - laid).abs() > 0.1 && v.has_graph() {
+                let c = v.canvas.downgrade();
+                glib::idle_add_local_once(move || {
+                    if let Some(c) = c.upgrade() {
+                        c.respread();
+                    }
+                });
+            }
             let compact = v.window_narrow.get() || width < COMPACT_BELOW;
             if compact != v.narrow.get() {
                 // after this allocation: the controls change their size requests
@@ -2131,11 +2209,20 @@ impl GraphView {
             if i < 0 || target.is_empty() {
                 return;
             }
-            let idx = v.canvas.imp().scene.borrow().graph.index(&target);
+            let (idx, came_from) = {
+                let sc = v.canvas.imp().scene.borrow();
+                let from = sc
+                    .selected
+                    .or_else(|| sc.graph.focus.first().copied())
+                    .map(|i| sc.graph.nodes[i].id.clone());
+                (sc.graph.index(&target), from)
+            };
             if let Some(idx) = idx {
+                // the list follows the selection (it is drawn again for the node picked): the keyboard stays in it,
+                // on the row of the node it came from, so going back is one Enter
                 v.canvas.select(Some(idx), true);
                 v.canvas.reveal(idx);
-                v.render_list();
+                v.focus_row(came_from.as_deref());
             }
         });
         let c = view.canvas.clone();
@@ -2144,12 +2231,10 @@ impl GraphView {
             let Some(i) = sc.selected.or_else(|| sc.graph.focus.first().copied()) else {
                 return;
             };
-            let id = sc.graph.nodes[i].id.clone();
-            let more = sc.graph.more.get(&i).copied();
-            let expanded = sc.graph.expanded.contains(&i);
+            let ask = sc.graph.ask(i);
             drop(sc);
-            if !expanded || more.is_some() {
-                c.emit(GraphEvent::Expand(id, more.unwrap_or(0)));
+            if let Some(a) = ask {
+                c.emit(GraphEvent::Expand(a));
             }
         });
         view.place_overlays();
@@ -2223,8 +2308,18 @@ impl GraphView {
         let controls = has && !(narrow && self.mode == Mode::Why);
         self.zoom.set_visible(controls);
         self.tools.set_visible(controls);
+        // the focus bar everywhere in the Explorer (its "Sair do foco" is the way back to the results on a narrow
+        // window); compact, only the name and the button
         self.focus_bar
-            .set_visible(has && self.mode == Mode::Explorer && !narrow);
+            .set_visible(has && self.mode == Mode::Explorer);
+        self.focus_bar.set_margin_end(if narrow { 12 } else { 60 });
+        for w in [
+            self.focus_hops.upcast_ref::<gtk::Widget>(),
+            self.focus_divider.upcast_ref(),
+            self.focus_count.upcast_ref(),
+        ] {
+            w.set_visible(!narrow);
+        }
         self.legend_button
             .set_visible(has && narrow && self.mode == Mode::Explorer);
         if narrow {
@@ -2267,6 +2362,7 @@ impl GraphView {
     /// Nothing in focus: the canvas empties and says why.
     pub fn clear(&self, title: &str, text: &str) {
         self.canvas.imp().layout_gen.fetch_add(1, Ordering::SeqCst);
+        *self.full.borrow_mut() = Graph::default();
         {
             let mut sc = self.canvas.imp().scene.borrow_mut();
             let mode = sc.mode;
@@ -2290,13 +2386,65 @@ impl GraphView {
         self.clear(tr("Could not draw the graph"), text);
     }
 
+    /// What the canvas draws of the whole graph: the nodes the filters let through.
+    fn shown(&self) -> Graph {
+        let full = self.full.borrow();
+        match &*self.keep.borrow() {
+            Some(keep) => full.filtered(|n| keep(n)),
+            None => full.clone(),
+        }
+    }
+
+    /// The page's filters changed: the graph hides (or shows again) the nodes they leave out; the rest stay put.
+    pub fn set_filter(&self, keep: Option<Keep>) {
+        *self.keep.borrow_mut() = keep;
+        if !self.has_graph() {
+            return;
+        }
+        let graph = self.shown();
+        let kept = {
+            let mut sc = self.canvas.imp().scene.borrow_mut();
+            let mut places = self.places.borrow_mut();
+            for (n, p) in sc.graph.nodes.iter().zip(&sc.pos) {
+                places.insert(n.id.clone(), *p);
+            }
+            let id = |i: usize| sc.graph.nodes[i].id.clone();
+            let selected = sc.selected.map(id);
+            let pinned: HashSet<String> = (0..sc.graph.nodes.len())
+                .filter(|&i| sc.pinned.get(i).copied().unwrap_or(false))
+                .map(id)
+                .collect();
+            sc.selected = selected
+                .and_then(|s| graph.index(&s))
+                .or_else(|| graph.focus.first().copied());
+            sc.pinned = graph.nodes.iter().map(|n| pinned.contains(&n.id)).collect();
+            sc.big = graph.focus.iter().copied().collect();
+            sc.looks.clear();
+            sc.tags.clear();
+            sc.graph = graph;
+            places.clone()
+        };
+        let hold: HashSet<usize> = {
+            let sc = self.canvas.imp().scene.borrow();
+            (0..sc.graph.nodes.len())
+                .filter(|&i| kept.contains_key(&sc.graph.nodes[i].id))
+                .collect()
+        };
+        self.canvas.relayout(&kept, &hold);
+        self.sync_focus_bar();
+        if self.list_panel.is_visible() {
+            self.render_list();
+        }
+    }
+
     /// A new focus: the graph of `hood` replaces what was on screen.
     pub fn set_graph(&self, hood: Hood) {
-        let graph = Graph::new(hood);
+        let full = Graph::new(hood);
+        let empty = full.nodes.is_empty();
+        *self.full.borrow_mut() = full;
+        self.places.borrow_mut().clear();
+        let graph = self.shown();
         let focus = graph.focus.first().copied();
-        let empty = graph.nodes.is_empty();
-        let hops = 1;
-        self.hops.set(hops);
         {
             let mut sc = self.canvas.imp().scene.borrow_mut();
             let (mode, narrow) = (sc.mode, sc.narrow);
@@ -2330,7 +2478,7 @@ impl GraphView {
     pub fn merge(&self, hood: Hood, around: &str) {
         let (kept, hold) = {
             let mut sc = self.canvas.imp().scene.borrow_mut();
-            let Some(i) = sc.graph.index(around) else {
+            let Some(i) = self.full.borrow().index(around) else {
                 return;
             };
             let kept: HashMap<String, P> = sc
@@ -2341,7 +2489,9 @@ impl GraphView {
                 .map(|(n, p)| (n.id.clone(), *p))
                 .collect();
             let hold: HashSet<usize> = (0..sc.graph.nodes.len()).collect();
-            sc.graph.merge(hood, i);
+            self.full.borrow_mut().merge(hood, i);
+            // the filtered graph keeps its order: the page only appends to it, so the old nodes keep their words
+            sc.graph = self.shown();
             (kept, hold)
         };
         self.canvas.relayout(&kept, &hold);
@@ -2362,7 +2512,9 @@ impl GraphView {
     /// The "Why" page: the graph around a belief, its path highlighted (the belief's edge and the steps, in the
     /// page's order).
     pub fn set_why(&self, hood: Hood, belief: &str, steps: &[StepTarget]) {
-        let graph = Graph::new(hood);
+        *self.full.borrow_mut() = Graph::new(hood);
+        self.places.borrow_mut().clear();
+        let graph = self.shown();
         let empty = graph.nodes.is_empty();
         {
             let mut sc = self.canvas.imp().scene.borrow_mut();
@@ -2402,14 +2554,13 @@ impl GraphView {
             .join(" → ");
         self.focus_name.set_text(&name);
         self.focus_name.set_tooltip_text(Some(&name));
-        self.focus_hops.set_text(&if self.hops.get() == 1 {
-            tr("· neighbourhood of 1 hop").to_owned()
-        } else {
-            trf(
-                "· neighbourhood of {n} hops",
-                &[("n", self.hops.get().to_string())],
-            )
-        });
+        // the design's words: the nodes drawn in full are the direct neighbours; the farther hops of the walk are
+        // the faded context, said in the tooltip
+        self.focus_hops.set_text(tr("· neighbourhood of 1 hop"));
+        self.focus_hops.set_tooltip_text(Some(&trf(
+            "In full, the direct neighbours; faded, the context up to {n} hops.",
+            &[("n", sc.graph.hops.to_string())],
+        )));
         let total = sc.graph.graph_total.max(sc.graph.nodes.len() as u64);
         self.focus_count.set_text(&trf(
             "{shown} of {total} nodes",
@@ -2418,9 +2569,35 @@ impl GraphView {
                 ("total", gm::thousands(total)),
             ],
         ));
+        self.focus_count
+            .set_tooltip_text(Some(&walk_words(&sc.graph)));
     }
 
     /// The list of the selected node's neighbours (the focus's when nothing is selected).
+    /// Puts the keyboard on the list's row for node `id` (the first row when it is not there).
+    fn focus_row(&self, id: Option<&str>) {
+        let mut row = self.list.first_child();
+        let mut first: Option<gtk::Widget> = None;
+        while let Some(r) = row {
+            if first.is_none() {
+                first = Some(r.clone());
+            }
+            if id.is_some_and(|id| r.widget_name() == id) {
+                r.grab_focus();
+                return;
+            }
+            row = r.next_sibling();
+        }
+        match first {
+            Some(r) => {
+                r.grab_focus();
+            }
+            None => {
+                self.list.grab_focus();
+            }
+        }
+    }
+
     fn render_list(&self) {
         while let Some(r) = self.list.first_child() {
             self.list.remove(&r);
@@ -2432,9 +2609,18 @@ impl GraphView {
             return;
         };
         let node = &sc.graph.nodes[i];
-        self.list_title
-            .set_text(&trf("Neighbours of {name}", &[("name", node.name.clone())]));
-        let can_expand = !sc.graph.expanded.contains(&i) || sc.graph.more.contains_key(&i);
+        let mut title = trf("Neighbours of {name}", &[("name", node.name.clone())]);
+        let shown = sc.graph.edges_of(i).len();
+        if node.degree as usize > shown {
+            // the walk saw more links than the graph holds: the button below brings them
+            title.push('\n');
+            title.push_str(&trf(
+                "{shown} of its {n} links are in the graph.",
+                &[("shown", shown.to_string()), ("n", node.degree.to_string())],
+            ));
+        }
+        self.list_title.set_text(&title);
+        let can_expand = sc.graph.ask(i).is_some();
         self.list_expand.set_visible(can_expand);
         for (e, o) in sc.graph.neighbours(i) {
             let other = &sc.graph.nodes[o];
@@ -2468,14 +2654,20 @@ impl GraphView {
             let arrow = if edge.from == i { "→" } else { "←" };
             col.append(&widgets::ellipsized(&other.name, &["t12", "semibold"]));
             let state = edge.state.label();
-            col.append(&widgets::ellipsized(
-                &format!(
-                    "{arrow} {} · {} · {state}",
-                    edge.words(),
-                    other.group.label()
-                ),
-                &["t11", "muted"],
-            ));
+            let mut line = format!(
+                "{arrow} {} · {} · {state}",
+                edge.words(),
+                other.group.label()
+            );
+            if other.degree > 0 {
+                line.push_str(" · ");
+                if other.degree == 1 {
+                    line.push_str(tr("1 link"));
+                } else {
+                    line.push_str(&trf("{n} links", &[("n", other.degree.to_string())]));
+                }
+            }
+            col.append(&widgets::ellipsized(&line, &["t11", "muted"]));
             b.append(&col);
             row.set_child(Some(&b));
             row.update_property(&[gtk::accessible::Property::Label(&format!(
@@ -2662,10 +2854,55 @@ fn cairo_icon(cr: &gtk::cairo::Context, name: &str, x: f64, y: f64, w: f64, h: f
     let _ = cr.stroke();
 }
 
-/// Where the graph keeps its timing numbers between captures (for the tests of this module).
-#[allow(dead_code)]
-fn stats_percentiles(v: &[f64]) -> (f64, f64) {
-    (percentile(v, 0.5), percentile(v, 0.95))
+/// The walk in words: how many nodes are around the focus (at least, when the service's ceilings cut the count), how
+/// many the whole graph has, and the links the pages left out.
+fn walk_words(g: &Graph) -> String {
+    let total = gm::thousands(g.graph_total.max(g.nodes.len() as u64));
+    let around = gm::thousands(g.around_total.max(g.nodes.len() as u64));
+    let mut text = if g.around_approx {
+        trf(
+            "At least {n} nodes around it; {total} in the whole graph.",
+            &[("n", around), ("total", total)],
+        )
+    } else {
+        trf(
+            "{n} nodes around it; {total} in the whole graph.",
+            &[("n", around), ("total", total)],
+        )
+    };
+    if g.edges_cut > 0 {
+        text.push(' ');
+        text.push_str(&trf(
+            "{n} links did not come (the page's ceiling).",
+            &[("n", g.edges_cut.to_string())],
+        ));
+    }
+    text
+}
+
+/// The layout's spread for a canvas of `w` × `h` (1 before the canvas has a size).
+fn spread(w: f64, h: f64) -> f64 {
+    gm::spread_for(w, h)
+}
+
+/// A graph answer: the page's own walk (`around` None: a new focus) or more around node `around`, with what the
+/// service said. The error stays with what was asked: a new focus that fails replaces the graph, an expansion that
+/// fails leaves it as it was.
+pub struct Answer {
+    pub around: Option<String>,
+    pub hood: Result<Hood, crate::api::ApiError>,
+}
+
+/// The service found nothing at the target (it says so in the catalogue's words, or in English when untranslated).
+pub fn nothing_found(e: &crate::api::ApiError) -> bool {
+    matches!(e, crate::api::ApiError::Service(m)
+        if m.contains("Nothing found") || m.contains(tr("Nothing found")))
+}
+
+/// `KALANGO_MIND_GRAFO_MEDIR` is on: only then are the frame times kept (they would grow for as long as the app runs).
+fn measuring() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("KALANGO_MIND_GRAFO_MEDIR").is_some())
 }
 
 #[cfg(test)]
@@ -2678,7 +2915,7 @@ mod tests {
         assert_eq!(percentile(&v, 0.5), 51.0);
         assert_eq!(percentile(&v, 0.95), 95.0);
         assert_eq!(percentile(&[], 0.5), 0.0);
-        assert_eq!(stats_percentiles(&[3.0]), (3.0, 3.0));
+        assert_eq!(percentile(&[3.0], 0.95), 3.0);
     }
 
     #[test]

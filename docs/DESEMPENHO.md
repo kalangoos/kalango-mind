@@ -117,7 +117,8 @@ cortou a conta. Um nó que o chamador não vê nunca é atravessado (o caminho p
 
 O grafo do Explorador e do "Por quê" é um widget GTK 4 que desenha pelo `snapshot` (GSK: caminhos, preenchimentos e
 textos do Pango; nada de webview nem imagem). O layout de forças roda numa thread própria e para em 300 passos
-(Barnes-Hut a partir de 300 nós); a thread da interface só mede os textos uma vez por grafo e desenha. Medido com o
+(Barnes-Hut a partir de 300 nós); a thread da interface só mede os textos (cada nó e cada rótulo uma vez: uma
+expansão mede só os nós novos) e desenha. Medido com o
 binário de release no Xvfb :98 (1640×930, sem GPU: o GTK desenha por software), contra o banco do corpus sintético de
 10 mil notas acima (`bench_neighbors 10000 <pasta> manter`), foco em "Nota 4242" com `KALANGO_MIND_GRAFO_SALTOS=3
 KALANGO_MIND_GRAFO_LIMITE=500`: **500 nós e 566 arestas**. `KALANGO_MIND_GRAFO_MEDIR=<arquivo>` grava os números;
@@ -132,12 +133,15 @@ KALANGO_MIND_GRAFO_LIMITE=500`: **500 nós e 566 arestas**. `KALANGO_MIND_GRAFO_
 | intervalo entre quadros, zoom e arrasto | p50 33 ms, p95 67–83 ms, máx. 100 ms |
 | o mesmo com 13 nós (base do Xvfb) | p50 16,7 ms, p95 50 ms, máx. 150 ms |
 
-O trabalho do app por quadro fica abaixo de 3 ms com 500 nós; o resto do intervalo é a rasterização por software do
-Xvfb (o renderizador cairo dá o mesmo: p50 33 ms, p95 50 ms), e com 13 nós a base já tem p95 de 50 ms. A máquina tinha
-carga média de 7 a 27 durante as medidas (outras compilações). A interface nunca espera o layout: arrastar, dar zoom e
-trocar de foco seguem respondendo enquanto ele roda, e um layout novo cancela o antigo. Os tetos que seguram o desenho:
-detalhes (ícone, confiança, taint) a partir de 45% de zoom, rótulos das arestas a partir de 60% e sem sobrepor outro
-rótulo nem um nó, e só o que está na tela é desenhado.
+O `snapshot` do grafo (o trabalho do app em cada quadro) fica abaixo de 3 ms com 500 nós. O resto do intervalo está
+fora dele: no Xvfb o GTK rasteriza por software, sem GPU, e com 13 nós a base já tem p95 de 50 ms; o renderizador
+cairo dá p50 33 ms e p95 50 ms. Não medimos numa tela com GPU, então o intervalo numa máquina real ainda está por
+medir. A máquina tinha carga média de 7 a 27 durante as medidas (outras compilações). A interface nunca espera o
+layout: arrastar, dar zoom e trocar de foco seguem respondendo enquanto ele roda. Um layout novo (outro foco, uma
+expansão, um filtro, o canvas muito mais estreito ou largo) para o antigo no passo seguinte, mesmo quando o antigo
+não manda quadros (captura, movimento reduzido). Os limites do desenho: o ícone, a confiança e o taint só aparecem
+com zoom de 45% ou mais. Os rótulos das arestas só aparecem com 60% ou mais, e nunca por cima de outro rótulo ou de
+um nó. Só o que está na tela é desenhado.
 
 ## Esquecer
 

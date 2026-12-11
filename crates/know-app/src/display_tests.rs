@@ -340,6 +340,10 @@ fn fit_problems(shot: &Shot, width: u32, height: u32) -> Vec<String> {
     }
     let right = f64::from(width) + 1.0;
     for (name, v) in &shot.geometry {
+        // the graph's nodes are drawn inside its canvas, clipped by it: the context may run past its edges
+        if name.starts_with("nó") || name == "minimapa" {
+            continue;
+        }
         let Some(r) = Rect::of(v) else { continue };
         if r.w > 0.0 && (r.x < -1.0 || r.x + r.w > right) {
             out.push(format!(
@@ -570,8 +574,9 @@ fn graph_frame_problems(shot: &Shot, golden: &str) -> Vec<String> {
     out
 }
 
-/// The graph at any width: on screen, with nodes (the Explorer's focus among them), none over another and none under
-/// a control; every control inside the canvas.
+/// The graph at any width: on screen, with nodes (the Explorer's focus among them), the ones drawn in full wholly
+/// inside the canvas, none over another and none under a control; every control inside the canvas. The Explorer
+/// (a focus) keeps "Sair do foco", its way back to the results, at every width.
 fn graph_problems(shot: &Shot, focus: Option<&str>) -> Vec<String> {
     let mut out = Vec::new();
     let Some(c) = shot.geometry.get("graph-canvas").and_then(Rect::of) else {
@@ -592,6 +597,20 @@ fn graph_problems(shot: &Shot, focus: Option<&str>) -> Vec<String> {
     if let Some(f) = focus {
         if !nodes.iter().any(|(n, _)| n.as_str() == format!("nó · {f}")) {
             out.push(format!("the focus “{f}” is not drawn in full"));
+        }
+        match shot.geometry.get("btn-leave-focus").and_then(Rect::of) {
+            Some(b) if b.x >= c.x - 1.0 && b.x + b.w <= c.x + c.w + 1.0 => {}
+            _ => out
+                .push("no “Leave the focus” over the graph: no way back to the results".to_owned()),
+        }
+    }
+    for (n, a) in &nodes {
+        if a.x < c.x - 1.0
+            || a.y < c.y - 1.0
+            || a.x + a.w > c.x + c.w + 1.0
+            || a.y + a.h > c.y + c.h + 1.0
+        {
+            out.push(format!("{n} {a:?} is cut by the edge of the graph {c:?}"));
         }
     }
     let over = |a: &Rect, b: &Rect| {
@@ -804,6 +823,13 @@ fn display_every_screen_keeps_its_window_at_every_width() {
                         .map(|p| format!("{name}: {p}")),
                 );
             }
+            // the narrow "Why" walks its steps from the foot of the window: always in view
+            if s.name == "why" && width < 700 {
+                match shot.geometry.get("why-pager").and_then(Rect::of) {
+                    Some(r) if r.y + r.h <= f64::from(height) + 1.0 && r.y >= 0.0 => {}
+                    r => problems.push(format!("{name}: the steps' pager is out of view ({r:?})")),
+                }
+            }
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -924,6 +950,7 @@ fn a_graph_with_nodes_over_each_other_or_under_a_control_is_caught() {
         &[
             ("graph-canvas", 356.0, 121.0, 904.0, 799.0),
             ("zoom", 1214.0, 133.0, 36.0, 97.0),
+            ("btn-leave-focus", 700.0, 140.0, 90.0, 24.0),
             ("nó · Farol", 700.0, 400.0, 90.0, 30.0),
             ("nó · Orla", 820.0, 400.0, 90.0, 30.0),
             ("nó de contexto · Recife", 1200.0, 140.0, 90.0, 30.0),
@@ -939,11 +966,27 @@ fn a_graph_with_nodes_over_each_other_or_under_a_control_is_caught() {
             ("zoom", 1214.0, 133.0, 36.0, 97.0),
             ("nó · Farol", 700.0, 400.0, 90.0, 30.0),
             ("nó · Orla", 760.0, 410.0, 90.0, 30.0),
-            ("nó · Maré", 1180.0, 150.0, 90.0, 30.0),
+            ("nó · Maré", 1160.0, 150.0, 90.0, 30.0),
         ],
     );
     let p = graph_problems(&piled, None);
     assert_eq!(p.len(), 2, "{p:?}");
+    // the Explorer without its way back, and a node drawn in full cut by the canvas's edge
+    let stuck = shot_of(
+        1640,
+        930,
+        &[
+            ("graph-canvas", 356.0, 121.0, 904.0, 799.0),
+            ("nó · Farol", 700.0, 400.0, 90.0, 30.0),
+            ("nó · Orla", 1220.0, 400.0, 90.0, 30.0),
+        ],
+    );
+    let p = graph_problems(&stuck, Some("Farol"));
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert!(
+        p[0].contains("no way back") && p[1].contains("cut by the edge"),
+        "{p:?}"
+    );
     assert!(graph_problems(&shot_of(480, 860, &[]), None)[0].contains("not on screen"));
 }
 

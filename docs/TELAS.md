@@ -340,9 +340,14 @@ Duas fontes de captura, a mesma comparação:
    Esta é a verificação que pega desalinhamento de ícone e de coluna, a que o PNG sozinho esconde.
 2. Pixel: diferença por pixel em RGB, depois de **reduzir os dois a metade com filtro de caixa** (para absorver a
    suavização de texto, que o FigCraft e o Pango desenham diferente). Falha se **mais de 1,5 %** dos pixels
-   diferirem mais de **12/255** em algum canal, ou se algum bloco de 32 × 32 px passar de **8 %**. Dentro do
-   canvas do grafo a tolerância é de **4 %** dos pixels (as posições dos nós vêm da geometria do design no teste, com
-   semente fixa; o resto é texto antialiasado).
+   diferirem mais de **12/255** em algum canal, ou se algum bloco de 32 × 32 px passar de **8 %**. O canvas do
+   grafo não tem tolerância própria: o cofre de teste tem outros nós que o mock do design (outros nomes, outra
+   vizinhança), e as posições saem do layout de forças, que é determinístico (mesma semente, mesma ordem), mas não
+   têm por que cair nas do mock. Por isso as telas com grafo ficam nos limites gerais de `tests/pixel.toml`, com a
+   nota "com o grafo (N7)". O que é conferido no canvas:
+   - os controles (zoom, foco, legenda, minimapa, "Legenda") ficam a ±1 px dos lados do canvas do design;
+   - os nós desenhados em cheio ficam inteiros dentro do canvas, sem sobrepor outro nó e sem ficar sob um controle;
+   - o foco do Explorador está entre eles, e o botão "Sair do foco" aparece em toda largura.
 3. Estas são **tolerâncias iniciais**: a F0 calibra uma vez numa tela que já foi aprovada a olho (o Train tem as
    suas comparações em `docs/capturas/comparacao`), congela os números em `tests/pixel.toml` e **qualquer
    aumento por tela precisa de uma nota no commit** explicando o motivo (texto, fonte).
@@ -459,11 +464,31 @@ código, saiu daqui):
   KalangoOS (§10, item 6: regra no portão do niri ou gesto extra).
 - O aviso do motor parado diz "Os agentes seguem sem ele. Nada foi perdido." e não repete o "dizem isso no inspetor
   de contexto" do desenho: o inspetor ainda não mostra o estado dos agentes (V9, `context_log`).
-- O grafo (Explorador e "Por quê") está no teste de tela: em 8 larguras o canvas aparece com o foco desenhado
-  inteiro, nenhum nó sobre outro nem sob um controle, e os controles dentro do canvas; contra o ouro, o zoom, a barra de
-  foco, a legenda e o minimapa ficam à distância do desenho das bordas do canvas (±1 px). O canvas largo do Explorador
+- O grafo (Explorador e "Por quê") está no teste de tela. Em 8 larguras ele confere:
+  - o canvas aparece, com o foco e cada nó desenhado em cheio inteiros dentro dele;
+  - nenhum nó fica sobre outro nem sob um controle, e os controles ficam dentro do canvas;
+  - o "Sair do foco" aparece em toda largura do Explorador, e o "Passo k de N" do "Por quê" estreito fica sempre
+    visível.
+
+  Contra o ouro, o zoom, a barra de foco, a legenda e o minimapa ficam à mesma distância das bordas do canvas que no
+  desenho (±1 px). O canvas largo do Explorador
   começa 29 px abaixo do desenho, porque a chave "Com taint" e o seu "ainda não disponível" não cabem na linha dos
   filtros e descem para uma segunda linha. O layout de forças não é o do desenho (os nós caem em outros lugares).
+- O grafo se ajusta à largura:
+  - num canvas estreito os nós ficam mais juntos (até 55% da distância do desenho, nunca um sobre o outro), e a
+    vista inicial mostra os vizinhos diretos inteiros;
+  - abaixo de 560 px de canvas os controles vão para os lugares do desenho estreito, e a barra de foco fica só com o
+    nome e "Sair do foco";
+  - a coluna de resultados só fica ao lado do grafo a partir de 1 340 px de janela; abaixo disso os resultados estão
+    na aba "Lista".
+- Os filtros do Explorador valem para o grafo:
+  - "Tipo", "Estado" e "Escopo" escondem os nós que deixam de fora. O foco fica sempre, e um tipo ou escopo que os
+    menus não listam (um lugar, um espaço) também fica;
+  - "Fonte" e "Registro" falam das notas e trechos dos resultados, e os nós do grafo não têm nem uma nem outro, então
+    não mudam o grafo.
+- A barra de foco diz "vizinhança de 1 salto" como o desenho: em cheio ficam os vizinhos diretos, e esmaecido o
+  contexto até os saltos pedidos (o tooltip diz quantos). O total de nós diz "pelo menos" quando a contagem do serviço
+  foi cortada, e as ligações que o teto da página deixou de fora aparecem no tooltip e na lista de vizinhos.
 - Os orçamentos de desempenho (8.4) não foram medidos para o app, exceto o grafo (`DESEMPENHO.md`, medido no Xvfb, sem
   GPU).
 - Nada foi testado no KalangoOS de verdade (diálogos do sistema, portal, Editor): o §5.4 diz o que a sessão faz, lido

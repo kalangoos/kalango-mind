@@ -16,10 +16,12 @@ use gtk::prelude::*;
 use super::approve::{Act, Approve};
 use super::extra::{self, Page};
 use super::forget::banner;
-use super::graph::{GraphEvent, GraphView, Mode};
+use super::graph::{Answer, GraphEvent, GraphView, Mode};
 use super::kit;
 use super::parts;
-use super::widgets::{self, button, chip, detach, hbox, label, line_height, vbox, Kind as Btn};
+use super::widgets::{
+    self, button, chip, detach, hbox, icon, label, line_height, vbox, Kind as Btn,
+};
 use super::{Ctx, Layout, Section};
 use crate::api::ApiError;
 use crate::explore::{self, AccountSource, AssertionView};
@@ -51,6 +53,7 @@ pub const CSS: &str = r#"
 .tl-cell { padding: 8px 8px; border-bottom: 1px solid @k_border; }
 .tl-row.current, .tl-cell.current { background: @k_raised; }
 .why-q { background: @k_surface2; border-radius: 6px; min-width: 32px; min-height: 32px; }
+.why-pager-step { min-width: 30px; min-height: 30px; padding: 0; border-radius: 6px; background: @k_control; background-image: none; border: none; box-shadow: none; color: @k_text2; }
 .why-step { background: @k_accent; color: @k_bg; border-radius: 9px; min-width: 18px; min-height: 18px; font-size: 10px; font-weight: 700; }
 .ev-quote { background: @k_bg; border: 1px solid @k_border; border-radius: 4px; padding: 8px 10px; }
 .card.ev-tainted { border-color: alpha(@k_coral, 0.7); }
@@ -85,6 +88,8 @@ pub struct FactPage {
     which: Which,
     root: gtk::Box,
     body: gtk::Box,
+    /// Under the scrolled body, always in view: the narrow "Why" page's "Passo k de N" (the design's foot).
+    footer: gtk::Box,
     ctx: Rc<Ctx>,
     layout: Cell<Layout>,
     loaded: RefCell<Loaded>,
@@ -108,12 +113,6 @@ pub struct FactPage {
     steps: RefCell<Vec<crate::graph_model::StepTarget>>,
 }
 
-/// A graph answer of the "Why" page: the belief's neighbourhood, or more around a node.
-struct WhyGraph {
-    around: Option<String>,
-    hood: crate::graph_model::Hood,
-}
-
 /// The "Why" graph's height: the design's ("Grafo · caminho do porquê", 600 px wide and 489 narrow).
 const WHY_GRAPH_HEIGHT: (i32, i32) = (600, 489);
 
@@ -131,6 +130,10 @@ impl FactPage {
         scroll.set_vexpand(true);
         scroll.set_child(Some(&body));
         root.append(&scroll);
+        let footer = vbox(0);
+        footer.set_widget_name("page-footer");
+        footer.set_visible(false);
+        root.append(&footer);
         let approve = Approve::new(ctx.clone(), "why-approve", tr("Approve"));
         let wrong = Act::new(
             ctx.clone(),
@@ -146,6 +149,7 @@ impl FactPage {
             which,
             root,
             body,
+            footer,
             ctx,
             layout: Cell::new(Layout::Wide),
             loaded: RefCell::new(Loaded::Nothing),
@@ -179,19 +183,30 @@ impl FactPage {
                     if generation != p.graph_gen.get() {
                         return;
                     }
-                    let (Some(g), Some(r)) = (&p.graph, extra::take::<WhyGraph>(payload)) else {
+                    let (Some(g), Some(r)) = (&p.graph, extra::take::<Answer>(payload)) else {
                         return;
                     };
-                    match r {
-                        Ok(WhyGraph { around: None, hood }) => {
+                    let a = match r {
+                        Ok(a) => a,
+                        // the service could not be reached: the graph on screen (if any) stays
+                        Err(e) if g.has_graph() => {
+                            return p.ctx.toast(&explore::error_text(&e), Tone::Error);
+                        }
+                        Err(e) => return g.set_failed(&explore::error_text(&e)),
+                    };
+                    match (a.around, a.hood) {
+                        (None, Ok(hood)) => {
                             let belief = p.graph_for.borrow().clone().unwrap_or_default();
                             g.set_why(hood, &belief, &p.steps.borrow());
                         }
-                        Ok(WhyGraph {
-                            around: Some(id),
-                            hood,
-                        }) => g.merge(hood, &id),
-                        Err(e) => g.set_failed(&explore::error_text(&e)),
+                        (Some(id), Ok(hood)) => g.merge(hood, &id),
+                        // a refused expansion keeps the graph on screen: the refusal is a toast
+                        (Some(_), Err(e)) => p.ctx.toast(&explore::error_text(&e), Tone::Error),
+                        (None, Err(e)) if super::graph::nothing_found(&e) => g.clear(
+                            tr("Nothing around it"),
+                            tr("The belief's ends have no other links yet."),
+                        ),
+                        (None, Err(e)) => g.set_failed(&explore::error_text(&e)),
                     }
                 }),
             );
@@ -279,6 +294,8 @@ impl FactPage {
 
     fn render(&self) {
         widgets::clear(&self.body);
+        widgets::clear(&self.footer);
+        self.footer.set_visible(false);
         self.set_margins();
         match &*self.loaded.borrow() {
             Loaded::Nothing => self.body.append(&self.nothing()),
@@ -684,19 +701,22 @@ impl FactPage {
         g.set_loading();
         let id = a.id.clone();
         extra::submit(&self.ctx, "why-graph", gen, move |sock| {
-            crate::api::neighbors(sock, &id, 1, 30, 0).map(|hood| WhyGraph { around: None, hood })
+            Ok(Answer {
+                around: None,
+                hood: crate::api::neighbors(sock, &id, 1, 30, 0),
+            })
         });
     }
 
     fn on_graph_event(&self, e: GraphEvent) {
         match e {
             GraphEvent::Open(id) => self.ctx.open_detail(&id),
-            GraphEvent::Expand(id, offset) => {
+            GraphEvent::Expand(ask) => {
                 let gen = self.graph_gen.get();
                 extra::submit(&self.ctx, "why-graph", gen, move |sock| {
-                    crate::api::neighbors(sock, &id, 1, 30, offset).map(|hood| WhyGraph {
-                        around: Some(id),
-                        hood,
+                    Ok(Answer {
+                        hood: crate::api::neighbors(sock, &ask.target, ask.hops, 30, ask.offset),
+                        around: Some(ask.around),
                     })
                 });
             }
@@ -863,15 +883,28 @@ impl FactPage {
             let total = cards.len();
             let k = self.step.get().min(total - 1);
             sb.append(&cards[k]);
+            // the design's foot of the screen, 10 px over the window's edge: never scrolled out of view
             let pager = hbox(8);
             pager.set_widget_name("why-pager");
-            pager.set_margin_top(6);
-            let prev = button("‹", Btn::Secondary);
-            prev.set_widget_name("btn-step-prev");
+            pager.set_margin_top(10);
+            pager.set_margin_bottom(10);
+            pager.set_margin_end(2);
+            let step_button = |ic: &'static str, tip: &str, name: &str| {
+                let b = gtk::Button::new();
+                b.add_css_class("why-pager-step");
+                b.set_child(Some(&icon(ic, 12, &[])));
+                b.set_tooltip_text(Some(tip));
+                b.update_property(&[gtk::accessible::Property::Label(tip)]);
+                b.set_widget_name(name);
+                b.set_valign(gtk::Align::Center);
+                b
+            };
+            let prev = step_button("left", tr("Previous step"), "btn-step-prev");
             prev.set_sensitive(k > 0);
-            let next = button("›", Btn::Secondary);
-            next.set_widget_name("btn-step-next");
+            let next = step_button("right", tr("Next step"), "btn-step-next");
             next.set_sensitive(k + 1 < total);
+            let col = vbox(1);
+            col.set_hexpand(true);
             let at = label(
                 &trf(
                     "Step {k} of {n}",
@@ -879,21 +912,43 @@ impl FactPage {
                 ),
                 &["t12", "semibold"],
             );
-            at.set_hexpand(true);
+            at.set_xalign(0.5);
+            col.append(&at);
+            let hint = label(tr("touch the graph or swipe"), &["t11", "muted"]);
+            hint.set_xalign(0.5);
+            col.append(&hint);
             pager.append(&prev);
-            pager.append(&at);
+            pager.append(&col);
             pager.append(&next);
-            for (b, d) in [(&prev, -1i32), (&next, 1)] {
+            let go = {
                 let w = self.me.clone();
-                b.connect_clicked(move |_| {
+                Rc::new(move |d: i32| {
                     if let Some(p) = w.upgrade() {
-                        let s = p.step.get() as i32 + d;
-                        p.step.set(s.clamp(0, total as i32 - 1) as usize);
-                        p.render();
+                        let s = (p.step.get() as i32 + d).clamp(0, total as i32 - 1) as usize;
+                        if s != p.step.get() {
+                            p.step.set(s);
+                            p.render();
+                        }
+                    }
+                })
+            };
+            for (b, d) in [(&prev, -1i32), (&next, 1)] {
+                let go = go.clone();
+                b.connect_clicked(move |_| go(d));
+            }
+            // a swipe on the step's card (or the foot) walks the steps: to the left, the next one
+            for w in [cards[k].upcast_ref::<gtk::Widget>(), pager.upcast_ref()] {
+                let swipe = gtk::GestureSwipe::new();
+                let go = go.clone();
+                swipe.connect_swipe(move |_, vx, vy| {
+                    if vx.abs() > 300.0 && vx.abs() > vy.abs() * 1.5 {
+                        go(if vx < 0.0 { 1 } else { -1 });
                     }
                 });
+                w.add_controller(swipe);
             }
-            sb.append(&pager);
+            self.footer.append(&pager);
+            self.footer.set_visible(true);
         } else if !cards.is_empty() {
             let steps = widgets::flow(280, 10);
             steps.set_homogeneous(false);
