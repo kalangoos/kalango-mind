@@ -1422,6 +1422,69 @@ fn only_the_person_runs_the_queue_and_quarantine_commands_and_nothing_changes_ot
 }
 
 #[test]
+fn the_person_reads_refuse_a_caller_run_directly_inside_the_agents_slice() {
+    // `kalango-mind --db` run by a process in the agents' slice: `Ctx::direct()` says it is not the person, and the
+    // person's reads (which see every scope) refuse it; an agent reads through kalangod's tools, with its own scope
+    let mut f = Fx::new();
+    ent(
+        &mut f.st,
+        "ent-ana",
+        "Ana Segredo",
+        "pessoa",
+        Scope::Personal,
+        Taint::NONE,
+    );
+    ent(
+        &mut f.st,
+        "ent-bia",
+        "Bia",
+        "pessoa",
+        agent("b"),
+        Taint::NONE,
+    );
+    asr(
+        &mut f.st,
+        "ent-ana",
+        "Ana conhece Bia",
+        Scope::Personal,
+        Unconfirmed::Fact,
+        Taint::NONE,
+        Provenance::VaultOwn,
+        "nota.md",
+    );
+    let direct = Ctx {
+        served: false,
+        person: false,
+    };
+    for a in [
+        vec!["search", "Segredo"],
+        vec!["show", "ent-ana"],
+        vec!["neighbors", "ent-ana"],
+        vec!["neighbors", "ent-ana", "--hops", "3", "--status", "fact"],
+    ] {
+        let o = f.run_as(&direct, &a);
+        assert!(
+            !o.ok,
+            "{a:?} ran for a direct caller in the agents' slice: {}",
+            o.out
+        );
+        assert!(o.out.is_empty(), "{a:?} printed something: {}", o.out);
+        assert!(
+            o.err.contains("Only you") || o.err.contains("Só você"),
+            "{a:?}: {}",
+            o.err
+        );
+    }
+    // the person, run directly, still reads
+    let person = Ctx {
+        served: false,
+        person: true,
+    };
+    assert!(f.run_as(&person, &["show", "ent-ana"]).ok);
+    assert!(f.run_as(&person, &["neighbors", "ent-ana"]).ok);
+}
+
+#[test]
 fn run_directly_the_process_is_the_person_unless_it_lives_in_the_agents_slice() {
     let cg = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
     let in_default = know_daemon::peer::in_slice(&cg, know_daemon::peer::AGENTS_SLICE);

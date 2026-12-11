@@ -14,7 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gtk::glib;
@@ -70,10 +70,18 @@ type EdgeBatch = (
     usize,
 );
 
-/// Below this zoom the nodes are drawn without their names (a sea of dots): the opening view never goes under it. A
-/// narrow canvas lays the nodes out closer (`graph_model::spread_for`), so a neighbourhood the size of the design's
-/// opens near 1.
+/// Below this zoom the faded context is drawn without names (a sea of dots); the nodes drawn in full keep theirs
+/// ([`NEAR_SCALE`]). A narrow canvas lays the nodes out closer (`graph_model::spread_for`), so a neighbourhood the
+/// size of the design's opens near 1.
 const NAMES_FROM: f64 = 0.45;
+
+/// The smallest scale the nodes drawn in full (the neighbourhood, the "Why" path) show at on screen: below this
+/// zoom their names stay at 9 px (12 px × 0.75), while the faded context shrinks with the zoom (to dots under
+/// [`NAMES_FROM`]). Hundreds of nodes push the neighbours out, and the opening view zooms out to show them all.
+const NEAR_SCALE: f64 = 0.75;
+
+/// How far the opening view zooms out to show the nodes drawn in full ([`NEAR_SCALE`] keeps them readable).
+const FRAME_FLOOR: f64 = 0.2;
 
 /// The opening view takes the faded context in too when the whole graph fits at this zoom or more (the canvas is
 /// filled, the nodes about the design's size).
@@ -465,6 +473,34 @@ impl Scene {
         self.looks.iter().map(|l| l.size).collect()
     }
 
+    /// How much node `i` is drawn larger than its world size: a node drawn in full keeps [`NEAR_SCALE`] on screen
+    /// when the camera is farther out; the faded ones 1.
+    fn node_scale(&self, i: usize) -> f64 {
+        let z = self.camera.zoom;
+        if z > 0.0 && z < NEAR_SCALE && !self.faded.get(i).copied().unwrap_or(true) {
+            NEAR_SCALE / z
+        } else {
+            1.0
+        }
+    }
+
+    /// Node `i` as drawn (world units): its world size, larger by [`Self::node_scale`].
+    fn node_rect(&self, i: usize) -> Rect {
+        let k = self.node_scale(i);
+        let (w, h) = self.looks[i].size;
+        Rect::around(self.pos[i], (w * k, h * k))
+    }
+
+    /// The nodes' sizes as drawn, for a click or a hover.
+    fn drawn_sizes(&self) -> Vec<P> {
+        (0..self.looks.len())
+            .map(|i| {
+                let r = self.node_rect(i);
+                (r.w, r.h)
+            })
+            .collect()
+    }
+
     fn recompute_faded(&mut self) {
         let n = self.graph.nodes.len();
         self.faded = match self.mode {
@@ -495,9 +531,9 @@ impl Scene {
 
     /// The camera a graph opens with: the whole graph when it fits at [`WHOLE_FROM`]; else the nodes drawn in full
     /// (the focus's neighbourhood, the "Why" path) in view, the faded context running past the edges as in the
-    /// design. A neighbourhood that only fits with small words (hundreds of nodes pushing the neighbours out) is
-    /// still framed, down to [`NAMES_FROM`]: seeing where the neighbours are beats a readable focus alone. Past that,
-    /// centred on the focus (or the path) at [`NAMES_FROM`]; the list of neighbours names them all.
+    /// design. A neighbourhood that only fits farther out (hundreds of nodes pushing the neighbours out) is still
+    /// framed, down to [`FRAME_FLOOR`]: its nodes keep [`NEAR_SCALE`] on screen, and the context shrinks. Past that,
+    /// centred on the focus (or the path) at [`FRAME_FLOOR`]; the list of neighbours names them all.
     fn fitted(&self, w: f64, h: f64) -> Camera {
         let whole = self.fitted_whole(w, h);
         if whole.zoom >= WHOLE_FROM {
@@ -517,8 +553,23 @@ impl Scene {
             return Camera::default();
         };
         let area = self.fit_area(w, h);
-        let cam = Camera::fit(&b, &area);
-        if cam.zoom >= NAMES_FROM {
+        let mut cam = Camera::fit(&b, &area);
+        if (FRAME_FLOOR..NEAR_SCALE).contains(&cam.zoom) {
+            // the nodes drawn in full show larger than this zoom (`node_scale`): the area gives them that room
+            let grow = NEAR_SCALE - cam.zoom;
+            let (mw, mh) = sizes
+                .iter()
+                .fold((0.0_f64, 0.0_f64), |(a, b), s| (a.max(s.0), b.max(s.1)));
+            let (dx, dy) = (grow * mw / 2.0, grow * mh / 2.0);
+            let inner = Rect {
+                x: area.x + dx,
+                y: area.y + dy,
+                w: (area.w - 2.0 * dx).max(40.0),
+                h: (area.h - 2.0 * dy).max(40.0),
+            };
+            cam = Camera::fit(&b, &inner);
+        }
+        if cam.zoom >= FRAME_FLOOR {
             return cam;
         }
         let centre = match self.mode {
@@ -535,9 +586,9 @@ impl Scene {
         }
         .unwrap_or(b);
         let mut c = Camera::fit(&centre, &area);
-        if c.zoom > NAMES_FROM {
+        if c.zoom > FRAME_FLOOR {
             c.zoom_at(
-                NAMES_FROM / c.zoom,
+                FRAME_FLOOR / c.zoom,
                 (area.x + area.w / 2.0, area.y + area.h / 2.0),
             );
         }
@@ -563,8 +614,7 @@ impl Scene {
 
     /// A node's place on the screen (relative to the canvas).
     fn screen_rect(&self, i: usize) -> Rect {
-        self.camera
-            .rect_to_screen(&Rect::around(self.pos[i], self.looks[i].size))
+        self.camera.rect_to_screen(&self.node_rect(i))
     }
 
     fn edge_style(&self, e: usize) -> (gdk::RGBA, f64, &'static [f32], f64) {
@@ -714,6 +764,12 @@ impl Scene {
             if count == 0 {
                 continue;
             }
+            // the edges drawn in full stay a pixel wide on screen however far out the camera is
+            let width = if alpha >= 1.0 {
+                width.max(1.0 / self.camera.zoom.max(0.01))
+            } else {
+                width
+            };
             let stroke = gsk::Stroke::new(width as f32);
             if !dash.is_empty() {
                 stroke.set_dash(dash);
@@ -762,9 +818,7 @@ impl Scene {
                 .collect();
             gm::twin_words(&self.graph.edges, &order)
         };
-        let over_node = |r: &Rect| {
-            (0..self.pos.len()).any(|i| Rect::around(self.pos[i], self.looks[i].size).intersects(r))
-        };
+        let over_node = |r: &Rect| (0..self.pos.len()).any(|i| self.node_rect(i).intersects(r));
         let mut placed: Vec<(usize, P)> = Vec::new();
         let mut steps: Vec<(usize, P, P)> = Vec::new();
         for (e, c) in label_list {
@@ -949,12 +1003,17 @@ impl Scene {
         // the faded ones first, under the rest; the selected one last, on top
         let mut far = NodeBatch::default();
         let mut near = NodeBatch::default();
+        // the nodes drawn larger than the zoom (`node_scale`), each in its own scale about its centre, over the rest
+        let mut larger = Vec::new();
         for i in 0..n {
             if top.contains(&i) {
                 continue;
             }
-            let r = Rect::around(self.pos[i], self.looks[i].size);
-            if !r.intersects(vis) {
+            if !self.node_rect(i).intersects(vis) {
+                continue;
+            }
+            if self.node_scale(i) > 1.0 {
+                larger.push(i);
                 continue;
             }
             let b = if self.faded[i] { &mut far } else { &mut near };
@@ -962,24 +1021,50 @@ impl Scene {
         }
         far.flush(s, &self.palette, 0.32);
         near.flush(s, &self.palette, 1.0);
-        for &i in &top {
-            let mut one = NodeBatch::default();
-            self.add_node(&mut one, i, detail);
-            one.flush(s, &self.palette, if self.faded[i] { 0.32 } else { 1.0 });
-            // the selection ring: 4 px out, 1,5 px, the accent
-            let r = Rect::around(self.pos[i], self.looks[i].size);
-            let ring = gsk::PathBuilder::new();
-            let (x, y, w, h) = (r.x - 4.75, r.y - 4.75, r.w + 9.5, r.h + 9.5);
-            ring.add_rounded_rect(&gsk::RoundedRect::from_rect(
-                graphene::Rect::new(x as f32, y as f32, w as f32, h as f32),
-                (h / 2.0) as f32,
-            ));
-            s.append_stroke(
-                &ring.to_path(),
-                &gsk::Stroke::new(1.5),
-                &self.palette.accent,
-            );
+        // drawn at a readable scale, they keep their names however far out the camera is
+        for i in larger {
+            self.scaled(s, i, |s| {
+                let mut one = NodeBatch::default();
+                self.add_node(&mut one, i, true);
+                one.flush(s, &self.palette, 1.0);
+            });
         }
+        for &i in &top {
+            let full = detail || self.node_scale(i) > 1.0;
+            self.scaled(s, i, |s| {
+                let mut one = NodeBatch::default();
+                self.add_node(&mut one, i, full);
+                one.flush(s, &self.palette, if self.faded[i] { 0.32 } else { 1.0 });
+                // the selection ring: 4 px out, 1,5 px, the accent
+                let r = Rect::around(self.pos[i], self.looks[i].size);
+                let ring = gsk::PathBuilder::new();
+                let (x, y, w, h) = (r.x - 4.75, r.y - 4.75, r.w + 9.5, r.h + 9.5);
+                ring.add_rounded_rect(&gsk::RoundedRect::from_rect(
+                    graphene::Rect::new(x as f32, y as f32, w as f32, h as f32),
+                    (h / 2.0) as f32,
+                ));
+                s.append_stroke(
+                    &ring.to_path(),
+                    &gsk::Stroke::new(1.5),
+                    &self.palette.accent,
+                );
+            });
+        }
+    }
+
+    /// Draws with `f` in node `i`'s own scale ([`Self::node_scale`]) about its centre.
+    fn scaled(&self, s: &gtk::Snapshot, i: usize, f: impl FnOnce(&gtk::Snapshot)) {
+        let k = self.node_scale(i);
+        if k == 1.0 {
+            return f(s);
+        }
+        let (x, y) = self.pos[i];
+        s.save();
+        s.translate(&graphene::Point::new(x as f32, y as f32));
+        s.scale(k as f32, k as f32);
+        s.translate(&graphene::Point::new(-x as f32, -y as f32));
+        f(s);
+        s.restore();
     }
 
     fn add_node(&self, b: &mut NodeBatch, i: usize, detail: bool) {
@@ -1100,18 +1185,43 @@ impl Scene {
         ));
         s.append_stroke(&line.to_path(), &gsk::Stroke::new(1.0), &p.border);
         let mm = gm::minimap(&world, &area);
-        let dots: [gsk::PathBuilder; 6] = Default::default();
-        for (i, pos) in self.pos.iter().enumerate() {
-            let (x, y) = mm.to_screen(*pos);
-            dots[group_index(self.graph.nodes[i].group)]
-                .add_circle(&graphene::Point::new(x as f32, y as f32), 2.0);
-        }
-        for g in Group::ALL {
-            s.append_fill(
-                &dots[group_index(g)].to_path(),
-                gsk::FillRule::Winding,
-                p.group(g),
-            );
+        // the context's dots small and dim, the nodes drawn in full over them: the neighbourhood stands out
+        let (a, b) = (
+            mm.to_screen((world.x, world.y)),
+            mm.to_screen((world.x + world.w, world.y + world.h)),
+        );
+        let used = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: (b.0 - a.0).abs().max(1.0),
+            h: (b.1 - a.1).abs().max(1.0),
+        };
+        let r = gm::minimap_dot(self.pos.len(), &used) as f32;
+        for near in [false, true] {
+            let dots: [gsk::PathBuilder; 6] = Default::default();
+            for (i, pos) in self.pos.iter().enumerate() {
+                if self.faded.get(i).copied().unwrap_or(false) == near {
+                    continue;
+                }
+                let (x, y) = mm.to_screen(*pos);
+                dots[group_index(self.graph.nodes[i].group)].add_circle(
+                    &graphene::Point::new(x as f32, y as f32),
+                    if near { r.max(1.5) } else { r },
+                );
+            }
+            if !near {
+                s.push_opacity(0.5);
+            }
+            for g in Group::ALL {
+                s.append_fill(
+                    &dots[group_index(g)].to_path(),
+                    gsk::FillRule::Winding,
+                    p.group(g),
+                );
+            }
+            if !near {
+                s.pop();
+            }
         }
         // what the canvas shows, as a frame in the minimap
         let seen = self.camera.visible(&Rect {
@@ -1292,6 +1402,8 @@ mod imp {
         pub(super) ticking: RefCell<Option<gtk::TickCallbackId>>,
         /// The drag in progress: a node (its start in world units) or the background (the camera at the start).
         pub(super) drag: RefCell<Option<Drag>>,
+        /// The nodes the person dragged while the layout runs, for its worker (it holds them there).
+        pub(super) held: RefCell<Held>,
         pub(super) pointer: Cell<P>,
         pub(super) pinch: Cell<Option<Camera>>,
         pub(super) exercise: RefCell<Option<Exercise>>,
@@ -1310,6 +1422,7 @@ mod imp {
                 stats: RefCell::new(Stats::default()),
                 ticking: RefCell::new(None),
                 drag: RefCell::new(None),
+                held: RefCell::new(Arc::default()),
                 pointer: Cell::new((0.0, 0.0)),
                 pinch: Cell::new(None),
                 exercise: RefCell::new(None),
@@ -1483,7 +1596,7 @@ impl Canvas {
             let Some(me) = me.upgrade() else { return };
             let sc = me.imp().scene.borrow();
             let w = sc.camera.to_world((x, y));
-            let node = gm::hit(&sc.pos, &sc.sizes(), w, sc.selected);
+            let node = gm::hit(&sc.pos, &sc.drawn_sizes(), w, sc.selected);
             let start = node.map_or((x, y), |i| sc.pos[i]);
             let cam = sc.camera;
             drop(sc);
@@ -1503,9 +1616,17 @@ impl Canvas {
             sc.easing = None;
             match node {
                 Some(i) if i < sc.pos.len() => {
-                    sc.pos[i] = (start.0 + dx / cam.zoom, start.1 + dy / cam.zoom);
+                    let at = (start.0 + dx / cam.zoom, start.1 + dy / cam.zoom);
+                    sc.pos[i] = at;
                     if i < sc.pinned.len() {
                         sc.pinned[i] = true;
+                    }
+                    // the layout still running settles the rest around where the node is now
+                    if sc.layout_running {
+                        if let Ok(mut held) = me.imp().held.borrow().lock() {
+                            held.retain(|h| h.0 != i);
+                            held.push((i, at));
+                        }
                     }
                 }
                 _ => {
@@ -1539,7 +1660,7 @@ impl Canvas {
                 .iter()
                 .find(|(r, _, _)| r.contains(w))
                 .map(|_| usize::MAX)
-                .or_else(|| gm::hit(&sc.pos, &sc.sizes(), w, sc.selected));
+                .or_else(|| gm::hit(&sc.pos, &sc.drawn_sizes(), w, sc.selected));
             drop(sc);
             me.set_cursor_from_name(Some(if over.is_some() { "pointer" } else { "default" }));
         });
@@ -1612,7 +1733,7 @@ impl Canvas {
             .map(|(_, k, _)| *k);
         let node = step
             .is_none()
-            .then(|| gm::hit(&sc.pos, &sc.sizes(), w, sc.selected))
+            .then(|| gm::hit(&sc.pos, &sc.drawn_sizes(), w, sc.selected))
             .flatten();
         let ask = node.and_then(|i| sc.graph.ask(i));
         drop(sc);
@@ -2005,6 +2126,8 @@ impl Canvas {
         let current = self.imp().layout_gen.clone();
         let apart = spread(f64::from(self.width()), f64::from(self.height()));
         self.imp().spread.set(apart);
+        let held: Held = Arc::default();
+        *self.imp().held.borrow_mut() = held.clone();
         let (tx, rx) = async_channel::bounded::<(Vec<P>, bool, usize)>(2);
         let started = Instant::now();
         let spawned = std::thread::Builder::new()
@@ -2012,7 +2135,14 @@ impl Canvas {
             .spawn(move || {
                 let mut l = gm::Layout::new(start, sizes, &edges, pinned, cap).with_spread(apart);
                 let alive = || current.load(Ordering::SeqCst) == generation;
-                gm::run(&mut l, every, alive, |pos, last, steps| {
+                let take = |l: &mut gm::Layout| {
+                    if let Ok(mut h) = held.lock() {
+                        for (i, at) in h.drain(..) {
+                            l.hold(i, at);
+                        }
+                    }
+                };
+                gm::run(&mut l, every, alive, take, |pos, last, steps| {
                     alive() && tx.send_blocking((pos.to_vec(), last, steps)).is_ok()
                 });
             });
@@ -2145,6 +2275,10 @@ pub struct GraphView {
     places: RefCell<HashMap<String, P>>,
     me: std::rc::Weak<GraphView>,
 }
+
+/// The nodes the person dragged while a layout runs, and where to: the UI thread puts them, the layout's thread takes
+/// them before its next step.
+type Held = Arc<Mutex<Vec<(usize, P)>>>;
 
 /// The list of neighbours' width (wide: it floats at the canvas's left).
 const LIST_WIDTH: i32 = 280;
@@ -2750,12 +2884,15 @@ impl GraphView {
     }
 
     /// More of the graph around `around` (an expansion or its next page): the nodes on screen stay put.
-    pub fn merge(&self, hood: Hood, around: &str) {
-        let (kept, hold) = {
+    /// An expansion's answer: the nodes and edges it brings join the graph around `around`. When none shows (all
+    /// were on screen already, or the filters hide them), the words that say so, for a toast.
+    pub fn merge(&self, hood: Hood, around: &str) -> Option<String> {
+        let (kept, hold, said) = {
             let mut sc = self.canvas.imp().scene.borrow_mut();
-            let Some(i) = self.full.borrow().index(around) else {
-                return;
-            };
+            let i = self.full.borrow().index(around)?;
+            let count = |g: &Graph| (g.nodes.len(), g.edges.len());
+            let name = self.full.borrow().nodes[i].name.clone();
+            let before = (count(&self.full.borrow()), count(&sc.graph));
             let kept: HashMap<String, P> = sc
                 .graph
                 .nodes
@@ -2767,13 +2904,28 @@ impl GraphView {
             self.full.borrow_mut().merge(hood, i);
             // the filtered graph keeps its order: the page only appends to it, so the old nodes keep their words
             sc.graph = self.shown();
-            (kept, hold)
+            let after = (count(&self.full.borrow()), count(&sc.graph));
+            let said = if after.1 != before.1 {
+                None
+            } else if after.0 != before.0 {
+                Some(trf(
+                    "The filters hide what is new around {name}.",
+                    &[("name", name)],
+                ))
+            } else {
+                Some(trf(
+                    "Nothing new around {name}: its neighbours are already on screen.",
+                    &[("name", name)],
+                ))
+            };
+            (kept, hold, said)
         };
         self.canvas.relayout(&kept, &hold);
         self.sync_focus_bar();
         if self.list_panel.is_visible() {
             self.render_list();
         }
+        said
     }
 
     /// Selects a node by id without telling the page (it already knows).
@@ -2915,9 +3067,38 @@ impl GraphView {
         self.list_title.set_text(&title);
         let can_expand = sc.graph.ask(i).is_some();
         self.list_expand.set_visible(can_expand);
+        // one row a neighbour, its links to the node together (A → B and B → A, or two words between them)
+        let mut order: Vec<usize> = Vec::new();
+        let mut links: HashMap<usize, Vec<usize>> = HashMap::new();
         for (e, o) in sc.graph.neighbours(i) {
+            let l = links.entry(o).or_default();
+            if l.is_empty() {
+                order.push(o);
+            }
+            l.push(e);
+        }
+        for o in order {
             let other = &sc.graph.nodes[o];
-            let edge = &sc.graph.edges[e];
+            let mut said: Vec<String> = Vec::new();
+            let mut spoken: Vec<String> = Vec::new();
+            let mut states: Vec<String> = Vec::new();
+            for &e in &links[&o] {
+                let edge = &sc.graph.edges[e];
+                let arrow = if edge.from == i { "→" } else { "←" };
+                let w = format!("{arrow} {}", edge.words());
+                if !said.contains(&w) {
+                    said.push(w);
+                }
+                // the screen reader hears the words, not the arrows
+                if !spoken.contains(&edge.words()) {
+                    spoken.push(edge.words());
+                }
+                let st = edge.state.label();
+                if !states.contains(&st) {
+                    states.push(st);
+                }
+            }
+            let (said, spoken, state) = (said.join(", "), spoken.join(", "), states.join(", "));
             let row = gtk::ListBoxRow::new();
             row.set_widget_name(&other.id);
             let b = hbox(8);
@@ -2944,14 +3125,8 @@ impl GraphView {
             });
             b.append(&dot);
             let col = vbox(2);
-            let arrow = if edge.from == i { "→" } else { "←" };
             col.append(&widgets::ellipsized(&other.name, &["t12", "semibold"]));
-            let state = edge.state.label();
-            let mut line = format!(
-                "{arrow} {} · {} · {state}",
-                edge.words(),
-                other.group.label()
-            );
+            let mut line = format!("{said} · {} · {state}", other.group.label());
             if other.degree > 0 {
                 line.push_str(" · ");
                 if other.degree == 1 {
@@ -2965,7 +3140,7 @@ impl GraphView {
             row.set_child(Some(&b));
             row.update_property(&[gtk::accessible::Property::Label(&format!(
                 "{} {}, {}, {}",
-                edge.words(),
+                spoken,
                 other.name,
                 other.group.label(),
                 state

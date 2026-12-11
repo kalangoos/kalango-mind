@@ -660,6 +660,9 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             scope,
             offset,
         } => {
+            // an agent reaches knowledge through kalangod's tools (with its own scope), never through the person's
+            // reads: run directly inside the agents' slice, these refuse
+            require_person(ctx)?;
             let st = &mut *store;
             let f = person_filter(st)?;
             let raw = RawFilters {
@@ -722,6 +725,7 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             );
         }
         Cmd::Show { target } => {
+            require_person(ctx)?;
             let st = &mut *store;
             let f = person_filter(st)?;
             let node = resolve_target(st, target)?;
@@ -739,6 +743,7 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             status,
             min_confidence,
         } => {
+            require_person(ctx)?;
             let mut states = Vec::new();
             for s in status.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
                 states

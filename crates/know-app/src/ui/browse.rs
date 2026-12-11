@@ -49,6 +49,11 @@ const INSPECTOR_FLOOR: i32 = 280;
 /// The inspector's height on a narrow window (the design's sheet under the list).
 const NARROW_INSPECTOR_HEIGHT: i32 = 240;
 
+/// The inspector's height under the graph on a window between the narrow design and [`INSPECTOR_UNDER_BELOW`]: the
+/// window is as tall as a wide one, so the node's facts get more than the narrow sheet's few lines; the graph keeps
+/// the rest (about 400 px on a 930 px window).
+const UNDER_INSPECTOR_HEIGHT: i32 = 380;
+
 /// The graph's first answer around a result: 2 hops (the second is the faded context), up to 50 nodes. An expansion
 /// asks 1 hop around the node. `KALANGO_MIND_GRAFO_SALTOS` and `KALANGO_MIND_GRAFO_LIMITE` raise them for the
 /// performance measurement (docs/DESEMPENHO.md), within the service's limits.
@@ -755,13 +760,18 @@ impl Browse {
         ));
         self.inspector_col.set_hexpand(under);
         self.inspector_holder.set_hexpand(under);
-        // narrow: the design's inspector sheet is 240 px tall under the list, which takes the rest
+        // narrow: the design's inspector sheet is 240 px tall under the list, which takes the rest; under the graph on
+        // a wider window, taller
         self.inspector_holder.set_vexpand(false);
         self.list_col.set_hexpand(false);
         self.inspector_col.set_vexpand(false);
         parts::set_give_way_height(
             &self.inspector_holder,
-            under.then_some(NARROW_INSPECTOR_HEIGHT),
+            under.then_some(if narrow {
+                NARROW_INSPECTOR_HEIGHT
+            } else {
+                UNDER_INSPECTOR_HEIGHT
+            }),
         );
         self.center.set_spacing(if under { 10 } else { 8 });
         if under {
@@ -1701,7 +1711,11 @@ impl Browse {
                     self.graph.select_id(&s);
                 }
             }
-            (Some(id), Ok(hood)) => self.graph.merge(hood, &id),
+            (Some(id), Ok(hood)) => {
+                if let Some(said) = self.graph.merge(hood, &id) {
+                    self.ctx.toast(&said, Tone::Info);
+                }
+            }
             // a refused expansion keeps the graph on screen: the refusal is a toast
             (Some(_), Err(e)) => self.ctx.toast(&explore::error_text(&e), Tone::Error),
             (None, Err(e)) if super::graph::nothing_found(&e) => self.graph.clear(

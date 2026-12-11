@@ -791,8 +791,19 @@ pub fn hit(pos: &[P], sizes: &[P], p: P, on_top: Option<usize>) -> Option<usize>
         .find(|&i| Rect::around(pos[i], sizes[i]).contains(p))
 }
 
-/// The nearest node in the direction of an arrow key (`dir` is a unit vector): nodes ahead of `from` only, the
-/// distance across the direction counting twice (so "right" picks the one most to the right, not one far above).
+/// The radius of the minimap's dots for `n` nodes over `area` (the part of the minimap the graph takes): 2 px for a
+/// neighbourhood the design's size, smaller as the nodes grow (they cover at most about 8 % of it), never under
+/// 0,6 px.
+pub fn minimap_dot(n: usize, area: &Rect) -> f64 {
+    let n = n.max(1) as f64;
+    (0.08 * area.w * area.h / (n * std::f64::consts::PI))
+        .sqrt()
+        .clamp(0.6, 2.0)
+}
+
+/// The nearest node in the direction of an arrow key (`dir` is a unit vector): the nodes within 45° of it first
+/// (so "right" never climbs to a node more above than to the right), the distance across the direction counting
+/// twice; a node only ahead of `from`, outside that cone, when the cone is empty (the key still moves).
 pub fn step_towards(
     pos: &[P],
     from: usize,
@@ -800,16 +811,23 @@ pub fn step_towards(
     visible: &dyn Fn(usize) -> bool,
 ) -> Option<usize> {
     let o = pos.get(from)?;
-    (0..pos.len())
+    let ahead: Vec<(usize, f64, bool)> = (0..pos.len())
         .filter(|&i| i != from && visible(i))
         .filter_map(|i| {
             let (dx, dy) = (pos[i].0 - o.0, pos[i].1 - o.1);
             let along = dx * dir.0 + dy * dir.1;
             let across = (dx * dir.1 - dy * dir.0).abs();
-            (along > 1.0).then_some((i, along + 2.0 * across))
+            (along > 1.0).then_some((i, along + 2.0 * across, across <= along))
         })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(i, _)| i)
+        .collect();
+    let best = |in_cone: bool| {
+        ahead
+            .iter()
+            .filter(|a| a.2 || !in_cone)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|a| a.0)
+    };
+    best(true).or_else(|| best(false))
 }
 
 // ---- layout
@@ -978,6 +996,16 @@ impl Layout {
 
     pub fn done(&self) -> bool {
         self.iteration >= self.cap || self.moved < SETTLED
+    }
+
+    /// Node `i` put at `at` by the person while the layout runs: it stays there, and the rest settles around it.
+    pub fn hold(&mut self, i: usize, at: P) {
+        if i < self.pos.len() && at.0.is_finite() && at.1.is_finite() {
+            self.pos[i] = at;
+            if let Some(p) = self.pinned.get_mut(i) {
+                *p = true;
+            }
+        }
     }
 
     /// One step: repulsion (every pair, or Barnes-Hut from [`BARNES_HUT_FROM`] nodes), springs on the edges, a weak
@@ -1294,6 +1322,7 @@ pub fn run(
     layout: &mut Layout,
     every: usize,
     alive: impl Fn() -> bool,
+    mut before: impl FnMut(&mut Layout),
     mut frame: impl FnMut(&[P], bool, usize) -> bool,
 ) -> usize {
     while !layout.done() {
@@ -1301,6 +1330,8 @@ pub fn run(
         if !alive() {
             return layout.iteration;
         }
+        // what the person did meanwhile (a node dragged) reaches the layout before each step
+        before(layout);
         layout.step();
         if layout.iteration.is_multiple_of(every.max(1))
             && !layout.done()
@@ -1714,6 +1745,7 @@ mod tests {
             &mut l,
             10,
             || true,
+            |_| {},
             |_, _, _| {
                 frames += 1;
                 true
@@ -1738,6 +1770,7 @@ mod tests {
             &mut l,
             5,
             || true,
+            |_| {},
             |_, last, _| {
                 calls += 1;
                 last || calls < 3
@@ -1761,6 +1794,7 @@ mod tests {
                 left.set(left.get() - 1);
                 left.get() > 0
             },
+            |_| {},
             |_, _, _| true,
         );
         assert_eq!(steps, 3);
@@ -1784,7 +1818,7 @@ mod tests {
         pinned[0] = true;
         let mut l = Layout::new(start, sizes.clone(), &edges, pinned, MAX_ITERATIONS);
         let t = std::time::Instant::now();
-        run(&mut l, 30, || true, |_, _, _| true);
+        run(&mut l, 30, || true, |_| {}, |_, _, _| true);
         let took = t.elapsed();
         assert!(l.iteration <= MAX_ITERATIONS);
         assert!(l.pos.iter().all(|p| p.0.is_finite() && p.1.is_finite()));
@@ -1867,6 +1901,34 @@ mod tests {
     }
 
     #[test]
+    fn a_node_dragged_while_the_layout_runs_stays_and_its_neighbours_follow() {
+        let start = vec![(0.0, 0.0), (200.0, 0.0), (0.0, 200.0)];
+        let sizes = vec![(100.0, 33.0); 3];
+        let mut l = Layout::new(start, sizes, &[(0, 1)], vec![false; 3], MAX_ITERATIONS);
+        let far = (1500.0, 0.0);
+        let mut dropped = false;
+        run(
+            &mut l,
+            10,
+            || true,
+            |l| {
+                // the person drops node 0 far away a few steps in
+                if l.iteration == 5 && !dropped {
+                    l.hold(0, far);
+                    dropped = true;
+                }
+            },
+            |_, _, _| true,
+        );
+        assert!(dropped);
+        assert_eq!(l.pos[0], far);
+        let d = |a: P, b: P| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+        // its neighbour went with it; the node without links did not
+        assert!(d(l.pos[1], far) < d(l.pos[1], (0.0, 0.0)), "{:?}", l.pos);
+        assert!(d(l.pos[2], far) > d(l.pos[1], far), "{:?}", l.pos);
+    }
+
+    #[test]
     fn hits_curves_and_arrow_keys() {
         let pos = vec![(0.0, 0.0), (200.0, 0.0), (0.0, 200.0), (190.0, -150.0)];
         let sizes = vec![(100.0, 33.0); 4];
@@ -1877,6 +1939,25 @@ mod tests {
         assert_eq!(step_towards(&pos, 0, (1.0, 0.0), &all), Some(1));
         assert_eq!(step_towards(&pos, 0, (0.0, 1.0), &all), Some(2));
         assert_eq!(step_towards(&pos, 2, (0.0, 1.0), &all), None);
+        // the minimap's dots shrink with the nodes, never under a pixel
+        let mm = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 160.0,
+            h: 100.0,
+        };
+        assert_eq!(minimap_dot(29, &mm), 2.0);
+        let r500 = minimap_dot(500, &mm);
+        assert!(r500 > 0.6 && r500 < 1.0, "{r500}");
+        assert_eq!(minimap_dot(100_000, &mm), 0.6);
+        // the lab's case: "right" from Orla went up to a near node (85 right, 157 up) past the ones to the right
+        let lab = vec![(0.0, 0.0), (85.0, -157.0), (250.0, -110.0), (240.0, 110.0)];
+        let right = step_towards(&lab, 0, (1.0, 0.0), &all);
+        assert!(matches!(right, Some(2 | 3)), "{right:?}");
+        assert_eq!(step_towards(&lab, 0, (0.0, -1.0), &all), Some(1));
+        // nothing within 45°: the key still moves, to the one ahead that is closest to the direction
+        let off = vec![(0.0, 0.0), (50.0, -300.0), (40.0, 200.0)];
+        assert_eq!(step_towards(&off, 0, (1.0, 0.0), &all), Some(2));
         let c = curve((0.0, 0.0), (100.0, 0.0), 1.0);
         let m = curve_mid(&c);
         assert!((m.0 - 50.0).abs() < 1e-9 && m.1.abs() > 1.0);

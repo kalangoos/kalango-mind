@@ -22,6 +22,8 @@
  "The belief's ends have no other links yet.": "As pontas desta crença ainda não têm outras ligações.",
  "· neighbourhood of 1 hop": "· vizinhança de 1 salto",
  "· neighbourhood of {n} hops": "· vizinhança de {n} saltos",
+ "The filters hide what is new around {name}.": "Os filtros escondem o que há de novo perto de {name}.",
+ "Nothing new around {name}: its neighbours are already on screen.": "Nada novo perto de {name}: os vizinhos já estão na tela.",
  "{shown} of {total} nodes": "{shown} de {total} nós",
  "Neighbours of {name}": "Vizinhos de {name}",
  "With taint (from outside)": "Com taint (de fora)",

@@ -484,8 +484,17 @@ código, saiu daqui):
     estreito, e a barra de foco fica só com o nome e "Sair do foco". A legenda e o minimapa do desenho largo tomam
     150 px embaixo, e num canvas baixo (o de 700 e 860 px de janela, com o inspetor embaixo) a vizinhança encolhia
     até o texto ficar com uns 8 px;
-  - a coluna de resultados só fica ao lado do grafo a partir de 1 340 px de janela; abaixo disso os resultados estão
-    na aba "Lista".
+  - a coluna de resultados só fica ao lado do grafo a partir de 1 340 px de janela. Abaixo disso os resultados estão
+    na aba "Lista": ao lado da coluna (282 px) e do inspetor (370 px), o grafo ficaria com menos de 560 px, o
+    mínimo dos controles do desenho largo. O desenho só tem as larguras de 1 640 e 480 px, então esta é uma regra
+    de ajuste, não um ouro;
+  - entre 700 e 1 000 px de janela o inspetor vai para baixo do grafo com 380 px de altura (no estreito, a folha do
+    desenho tem 240 px), e o grafo fica com o resto (uns 400 px numa janela de 930);
+  - num grafo grande (centenas de nós empurram os vizinhos para longe), a vista inicial afasta até 20% para mostrar
+    os vizinhos diretos. Os nós em cheio nunca ficam menores que 75% na tela, com o nome a 9 px ou mais, e as
+    arestas deles ficam com 1 px ou mais. Só o contexto esmaecido encolhe com o zoom (abaixo de 45%, vira pontos). No
+    minimapa, os pontos do contexto diminuem com o número de nós e ficam mais apagados, e os nós em cheio ficam por
+    cima deles.
 - Os filtros do Explorador valem para o grafo:
   - "Estado" vai para o serviço (`neighbors --status`): a caminhada só segue as arestas nesses estados, então as
     páginas seguintes trazem os nós que passam, e não só escondem os da página que já veio;
@@ -493,6 +502,11 @@ código, saiu daqui):
     fica sempre, e um tipo ou escopo que os menus não listam (um lugar, um espaço) também fica;
   - "Fonte" e "Registro" falam das notas e trechos dos resultados, e os nós do grafo não têm nem uma nem outro, então
     não mudam o grafo.
+- O teclado: as setas levam ao nó mais perto na direção da seta, dentro de 45° dela (fora disso, só quando não há
+  nenhum nó nesse cone). Espaço ou duplo clique expandem o nó, e quando nada novo aparece (os vizinhos já estão na
+  tela, ou os filtros escondem os novos) um aviso diz isso. A lista de vizinhos tem uma linha por vizinho, com as
+  ligações juntas ("→ liga a, ← responsável"). Arrastar um nó enquanto o layout roda segura o nó ali, e o resto se
+  acomoda em volta.
 - As palavras das arestas: as do "Por quê" (o número do passo) aparecem sempre, por cima dos nós, sobre a aresta ou
   logo ao lado dela com um traço. As da vizinhança em cheio procuram um lugar livre ao longo da aresta ou ao lado; as
   do contexto esmaecido só aparecem no meio da aresta, quando há espaço.

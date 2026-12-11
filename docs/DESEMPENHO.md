@@ -134,10 +134,11 @@ KALANGO_MIND_GRAFO_LIMITE=500`: **500 nós e 566 arestas**. `KALANGO_MIND_GRAFO_
 
 | medida (500 nós, 566 arestas) | resultado |
 | --- | --- |
-| medir os textos (thread da interface, uma vez) | 13,3–16,8 ms |
+| medir os textos (thread da interface, uma vez) | 8,6–16,8 ms |
 | layout na thread (300 passos, só o fim, como nas capturas) | 274–287 ms |
-| layout animado (um quadro a cada 6 passos) | 867–1 021 ms, 16 quadros |
+| layout animado (um quadro a cada 6 passos) | 784–1 021 ms, 16 quadros |
 | `snapshot` do grafo por quadro, zoom e arrasto (≈150 quadros) | p50 0,41 ms, p95 0,97 ms, máx. 2,86 ms |
+| o mesmo, com os vizinhos em escala legível (cada um no seu `save`/`scale`), 175 quadros | p50 0,50 ms, p95 0,67 ms, máx. 1,07 ms |
 | intervalo entre quadros, zoom e arrasto | p50 33 ms, p95 67–83 ms, máx. 100 ms |
 | o mesmo com 13 nós (base do Xvfb) | p50 16,7 ms, p95 50 ms, máx. 150 ms |
 
@@ -147,8 +148,8 @@ cairo dá p50 33 ms e p95 50 ms. Não medimos numa tela com GPU, então o interv
 medir. A máquina tinha carga média de 7 a 27 durante as medidas (outras compilações). A interface nunca espera o
 layout: arrastar, dar zoom e trocar de foco seguem respondendo enquanto ele roda. Um layout novo (outro foco, uma
 expansão, um filtro, o canvas muito mais estreito ou largo) para o antigo no passo seguinte, mesmo quando o antigo
-não manda quadros (captura, movimento reduzido). Os limites do desenho: o ícone, a confiança e o taint só aparecem
-com zoom de 45% ou mais. Os rótulos das arestas só aparecem com 60% ou mais, e nunca por cima de outro rótulo ou de
+não manda quadros (captura, movimento reduzido). Os limites do desenho: no contexto esmaecido, o ícone, o nome e o
+taint só aparecem com zoom de 45% ou mais. Os nós em cheio nunca ficam menores que 75% na tela. Os rótulos das arestas só aparecem com 60% ou mais, e nunca por cima de outro rótulo ou de
 um nó. Só o que está na tela é desenhado.
 
 ## Esquecer

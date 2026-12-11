@@ -75,9 +75,13 @@ struct EdgeFilter {
 impl EdgeFilter {
     fn of(q: &NeighborQuery) -> Self {
         let mut states: Vec<&'static str> = q.states.iter().map(|s| s.as_str()).collect();
+        states.sort_unstable();
         states.dedup();
+        let mut predicates = q.predicates.clone();
+        predicates.sort_unstable();
+        predicates.dedup();
         Self {
-            predicates: q.predicates.clone(),
+            predicates,
             states,
             min_confidence: q.min_confidence.filter(|c| c.is_finite()),
         }

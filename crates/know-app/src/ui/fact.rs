@@ -205,7 +205,11 @@ impl FactPage {
                             let belief = p.graph_for.borrow().clone().unwrap_or_default();
                             g.set_why(hood, &belief, &p.steps.borrow());
                         }
-                        (Some(id), Ok(hood)) => g.merge(hood, &id),
+                        (Some(id), Ok(hood)) => {
+                            if let Some(said) = g.merge(hood, &id) {
+                                p.ctx.toast(&said, Tone::Info);
+                            }
+                        }
                         // a refused expansion keeps the graph on screen: the refusal is a toast
                         (Some(_), Err(e)) => p.ctx.toast(&explore::error_text(&e), Tone::Error),
                         (None, Err(e)) if super::graph::nothing_found(&e) => g.clear(
