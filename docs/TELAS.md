@@ -503,8 +503,9 @@ código, saiu daqui):
   - "Fonte" e "Registro" falam das notas e trechos dos resultados, e os nós do grafo não têm nem uma nem outro, então
     não mudam o grafo.
 - O teclado: as setas levam ao nó mais perto na direção da seta, dentro de 45° dela (fora disso, só quando não há
-  nenhum nó nesse cone). Espaço ou duplo clique expandem o nó, e quando nada novo aparece (os vizinhos já estão na
-  tela, ou os filtros escondem os novos) um aviso diz isso. A lista de vizinhos tem uma linha por vizinho, com as
+  nenhum nó nesse cone). Espaço ou duplo clique expandem o nó. Os vizinhos de um vizinho que já vieram como contexto
+  esmaecido passam a aparecer em cheio, e isso conta como novidade. Um aviso só aparece quando nada muda na tela (os
+  vizinhos já estavam em cheio) ou quando os filtros escondem tudo o que veio. A lista de vizinhos tem uma linha por vizinho, com as
   ligações juntas ("→ liga a, ← responsável"). Arrastar um nó enquanto o layout roda segura o nó ali, e o resto se
   acomoda em volta.
 - As palavras das arestas: as do "Por quê" (o número do passo) aparecem sempre, por cima dos nós, sobre a aresta ou

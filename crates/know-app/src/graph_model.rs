@@ -477,6 +477,14 @@ impl Graph {
                 .any(|&e| self.expanded.contains(&self.other(e, i)))
     }
 
+    /// The ids of the nodes shown in full.
+    pub fn near_ids(&self) -> HashSet<&str> {
+        (0..self.nodes.len())
+            .filter(|&i| self.is_near(i))
+            .map(|i| self.nodes[i].id.as_str())
+            .collect()
+    }
+
     /// How many nodes show in full (the design's "8" of "8 de 1 284 nós").
     pub fn near_count(&self) -> usize {
         (0..self.nodes.len()).filter(|&i| self.is_near(i)).count()
@@ -789,6 +797,33 @@ pub fn hit(pos: &[P], sizes: &[P], p: P, on_top: Option<usize>) -> Option<usize>
     (0..pos.len())
         .rev()
         .find(|&i| Rect::around(pos[i], sizes[i]).contains(p))
+}
+
+/// What an expansion changed on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Brought {
+    /// New nodes or edges, or nodes of the context now shown in full.
+    Something,
+    /// The walk brought something, but the filters hide all of it.
+    Hidden,
+    /// Nothing: the neighbours were already on screen, in full.
+    Nothing,
+}
+
+/// What an expansion changed: `before` and `after` are the graph shown (after the filters), `grew` whether the
+/// whole graph got nodes or edges. A neighbour's neighbours often came with the first walk as faded context, so
+/// the same nodes now shown in full are news too.
+pub fn brought(before: &Graph, after: &Graph, grew: bool) -> Brought {
+    if before.nodes.len() != after.nodes.len()
+        || before.edges.len() != after.edges.len()
+        || before.near_ids() != after.near_ids()
+    {
+        Brought::Something
+    } else if grew {
+        Brought::Hidden
+    } else {
+        Brought::Nothing
+    }
 }
 
 /// The radius of the minimap's dots for `n` nodes over `area` (the part of the minimap the graph takes): 2 px for a
@@ -1490,6 +1525,38 @@ mod tests {
                 edge("x4", "b", "e"),
             ],
         ))
+    }
+
+    #[test]
+    fn an_expansion_that_lights_up_the_context_is_news_and_a_repeat_is_not() {
+        // b's neighbour e came with the first walk, faded: expanding b brings no node, but e now shows in full
+        let before = star();
+        let mut after = star();
+        let b = after.index("b").unwrap();
+        let around_b = || {
+            hood(
+                &["b"],
+                vec![
+                    node("b", 0, "pessoa"),
+                    node("a", 1, "projeto"),
+                    node("e", 1, "conceito"),
+                ],
+                vec![edge("x1", "a", "b"), edge("x4", "b", "e")],
+            )
+        };
+        after.merge(around_b(), b);
+        assert_eq!(after.nodes.len(), before.nodes.len());
+        assert!(!before.is_near(before.index("e").unwrap()));
+        assert_eq!(brought(&before, &after, false), Brought::Something);
+        // the same expansion again: nothing changes
+        let mut once = star();
+        once.merge(around_b(), b);
+        let mut again = star();
+        again.merge(around_b(), b);
+        again.merge(around_b(), b);
+        assert_eq!(brought(&once, &again, false), Brought::Nothing);
+        // something came, but the filters hide it
+        assert_eq!(brought(&once, &again, true), Brought::Hidden);
     }
 
     #[test]

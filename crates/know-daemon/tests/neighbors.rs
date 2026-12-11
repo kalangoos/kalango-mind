@@ -179,6 +179,57 @@ fn the_edges_between_two_nodes_of_the_last_hop_are_there() {
 }
 
 #[test]
+fn a_layer_cut_by_the_exploration_cap_still_brings_the_edges_inside_it() {
+    // a hub with one neighbour more than the cap leaves room for: the layer is cut, and the edge between two
+    // neighbours that stayed is still read (the cut used to end the walk before the last pass)
+    let mut f = Fx::new();
+    let n = know_store::graph::EXPLORE_CAP;
+    let ent = |name: String| NewEntity {
+        kind: "pessoa".into(),
+        name,
+        aliases: vec![],
+        scope: Scope::Personal,
+        sensitivity: Sensitivity::Common,
+        taint: Taint::NONE,
+        prov_rank: 1,
+    };
+    let link = |from: &str, to: &str| NewAssertion {
+        subject_id: from.into(),
+        predicate: Predicate::WorksOn,
+        label: None,
+        object: Object::Entity(to.into()),
+        text: format!("{from} → {to}"),
+        status: Unconfirmed::Fact,
+        kind: AssertionKind::Fact,
+        validity: Validity::recorded_now(),
+        scope: Scope::Personal,
+        sensitivity: Sensitivity::Common,
+        taint: Taint::NONE,
+    };
+    f.st.tx(|tx| {
+        tx.upsert_entity("ent-hub", &ent("Hub".into()))?;
+        for i in 0..n {
+            let id = format!("ent-{i:05}");
+            tx.upsert_entity(&id, &ent(format!("N{i:05}")))?;
+            tx.insert_assertion(&link("ent-hub", &id), &[], &[])?;
+        }
+        tx.insert_assertion(&link("ent-00000", "ent-00001"), &[], &[])?;
+        Ok(())
+    })
+    .unwrap();
+    let p = f.person();
+    let page = f.walk("ent-hub", &q(1, 50), &p);
+    assert!(page.total_capped, "the cap was reached");
+    assert_eq!(page.nodes[1].id, "ent-00000");
+    assert!(
+        page.edges
+            .iter()
+            .any(|e| e.from == "ent-00000" && e.to == "ent-00001"),
+        "the edge inside the cut layer is missing"
+    );
+}
+
+#[test]
 fn pages_add_up_to_the_whole_neighbourhood_and_no_edge_comes_twice() {
     let mut f = Fx::new();
     f.person_ent("ent-hub", "Hub");

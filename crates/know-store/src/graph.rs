@@ -419,12 +419,14 @@ impl Store {
         let only = EdgeFilter::of(q);
         let mut edges: Vec<GraphEdge> = Vec::new();
         let mut frontier: Vec<String> = page.start.clone();
+        // the exploration cap cut a layer: no farther layer, but the edges among the nodes kept are still read
+        let mut full = false;
         for hop in 1..=hops + 1 {
             if frontier.is_empty() || scan.capped {
                 break;
             }
             let found = self.graph_edges(&frontier, &v, &only, &mut scan)?;
-            if hop > hops {
+            if hop > hops || full {
                 // the last layer: only the edges between nodes already found (the induced subgraph)
                 edges.extend(
                     found
@@ -480,7 +482,7 @@ impl Store {
             });
             let room = EXPLORE_CAP.saturating_sub(nodes.len());
             if layer.len() > room {
-                scan.capped = true;
+                full = true;
                 layer.truncate(room);
             }
             frontier.clear();
@@ -523,7 +525,7 @@ impl Store {
         }
 
         page.total = nodes.len();
-        page.total_capped = scan.capped;
+        page.total_capped = scan.capped || full;
         let end = (offset + limit).min(nodes.len());
         if offset < end {
             // the edges of this page: inside the prefix up to the page's end, touching the page

@@ -2153,19 +2153,33 @@ impl Canvas {
         self.tick();
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
+            let mut ended = false;
             while let Ok((pos, last, steps)) = rx.recv().await {
                 let Some(me) = weak.upgrade() else { break };
                 if me.imp().layout_gen.load(Ordering::SeqCst) != generation {
+                    // a newer layout owns the frames now
+                    ended = true;
                     break;
                 }
                 me.apply(pos, last);
                 if last {
+                    ended = true;
                     let mut st = me.imp().stats.borrow_mut();
                     st.layout_ms = started.elapsed().as_secs_f64() * 1000.0;
                     st.layout_steps = steps;
                     drop(st);
                     me.layout_ended();
                     break;
+                }
+            }
+            // the layout's thread ended without its last frame (it died): the canvas stops waiting for it, or the
+            // tick would draw at 60 frames a second for ever
+            if !ended {
+                if let Some(me) = weak.upgrade() {
+                    if me.imp().layout_gen.load(Ordering::SeqCst) == generation {
+                        me.imp().scene.borrow_mut().layout_running = false;
+                        me.queue_draw();
+                    }
                 }
             }
         });
@@ -2892,7 +2906,7 @@ impl GraphView {
             let i = self.full.borrow().index(around)?;
             let count = |g: &Graph| (g.nodes.len(), g.edges.len());
             let name = self.full.borrow().nodes[i].name.clone();
-            let before = (count(&self.full.borrow()), count(&sc.graph));
+            let whole = count(&self.full.borrow());
             let kept: HashMap<String, P> = sc
                 .graph
                 .nodes
@@ -2903,20 +2917,18 @@ impl GraphView {
             let hold: HashSet<usize> = (0..sc.graph.nodes.len()).collect();
             self.full.borrow_mut().merge(hood, i);
             // the filtered graph keeps its order: the page only appends to it, so the old nodes keep their words
-            sc.graph = self.shown();
-            let after = (count(&self.full.borrow()), count(&sc.graph));
-            let said = if after.1 != before.1 {
-                None
-            } else if after.0 != before.0 {
-                Some(trf(
+            let before = std::mem::replace(&mut sc.graph, self.shown());
+            let grew = count(&self.full.borrow()) != whole;
+            let said = match gm::brought(&before, &sc.graph, grew) {
+                gm::Brought::Something => None,
+                gm::Brought::Hidden => Some(trf(
                     "The filters hide what is new around {name}.",
                     &[("name", name)],
-                ))
-            } else {
-                Some(trf(
+                )),
+                gm::Brought::Nothing => Some(trf(
                     "Nothing new around {name}: its neighbours are already on screen.",
                     &[("name", name)],
-                ))
+                )),
             };
             (kept, hold, said)
         };
