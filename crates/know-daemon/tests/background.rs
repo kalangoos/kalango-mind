@@ -251,17 +251,23 @@ fn a_scope_that_cannot_be_made_falls_back_to_a_plain_child_process() {
 #[test]
 fn a_job_the_system_ends_is_reported_and_never_run_again() {
     let e = Env::new();
-    // the scope's memory limit, played by the test: the job is ended (SIGKILL) after it started
-    e.systemd_run(
-        "while [ \"$1\" != -- ]; do shift; done; shift\n(sleep 1; kill -9 $$) >/dev/null 2>&1 &\nexec \"$@\"",
-    );
+    // the scope's memory limit, played by the test: the job is ended (SIGKILL) once it said it started (its line in
+    // the service's log, with its pid: the job is this script's process), never before, however slow the machine
+    let log = e.d.path().join("knowd.log");
+    e.systemd_run(&format!(
+        "while [ \"$1\" != -- ]; do shift; done; shift\n\
+         (i=0; while ! grep -q \"(pid $$,\" '{}' && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; kill -9 $$) \
+         >/dev/null 2>&1 &\nexec \"$@\"",
+        log.display()
+    ));
     let d = e.daemon(true);
     let t = Instant::now();
-    let (o, pid) = e.heavy(8000);
+    let (o, pid) = e.heavy(60_000);
     assert!(!o.ok && pid.is_none(), "{o:?}");
     assert!(o.err.contains('9'), "the signal is said: {o:?}");
+    // (run again, the job would take its 60 s)
     assert!(
-        t.elapsed() < Duration::from_secs(7),
+        t.elapsed() < Duration::from_secs(45),
         "not run again: {:?}",
         t.elapsed()
     );
@@ -271,7 +277,8 @@ fn a_job_the_system_ends_is_reported_and_never_run_again() {
         !log.contains("plain child process") && !log.contains("processo filho comum"),
         "no second try: {log}"
     );
-    // the service goes on
+    // the service goes on (with a scope that no longer ends its jobs)
+    e.systemd_run("while [ \"$1\" != -- ]; do shift; done; shift\nexec \"$@\"");
     let (o, _) = e.heavy(10);
     assert!(o.ok, "{o:?}");
     stop(d);

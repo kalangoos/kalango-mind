@@ -320,9 +320,9 @@ fn private_dir(d: &Path) -> std::io::Result<()> {
         .create(d)?;
     let meta = std::fs::symlink_metadata(d)?;
     if !meta.is_dir() {
-        return Err(std::io::Error::other(format!(
-            "{} is not a folder",
-            d.display()
+        return Err(std::io::Error::other(crate::i18n::trf(
+            "{path} is not a folder",
+            &[("path", d.display().to_string())],
         )));
     }
     if meta.permissions().mode() & 0o777 != 0o700 {
@@ -351,7 +351,7 @@ fn move_old_log(old: &Path, new: &Path) {
         return;
     };
     if meta.is_file() && !new.exists() && new.parent().is_some_and(|d| private_dir(d).is_ok()) {
-        let moved = std::fs::rename(old, new).is_ok() || std::fs::copy(old, new).is_ok();
+        let moved = std::fs::rename(old, new).is_ok() || copy_keeping_time(old, new, &meta);
         if moved {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o600));
@@ -361,6 +361,21 @@ fn move_old_log(old: &Path, new: &Path) {
     if let Some(dir) = old.parent() {
         let _ = std::fs::remove_dir(dir);
     }
+}
+
+/// A copy (the two folders on different file systems) with the old log's time: a copy made now would count as the
+/// newest log ([`pick_log`]) over the journal of the engine that runs.
+fn copy_keeping_time(old: &Path, new: &Path, meta: &std::fs::Metadata) -> bool {
+    if std::fs::copy(old, new).is_err() {
+        return false;
+    }
+    if let Ok(t) = meta.modified() {
+        let _ = std::fs::File::options()
+            .append(true)
+            .open(new)
+            .and_then(|f| f.set_modified(t));
+    }
+    true
 }
 
 fn log_file(p: &Path) -> Option<std::fs::File> {
@@ -384,6 +399,9 @@ fn log_file(p: &Path) -> Option<std::fs::File> {
 pub const JOURNAL_UNITS: [&str; 2] = ["kalango-knowd.service", "kalango-conhecimento-*.scope"];
 /// How many lines of the journal "Ver o registro" shows (the newest).
 pub const JOURNAL_LINES: u32 = 2000;
+/// How long "Ver o registro" waits for each `journalctl` (a big journal on a slow disk) before it ends it: the
+/// window's other requests to the engine wait behind it.
+pub const JOURNAL_WAIT: Duration = Duration::from_secs(5);
 
 /// Where "Ver o registro" looks (docs/TELAS.md §5.4). The engine writes in one of two places: the file
 /// [`log_path`] when this window started it ([`start_with`]), the person's systemd journal when its socket did (the
@@ -450,23 +468,87 @@ fn journal_args(extra: &[&str]) -> Vec<String> {
     a
 }
 
-/// The time of the journal's newest entry of the engine's units (`journalctl -o json -n 1`); `Ok(None)` when it has
-/// none, an error when there is no journal to read (no `journalctl`, no permission, no journal at all).
-pub fn journal_newest(journalctl: &Path) -> Result<Option<std::time::SystemTime>, String> {
-    let out = Command::new(journalctl)
-        .args(journal_args(&["-n", "1", "-o", "json"]))
+/// Runs `journalctl` with `args`, ended after `wait`: what it wrote, or what went wrong (it could not run, it
+/// failed, saying why or with its exit status, or it did not finish in time).
+fn journalctl_output(
+    journalctl: &Path,
+    args: &[String],
+    wait: Duration,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut child = Command::new(journalctl)
+        .args(args)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("{}: {e}", journalctl.display()))?;
-    if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    // read while it runs (a full pipe would hold it); not waited for when it is ended
+    let reader = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let out = reader(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err = reader(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let end = std::time::Instant::now() + wait;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(crate::i18n::trf(
+                    "journalctl did not finish within {seconds} s",
+                    &[("seconds", wait.as_secs().to_string())],
+                ));
+            }
+        }
+    };
+    let (out, err) = (
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    );
+    if !status.success() {
+        let said = String::from_utf8_lossy(&err).trim().to_owned();
         return Err(if said.is_empty() {
-            out.status.to_string()
+            crate::i18n::trf(
+                "journalctl ended with {status}",
+                &[("status", status.to_string())],
+            )
         } else {
             said
         });
     }
-    Ok(newest_of_json(&String::from_utf8_lossy(&out.stdout)))
+    Ok(out)
+}
+
+/// The time of the journal's newest entry of the engine's units (`journalctl -o json -n 1`); `Ok(None)` when it has
+/// none, an error when there is no journal to read (no `journalctl`, no permission, no journal at all, or none
+/// within `wait`).
+pub fn journal_newest(
+    journalctl: &Path,
+    wait: Duration,
+) -> Result<Option<std::time::SystemTime>, String> {
+    let out = journalctl_output(journalctl, &journal_args(&["-n", "1", "-o", "json"]), wait)?;
+    Ok(newest_of_json(&String::from_utf8_lossy(&out)))
 }
 
 /// `__REALTIME_TIMESTAMP` (microseconds since the epoch) of the last JSON entry of `journalctl -o json`.
@@ -479,42 +561,63 @@ pub fn newest_of_json(text: &str) -> Option<std::time::SystemTime> {
     Some(std::time::UNIX_EPOCH + Duration::from_micros(us))
 }
 
+/// What "Ver o registro" opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogFound {
+    /// The log; `None`: there is none yet.
+    pub path: Option<PathBuf>,
+    /// The journal could not be read, so the file is opened, and it may not be the engine's newest log: why, to say
+    /// beside it.
+    pub journal_error: Option<String>,
+}
+
 /// The log to open for "Ver o registro": the file, or the journal's newest [`JOURNAL_LINES`] lines of the engine's
-/// units written to [`Logs::snapshot`] (with the command that read them on top). `Ok(None)`: there is no log yet;
-/// an error when there is no file and the journal cannot be read (not the same as a journal without the engine).
-pub fn log_to_show(l: &Logs) -> Result<Option<PathBuf>, String> {
+/// units written to [`Logs::snapshot`] (with the command that read them on top). An error when there is no file and
+/// the journal cannot be read (not the same as a journal without the engine, which is "no log yet"); with a file, a
+/// journal that cannot be read opens the file and says why ([`LogFound::journal_error`]).
+pub fn log_to_show(l: &Logs, wait: Duration) -> Result<LogFound, String> {
     let file = l
         .file
         .as_ref()
         .and_then(|p| Some((p.clone(), std::fs::metadata(p).ok()?.modified().ok()?)));
-    let journal = match journal_newest(&l.journalctl) {
+    let unreadable = |e: String| {
+        crate::i18n::trf(
+            "the system journal could not be read ({error})",
+            &[("error", e)],
+        )
+    };
+    let file_instead = |e: String| match &file {
+        Some((p, _)) => Ok(LogFound {
+            path: Some(p.clone()),
+            journal_error: Some(unreadable(e)),
+        }),
+        None => Err(unreadable(e)),
+    };
+    let journal = match journal_newest(&l.journalctl, wait) {
         Ok(j) => j,
-        Err(_) if file.is_some() => None,
-        Err(e) => {
-            return Err(crate::i18n::trf(
-                "the system journal could not be read ({error})",
-                &[("error", e)],
-            ))
-        }
+        Err(e) => return file_instead(e),
+    };
+    let found = |path: Option<PathBuf>| {
+        Ok(LogFound {
+            path,
+            journal_error: None,
+        })
     };
     match pick_log(file.as_ref().map(|f| f.1), journal) {
-        None => Ok(None),
-        Some(LogSource::File) => Ok(file.map(|f| f.0)),
+        None => found(None),
+        Some(LogSource::File) => found(file.map(|f| f.0)),
         Some(LogSource::Journal) => {
             let Some(snapshot) = l.snapshot.as_deref() else {
-                return Ok(None);
+                return found(None);
             };
             let lines = JOURNAL_LINES.to_string();
             let args = journal_args(&["-n", &lines, "-o", "short-iso"]);
-            let out = Command::new(&l.journalctl)
-                .args(&args)
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()
-                .map_err(|e| e.to_string())?;
-            write_private(snapshot, &journal_text(&args, &out.stdout))
-                .map_err(|e| e.to_string())?;
-            Ok(Some(snapshot.to_owned()))
+            let out = match journalctl_output(&l.journalctl, &args, wait) {
+                Ok(out) => out,
+                Err(e) => return file_instead(e),
+            };
+            write_private(snapshot, &journal_text(&args, &out)).map_err(|e| e.to_string())?;
+            found(Some(snapshot.to_owned()))
         }
     }
 }
@@ -733,18 +836,25 @@ mod tests {
     }
 
     /// Waits until a script just written can run: a process another test starts while the file is open for writing
-    /// keeps it busy (ETXTBSY) until that process runs its own program.
+    /// keeps it busy (ETXTBSY) until that process runs its own program. The probe is ended as soon as it runs (a
+    /// script that stays up would hold the test).
     fn runnable(p: &Path) {
         for _ in 0..250 {
             match Command::new(p)
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .status()
+                .spawn()
             {
                 Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
                     std::thread::sleep(Duration::from_millis(20))
                 }
-                _ => break,
+                Ok(mut probe) => {
+                    let _ = probe.kill();
+                    let _ = probe.wait();
+                    break;
+                }
+                Err(_) => break,
             }
         }
     }
@@ -795,6 +905,27 @@ mod tests {
         // nothing there: nothing happens
         move_old_log(&old, &new);
         assert!(new.exists());
+        // a copy (another file system) keeps the old log's time: it is not made the newest log
+        let earlier = std::time::UNIX_EPOCH + Duration::from_secs(5_000_000);
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "--- copiado\n").unwrap();
+        std::fs::File::options()
+            .append(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(earlier)
+            .unwrap();
+        let copy = d.path().join("data/kalango/mind/logs/copia.log");
+        assert!(copy_keeping_time(
+            &old,
+            &copy,
+            &std::fs::symlink_metadata(&old).unwrap()
+        ));
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "--- copiado\n");
+        assert_eq!(
+            std::fs::metadata(&copy).unwrap().modified().unwrap(),
+            earlier
+        );
     }
 
     /// A start of the window that fails (here an engine that finds the database taken and exits) leaves its lines in
@@ -832,8 +963,8 @@ mod tests {
             journalctl: fake_journalctl(d.path(), Some(1_000_000)),
         };
         assert_eq!(
-            log_to_show(&logs),
-            Ok(Some(
+            log_to_show(&logs, JOURNAL_WAIT),
+            shown(Some(
                 d.path().join("data/kalango/mind/logs/knowd-journal.log")
             ))
         );
@@ -856,6 +987,7 @@ mod tests {
             "#!/bin/sh\necho 'kalango-knowd: still opening the database' >&2\nexec sleep 6\n",
         )
         .unwrap();
+        runnable(launch.bin.as_ref().unwrap());
         assert_eq!(
             start_with(&launch),
             Err(tr("The engine did not answer within 4 s.").into())
@@ -869,6 +1001,24 @@ mod tests {
         );
     }
 
+    /// What [`log_to_show`] gives for `path` when the journal was read.
+    fn shown(path: Option<PathBuf>) -> Result<LogFound, String> {
+        Ok(LogFound {
+            path,
+            journal_error: None,
+        })
+    }
+
+    /// A `journalctl` of the test from a script body.
+    fn journalctl_doing(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        runnable(&p);
+        p
+    }
+
     #[test]
     fn see_the_log_opens_the_file_or_the_journal_whichever_is_newer() {
         use std::os::unix::fs::PermissionsExt;
@@ -880,29 +1030,55 @@ mod tests {
             snapshot: Some(snapshot.clone()),
             journalctl,
         };
+        let show = |j: PathBuf| log_to_show(&logs(j), JOURNAL_WAIT);
         // nothing yet: no file, a journal without the engine
         let empty = fake_journalctl(d.path(), None);
-        assert_eq!(log_to_show(&logs(empty)), Ok(None));
-        // a journal that cannot be read is said as such, not as "no log yet"
-        for bad in [d.path().join("nao-ha"), broken_journalctl(d.path())] {
-            let e = log_to_show(&logs(bad)).unwrap_err();
+        assert_eq!(show(empty), shown(None));
+        // a journal that cannot be read is said as such, not as "no log yet": no journalctl, one that fails saying
+        // why, one that fails saying nothing (its exit status), one that does not finish (ended after the wait)
+        let silent = journalctl_doing(d.path(), "journalctl-mudo", "exit 4");
+        let slow = journalctl_doing(d.path(), "journalctl-lento", "exec sleep 30");
+        for bad in [
+            d.path().join("nao-ha"),
+            broken_journalctl(d.path()),
+            silent.clone(),
+        ] {
+            let e = show(bad).unwrap_err();
             assert!(e.contains("journal") || e.contains("diário"), "{e}");
         }
-        assert!(log_to_show(&logs(broken_journalctl(d.path())))
+        assert!(show(broken_journalctl(d.path()))
             .unwrap_err()
             .contains("Permission denied"));
-        // the window started the engine: the file (also with a journal that cannot be read)
+        assert!(show(silent.clone()).unwrap_err().contains("exit status: 4"));
+        let t = std::time::Instant::now();
+        let e = log_to_show(&logs(slow.clone()), Duration::from_secs(1)).unwrap_err();
+        assert!(e.contains("1 s"), "{e}");
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        // the window started the engine: the file; with a journal that cannot be read, the file and why (the journal
+        // may hold a newer log)
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "--- motor ligado pela janela\n").unwrap();
-        assert_eq!(
-            log_to_show(&logs(broken_journalctl(d.path()))),
-            Ok(Some(file.clone()))
-        );
+        let r = show(broken_journalctl(d.path())).unwrap();
+        assert_eq!(r.path, Some(file.clone()));
+        assert!(r.journal_error.unwrap().contains("Permission denied"));
+        let r = log_to_show(&logs(slow), Duration::from_secs(1)).unwrap();
+        assert_eq!(r.path, Some(file.clone()));
+        assert!(r.journal_error.unwrap().contains("1 s"));
         let older = fake_journalctl(d.path(), Some(1_000_000));
-        assert_eq!(log_to_show(&logs(older)), Ok(Some(file.clone())));
+        assert_eq!(show(older), shown(Some(file.clone())));
+        // the journal is newer but its lines cannot be read: the file, and why (not a snapshot with only its header)
+        let half = journalctl_doing(
+            d.path(),
+            "journalctl-pela-metade",
+            "case \"$*\" in *json*) printf '{\"__REALTIME_TIMESTAMP\":\"4000000000000000\"}\\n';; *) exit 4;; esac",
+        );
+        let r = show(half).unwrap();
+        assert_eq!(r.path, Some(file.clone()));
+        assert!(r.journal_error.unwrap().contains("exit status: 4"));
+        assert!(!snapshot.exists());
         // the socket started it later: the journal's lines of the engine's units, in a file only the person reads
         let newer = fake_journalctl(d.path(), Some(4_000_000_000_000_000));
-        assert_eq!(log_to_show(&logs(newer)), Ok(Some(snapshot.clone())));
+        assert_eq!(show(newer), shown(Some(snapshot.clone())));
         let text = std::fs::read_to_string(&snapshot).unwrap();
         assert!(
             text.starts_with("# journalctl --user --no-pager --quiet -u kalango-knowd.service -u kalango-conhecimento-*.scope -n 2000 -o short-iso\n"),

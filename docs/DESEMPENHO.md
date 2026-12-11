@@ -417,11 +417,9 @@ build de release, com o serviço em pastas próprias e sem escopo (sem o systemd
 
 Um trabalho custa cerca de 1 ms a mais (criar o processo, abrir o banco e conferir a trava), e a memória do trabalho
 pesado sai junto com o processo, em vez de ficar no serviço até ele sair. Com o escopo, o `systemd-run` soma o tempo
-de criar uma unidade transitória (não medido à parte aqui). Numa VM do KalangoOS, com o escopo e uma versão anterior
-deste trabalho (o commit `67b1818`, com o mesmo processo e o mesmo escopo), a mesma importação de 6000 notas levou
-9,8 s do pedido à resposta (a VM é mais lenta que a máquina da tabela) e ficou com um pico de 63 MB no escopo (teto de
-512 MB). A sincronização de um cofre vigiado roda uma vez por lote de mudanças (o vigia espera
-1,5 s sem mudanças), não por arquivo; cada trabalho deixa duas linhas do serviço no diário (começou e terminou), mais
+de criar uma unidade transitória (não medido à parte aqui; a medida com o escopo, numa VM do KalangoOS, fica no
+pull request do KalangoOS que levar este código). A sincronização de um cofre vigiado roda uma vez por lote de
+mudanças (o vigia espera 1,5 s sem mudanças), não por arquivo; cada trabalho deixa duas linhas do serviço no diário (começou e terminou), mais
 as do systemd sobre o escopo.
 
 ## RAM

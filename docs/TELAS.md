@@ -211,7 +211,9 @@ leem esse estado e mostram a faixa do design; nenhuma tela inventa o seu.
   arquivo, ou as últimas 2000 linhas do diário (`journalctl --user -u kalango-knowd.service -u
   'kalango-conhecimento-*.scope'`, o serviço e o trabalho de fundo) gravadas em `knowd-journal.log` ao lado (0600). Sem
   nenhum dos dois (um diário sem nada do motor também conta assim), o aviso diz que ainda não há registro do motor na
-  conta; um diário que não se lê (sem o `journalctl`, ou ele saindo com erro) é dito como tal. Um "Ligar o motor" que
+  conta; um diário que não se lê (sem o `journalctl`, ele saindo com erro ou sem terminar em 5 s) é dito como tal, e,
+  havendo o arquivo, o botão abre o arquivo e diz ao lado que o diário, que pode ser mais novo, não se leu. Um clique
+  enquanto o registro é lido não pede outro. Um "Ligar o motor" que
   falha deixa as linhas dele no arquivo, mas não a hora: o diário do motor que roda continua sendo o mais recente. O
   registro da versão anterior (`$XDG_STATE_HOME/kalango/mind-app/knowd.log`) passa para a pasta nova. O botão é a ação
   do app `show-log`; "JSON" + "Exportar…" também é uma ação, `export-json` (os testes da ISO do KalangoOS as chamam pelo

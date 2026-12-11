@@ -93,7 +93,7 @@ pub enum Resp {
     },
     EngineStarted(Result<(), String>),
     /// The log to open; `None`: there is none yet.
-    Log(Result<Option<std::path::PathBuf>, String>),
+    Log(Result<crate::daemon::LogFound, String>),
     Scan(Scan),
     /// The first use's steps ran; the vault import's report when one of them was an import.
     Applied(Result<Option<crate::service::SyncReport>, String>),
@@ -193,7 +193,10 @@ fn handle(r: Req) -> Resp {
             result: probe(),
         },
         Req::StartEngine => Resp::EngineStarted(daemon::start()),
-        Req::Log => Resp::Log(daemon::log_to_show(&daemon::Logs::from_env())),
+        Req::Log => Resp::Log(daemon::log_to_show(
+            &daemon::Logs::from_env(),
+            daemon::JOURNAL_WAIT,
+        )),
         Req::Scan => {
             let home = std::env::var_os("HOME")
                 .map(std::path::PathBuf::from)

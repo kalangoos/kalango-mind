@@ -989,6 +989,8 @@ impl Forget {
             );
             return;
         }
+        // the request was for JSON: a format picked meanwhile does not change it
+        self.format_json.set_active(true);
         self.begin_export();
     }
 

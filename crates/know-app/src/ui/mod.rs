@@ -257,6 +257,8 @@ struct Shell {
     banner: EngineBannerUi,
     /// Where the last "Ligar o motor" stands (the banner says it until the engine answers).
     start: RefCell<StartAttempt>,
+    /// A "Ver o registro" is being read (up to two `journalctl` runs): another click meanwhile is not queued.
+    log_pending: Cell<bool>,
     toast_box: gtk::Box,
     toast_label: gtk::Label,
     toast_serial: Cell<u64>,
@@ -714,6 +716,7 @@ pub fn build(
         extra,
         banner,
         start: RefCell::new(StartAttempt::Idle),
+        log_pending: Cell::new(false),
         toast_box,
         toast_label,
         over: over.clone(),
@@ -734,7 +737,9 @@ pub fn build(
         let show_log = gtk::gio::SimpleAction::new("show-log", None);
         show_log.connect_activate(move |_, _| {
             if let Some(s) = s.upgrade() {
-                s.ctx.worker.send(Req::Log);
+                if !s.log_pending.replace(true) {
+                    s.ctx.worker.send(Req::Log);
+                }
             }
         });
         app.add_action(&show_log);
@@ -1303,18 +1308,32 @@ impl Shell {
     }
 
     /// The engine's log, opened in the person's editor (`crate::daemon::log_to_show`: the file this window's engine
-    /// writes, or the journal when the socket started it); said plainly when there is none or it cannot be read.
-    fn open_log(&self, found: Result<Option<std::path::PathBuf>, String>) {
+    /// writes, or the journal when the socket started it); said plainly when there is none or it cannot be read, and
+    /// beside the file when the journal, which may be newer, could not be read.
+    fn open_log(&self, found: Result<crate::daemon::LogFound, String>) {
+        self.log_pending.set(false);
         match found {
-            Ok(Some(path)) => {
+            Ok(crate::daemon::LogFound {
+                path: Some(path),
+                journal_error,
+            }) => {
                 let file = gtk::gio::File::for_path(path);
                 gtk::FileLauncher::new(Some(&file)).launch(
                     Some(&self.ctx.window),
                     gtk::gio::Cancellable::NONE,
                     |_| {},
                 );
+                if let Some(e) = journal_error {
+                    self.ctx.toast(
+                        &crate::i18n::trf(
+                            "Opened the window's own log, which may not be the newest: {error}",
+                            &[("error", e)],
+                        ),
+                        Tone::Error,
+                    );
+                }
             }
-            Ok(None) => self.ctx.toast(
+            Ok(crate::daemon::LogFound { path: None, .. }) => self.ctx.toast(
                 tr("There is no log of the engine on this account yet."),
                 Tone::Info,
             ),
