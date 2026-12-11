@@ -749,7 +749,8 @@ e só quem o lê confirma; o serviço confere contra o hash que guardou, não co
 a caixa de areia do `kalangod`. O patch foi **mesclado no `main` do KalangoOS em 27/11**:
 https://github.com/kalangoos/kalangoos/pull/70 (mescla `0ab9a2b`) e https://github.com/kalangoos/kalangoos/pull/71 (mescla
 `e482483`, testes sem host da lista protegida no Landlock e o conector com `/run` cortado); a lista é `MIND_PROTECTED` em
-`crates/kalangod/src/policy.rs`. Ainda não está numa versão publicada (a 0.1.2 é de 26/11) e falta a prova na VM (abaixo).
+`crates/kalangod/src/policy.rs`. A prova na VM foi **feita** pelo https://github.com/kalangoos/kalangoos/pull/77 (mescla
+`b8b1de1`, 11/12; abaixo).
 
 ### Fechado (por teste que executa a tentativa, com controle de que o acesso existia)
 
@@ -773,5 +774,11 @@ https://github.com/kalangoos/kalangoos/pull/70 (mescla `0ab9a2b`) e https://gith
 - Janela de até 1 s entre a pasta nascer e a guarda eBPF conhecê-la (Landlock e ferramentas de arquivo valem pelo lugar).
 - Com a guarda eBPF desligada, os nomes na pasta (ids de revisão, não códigos) ainda se listam por comando.
 - `/etc` segue concedido inteiro para leitura; os binários `kalango-knowd` e `kalango-mind` não estão na lista protegida.
-- **Falta a prova na VM** (o patch foi testado só com Landlock e seccomp reais e a pasta movida por `KALANGOD_RUNTIME_BASE`):
-  eBPF com `/run/user/UID/kalango/mind-confirm` de verdade e o Mind real criando o token; a sessão da pessoa lendo o token.
+- **A prova na VM está feita** (#77 do KalangoOS, `b8b1de1`): kernel 7.3.4-kalango com eBPF LSM, o
+  `/run/user/UID/kalango/mind-confirm` de verdade e o Mind real criando o código. Das 70 conferências, 35 são do Mind:
+  o serviço só sobe pelo soquete; pelo `kalangod`, `arquivos.ler` e `tarefas.executar` não leem o código, a linha de
+  comando não abre o banco nem alcança o serviço, e um comando não grava nas pastas do banco e do código nem sai pelo
+  systemd da pessoa; na fatia dos agentes um processo não abre o código nem o banco e o serviço o recusa; o item segue
+  pendente até a pessoa confirmar com o código. A guarda eBPF não é uma fronteira: uma abertura recusada que criaria um
+  arquivo deixa o arquivo vazio na pasta (quem fecha é o Landlock e o seccomp). `docs/ISO-CONTEUDO.md` do KalangoOS,
+  seções 6.2 e 6.3.
