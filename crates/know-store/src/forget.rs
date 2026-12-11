@@ -209,6 +209,11 @@ fn walk(
                 for u in ids(conn, "SELECT id FROM units WHERE document_id = ?1", d)? {
                     add(NodeRef::Unit(u.parse().unwrap_or_default()), removed, queue);
                 }
+                // its excerpts held in the quarantine, each with its tombstone (the foreign key would take them with no
+                // trace: the same page clipped again, or an agent's order in their words, would be held again)
+                for q in ids(conn, "SELECT id FROM quarantine WHERE document_id = ?1", d)? {
+                    add(NodeRef::Quarantine(q), removed, queue);
+                }
             }
             NodeRef::Entity(e) => {
                 for a in ids(
@@ -519,13 +524,83 @@ fn strip_claim_lines(conn: &Connection, assertions: &HashSet<String>) -> Result<
             .filter(|l| !ends.iter().any(|e| l.trim_end().ends_with(e.as_str())))
             .collect();
         if kept.len() != text.len() {
+            // (and its check line for what is left: the old one hashed the body with the forgotten line in it)
             conn.execute(
                 "UPDATE vault_writes SET base_blob = ?3 WHERE vault_id = ?1 AND path = ?2",
-                params![vault, path, zstd::encode_all(kept.as_bytes(), 3)?],
+                params![
+                    vault,
+                    path,
+                    zstd::encode_all(rehashed(&kept).as_bytes(), 3)?
+                ],
             )?;
         }
     }
     Ok(())
+}
+
+/// A note's frontmatter (with its closing line) and its body; no frontmatter: empty and the whole text.
+fn split_frontmatter(text: &str) -> (&str, &str) {
+    let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    let t = &text[bom..];
+    if !t.starts_with("---\n") {
+        return ("", text);
+    }
+    match t[3..].find("\n---\n") {
+        Some(i) => text.split_at(bom + 3 + i + 5),
+        None => ("", text),
+    }
+}
+
+/// `text` with its check line (`kalango-hash`) for its own body, as the engine computes it: a base cut after it was
+/// written never keeps the hash of a body that held what was cut.
+pub(crate) fn rehashed(text: &str) -> String {
+    let (fm, body) = split_frontmatter(text);
+    let key = format!("{}:", crate::GENERATED_HASH);
+    if !fm.lines().any(|l| l.starts_with(&key)) {
+        return text.to_owned();
+    }
+    let h = know_core::sha256_hex(body.as_bytes());
+    let mut out = String::with_capacity(text.len());
+    for line in fm.split_inclusive('\n') {
+        if line.starts_with(&key) {
+            out.push_str(&format!("{} {h}\n", key));
+        } else {
+            out.push_str(line);
+        }
+    }
+    out.push_str(body);
+    out
+}
+
+/// What the engine itself wrote, out of a merge base an earlier version kept as the merged file (her lines in it): the
+/// frontmatter, the title, the confirmation callout and the claim lines (`- … ^c-xxxxxx`), as the engine lays them out,
+/// with the check line for that body. Her lines, taken as the engine's, would be overwritten by the next export and
+/// deleted with the file when she forgets the entity; and their check line is a plain hash of a body with her text.
+pub(crate) fn engine_text_of(text: &str) -> String {
+    let (fm, body) = split_frontmatter(text);
+    let mut lines = body.lines().map(|l| l.trim_end_matches('\r'));
+    let title = lines.next().filter(|l| l.starts_with("# "));
+    let mut callout = None;
+    let mut claims = Vec::new();
+    for l in lines {
+        if callout.is_none() && l.starts_with("> [!kalango-confirmado]") {
+            callout = Some(l);
+        } else if l.starts_with("- ") && claim_of_line(l).is_some() {
+            claims.push(l);
+        }
+    }
+    let mut out = fm.to_owned();
+    for (part, gap) in [(title, "\n\n"), (callout, "\n\n")] {
+        if let Some(p) = part {
+            out.push_str(p);
+            out.push_str(gap);
+        }
+    }
+    for c in claims {
+        out.push_str(c);
+        out.push('\n');
+    }
+    rehashed(&out)
 }
 
 /// Deletes the links, the inline tags and the block the parse of a note found in a paragraph (`start..end` of
@@ -610,7 +685,11 @@ fn strip_paragraphs(conn: &Connection, paragraphs: &[String]) -> Result<()> {
         if kept != text {
             conn.execute(
                 "UPDATE vault_writes SET base_blob = ?3 WHERE vault_id = ?1 AND path = ?2",
-                params![vault, path, zstd::encode_all(kept.as_bytes(), 3)?],
+                params![
+                    vault,
+                    path,
+                    zstd::encode_all(rehashed(&kept).as_bytes(), 3)?
+                ],
             )?;
         }
     }
@@ -737,6 +816,16 @@ pub fn cascade(
                             params![tombstone_key(conn, "unit", &know_core::norm(&body))?, now],
                         )?;
                     }
+                }
+            }
+            // every excerpt held in the quarantine that goes (a forgotten note's): the same page clipped again, or an
+            // agent's order in its words, is not held again
+            if let NodeRef::Quarantine(_) = n {
+                if let Some((k, v)) = tombstone_for(conn, n)? {
+                    rep.tombstones += conn.execute(
+                        "INSERT OR IGNORE INTO tombstones(key_sha256, kind, created_ns) VALUES (?1, ?2, ?3)",
+                        params![tombstone_key(conn, &k, &v)?, k, now],
+                    )?;
                 }
             }
         }

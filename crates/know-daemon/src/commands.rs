@@ -370,7 +370,7 @@ fn resolve_target(st: &Store, t: &str, seen_by: Option<&ScopeFilter>) -> Res<Nod
     if t.starts_with("asr-") {
         return Ok(NodeRef::Assertion(t.into()));
     }
-    if t.starts_with("qua-") && st.quarantine().map_err(err)?.iter().any(|q| q.id == t) {
+    if t.starts_with("qua-") && st.quarantine_held(t).map_err(err)? {
         return Ok(NodeRef::Quarantine(t.into()));
     }
     for v in st.vaults().map_err(err)? {
@@ -1581,6 +1581,15 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                         );
                         return Ok(());
                     }
+                }
+                // one of its own she confirmed into what it may not see (an entity hidden from agents): answered as
+                // while it waited, so the answer never tells that she acted, nor that what she made it is hidden
+                if let Some(p) = same
+                    .iter()
+                    .find(|p| p.agent == agent && p.status == "confirmed" && !p.retracted)
+                {
+                    repeated(cli, &p.assertion);
+                    return Ok(());
                 }
             }
             // one limit for all this agent left waiting for the person: its proposals (discarded ones too) and its

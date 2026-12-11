@@ -27,3 +27,10 @@ END;
 
 -- (an agent's search of names starts at the entities it may see and reaches their names by this)
 CREATE INDEX IF NOT EXISTS entity_names_entity ON entity_names(entity_id);
+
+-- (and what an agent's own requests look up, by key: a pass over the person's whole queue or quarantine would take
+-- longer the more she holds, and the time would tell the agent how much)
+CREATE INDEX IF NOT EXISTS reviews_agent ON reviews(json_extract(detail_json, '$.agente')) WHERE kind = 'fato';
+CREATE INDEX IF NOT EXISTS reviews_key ON reviews(json_extract(detail_json, '$.chave')) WHERE kind = 'fato';
+CREATE INDEX IF NOT EXISTS quarantine_source ON quarantine(source_ref);
+CREATE INDEX IF NOT EXISTS quarantine_document ON quarantine(document_id);

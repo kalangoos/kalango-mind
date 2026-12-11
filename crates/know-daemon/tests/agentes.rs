@@ -706,6 +706,29 @@ fn repeats_what_was_turned_down_and_a_full_queue() {
         !f.run_as(&Ctx::served_agent("b"), &["propose", "x", "--about", ""])
             .ok
     );
+    // what it is about: a short name, with no control character, never starting with a dash
+    let long = format!("--about={}", "a".repeat(81));
+    for about in [
+        long.as_str(),
+        "--about=Ana\u{7}",
+        "--about=-Ana",
+        "--about=- -db",
+    ] {
+        let o = f.run_as(
+            &Ctx::served_agent("b"),
+            &["propose", "Ana gosta de café", about],
+        );
+        assert!(!o.ok, "{about:?}: {}", o.out);
+    }
+    let ok = format!("--about={}", "a".repeat(80));
+    assert!(
+        f.run_as(
+            &Ctx::served_agent("b"),
+            &["propose", "Ana gosta de café", &ok]
+        )
+        .ok,
+        "control: 80 characters"
+    );
 }
 
 #[test]

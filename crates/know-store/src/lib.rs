@@ -531,6 +531,16 @@ impl Store {
         Ok(r)
     }
 
+    /// Whether `id` is held in the quarantine (by its key: never a pass over the whole table, whose time would tell
+    /// its size to the agent that asks).
+    pub fn quarantine_held(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT 1 FROM quarantine WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
     pub fn quarantine(&self) -> Result<Vec<QuarantineRow>> {
         let mut st = self.conn.prepare(
             "SELECT id, source_ref, reason, excerpt FROM quarantine ORDER BY created_ns, id",
@@ -890,9 +900,11 @@ fn key_file_hashes(conn: &Connection) -> Result<()> {
 }
 
 /// What the earlier versions kept, and this one cleans, taken out once (`meta.earlier_versions_swept`):
-/// - a merge base kept what the engine wrote raw, a secret she typed into a mirror included, and its plain hash; and
-///   the lines of facts forgotten since (each line's id leaves a key, as a forget now does: the next merge takes the
-///   line out of the file too);
+/// - a merge base kept what the engine wrote raw, after a merge the merged file (her lines and a secret she typed in
+///   it, its check line a plain hash of that body), with its plain hash as "what was written"; and the lines of facts
+///   forgotten since (each line's id leaves a key, as a forget now does: the next merge takes the line out of the file
+///   too). Each base is now the engine's own text (`forget::engine_text_of`), keyed: taken as the engine's, her lines
+///   would be overwritten by the next export and deleted with the file when she forgets the entity;
 /// - a fusion proposal or a person-edit request kept the line of a fact no longer there;
 /// - a link fact's evidence kept the quote of a paragraph forgotten with `forget unit:N` (an earlier forget did not
 ///   follow quotes): a quote of a forgotten text goes, and so does a clipped quote no excerpt has any more;
@@ -997,11 +1009,11 @@ fn sweep_earlier_versions(conn: &Connection) -> Result<()> {
             )?;
         }
     }
-    let bases: Vec<(i64, String, String, Vec<u8>)> = conn
-        .prepare("SELECT vault_id, path, base_sha256, base_blob FROM vault_writes")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+    let bases: Vec<(i64, String, Vec<u8>)> = conn
+        .prepare("SELECT vault_id, path, base_blob FROM vault_writes")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<std::result::Result<_, _>>()?;
-    for (vault, path, sha, blob) in bases {
+    for (vault, path, blob) in bases {
         let text = zstd::decode_all(&blob[..])
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default();
@@ -1019,9 +1031,17 @@ fn sweep_earlier_versions(conn: &Connection) -> Result<()> {
                 _ => kept.push_str(line),
             }
         }
+        // (the engine's own text: what an earlier version kept after a merge was the merged file, her lines in it, and
+        // what it wrote as that file's plain hash; neither is the engine's)
+        let own = forget::engine_text_of(&kept);
         conn.execute(
             "UPDATE vault_writes SET base_sha256 = ?3, base_blob = ?4 WHERE vault_id = ?1 AND path = ?2",
-            params![vault, path, file_key_in(conn, &sha)?, zstd::encode_all(kept.as_bytes(), 3)?],
+            params![
+                vault,
+                path,
+                file_key_in(conn, &know_core::sha256_hex(own.as_bytes()))?,
+                zstd::encode_all(own.as_bytes(), 3)?
+            ],
         )?;
     }
     let reviews: Vec<(String, String)> = conn

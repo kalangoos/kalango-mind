@@ -329,3 +329,27 @@ fn a_big_generated_note_keeps_no_hash_of_its_body() {
         a.units
     );
 }
+
+/// The engine's check of a note it wrote is a SHA-256 in hex, never kept: a run of digits in it that reads as a card's or
+/// a document's number (one in thirty or so) never makes the note sensitive, out of every agent's reach.
+#[test]
+fn the_check_line_of_a_generated_note_never_makes_it_sensitive() {
+    let (_d, root) = vault();
+    std::fs::create_dir_all(root.join("Kalango")).unwrap();
+    // (a check line an export once wrote, with `57591316692162` in it)
+    let hex = "db476ae6e1ae0970976001fa4eaad1588ad02b09f530b9085a57591316692162";
+    for (key, sensitive) in [("kalango-hash", false), ("outra-coisa", true)] {
+        std::fs::write(
+            root.join("Kalango/Ana.md"),
+            format!("---\nkalango-id: ent-ana\nkalango-gerado: true\n{key}: {hex}\nkalango-instancia: {INSTANCE}\n---\n# Ana\n\n- Ana gosta de chá (fato) ^c-0de846\n"),
+        )
+        .unwrap();
+        let s = know_vault::scan(&root, &opts()).unwrap();
+        let a = s.file("Kalango/Ana.md").unwrap();
+        assert_eq!(
+            a.sensitivity > know_core::Sensitivity::Common,
+            sensitive,
+            "{key} (the other key is the control: the digits do read as a number)"
+        );
+    }
+}

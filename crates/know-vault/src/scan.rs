@@ -953,10 +953,12 @@ fn analyze(
         .max()
         .unwrap_or_default()
         .max(path_sensitivity)
-        // (and its properties: kept with the note, they are its text too)
+        // (and its properties: kept with the note, they are its text too; not the engine's check of a note it wrote,
+        // never kept, whose hex can hold a run of digits that reads as a card's or a document's number)
         .max(
             fm.props
                 .iter()
+                .filter(|p| p.key != know_store::GENERATED_HASH)
                 .map(|p| know_core::privacy::detect(&format!("{}: {}", p.key, p.value)).sensitivity)
                 .max()
                 .unwrap_or_default(),
