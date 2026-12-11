@@ -82,6 +82,37 @@ serviço. Testes: `a_forget_of_a_hostile_note_does_not_hold_the_service`,
 `an_import_of_many_hostile_notes_does_not_hold_the_service` e
 `writes_run_one_at_a_time_in_arrival_order_while_reads_are_served`.
 
+## Vizinhança do grafo (`neighbors`)
+
+Medido em 2026-12-10, mesma máquina e mesmos limites (`kalango-limitado --max 8G nice -n 10`), com outros builds
+rodando ao lado (carga média 8 a 10). Cofre sintético igual ao de `bench_import` (10 000 notas, 49 982 links entre
+elas, que viram afirmações `liga_a`), importado; depois o comando inteiro como o serviço o roda (escopo da pessoa,
+resolução do alvo, caminhada e JSON), a partir de notas sorteadas com semente fixa. Para repetir:
+
+```sh
+cargo run -p know-daemon --release --example bench_neighbors -- 10000 <pasta>
+```
+
+| Pedido | Nós / arestas devolvidos | JSON | p50 | p95 | p99 | máx. |
+|---|---:|---:|---:|---:|---:|---:|
+| `--hops 1 --limit 50` (×1000) | 11 / 10 | 6 KB | 2,1 ms | **2,4 ms** | 3,4 ms | 4,3 ms |
+| `--hops 2 --limit 50` (×1000, o que o Explorador pede) | 50 / 50 | 26 KB | 6,1 ms | **7,3 ms** | 8,7 ms | 12,3 ms |
+| `--hops 2 --limit 500` (×300) | 107 / 111 | 57 KB | 6,4 ms | **7,5 ms** | 8,3 ms | 9,6 ms |
+| `--hops 3 --limit 500` (×300, o teto) | 500 / 591 | 283 KB | 33,2 ms | **41,3 ms** | 47,5 ms | 50,7 ms |
+
+Antes da migração 6 (mesma carga): 14,8 / 18,4 / 18,9 / 46,9 ms de p50. Quase tudo era o filtro da pessoa:
+`Store::all_scopes` lia todas as unidades, entidades e afirmações (`UNION` de três varreduras) para listar os escopos,
+**11,9 ms** em cada leitura (`search`, `show` e `neighbors` pagavam o mesmo). Agora ele salta de um escopo ao próximo
+pelos índices (`min(scope) … WHERE scope > ?`, recursivo): **0,06 ms**. As afirmações não tinham índice de escopo; a
+migração 6 cria um sobre a expressão `scope || ''` e não sobre a coluna. Com o índice na coluna o planejador do SQLite
+passou a escolhê-lo para `subject_id IN (…) AND scope IN (…)` (um escopo parece tão seletivo quanto um sujeito, sem
+estatísticas) e a caminhada foi de 6 para 86 ms; o índice de expressão só é usado por quem escreve a expressão (o
+`all_scopes`). O teste `the_walk_reads_the_edges_by_their_ends_never_by_scope` confere o plano das consultas.
+
+**Tetos**: até 3 saltos, 500 nós e 2 000 arestas por página (`--offset` pagina o resto, na mesma ordem); a caminhada
+explora no máximo 5 000 nós e lê no máximo 50 000 arestas, e a resposta diz `total_aproximado: true` quando um teto
+cortou a conta. Um nó que o chamador não vê nunca é atravessado (o caminho por ele não existe para quem chama).
+
 ## Esquecer
 
 Esquecer um documento de 10 unidades (uma transação + reescrita do índice FTS + `wal_checkpoint(TRUNCATE)`):

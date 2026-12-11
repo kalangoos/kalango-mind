@@ -57,6 +57,18 @@ pub enum Cmd {
     },
     #[command(about = tr("Show a note, an entity, an assertion or an excerpt (unit:<id>)"))]
     Show { target: String },
+    #[command(about = tr("The nodes near an entity, a note or an assertion, and the edges between them"))]
+    Neighbors {
+        target: String,
+        #[arg(long, default_value_t = 1, help = tr("How many hops away (1 to 3)"))]
+        hops: u8,
+        #[arg(long, default_value_t = 50, help = tr("Maximum number of nodes on this page (up to 500)"))]
+        limit: usize,
+        #[arg(long, default_value_t = 200, help = tr("Maximum number of edges on this page (up to 2000)"))]
+        max_edges: usize,
+        #[arg(long, default_value_t = 0, help = tr("Skip this many nodes"))]
+        offset: usize,
+    },
     #[command(about = tr("The vaults: mode, last scan, state and counts"))]
     Vaults,
     #[command(about = tr("The review queue (only you)"))]
@@ -340,6 +352,14 @@ fn resolve_target(st: &Store, t: &str) -> Res<NodeRef> {
 /// A short argument (an id, a kind): bounded, no control characters.
 fn short(s: &str) -> Res<&str> {
     if s.is_empty() || s.len() > 128 || s.chars().any(char::is_control) {
+        return Err(tr("Nothing found").into());
+    }
+    Ok(s)
+}
+
+/// A target as typed (an id or a vault path): bounded like a path, no control characters.
+fn short_target(s: &str) -> Res<&str> {
+    if s.is_empty() || s.len() > 4096 || s.chars().any(char::is_control) {
         return Err(tr("Nothing found").into());
     }
     Ok(s)
@@ -702,6 +722,33 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             let json = show(st, &node, &f)?;
             let text = crate::views::show_text(&json);
             print(cli, json, text);
+        }
+        Cmd::Neighbors {
+            target,
+            hops,
+            limit,
+            max_edges,
+            offset,
+        } => {
+            let st = &mut *store;
+            let f = person_filter(st)?;
+            let node = resolve_target(st, short_target(target)?)?;
+            let start = crate::views::graph_start(st, &node, &f)?;
+            let q = know_store::graph::NeighborQuery {
+                hops: *hops,
+                limit: *limit,
+                max_edges: *max_edges,
+                offset: *offset,
+            };
+            let page = st.neighbors(&start, &q, &f).map_err(err)?;
+            if page.start.is_empty() {
+                return Err(tr("Nothing found").into());
+            }
+            print(
+                cli,
+                crate::views::neighbors_json(target, &q, &page),
+                crate::views::neighbors_text(&page),
+            );
         }
         Cmd::Vaults => {
             require_person(ctx)?;

@@ -414,6 +414,7 @@ fn reads_only(cmd: &commands::Cmd) -> bool {
         cmd,
         Cmd::Search { .. }
             | Cmd::Show { .. }
+            | Cmd::Neighbors { .. }
             | Cmd::Status
             | Cmd::Stats
             | Cmd::Vaults
