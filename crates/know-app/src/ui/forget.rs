@@ -59,6 +59,8 @@ pub struct Forget {
     export_result: gtk::Label,
     export_generation: Cell<u64>,
     export_busy: Cell<bool>,
+    /// The "JSON" choice of the format.
+    format_json: gtk::ToggleButton,
 }
 
 /// The export panel beside the forget column (the design's 360 px) and the gap between them.
@@ -295,6 +297,7 @@ impl Forget {
             export_result,
             export_generation: Cell::new(0),
             export_busy: Cell::new(false),
+            format_json: fmt_buttons[1].clone(),
         });
         let w = Rc::downgrade(&me);
         me.root
@@ -943,6 +946,12 @@ impl Forget {
         } else {
             tr("Export")
         });
+    }
+
+    /// "JSON", then "Export…": the two clicks of the export panel, for the app's action `export-json`.
+    pub fn export_json(self: &Rc<Self>) {
+        self.format_json.set_active(true);
+        self.begin_export();
     }
 
     fn begin_export(self: &Rc<Self>) {

@@ -20,6 +20,8 @@ pub enum Req {
     Probe { generation: u64 },
     /// Start `kalango-knowd` as the person's own process.
     StartEngine,
+    /// "Ver o registro": find the engine's log (the file, or the journal written to a file).
+    Log,
     /// Look at the person's folders for vaults and for the current Memory (first use).
     Scan,
     /// Run the service commands of the first-use plan, one after the other, stopping at the first failure.
@@ -90,6 +92,8 @@ pub enum Resp {
         result: Result<Probe, ApiError>,
     },
     EngineStarted(Result<(), String>),
+    /// The log to open; `None`: there is none yet.
+    Log(Result<Option<std::path::PathBuf>, String>),
     Scan(Scan),
     /// The first use's steps ran; the vault import's report when one of them was an import.
     Applied(Result<Option<crate::service::SyncReport>, String>),
@@ -189,6 +193,7 @@ fn handle(r: Req) -> Resp {
             result: probe(),
         },
         Req::StartEngine => Resp::EngineStarted(daemon::start()),
+        Req::Log => Resp::Log(daemon::log_to_show(&daemon::Logs::from_env())),
         Req::Scan => {
             let home = std::env::var_os("HOME")
                 .map(std::path::PathBuf::from)

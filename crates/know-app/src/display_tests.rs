@@ -239,6 +239,18 @@ impl Rect {
 
 /// Runs the app once at `width` × `height` on the private service and reads back its capture and geometry.
 fn shoot(w: &World, name: &str, width: u32, height: u32, args: &[String]) -> Shot {
+    shoot_with(w, name, width, height, args, &[])
+}
+
+/// [`shoot`], with more variables for the app (`env`, set after the others: a `PATH` there replaces the test's).
+fn shoot_with(
+    w: &World,
+    name: &str,
+    width: u32,
+    height: u32,
+    args: &[String],
+    env: &[(&str, std::ffi::OsString)],
+) -> Shot {
     let out = out_dir();
     let png = out.join(format!("{name}.png"));
     let json = out.join(format!("{name}.json"));
@@ -279,6 +291,9 @@ fn shoot(w: &World, name: &str, width: u32, height: u32, args: &[String]) -> Sho
     // the first use opens only when asked (the Explorer offers it on an empty service): its captures ask for it
     if name.starts_with("first-use") {
         command.env("KALANGO_MIND_PRIMEIRO_USO", "1");
+    }
+    for (k, v) in env {
+        command.env(k, v);
     }
     let mut child = command.spawn().unwrap();
     let started = Instant::now();
@@ -960,6 +975,185 @@ fn display_the_first_use_fits_and_matches_its_frame() {
         out_dir().join("pixels-primeiro-uso.txt"),
         notes.join("\n") + "\n",
     );
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// "Ver o registro" on the engine-off banner (the app's action `show-log`, as the button does; docs/TELAS.md §5.2): with
+/// the engine never run here, the toast says so and nothing opens; with the engine started through its socket (its
+/// lines only in the person's journal, newer than the window's file), the journal's lines open, written to a private
+/// file beside the window's; with the window's own start the newest, its file opens. What opens is the person's app
+/// for logs (GIO's default, as on KalangoOS the Editor), here a script that writes down the path it was given.
+#[test]
+#[ignore = "needs a virtual display and the app built: see the module's note"]
+fn display_see_the_log_shows_the_journal_or_the_windows_file_and_says_when_there_is_none() {
+    if !wanted("log") {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    let base = w.data.parent().unwrap().to_path_buf();
+    let home = base.join("h");
+    let state = home.join("state/kalango/mind-app");
+    let fake = base.join("bin");
+    let apps = w.data.join("applications");
+    let opened = base.join("opened.txt");
+    let calls = base.join("journalctl-calls.txt");
+    for d in [&state, &fake, &apps, &home.join("config")] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    // the person's app for logs: writes down what it was asked to open
+    let viewer = fake.join("viewer");
+    std::fs::write(
+        &viewer,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n",
+            opened.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        apps.join("mind-test-viewer.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Mind test viewer\nExec={} %f\nMimeType=text/x-log;text/plain;\nNoDisplay=true\n",
+            viewer.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("config/mimeapps.list"),
+        "[Default Applications]\ntext/x-log=mind-test-viewer.desktop\ntext/plain=mind-test-viewer.desktop\n",
+    )
+    .unwrap();
+    // the person's journal: `newest` (µs since 1970, empty for none) and two lines of the service and its background work
+    let journal = |newest: &str| {
+        let lines = if newest.is_empty() {
+            String::new()
+        } else {
+            "2026-12-11T09:00:00-0300 kalango-knowd[41]: kalango-knowd: listening\n\
+             2026-12-11T09:00:02-0300 kalango-knowd[52]: kalango-knowd: trabalho de fundo vault import terminou em 1 s\n"
+                .to_string()
+        };
+        let json = if newest.is_empty() {
+            String::new()
+        } else {
+            format!("{{\"__REALTIME_TIMESTAMP\":\"{newest}\"}}\n")
+        };
+        std::fs::write(
+            fake.join("journalctl"),
+            format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in *json*) printf '%s' '{json}';; *) printf '%s' '{lines}';; esac\n",
+                calls.display()
+            ),
+        )
+        .unwrap();
+    };
+    let run = |name: &str| {
+        for f in [&viewer, &fake.join("journalctl")] {
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let _ = std::fs::remove_file(&opened);
+        let path = std::ffi::OsString::from(format!("{}:/usr/bin:/bin", fake.display()));
+        let shot = shoot_with(
+            &w,
+            name,
+            1024,
+            860,
+            &[],
+            &[
+                ("PATH", path),
+                ("KALANGO_MIND_ACAO_DE_TESTE", "show-log".into()),
+            ],
+        );
+        // the app the launcher started may write a moment after the window closed
+        let started = Instant::now();
+        while !opened.exists() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let toast = shot
+            .geometry
+            .get("toast-text")
+            .and_then(|t| t.get("texto"))
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .to_string();
+        let what = std::fs::read_to_string(&opened).unwrap_or_default();
+        (shot, toast, what)
+    };
+    let mut problems = Vec::new();
+    let snapshot = state.join("knowd-journal.log");
+    let file = state.join("knowd.log");
+
+    // 1. the engine never ran on this account: no file, nothing in the journal
+    journal("");
+    let (shot, toast, what) = run("log-none");
+    problems.extend(
+        fit_problems(&shot, 1024, 860)
+            .into_iter()
+            .map(|p| format!("log-none: {p}")),
+    );
+    if toast != "Ainda não há registro: o motor ainda não rodou nesta conta." {
+        problems.push(format!("log-none: the toast says {toast:?}"));
+    }
+    if !what.is_empty() || snapshot.exists() {
+        problems.push(format!("log-none: something opened ({what:?})"));
+    }
+
+    // 2. started through its socket: only the journal has lines (its newest is now)
+    let now_us = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros()
+        .to_string();
+    journal(&now_us);
+    let (shot, toast, what) = run("log-journal");
+    problems.extend(
+        fit_problems(&shot, 1024, 860)
+            .into_iter()
+            .map(|p| format!("log-journal: {p}")),
+    );
+    let text = std::fs::read_to_string(&snapshot).unwrap_or_default();
+    let mode = std::fs::metadata(&snapshot)
+        .map(|m| m.permissions().mode() & 0o777)
+        .unwrap_or(0);
+    if what.trim() != snapshot.display().to_string() {
+        problems.push(format!(
+            "log-journal: opened {what:?}, not {}",
+            snapshot.display()
+        ));
+    }
+    if !text.starts_with("# journalctl --user")
+        || !text.contains("trabalho de fundo vault import")
+        || mode != 0o600
+    {
+        problems.push(format!(
+            "log-journal: the journal's copy (mode {mode:o}) is {text:?}"
+        ));
+    }
+    if !toast.is_empty() {
+        problems.push(format!("log-journal: a toast came with it: {toast:?}"));
+    }
+    let asked = std::fs::read_to_string(&calls).unwrap_or_default();
+    if asked.is_empty()
+        || !asked.lines().all(|l| {
+            l.starts_with(
+                "--user --no-pager --quiet -u kalango-knowd.service -u kalango-conhecimento.scope",
+            )
+        })
+    {
+        problems.push(format!("log-journal: journalctl was asked {asked:?}"));
+    }
+
+    // 3. the window started it since: its file is newer than the journal's newest line
+    std::fs::write(
+        &file,
+        "--- 2026-12-11T12:00:00Z kalango-knowd ligado pela janela do Kalango Mind\n",
+    )
+    .unwrap();
+    journal("1000000");
+    let (_, _, what) = run("log-file");
+    if what.trim() != file.display().to_string() {
+        problems.push(format!("log-file: opened {what:?}, not {}", file.display()));
+    }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

@@ -109,5 +109,15 @@
   "Unknown source: {value}": "Fonte desconhecida: {value}",
   "Unknown state: {value}": "Estado desconhecido: {value}",
   "{id} · {kind} · {state} · {reference}": "{id} · {kind} · {state} · {reference}",
-  "{root} ({mode}): {documents} notes, {units} excerpts, {quarantine} in quarantine, {reviews} reviews pending": "{root} ({mode}): {documents} notas, {units} trechos, {quarantine} em quarentena, {reviews} revisões pendentes"
+  "{root} ({mode}): {documents} notes, {units} excerpts, {quarantine} in quarantine, {reviews} reviews pending": "{root} ({mode}): {documents} notas, {units} trechos, {quarantine} em quarentena, {reviews} revisões pendentes",
+  "no scope for the background work ({why}); it runs as a plain child process": "sem escopo para o trabalho de fundo ({why}); ele roda como um processo filho comum",
+  "the background work could not start a process ({why}); it runs in the service": "o trabalho de fundo não conseguiu abrir um processo ({why}); ele roda no serviço",
+  "exit code {code}": "código de saída {code}",
+  "signal {signal}": "sinal {signal}",
+  "The background work was ended by the system before it finished (signal {signal}), probably for lack of memory. Run it again: what was already done stays.": "O trabalho de fundo foi encerrado pelo sistema antes de terminar (sinal {signal}), provavelmente por falta de memória. Rode de novo: o que já foi feito fica.",
+  "The background work ended without an answer (exit code {code}).": "O trabalho de fundo terminou sem resposta (código de saída {code}).",
+  "The background work got no command": "O trabalho de fundo não recebeu comando",
+  "The background work runs only imports, syncs and exports": "O trabalho de fundo só roda importações, sincronizações e exportações",
+  "background work {what} started (pid {pid}, in {place})": "trabalho de fundo {what} começou (pid {pid}, em {place})",
+  "background work {what} finished in {secs} s": "trabalho de fundo {what} terminou em {secs} s"
 }

@@ -19,16 +19,14 @@ confirmar com o código; e o portal e o app abrem (`docs/ISO-CONTEUDO.md` do Kal
 O que segue aberto (seção 6.3 de lá):
 - a guarda eBPF não é uma fronteira: quem fecha as pastas do Mind para os agentes é o Landlock e o seccomp do
   `kalangod`;
-- o peso de disco (`IOWeight`, classe `idle`) e o `ManagedOOMMemoryPressure` da unidade não valem na imagem: o
-  gerenciador de usuário não recebe o controlador `io` e a imagem não traz o `systemd-oomd`;
-- o Remote e o Audio não foram testados no novo ambiente da sessão (a VM só exercitou o Mind);
 - o `AppChooser` do portal do shell e o botão "Abrir o Kalango Mind" nas Configurações precisam de desenho antes do
-  código;
-- quatro pendências do próprio Mind na imagem: "Ver o registro" não acha o log (na imagem o serviço sobe pelo soquete e
-  escreve no diário do systemd, e o app diz que ainda não há registro); "Salvar a exportação" pelo portal não foi
-  testado; ao subir, fica um aviso no diário do portal (o primeiro pedido de `Settings` chega antes de o shell
-  oferecer o backend); e o serviço ainda não cria o escopo próprio do trabalho de fundo, que a seção 6.3 lista com os
-  limites de disco e do oomd.
+  código.
+
+As quatro pendências do próprio Mind na imagem saíram daqui: "Ver o registro" abre o diário da pessoa quando o serviço
+subiu pelo soquete (`TELAS.md`, seção 5.4); o trabalho pesado roda num processo próprio no escopo
+`kalango-conhecimento.scope` (`PLANO.md`, seção 15); e, do lado do KalangoOS, "Salvar a exportação" foi exercitado pelo
+portal, o primeiro pedido de `Settings` espera o shell, o gerenciador da pessoa recebe o controlador `io` (o
+`IOWeight` vale) e o `systemd-oomd` vai na imagem vigiando a `app.slice` e as fatias dos agentes.
 
 Um `/etc/kalango/kalangod.toml` antigo substitui a lista padrão: o `kalangod`
 acrescenta sempre `~/.local/share/kalango/mind` e `%t/kalango/mind-confirm` ao carregá-lo (com aviso no log); para tê-las no arquivo,

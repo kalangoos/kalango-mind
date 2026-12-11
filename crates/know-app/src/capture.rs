@@ -134,10 +134,13 @@ fn geometry(win: &gtk::ApplicationWindow) -> String {
         }
         if !name.is_empty() && w.is_mapped() && !name.starts_with("Gtk") {
             if let Some(r) = w.compute_bounds(root) {
-                out.insert(
-                    name.to_string(),
-                    serde_json::json!({"x": r.x(), "y": r.y(), "w": r.width(), "h": r.height()}),
-                );
+                let mut rect =
+                    serde_json::json!({"x": r.x(), "y": r.y(), "w": r.width(), "h": r.height()});
+                // a named label also says what it shows (a toast's words, for the display tests)
+                if let Some(l) = w.downcast_ref::<gtk::Label>() {
+                    rect["texto"] = l.text().to_string().into();
+                }
+                out.insert(name.to_string(), rect);
             }
         }
         let mut c = w.first_child();

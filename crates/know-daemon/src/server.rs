@@ -1,5 +1,6 @@
 //! The service loop: accept, check the peer, run the command, answer; watch the vaults; exit when idle.
 
+use crate::background;
 use crate::commands::{self, Ctx, Output};
 use crate::{lock, peer, Request};
 use know_store::Store;
@@ -402,8 +403,9 @@ enum Plan {
     Now(Output),
     /// A short read: served by the main loop with its own connection.
     Read(commands::Cli),
-    /// Anything that may write (and so may take long): the single writer thread, in arrival order.
-    Write(commands::Cli),
+    /// Anything that may write (and so may take long): the single writer thread, in arrival order. The arguments
+    /// as they came go along: heavy work is handed to a job of its own (`background.rs`), which parses them again.
+    Write(commands::Cli, Vec<String>),
 }
 
 /// Commands that only read and finish quickly (a search has its own time budget): they never wait behind a
@@ -427,6 +429,7 @@ fn reads_only(cmd: &commands::Cmd) -> bool {
 }
 
 fn plan(req: Request) -> Plan {
+    let raw = req.args.clone();
     let args = std::iter::once("kalango-mind".to_owned()).chain(req.args);
     match <commands::Cli as clap::Parser>::try_parse_from(args) {
         Ok(cli) if cli.db.is_some() => Plan::Now(Output {
@@ -435,7 +438,7 @@ fn plan(req: Request) -> Plan {
             err: "--db opens another database directly; the service serves only its own".into(),
         }),
         Ok(cli) if reads_only(&cli.cmd) => Plan::Read(cli),
-        Ok(cli) => Plan::Write(cli),
+        Ok(cli) => Plan::Write(cli, raw),
         Err(e) => Plan::Now(Output {
             ok: !e.use_stderr(),
             out: if e.use_stderr() {
@@ -494,7 +497,7 @@ fn run_cli_within(
 
 /// Work for the writer thread. Each job holds its slot of the write queue until it is done (or dropped).
 enum Job {
-    Cmd(Box<commands::Cli>, UnixStream, Slot),
+    Cmd(Box<commands::Cli>, Vec<String>, UnixStream, Slot),
     /// Pending cleanup and the daily retention.
     Upkeep(Slot),
 }
@@ -512,16 +515,25 @@ fn writer_thread(
 ) {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     let mut store = Store::open(&db);
+    let runner = background::Runner::from_env();
     for job in jobs {
         match job {
-            Job::Cmd(cli, mut s, _slot) => {
-                let run = catch_unwind(AssertUnwindSafe(|| match store.as_mut() {
-                    Ok(st) => run_cli(&cli, st, &gate),
-                    Err(e) => Output {
-                        ok: false,
-                        out: String::new(),
-                        err: e.to_string(),
-                    },
+            Job::Cmd(cli, args, mut s, _slot) => {
+                let run = catch_unwind(AssertUnwindSafe(|| {
+                    // heavy work in a process (and a scope) of its own; here only when no process could start
+                    if background::is_heavy(&cli.cmd) {
+                        if let Some(o) = background::run(&runner, &args) {
+                            return o;
+                        }
+                    }
+                    match store.as_mut() {
+                        Ok(st) => run_cli(&cli, st, &gate),
+                        Err(e) => Output {
+                            ok: false,
+                            out: String::new(),
+                            err: e.to_string(),
+                        },
+                    }
                 }));
                 let (o, panicked) = match run {
                     Ok(o) => (o, None),
@@ -758,17 +770,17 @@ pub fn serve(cfg: Config) -> Result<(), String> {
                     answer(&mut s, &o);
                     activity.store(now_s(), Ordering::Relaxed);
                 }
-                Plan::Write(cli) => match slots.write.acquire(pid, Duration::ZERO) {
+                Plan::Write(cli, args) => match slots.write.acquire(pid, Duration::ZERO) {
                     // the queue (or this process's share of it) is full: told at once, nothing is held
                     None => busy(&mut s),
                     Some(slot) => {
                         if let Err(std::sync::mpsc::SendError(job)) =
-                            writer_tx.send(Job::Cmd(Box::new(cli), s, slot))
+                            writer_tx.send(Job::Cmd(Box::new(cli), args, s, slot))
                         {
                             // the writer thread is gone: a new one, and the job goes to it
                             eprintln!("kalango-knowd: the writer thread stopped; starting another");
                             (writer_tx, writer) = start_writer(&cfg.db, &gate, &activity, &changed);
-                            if let Err(std::sync::mpsc::SendError(Job::Cmd(_, mut s, _))) =
+                            if let Err(std::sync::mpsc::SendError(Job::Cmd(_, _, mut s, _))) =
                                 writer_tx.send(job)
                             {
                                 refused(&mut s, know_core::i18n::tr("Internal error"));

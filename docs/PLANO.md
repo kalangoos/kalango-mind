@@ -591,7 +591,13 @@ também no tema claro:
   `MemoryHigh=512M`, `MemoryMax=768M`, `CPUWeight=20`, `IOWeight=20`, `Nice=10`, `OOMScoreAdjust=500` e
   `ManagedOOMMemoryPressure=kill`: sob pressão, o oomd mata a indexação **antes** do terminal ou do GNOME (a lição
   das mortes de sessão por memória). O agendador também lê a PSI de memória e pausa com `some avg10 > 10 %`.
-  Valores iniciais, a medir.
+  Valores iniciais, a medir. **Feito** para o trabalho pesado que existe hoje (importar e sincronizar um cofre,
+  importar a Memória, exportar): o serviço o roda num processo próprio (`kalango-knowd --background-job`,
+  `know-daemon/src/background.rs`) dentro desse escopo, pedido ao systemd da pessoa (`systemd-run --user --scope`, ligado
+  por `KALANGO_KNOWD_SCOPE=1` na unidade), preso ao serviço (`BindsTo=`), com `Nice=10` e `OOMScoreAdjust=500` que o
+  próprio processo põe. Sem o systemd da pessoa, o processo roda sem o escopo; sem processo, o trabalho roda no serviço,
+  como antes. Um processo que o sistema encerra (o oomd) vira um erro na resposta e não é refeito. A PSI no agendador
+  segue para quando houver tarefas de fundo agendadas (P2).
 - **Disco**: cota padrão 2 GB com aviso; vetores `int8`; `VACUUM` incremental ocioso; nunca em `/mnt/servidores`.
 - **Compilar e avaliar**: por `kalango-limitado`, alvo persistente, `sccache`.
 
@@ -681,11 +687,10 @@ Mind (a execução 48712044406 da esteira da release, no c26fbef, citada na desc
 portal e o app abrem (`PATCH-KALANGOOS.md`). **Pendência da P1**: conferir o corpus num Obsidian real
 (`OBSIDIAN.md`; `conferido_no_obsidian` segue `false`). **Aberto do lado do KalangoOS** (seção 6.3 do
 `ISO-CONTEUDO.md` de lá): a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp do `kalangod`); o
-peso de disco e o oomd da unidade não valem na imagem; o Remote e o Audio não foram testados no novo ambiente da
-sessão; o `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. **Quatro pendências do
-próprio Mind na imagem**: "Ver o registro" não acha o log (o serviço escreve no diário do systemd); "Salvar a exportação" pelo
-portal não foi testado; ao subir, fica um aviso no diário do portal; e o serviço ainda não cria o escopo próprio do
-trabalho de fundo.
+`AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. As quatro pendências do próprio
+Mind na imagem estão **feitas** por este repositório e pelo KalangoOS (`PATCH-KALANGOOS.md`): "Ver o registro" lê o
+diário quando o serviço subiu pelo soquete; o trabalho pesado roda no escopo próprio; "Salvar a exportação" passa pelo
+portal; e o aviso do portal ao subir, o peso de disco e o oomd foram resolvidos na imagem.
 
 ### P2 — Vetores, busca híbrida e ferramentas MCP
 `know-embed` (LFM2.5-Embedding no `llama-server --embeddings`, prefixos `query: `/`document: `, fila na GPU),

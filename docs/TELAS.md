@@ -204,6 +204,14 @@ leem esse estado e mostram a faixa do design; nenhuma tela inventa o seu.
   `GDK_DEBUG=portals` e o `kalangoos-portals.conf` manda o `FileChooser` para o seletor do `kalango-shell`
   (`arquivos_seletor.rs`); o texto abre no Editor do sistema (`kalangoos-mimeapps.list`: `text/plain=os.kalango.Editor`).
   Fora do KalangoOS (o laboratório) vale o que a máquina tiver; o app não traz seletor próprio.
+- **"Ver o registro" mostra o registro de verdade**, venha o motor de onde vier: subido pela janela ("Ligar o motor"),
+  ele escreve em `$XDG_STATE_HOME/kalango/mind-app/knowd.log` (0600, uma linha com a hora e quem o ligou a cada vez);
+  subido pelo soquete (o caso normal no KalangoOS), escreve no diário do systemd da pessoa. O botão abre o mais recente
+  dos dois: o arquivo, ou as últimas 2000 linhas do diário (`journalctl --user -u kalango-knowd.service -u
+  kalango-conhecimento.scope`, o serviço e o trabalho de fundo) gravadas em `knowd-journal.log` ao lado (0600). Sem
+  nenhum dos dois, o aviso diz que o motor ainda não rodou na conta. O botão e o teste de tela usam a ação do app
+  `show-log`; "JSON" + "Exportar…" também é uma ação, `export-json` (os testes da ISO do KalangoOS as chamam pelo
+  barramento da sessão).
 
 ## 6. Fluxo seguro de confirmação (o token)
 
