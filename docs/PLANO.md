@@ -677,12 +677,12 @@ PRs #70 e #71 (27/11). As unidades no pacote e a prova do portão numa VM estão
 (https://github.com/kalangoos/kalangoos/pull/77, mescla `b8b1de1`, 11/12): o Mind entra na ISO com o serviço ligado
 só pelo soquete, e na VM, com eBPF e Landlock reais e o `/run/user/UID` de verdade, passaram 70 conferências, 35 do
 Mind (a execução 48712044406 da esteira da release, no c26fbef, citada na descrição do #77). O serviço só sobe pelo soquete; o agente não lê o código de confirmação nem o banco e não grava nas pastas; o
-portal e o app abrem (`PATCH-KALANGOOS.md`). **Uma pendência**: conferir o corpus num Obsidian real
+portal e o app abrem (`PATCH-KALANGOOS.md`). **Pendência da P1**: conferir o corpus num Obsidian real
 (`OBSIDIAN.md`; `conferido_no_obsidian` segue `false`). **Aberto do lado do KalangoOS** (seção 6.3 do
 `ISO-CONTEUDO.md` de lá): a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp do `kalangod`); o
 peso de disco e o oomd da unidade não valem na imagem; o Remote e o Audio não foram testados no novo ambiente da
-sessão; o `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. **Do próprio Mind
-na imagem**: "Ver o registro" não acha o log (o serviço escreve no diário do systemd); "Salvar a exportação" pelo
+sessão; o `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. **Três pendências do
+próprio Mind na imagem**: "Ver o registro" não acha o log (o serviço escreve no diário do systemd); "Salvar a exportação" pelo
 portal não foi testado; e, ao subir, fica um aviso no diário do portal.
 
 ### P2 — Vetores, busca híbrida e ferramentas MCP
