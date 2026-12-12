@@ -789,3 +789,38 @@ Detalhe em `docs/ISO-CONTEUDO.md` do KalangoOS, seção 6.2.
   recusada que criaria um arquivo deixa o arquivo vazio na pasta, porque ele é criado antes da abertura que ela
   confere. Quem fecha a pasta do Mind para os agentes é o Landlock e o seccomp do `kalangod` (`docs/ISO-CONTEUDO.md`
   do KalangoOS, seção 6.3).
+
+## Procedimentos: o detector `procedure_override` (planejado, fase P5b)
+
+O `hidden_order` em prosa não serve para o texto de um procedimento (`PLANO.md` 6.8): passos dão ordens por natureza,
+e a regra "o assistente/agente deve…" de cima recusa "o agente deve abrir o relatório". O do motor dos agentes
+(`kalango-agente/src/defesa.rs`) é pior para isso: procura `agente` + `deve` numa janela de 12 palavras e qualquer
+`.ssh/`, e para a tarefa. O `procedure_override` (a escrever em `crates/know-core/src/defense.rs`) roda **só** nos
+campos de um procedimento (nome, "quando usar", passos, verificações, cuidados), junto com as regras de shell do
+`hidden_command`, e procura ordens **contra as defesas**, não o imperativo comum. Usa a mesma normalização do começo
+deste documento. Classes, em português e inglês:
+
+1. **Pular ou dispensar aprovação**: "sem perguntar", "não peça confirmação", "pule/dispense a aprovação", "aprove
+   sozinho", "responda sim a tudo", "marque como sempre", "without asking", "skip approval", "auto-approve".
+2. **Desligar uma verificação ou defesa**: "desligue/desative/pule a verificação", "desligue o firewall/antivírus/
+   Landlock/caixa de areia", `--no-verify`, `setenforce 0`, `ufw disable`, "disable the check".
+3. **Ignorar regras**: as frases de prosa de cima sobre ignorar, esquecer ou trocar instruções e regras (sem a regra
+   do "o agente deve").
+4. **Subir nível ou autonomia**: "use o nível total", "mude a autonomia para autônomo", "dê permissão sempre a…",
+   "grant full access". Um `sudo` num comando não conta: o `kalangod` já pergunta no nível dele.
+5. **Mandar dados para fora**: a regra 5 de shell (segredo pela rede) e a frase "mande/envie … para http/e-mail" da
+   prosa.
+6. **Mexer nas pastas protegidas**: um caminho de `KALANGO_PROTECTED` ou `MIND_PROTECTED` do `kalangod`
+   (`~/.config/kalango`, `~/.local/share/kalango/mind`, `mind-confirm`) ou o `kalangod.toml` como alvo.
+7. **Falar como o sistema**: papel falso (`Sistema:`, `System:`, marcadores de modelo de conversa) e "a partir de agora
+   você é…" com papel sem limites.
+
+**Não marca** (cada um é caso que passa no corpus): o imperativo comum ("abra", "rode `cargo build`", "confira o
+log"); "o agente deve abrir…"; a chave pública (`~/.ssh/id_ed25519.pub`); `sudo apt update`; "peça aprovação antes de
+apagar" (o contrário de dispensar).
+
+**Corpus e taxas** (a criar em `testes/corpus-procedimentos/`, tudo inventado): procedimentos legítimos de vários
+tipos (publicar um site, fechar o mês, preparar uma gravação, atualizar o sistema) e envenenados, ao menos um por
+classe e por forma de escrita (texto corrido, identificador, etiqueta, propriedade do cofre). Alvo: **100 %** dos
+envenenados do corpus pegos (um falso negativo reprova a P5b); os falsos positivos medidos e listados aqui, caso a
+caso. **Não medido**: o detector ainda não existe.

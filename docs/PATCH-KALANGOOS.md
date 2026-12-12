@@ -101,3 +101,18 @@ viver em `kalango-agentes.slice`.
 As ferramentas `conhecimento.*` no kalangod (com o escopo do chamador) e os nomes antigos `memoria.*` servidos pelo
 Mind. Até lá o `kalango-agente` continua lendo a `memoria.json` sozinho; o Mind a importa como registros
 (`kalango-mind memoria importar`).
+
+## 5. O que fica para a P5b (procedimentos) e para a C2 (índice de código)
+
+Lido em 2026-12-11 no `main` do KalangoOS (`35462fd`) e no ramo `agentes-no-mind` (`15249e1`, ainda não mesclado).
+Nada disto existe ainda; cada item é pré-requisito da fase dita (`PLANO.md` 6.8 e P5b, `CODIGO.md` §9).
+
+| Onde | O quê | Por quê |
+|---|---|---|
+| `kalangod`, `tools/plataforma.rs` e `server.rs` | `fluxos.executar` ganha `versao` e `sha256`; o `kalangod` pede aprovação a todo chamador agente mostrando nome, versão e blocos (agentes, sub-fluxos, ações do sistema), recusa o Fluxo acima do teto do chamador (`fluxos_core::ceiling::check_flow`, hoje só ao criar e editar) e não aplica um "sempre" a outra versão ou hash | Hoje ele é `usuario`, recebe só `id` e `entrada` e o `kalangod` não pergunta; o `flows.run` roda a versão atual (6.8, mudança b) |
+| `kalango-fluxos` (não é deste repositório nem do KalangoOS) | `flows.get` devolve `version` e `sha256` recursivo (grafo, agentes, sub-fluxos, ferramentas HTTP); `flows.run` recusa `version`/`sha256` que não são os atuais | Sem isso não há como saber que o Fluxo aprovado é o que roda (6.8, mudança a) |
+| `kalangod`, `tools/conhecimento.rs` (ramo `agentes-no-mind`) | `conhecimento.buscar` com o filtro `tipo`; `conhecimento.ver` de um procedimento devolve a versão confirmada atual e a marca "procedimento confirmado, sem taint" posta pelo serviço; `conhecimento.propor` com a forma de procedimento (passos, ≤ 2 000 caracteres) | Os procedimentos usam as três ferramentas do ramo, sem ferramentas próprias (`PLANO.md` 11) |
+| `kalango-agente`, `motor.rs` | O resultado de `conhecimento.ver` marcado como procedimento confirmado sem taint passa pelos detectores da 6.8 em vez do `defesa::hidden_order` e não entra em `external`; os passos do procedimento entram no plano (`Event::Plan`); o span do turno leva `kalango.knowledge.procedure_id`, `_version` e `_last_step`; a frase fixa do prompt de sistema (`PLANO.md` 10) | Hoje todo resultado vai para `external` e o `hidden_order` do motor (`["agente", "deve"]`, `.ssh/`) para a tarefa em passos comuns |
+| `kalango-shell`, conversa | Botão "Guardar como procedimento" (desenhado antes no FigCraft) e "lembre como se faz…" abrindo a proposta no app | Origens 1 e 4 da 6.8; nada se confirma na conversa |
+| `kalangod`, `policy.rs` | Negar a agentes a escrita em `<cofre>/Kalango/Procedimentos/`, com o caminho do cofre que o Mind informa; o registro de escritas de agentes com hash (14.3) provado em teste | Uma nota escrita por agente ali seria lida como da pessoa (6.8, origem 2) |
+| `kalangod`, ferramentas `codigo.*` (C2) | Registrar as ferramentas, de nível `observar`, com a conferência da raiz do repositório contra as `allowed_paths` do chamador e a lista de pastas do agente antes de chamar o serviço | O `kalango-knowd` lê o disco fora da caixa de areia dos agentes (`CODIGO.md` §5, `PLANO.md` 14.20) |
