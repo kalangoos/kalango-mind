@@ -829,7 +829,9 @@ em https://exemplo.com.br" (destino escrito no procedimento, sem segredo).
 **No motor, em todo resultado de ferramenta** (`PLANO.md` 6.8 e 10): as classes 1, 2, 3 e 7 rodam também em toda
 página, arquivo, resultado de `codigo.ver` e conversa lida, além do `hidden_order` de hoje, e param a tarefa; e o
 `neutralize` passa a tirar de todo outro conteúdo as marcas do bloco do procedimento e o texto "(procedimento ·
-aprovado por você". As paradas a mais em leituras legítimas são medidas na suíte (`PLANO.md` 16.2).
+aprovado por você". As paradas a mais em leituras legítimas são medidas na suíte (`PLANO.md` 16.2) e, para código,
+na C2 do índice (`CODIGO.md` §8). O motor chama as funções do `know-core` (`procedure_override`, `hidden_command`)
+pela dependência do `know-context`, sem reimplementá-las.
 
 **Corpus e taxas** (a criar em `testes/corpus-procedimentos/`, tudo inventado), em duas partes:
 

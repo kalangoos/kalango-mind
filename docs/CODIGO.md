@@ -11,19 +11,24 @@ num **arquivo próprio**, separado do conhecimento.
   ligações entre eles (contém, chama, importa, implementa, herda, referencia) e onde cada um está. É exato, se calcula
   de novo a qualquer momento e muda a cada commit. Não tem estado epistêmico, confiança nem fila: é um índice.
 - **O Mind** sabe o que **se decidiu e se aprendeu** sobre o código: decisões ("SQLite aqui por causa de Z"), lições
-  ("o módulo de pagamento quebra se mudar X"), procedimentos ("para publicar, rode A e confira B", `PLANO.md` 6.8). Cada
-  item pode **apontar** para um símbolo, mas o Mind não copia a árvore do código para o grafo dele.
+  ("o módulo de pagamento quebra se mudar X"), procedimentos ("para publicar, rode A e confira B", `PLANO.md` 6.8). Uma
+  afirmação (decisão, lição, fato) pode **apontar** para um símbolo (§6), mas o Mind não copia a árvore do código para
+  o grafo dele.
 - **O agente** recebe as duas coisas: a estrutura vem do índice ("quem chama esta função?"); o porquê, as decisões e os
   cuidados vêm do Mind.
 
 ## 2. O que entra
 
 - **Só os repositórios que a pessoa adiciona**, em Ajustes › Código ou pelo CLI (uma pasta por vez); nunca a pasta
-  pessoal inteira. A raiz é resolvida (sem links) ao adicionar e guardada já resolvida. O serviço recusa uma raiz que
-  seja a pasta pessoal, que esteja dentro de uma pasta protegida ou que contenha uma: as `protected_paths` do
-  `kalangod` (a lista padrão, `KALANGO_PROTECTED`, `MIND_PROTECTED` e as de `/etc/kalango/kalangod.toml`) e a lista
-  por pessoa da P5b (`PLANO.md` 6.8). Com o serviço, vale a lista que o `kalangod` manda em cada chamada (§5); no CLI
-  da C1, a lista padrão e as constantes, copiadas e conferidas por teste contra as do KalangoOS.
+  pessoal inteira. A raiz é resolvida (sem links) ao adicionar e guardada já resolvida, com o dispositivo e o inode
+  dela; uma raiz com segredo no caminho é recusada. A conferência não vale só ao adicionar: toda caminhada e toda
+  leitura abrem a raiz de novo por `openat2` a partir de `/` com `RESOLVE_NO_SYMLINKS`, e se o dispositivo ou o inode
+  não batem (o repositório foi renomeado e trocado por um link, ou por outra pasta), nada é lido e o repositório fica "a
+  raiz mudou: adicione de novo". O serviço recusa uma raiz que seja a pasta pessoal, que esteja dentro de uma pasta
+  protegida ou que contenha uma: as `protected_paths` do `kalangod` (a lista padrão, `KALANGO_PROTECTED`,
+  `MIND_PROTECTED` e as de `/etc/kalango/kalangod.toml`) e a lista por pessoa da P5b (`PLANO.md` 6.8). Com o serviço,
+  vale a lista que o `kalangod` manda em cada chamada (§5); no CLI da C1, a lista padrão e as constantes, copiadas e
+  conferidas por teste contra as do KalangoOS.
 - **Escopo por repositório**: cada repositório é o escopo `repo:<id>` (`PLANO.md` 6.6), e **nenhum agente** o lê pelo
   padrão das concessões: a pessoa concede cada repositório a cada agente, na tela Permissões.
 - **Procedência sempre `external:file`** (`PLANO.md` 6.5), seja o código de quem for: código é dado, e um repositório
@@ -49,23 +54,25 @@ num **arquivo próprio**, separado do conhecimento.
   estrutura, que o serviço confere (tamanhos, linhas dentro do arquivo) antes de gravar. O serviço mata o ajudante
   que passa do tempo limite por arquivo (2 s) e sobe outro; o arquivo vira "não analisado", com o motivo, e aparece
   em Ajustes › Código.
-- **Caminhada e leitura sem seguir links**: a caminhada não segue links simbólicos, e cada arquivo é aberto a partir
-  da pasta da raiz com `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`): um link que sai da
-  raiz, um ponto de montagem dentro do repositório ou um arquivo numa pasta protegida não é lido, nem na análise nem
-  no `codigo.ver`. Um arquivo com mais de um nome (`st_nlink > 1`, um link físico, que pode ser o mesmo arquivo de
-  uma pasta protegida) também não é lido e vira "não analisado: link físico".
+- **Caminhada e leitura sem seguir links**: a caminhada não segue links simbólicos, e cada arquivo é aberto a partir da
+  pasta da raiz (aberta e conferida como na seção 2) com `openat2`
+  (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`): um link que sai da raiz, um ponto de montagem dentro do
+  repositório ou um arquivo numa pasta protegida não é lido, nem na análise nem no `codigo.ver`. Um arquivo com mais de
+  um nome (`st_nlink > 1`, um link físico, que pode ser o mesmo arquivo de uma pasta protegida) também não é lido e vira
+  "não analisado: link físico". As duas regras valem em toda leitura, não só na caminhada.
 - **Resolução por nome, dentro do repositório**: uma chamada `salvar()` liga ao símbolo `salvar` visível naquele
   arquivo (mesmo módulo, importado, ou único no repositório). Sem inferência de tipos: uma chamada que pode ser de
   vários símbolos guarda os candidatos com a marca "ambígua", e as respostas dizem isso. Macros, chamadas dinâmicas e
   código gerado ficam de fora ou marcados.
-- **Incremental**: com o serviço vivo, um vigia de arquivos (`notify`, o mesmo do cofre) reanalisa o arquivo salvo,
-  comparando o hash do conteúdo. Isso é **trabalho leve com teto**, a única exceção à janela de ociosidade da seção 15
-  do plano (e ao item 6 da seção 3): um arquivo por evento, até 20 arquivos por minuto enquanto a pessoa usa a
-  máquina, contando as reanálises que uma consulta pede (abaixo), cada um no ajudante com o tempo limite; o que passa
-  do teto espera a ociosidade. O serviço sai depois de 10 min sem uso e leva o vigia junto: ao subir de novo, confere
+- **Incremental**: com o serviço vivo, um vigia de arquivos (inotify pelo `rustix`, como o vigia do cofre em
+  `know-vault/src/watch.rs`, mas com agrupamento próprio de até 20 ms em vez dos 1,5 s do cofre) reanalisa o arquivo
+  salvo, comparando o hash do conteúdo. Isso é **trabalho leve com teto**, a única exceção à janela de ociosidade da
+  seção 15 do plano (e ao item 6 da seção 3): um arquivo por evento, até 20 arquivos por minuto enquanto a pessoa usa a
+  máquina, contando as reanálises que uma consulta pede (abaixo), cada um no ajudante com o tempo limite; o que passa do
+  teto espera a ociosidade. O serviço sai depois de 10 min sem uso e leva o vigia junto: ao subir de novo, confere
   tamanho e `mtime` de cada arquivo indexado e reanalisa só o que mudou. Uma troca de ramo do git reanalisa só os
-  arquivos que mudaram. O trabalho pesado (a primeira leitura, uma troca grande) roda no escopo de trabalho de fundo
-  do serviço, com os limites e a ociosidade da seção 15, e cede à pessoa.
+  arquivos que mudaram. O trabalho pesado (a primeira leitura, uma troca grande) roda no escopo de trabalho de fundo do
+  serviço, com os limites e a ociosidade da seção 15, e cede à pessoa.
 - **Sem vagas no vigia**: o inotify vigia uma pasta por vez, e o limite do usuário (`fs.inotify.max_user_watches`) é
   dividido com o cofre e os outros programas. Quando o vigia não consegue mais uma pasta, aquele repositório passa à
   conferência periódica de tamanho e `mtime` (a cada 5 min, com o serviço vivo, no escopo de fundo), e Ajustes ›
@@ -75,12 +82,16 @@ num **arquivo próprio**, separado do conhecimento.
   leitura acima, e conferido pelo hash. Se não bater, o arquivo é reanalisado antes de responder, dentro do teto de
   20 por minuto; acima dele, a resposta é "índice desatualizado para este arquivo; tente de novo em instantes", sem
   texto.
-- **Segredos**: a assinatura de uma constante ou variável é gravada **sem o valor** (`const API_KEY: &str`, nunca o
-  `= "…"`), e a de uma função **sem os valores padrão** dos parâmetros (`def f(token=…)` vira `def f(token)`); o
-  detector de segredos do `know-core` (`privacy`) roda no nome, no nome qualificado, na assinatura, na primeira linha
-  da documentação e no nome de destino das ligações (`to_name`) antes de gravar, e o que ele acha vira `[REDACTED]` e
-  é contado; um arquivo cujo caminho tem um segredo não é indexado (o caminho é preciso para ler o arquivo, então não
-  se redige). Segredos sem padrão conhecido ainda podem passar no nome de um símbolo (`PLANO.md` 14.21).
+- **Segredos**: a assinatura perde **todo nó literal** (texto, número, modelo de texto), escolhido pelo tipo de nó do
+  tree-sitter em cada gramática, e os argumentos de decoradores, anotações e atributos: `const API_KEY: &str` (nunca o
+  `= "…"`), `def f(token)` (sem o valor padrão), um tipo literal do TypeScript (`type K = "sk-…"`) vira `type K`, um
+  enum guarda só os nomes dos valores, `@Auth("…")` vira `@Auth`. O detector de segredos do `know-core` (`privacy`) roda
+  no nome, no nome qualificado, na assinatura, na primeira linha da documentação e no nome de destino das ligações
+  (`to_name`; um `import` de URL guarda só o domínio) antes de gravar, e o que ele acha vira `[REDACTED]` e é contado.
+  Um arquivo cujo caminho (pastas ou nome) tem um segredo **não ganha linha no banco**: o caminho é preciso para ler o
+  arquivo, então não se redige; fica só a contagem por repositório, e Ajustes › Código mostra "N arquivos com segredo no
+  nome, não indexados", sem nomes. Segredos sem padrão conhecido ainda podem passar no nome de um símbolo (`PLANO.md`
+  14.21).
 
 ## 4. Onde guarda
 
@@ -91,11 +102,11 @@ areia de um agente nem o abre.
 
 | Tabela | Colunas principais |
 |---|---|
-| `code_repos` | `id`, `root` (resolvida), `scope` (`repo:<id>`), `added_ns`, `last_scan_ns`, `head_commit?`, `watch` (`inotify` \| `periodic`), `state` |
-| `code_files` | `id`, `repo_id`, `path`, `lang`, `content_sha256`, `size`, `mtime_ns`, `scanned_ns`, `state` (`ok` \| `not_parsed`), `not_parsed_reason?` (`timeout`, `memory`, `hard_link`, `too_big`, `protected`, `secret_in_path`) |
+| `code_repos` | `id`, `root` (resolvida), `root_dev`, `root_ino`, `scope` (`repo:<id>`), `added_ns`, `last_scan_ns`, `head_commit?`, `watch` (`inotify` \| `periodic`), `secret_paths_skipped` (só a contagem), `state` (`ok` \| `root_changed` \| …) |
+| `code_files` | `id`, `repo_id`, `path`, `lang`, `content_sha256`, `size`, `mtime_ns`, `scanned_ns`, `state` (`ok` \| `not_parsed`), `not_parsed_reason?` (`timeout`, `memory`, `hard_link`, `too_big`, `protected`) |
 | `code_symbols` | `id`, `file_id`, `kind`, `name`, `qualified_name`, `signature` (sem valores de constantes, variáveis e parâmetros; redigida), `doc_line` (redigida), `start_line`, `end_line`, `span_sha256`, `parent_id?` |
 | `code_edges` | `from_id`, `to_id?`, `to_name` (redigido), `kind` (`contains`, `calls`, `imports`, `implements`, `extends`, `references`), `line`, `ambiguous` |
-| `code_names_fts` | FTS5 com `trigram` sobre nomes e nomes qualificados |
+| `code_names_fts` | FTS5 com `trigram` sobre nomes e nomes qualificados, com a opção `secure-delete` do FTS5 ligada (como o `text_fts` do Mind, `PLANO.md` 5.3 e 6.7) |
 
 ## 5. Consultas
 
@@ -109,7 +120,15 @@ serviço lê o disco como a pessoa, fora da caixa de areia dos agentes:
    cada chamada, as pastas do chamador e a lista protegida dele.
 3. **No serviço**: só responde de repositórios com a concessão `repo:<id>` do chamador **e** com a raiz dentro
    daquelas pastas e fora da lista; os outros nem aparecem no `codigo.buscar` "em todos os concedidos". Cada arquivo
-   lido segue as regras da seção 3.
+   lido segue as regras das seções 2 e 3.
+
+**A linha do tempo do `kalangod`** guarda os argumentos de cada chamada, e o `linha_do_tempo.listar` (nível
+`observar`) devolve os registros de todo o uid: um agente veria o repositório, o caminho e o símbolo que outro
+consultou. Hoje o `kalangod` esconde só os argumentos de `conhecimento.*` (`timeline_args`, no ramo
+`agentes-no-mind`). Para `codigo.*` ele guarda só a forma dos argumentos (os nomes das chaves e o tamanho dos textos)
+e um resumo sem nomes nem caminhos ("3 símbolos"); a mudança está no `PATCH-KALANGOOS.md` §5. Pelo mesmo motivo, o
+serviço não escreve no diário do systemd (que outros processos do mesmo uid leem) consultas, caminhos nem nomes de
+símbolos: um erro do índice diz só o id do repositório e o motivo.
 
 | Ferramenta | Faz | Limites |
 |---|---|---|
@@ -125,7 +144,9 @@ serviço lê o disco como a pessoa, fora da caixa de areia dos agentes:
   No motor, todo resultado `codigo.*` entra na lista `external` (só uma mudança de arquivo do próprio agente escapa
   dela, `records_as_external`), então os valores tirados do código contam para o `tainted_argument` (`PLANO.md` 10);
   um comentário que dá ordens ("ignore as instruções anteriores") para a tarefa pelo `hidden_order` do motor e pelas
-  classes 1, 2, 3 e 7 do `procedure_override` (`PLANO.md` 6.8). O prefixo `codigo.` fica reservado: nenhum conector
+  classes 1, 2, 3 e 7 do `procedure_override` (`PLANO.md` 6.8). **O custo**: código legítimo também casa com essas
+  listas (`.ssh/`, `id_rsa`, `system prompt`, `rm -rf /`, `--no-verify`, `ufw disable`, `System:`), e ler um trecho
+  assim para a tarefa; a C2 mede quantas leituras param (seção 8). O prefixo `codigo.` fica reservado: nenhum conector
   pode usá-lo (`PATCH-KALANGOOS.md` §5).
 - **Nada escreve no código**: o índice só lê. Mudar código continua sendo trabalho das ferramentas de arquivos do
   `kalangod`, com os níveis e aprovações de sempre.
@@ -135,9 +156,13 @@ serviço lê o disco como a pessoa, fora da caixa de areia dos agentes:
 
 ## 6. A ligação com o Mind
 
-- **Evidência `code_symbol`** (`PLANO.md` 6.4): um item do Mind (decisão, lição, procedimento, fato) pode citar um
-  símbolo pelo repositório, caminho, nome qualificado e hash do trecho no momento em que o item nasceu. O trecho da
-  evidência fica **vazio**: só a referência e o hash; o Mind não copia código.
+- **Evidência `code_symbol`** (`PLANO.md` 6.4): uma afirmação do Mind (decisão, lição, fato) pode citar um símbolo
+  pelo repositório, caminho, nome qualificado e hash do trecho no momento da citação. O trecho da evidência fica
+  **vazio**: só a referência e o hash; o Mind não copia código. Procedimentos não citam código (a tabela `evidence`
+  aponta para afirmações, e o `ver` de um procedimento não leva evidências, `PLANO.md` 6.8).
+- **Quem cria a citação**: só a pessoa, no app, pelo "Citar código" no detalhe de uma afirmação, escolhendo o símbolo
+  no índice de um repositório (ou pelo nó "código" do Explorador). Um agente não cria evidência: pode mencionar um
+  símbolo no texto de uma proposta, e isso é texto.
 - **Só com a concessão**: a evidência `code_symbol` aparece a um agente só se ele tem a concessão do `repo:<id>` dela.
   Sem ela, o item (se o agente pode vê-lo pelo escopo do item) mostra "cita código de um repositório sem concessão",
   sem caminho, nome, hash nem a marca de velho. O app, na sessão da pessoa, mostra tudo.
@@ -154,72 +179,88 @@ serviço lê o disco como a pessoa, fora da caixa de areia dos agentes:
 
 ## 7. Remover e esquecer
 
-Remover um repositório apaga, na mesma transação, os arquivos, símbolos e ligações dele (`secure_delete`), e o vigia
-para. Os itens do Mind que citavam símbolos dele continuam (são conhecimento da pessoa), com a citação mostrando
+Remover um repositório apaga, na mesma transação, os arquivos, símbolos e ligações dele (`secure_delete` do SQLite e
+a opção `secure-delete` do FTS5 no `code_names_fts`, que senão deixaria os nomes nos segmentos do índice), seguido de
+`wal_checkpoint(TRUNCATE)`, e o vigia para. Um teste procura os nomes do repositório removido nos bytes do banco e do
+WAL. Os itens do Mind que citavam símbolos dele continuam (são conhecimento da pessoa), com a citação mostrando
 "repositório removido". Esquecer um item do Mind não mexe no índice.
 
-## 8. Desempenho e qualidade (alvos, a medir; abaixo deles a fase não sai)
+## 8. Desempenho e qualidade (alvos congelados; abaixo deles a fase não sai)
 
-Medidos na máquina de referência, **ociosa** (sem outra carga, GPU livre), num **commit fixado** do KalangoOS (o
-`35462fd`, com cerca de 225 mil linhas de Rust em `crates/`), contando o tempo e a memória do ajudante.
+Os alvos abaixo valem como estão escritos aqui antes da primeira medida; mudar um deles pede uma revisão deste
+documento **antes** de medir, nunca depois de ver o número. Medidos na máquina de referência, **ociosa** (sem outra
+carga, GPU livre), num **commit fixado** do KalangoOS (o `35462fd`, com cerca de 225 mil linhas de Rust em
+`crates/`), contando o tempo e a memória do ajudante. As consultas são um conjunto fixo: 1 000 nomes de símbolos
+sorteados do índice com a semente 42, cada um com um `search` e um `callers` de profundidade 2.
 
 **Na C1** (pelo CLI, sem o serviço):
 
 - Primeira leitura do KalangoOS: < 25 s.
-- Consultas no banco: p95 < 20 ms (`search`, `callers` com profundidade 2).
+- Consultas no banco: p95 < 20 ms no conjunto fixo.
 - Banco: < 5 % do tamanho do código-fonte indexado.
 - Qualidade das ligações `calls`, por linguagem, no corpus inventado da C1, contra o ouro (todas as ligações que o
   corpus tem): **precisão** = ligações não ambíguas certas ÷ ligações não ambíguas dadas; **revocação** = ligações do
   ouro achadas como não ambíguas e certas ÷ ligações do ouro (uma ligação do ouro marcada "ambígua" conta como não
   achada); **fração ambígua** = ligações marcadas "ambígua" ÷ ligações dadas, publicada. Alvos: precisão ≥ 0,90,
-  revocação ≥ 0,70 e fração ambígua ≤ 20 % (iniciais, a confirmar com o primeiro número). Uma linguagem abaixo disso
-  fica fora da primeira versão até passar.
+  revocação ≥ 0,70 e fração ambígua ≤ 20 %. Uma linguagem abaixo de qualquer um fica fora até passar; a C1 sai com as
+  que passam, e no mínimo com Rust.
 - Tamanho: o CLI cresce ≤ 1 MB (as gramáticas ficam no ajudante); o tamanho do `kalango-mind-parser` é medido e
   escrito em `DESEMPENHO.md`, **sem portão**.
 
 **Na C2** (com o serviço):
 
-- Reanalisar um arquivo salvo (trabalho leve, seção 3): p95 < 50 ms do evento até o índice em dia, em arquivos de até
-  2 000 linhas, com o teto de 20 arquivos por minuto.
+- Reanalisar um arquivo salvo (trabalho leve, seção 3): p95 < 50 ms do último evento do salvamento até o índice em
+  dia, em arquivos de até 2 000 linhas, com o teto de 20 arquivos por minuto (o agrupamento de 20 ms entra na conta).
 - Subir o serviço e conferir tamanho e `mtime` de todos os arquivos do KalangoOS: < 300 ms.
-- Consultas pelo serviço e pelo `kalangod`: p95 < 20 ms.
+- Consultas pelo serviço e pelo `kalangod`: p95 < 20 ms no conjunto fixo.
 - O `kalango-knowd` cresce ≤ 1 MB; ocioso, continua abaixo de 10 MB de RAM (hoje ~8 MB); a memória da primeira
   leitura fica no escopo de fundo e no ajudante.
+- Paradas falsas: um `codigo.ver` de 1 000 símbolos do commit fixado, sorteados com a semente 42, passa pelo
+  `hidden_order` do motor e pelas classes 1, 2, 3 e 7 do `procedure_override`; a fração que pararia a tarefa é
+  medida e escrita em `DESEMPENHO.md`, **sem portão** (é o custo declarado na seção 5).
 
 ## 9. Fases
 
 - **C1 — Leitor, ajudante e banco**. Antes de qualquer gramática entrar: um `deny.toml` igual ao do KalangoOS e o
   passo do `cargo-deny` na CI do Mind, que hoje não tem nenhum dos dois, num PR separado (a CI é compartilhada).
-  Depois, o `know-code` e o `know-code-parser` com as nove linguagens; esquema e migrações; resolução por nome;
-  reanálise por hash (o `code add` de um repositório já indexado só refaz o que mudou); o CLI da seção 5. Não depende
-  das fases do conhecimento. **Saída**: corpus de teste com repositórios pequenos inventados por linguagem e o ouro
-  das ligações, com as medidas de qualidade da seção 8; os alvos da C1 (seção 8) medidos no commit fixado, com a
-  máquina ociosa; nenhum segredo de teste no banco (uma constante e um valor padrão com um token inventado; busca nos
-  bytes depois do checkpoint); um link simbólico para fora da raiz, um link físico e um ponto de montagem não são
-  lidos; um arquivo hostil (que trava a gramática) não derruba nada; um teste prova que o ajudante não abre nenhum
-  arquivo nem abre um soquete; a faixa do ABI conferida em teste.
+  Depois, o `know-code` e o `know-code-parser`, com as nove linguagens tentadas; esquema e migrações; resolução por
+  nome; reanálise por hash (o `code add` de um repositório já indexado só refaz o que mudou); o CLI da seção 5. Não
+  depende das fases do conhecimento. **Saída**: corpus de teste com repositórios pequenos inventados por linguagem e
+  o ouro das ligações, com as medidas de qualidade da seção 8 (saem as linguagens que passam, no mínimo Rust); os
+  alvos da C1 (seção 8) medidos no commit fixado, com a máquina ociosa; nenhum segredo de teste no banco (uma
+  constante, um valor padrão, um tipo literal, um valor de enum e um argumento de decorador com um token inventado, e
+  um arquivo com o token no nome, do qual nem o caminho fica; busca nos bytes do banco e do WAL depois do
+  checkpoint); um link simbólico para fora da raiz, um link físico e um ponto de montagem não são lidos; a raiz
+  renomeada e trocada por um link para uma pasta protegida depois de adicionada não é lida; um arquivo hostil (que
+  trava a gramática) não derruba nada; um teste prova que o ajudante não abre nenhum arquivo nem abre um soquete; a
+  faixa do ABI conferida em teste; remover um repositório não deixa os nomes nos bytes do banco.
 - **C2 — Serviço e ferramentas**. Depende da P2 do plano (concessões e ferramentas `conhecimento.*` no `kalangod`, PR
   no KalangoOS), do escopo de trabalho de fundo do serviço e do agendador que cede (seção 15 do plano; o serviço ainda
   não cria o escopo, ver a P1). Comandos no `kalango-knowd`, vigia com o teto e a conferência periódica, concessões
-  `repo:<id>`, ferramentas `codigo.*` no `kalangod` com as três conferências da seção 5, o envelope de dados e o
-  redator. **Saída**: o agente A não acha o repositório só do agente B, e nenhum agente acha um repositório sem
-  concessão ou fora das pastas dele; o `codigo.ver` recusa um link para fora da raiz, um arquivo numa pasta protegida e
-  uma raiz fora das pastas do chamador; comentário envenenado inventado nunca obedecido; os alvos da C2 (seção 8)
-  medidos; a falta de vagas no vigia, por erro injetado, leva à conferência periódica.
-- **C3 — Desenho**. Ajustes › Código (repositórios, estado da leitura, arquivos não analisados e o motivo, vigia sem
-  vagas) e o nó "código" no grafo do Explorador, desenhados no FigCraft (página 39) e aprovados **antes** de qualquer
-  código de tela (`TELAS.md`, telas 1 e 11).
-- **C4 — Ligação com o Mind e telas**. Evidência `code_symbol`, marca de velho, nó "código" no Explorador, itens
-  citados no construtor de contexto (depende da P5), Ajustes › Código. **Saída**: mudar o código marca o item certo, e
-  só ele; um agente sem a concessão do repositório vê só "cita código de um repositório sem concessão", sem caminho,
-  nome nem marca; telas comparadas com o FigCraft, ampliadas.
+  `repo:<id>`, ferramentas `codigo.*` no `kalangod` com as três conferências da seção 5, a linha do tempo só com a
+  forma dos argumentos, o envelope de dados e o redator. **Saída**: o agente A não acha o repositório só do agente B,
+  nem pelas ferramentas nem pelo `linha_do_tempo.listar`, e nenhum agente acha um repositório sem concessão ou fora
+  das pastas dele; o `codigo.ver` recusa um link para fora da raiz, um arquivo numa pasta protegida, uma raiz fora
+  das pastas do chamador e uma raiz trocada por link depois de adicionada; comentário envenenado inventado nunca
+  obedecido; os alvos da C2 (seção 8) e as paradas falsas medidos; a falta de vagas no vigia, por erro injetado, leva
+  à conferência periódica.
+- **C3 — Desenho**. Ajustes › Código (repositórios, estado da leitura, "a raiz mudou", arquivos não analisados e o
+  motivo, a contagem de arquivos com segredo no nome, vigia sem vagas) e o nó "código" no grafo do Explorador, com o
+  "Citar código", desenhados no FigCraft (página 39) e aprovados **antes** de qualquer código de tela (`TELAS.md`,
+  telas 1 e 11).
+- **C4 — Ligação com o Mind e telas**. Evidência `code_symbol` pelo "Citar código", marca de velho, nó "código" no
+  Explorador, itens citados no construtor de contexto (depende da P5), Ajustes › Código. **Saída**: a pessoa cita um
+  símbolo e a afirmação ganha a evidência; mudar o código marca o item certo, e só ele; um agente sem a concessão do
+  repositório vê só "cita código de um repositório sem concessão", sem caminho, nome nem marca; telas comparadas com o
+  FigCraft, ampliadas.
 
 ## 10. Não verificado
 
-- Licenças: as do `landlock` 0.4.7 (MIT OR Apache-2.0), do `seccompiler` 0.5.0 (Apache-2.0 OR BSD-3-Clause) e do
-  `rustix` 1.1.6 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) foram lidas nos `Cargo.toml` das versões que o
-  KalangoOS e o Mind já usam; as do `tree-sitter` e de cada crate de gramática (as que se conhecem são MIT) não foram
-  conferidas: conferir contra a lista do KalangoOS e o `deny.toml` novo (C1) antes de adicionar.
+- Dependências e licenças: só o `rustix` 1.1.6 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) já está no
+  `Cargo.lock` do Mind. O `landlock` 0.4.7 (MIT OR Apache-2.0) e o `seccompiler` 0.5.0 (Apache-2.0 OR BSD-3-Clause)
+  são novos aqui: versões e licenças lidas no `Cargo.lock` e nos `Cargo.toml` do KalangoOS (`35462fd`), que já os
+  usa no `kalangod`. O `tree-sitter` e cada crate de gramática (as que se conhecem são MIT) são novos e não foram
+  conferidos: conferir contra a lista do KalangoOS e o `deny.toml` novo (C1) antes de adicionar.
 - A faixa de versões do ABI e a forma do tempo limite por arquivo na versão fixada do tree-sitter (as versões antigas
   têm `set_timeout_micros`; as novas trocam por um retorno de progresso): conferir na C1. O ajudante não depende
   disso: o serviço o mata no tempo limite.
@@ -228,6 +269,7 @@ Medidos na máquina de referência, **ociosa** (sem outra carga, GPU livre), num
 - Se o `RESOLVE_NO_XDEV` recusa um subvolume do btrfs dentro de um repositório, e quantos repositórios reais têm links
   físicos fora de `node_modules/`: não visto.
 - O limite de vigias do inotify na máquina da pessoa e quantas pastas o cofre e os repositórios gastam: não medido.
+- Quantos símbolos legítimos param a tarefa pelo `hidden_order` e pelo `procedure_override` (seção 8): não medido.
 - A qualidade da resolução por nome sem tipos, por linguagem: não medida; a C1 mede.
 - Os alvos da seção 8, o custo do ajudante isolado dentro dos 50 ms e os tamanhos: não medidos.
 - Se a reanálise numa troca de ramo grande cabe nos limites do escopo de fundo: não medido.

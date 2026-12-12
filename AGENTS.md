@@ -18,8 +18,9 @@ O que vale a mais neste repositório:
   preferência, procedimento), nem entra no bloco fixo do contexto. Texto que dá ordens vai para a quarentena. A
   exceção são os passos de um procedimento, que dão ordens por natureza: neles roda o `procedure_override`, que
   procura ordens contra as defesas, e só a versão que a pessoa aprovou, sem taint, chega a um agente (`docs/PLANO.md`
-  6.8 e a seção dos procedimentos de [`docs/DEFESA.md`](docs/DEFESA.md)). Estes filtros são testados com conteúdo
-  envenenado inventado.
+  6.8 e a seção dos procedimentos de [`docs/DEFESA.md`](docs/DEFESA.md)). A outra exceção é o índice de código, que
+  guarda nomes e documentação sem quarentena porque código é sempre dado e as ordens param na leitura
+  ([`docs/CODIGO.md`](docs/CODIGO.md) §5). Estes filtros são testados com conteúdo envenenado inventado.
 - **Esquecer é apagar de verdade.** Esquecer um nó apaga, na mesma transação, as evidências, o texto indexado, os
   vetores e tudo o que derivou só dele; o teste procura a frase esquecida nos bytes do banco depois do checkpoint.
   Nunca guarde segredos: o detector roda antes de gravar qualquer texto.

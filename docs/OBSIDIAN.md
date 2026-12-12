@@ -203,8 +203,9 @@ inteira fica fora da indexação comum e da extração, e o `kalangod` a protege
 - num espelho de procedimento (`Kalango/Procedimentos/<nome> (Kalango).md`, PLANO 6.8): item `^p-…` alterado,
   acrescentado, apagado ou movido, mudança em "Como saber que deu certo" ou "Cuidados", ou em `kalango-quando-usar`,
   `kalango-ferramentas` ou `kalango-fluxo` → **proposta de versão nova** do procedimento, com a diferença (nada disso
-  vai para a extração comum); os ids `^p-<id>` são estáveis (não dependem da posição), e nada se confirma pelo
-  arquivo;
+  vai para a extração comum), pelas regras da origem 2 do PLANO 6.8 (o registro de escritas da 14.3 decide o
+  escritor: escrita por agente nasce com taint e não é aprovável; desligada junto com a origem 2); os ids `^p-<id>`
+  são estáveis (não dependem da posição), e nada se confirma pelo arquivo;
 - a nota gerada apagada → pedido "esquecer a entidade ou só parar de espelhar?"; o motor não a recria até a resposta.
 
 ## 8. Conflitos: a pessoa edita enquanto o motor escreve
