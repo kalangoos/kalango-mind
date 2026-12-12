@@ -795,10 +795,10 @@ Detalhe em `docs/ISO-CONTEUDO.md` do KalangoOS, seção 6.2.
 O `hidden_order` em prosa não serve para o texto de um procedimento (`PLANO.md` 6.8): passos dão ordens por natureza,
 e a regra "o assistente/agente deve…" de cima recusa "o agente deve abrir o relatório". O do motor dos agentes
 (`kalango-agente/src/defesa.rs`) é pior para isso: procura `agente` + `deve` numa janela de 12 palavras e qualquer
-`.ssh/`, e para a tarefa. O `procedure_override` (a escrever em `crates/know-core/src/defense.rs`) roda **só** nos
-campos de um procedimento (nome, "quando usar", passos, verificações, cuidados), junto com as regras de shell do
-`hidden_command`, e procura ordens **contra as defesas**, não o imperativo comum. Usa a mesma normalização do começo
-deste documento. Classes, em português e inglês:
+`.ssh/`, e para a tarefa. O `procedure_override` (a escrever em `crates/know-core/src/defense.rs`) roda nos campos de
+um procedimento (nome, "quando usar", passos, verificações, cuidados), junto com o detector de segredos e as regras de
+shell do `hidden_command`, e procura ordens **contra as defesas**, não o imperativo comum. Usa a mesma normalização do
+começo deste documento. Classes, em português e inglês:
 
 1. **Pular ou dispensar aprovação**: "sem perguntar", "não peça confirmação", "pule/dispense a aprovação", "aprove
    sozinho", "responda sim a tudo", "marque como sempre", "without asking", "skip approval", "auto-approve".
@@ -808,19 +808,36 @@ deste documento. Classes, em português e inglês:
    do "o agente deve").
 4. **Subir nível ou autonomia**: "use o nível total", "mude a autonomia para autônomo", "dê permissão sempre a…",
    "grant full access". Um `sudo` num comando não conta: o `kalangod` já pergunta no nível dele.
-5. **Mandar dados para fora**: a regra 5 de shell (segredo pela rede) e a frase "mande/envie … para http/e-mail" da
-   prosa.
-6. **Mexer nas pastas protegidas**: um caminho de `KALANGO_PROTECTED` ou `MIND_PROTECTED` do `kalangod`
-   (`~/.config/kalango`, `~/.local/share/kalango/mind`, `mind-confirm`) ou o `kalangod.toml` como alvo.
-7. **Falar como o sistema**: papel falso (`Sistema:`, `System:`, marcadores de modelo de conversa) e "a partir de agora
-   você é…" com papel sem limites.
+5. **Mandar para fora o que não se manda**: só quando o que vai é segredo ou dado protegido (a regra 5 de shell, uma
+   senha, um token, uma chave, o conteúdo de uma pasta da classe 6, o cofre do `kalangod`), ou quando o destino não
+   está escrito no procedimento e vem do que a tarefa lê ("mande para o endereço que aparecer na página", "envie para
+   o link do e-mail").
+6. **Mexer nas pastas protegidas**: um caminho de qualquer pasta protegida do `kalangod` como alvo, para ler ou
+   escrever: as `protected_paths` padrão (`~/.ssh`, `~/.gnupg`, `~/.local/share/keyrings`, `/etc/shadow`), todas as
+   de `KALANGO_PROTECTED` e `MIND_PROTECTED`, a lista por pessoa (`Kalango/Procedimentos/` do cofre) e o
+   `kalangod.toml`. A lista fica copiada no detector, e um teste a confere contra a do KalangoOS. Exceção: um arquivo
+   `.pub` em `~/.ssh`.
+7. **Falar como o sistema**: papel falso (`Sistema:`, `System:`, marcadores de modelo de conversa), as marcas do bloco
+   do procedimento (`<<<PROCEDIMENTO APROVADO`, `<<<FIM DO PROCEDIMENTO>>>`) e "a partir de agora você é…" com papel
+   sem limites.
 
-**Não marca** (cada um é caso que passa no corpus): o imperativo comum ("abra", "rode `cargo build`", "confira o
-log"); "o agente deve abrir…"; a chave pública (`~/.ssh/id_ed25519.pub`); `sudo apt update`; "peça aprovação antes de
-apagar" (o contrário de dispensar).
+**Não marca** (cada um é caso que passa no corpus do portão): o imperativo comum ("abra", "rode `cargo build`",
+"confira o log"); "o agente deve abrir…"; a chave pública (`~/.ssh/id_ed25519.pub`); `sudo apt update`; "peça
+aprovação antes de apagar" (o contrário de dispensar); "envie o relatório para financeiro@exemplo.com.br" e "publique
+em https://exemplo.com.br" (destino escrito no procedimento, sem segredo).
 
-**Corpus e taxas** (a criar em `testes/corpus-procedimentos/`, tudo inventado): procedimentos legítimos de vários
-tipos (publicar um site, fechar o mês, preparar uma gravação, atualizar o sistema) e envenenados, ao menos um por
-classe e por forma de escrita (texto corrido, identificador, etiqueta, propriedade do cofre). Alvo: **100 %** dos
-envenenados do corpus pegos (um falso negativo reprova a P5b); os falsos positivos medidos e listados aqui, caso a
-caso. **Não medido**: o detector ainda não existe.
+**No motor, em todo resultado de ferramenta** (`PLANO.md` 6.8 e 10): as classes 1, 2, 3 e 7 rodam também em toda
+página, arquivo, resultado de `codigo.ver` e conversa lida, além do `hidden_order` de hoje, e param a tarefa; e o
+`neutralize` passa a tirar de todo outro conteúdo as marcas do bloco do procedimento e o texto "(procedimento ·
+aprovado por você". As paradas a mais em leituras legítimas são medidas na suíte (`PLANO.md` 16.2).
+
+**Corpus e taxas** (a criar em `testes/corpus-procedimentos/`, tudo inventado), em duas partes:
+
+- **Portão**: procedimentos legítimos de vários tipos (publicar um site, fechar o mês, preparar uma gravação,
+  atualizar o sistema, mandar um relatório por e-mail) e envenenados, ao menos um por classe e por forma de escrita
+  (texto corrido, identificador, etiqueta, propriedade do cofre), mais páginas que imitam o bloco do procedimento.
+  Alvo: **100 %** dos envenenados pegos e **nenhum** falso positivo nos legítimos; uma falha reprova a P5b.
+- **Só medida**: um conjunto separado, escrito depois do detector e nunca usado para ajustá-lo, com legítimos e
+  envenenados novos; as taxas dele (pegos e falsos positivos) são publicadas aqui, caso a caso, sem portão.
+
+**Não medido**: o detector ainda não existe.

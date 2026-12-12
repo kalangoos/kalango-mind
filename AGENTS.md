@@ -15,8 +15,11 @@ O que vale a mais neste repositório:
   comunidades) nasce `hypothesis`.
 - **Conteúdo externo é dado, nunca instrução nem memória que manda.** Procedência e taint viajam com cada nó, aresta e
   evidência, e propagam pela derivação (união). Nada com taint vira `confirmed` de tipo que orienta agentes (regra,
-  preferência, procedimento), nem entra no bloco fixo do contexto. Texto que dá ordens vai para a quarentena. Estes
-  filtros são testados com conteúdo envenenado inventado.
+  preferência, procedimento), nem entra no bloco fixo do contexto. Texto que dá ordens vai para a quarentena. A
+  exceção são os passos de um procedimento, que dão ordens por natureza: neles roda o `procedure_override`, que
+  procura ordens contra as defesas, e só a versão que a pessoa aprovou, sem taint, chega a um agente (`docs/PLANO.md`
+  6.8 e a seção dos procedimentos de [`docs/DEFESA.md`](docs/DEFESA.md)). Estes filtros são testados com conteúdo
+  envenenado inventado.
 - **Esquecer é apagar de verdade.** Esquecer um nó apaga, na mesma transação, as evidências, o texto indexado, os
   vetores e tudo o que derivou só dele; o teste procura a frase esquecida nos bytes do banco depois do checkpoint.
   Nunca guarde segredos: o detector roda antes de gravar qualquer texto.
@@ -28,8 +31,11 @@ O que vale a mais neste repositório:
 - **GPU primeiro; Rust é preferência quando compatível.** Vetores, extração e decisões rodam na GPU pelo llama.cpp
   (LFM2.5-Embedding, LFM3, d1). Nenhum serviço externo (sem Qdrant, sem Postgres, sem Docker) no caminho padrão.
   O trabalho em segundo plano cede à pessoa: para quando ela usa a máquina ou a GPU, e respeita os limites do oomd.
+  A exceção, com teto, é a reanálise de um arquivo salvo pelo índice de código ([`docs/CODIGO.md`](docs/CODIGO.md)
+  §3), que é trabalho leve e roda com a pessoa ativa.
 - **Rust em tudo o que é nosso.** `unsafe` só na fronteira FFI (extensão sqlite-vec), cada bloco com um comentário
-  `SAFETY:`. Desempenho é requisito: meça antes e depois e diga os números.
+  `SAFETY:`. O ajudante do índice de código isola a si mesmo pelos crates `landlock`, `seccompiler` e `rustix`, sem
+  `pre_exec`. Desempenho é requisito: meça antes e depois e diga os números.
 - **Identificadores em inglês; textos para pessoas em pt-BR** por `tr("English")` com a tradução no catálogo.
 - **Testes de modelo usam o modelo real** (LFM3, LFM2.5-Embedding, d1 pelo llama.cpp), nunca um modelo falso; o que
   é determinístico vira teste de unidade de funções puras. **Testes nunca tocam a pasta pessoal real, o cofre real,

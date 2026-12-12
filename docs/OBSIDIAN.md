@@ -77,7 +77,7 @@ Só em notas geradas (sempre) e, com a opção ligada, em notas da pessoa:
 | Chave | Conteúdo | Lida de volta como |
 |---|---|---|
 | `kalango-id` | id estável da entidade (`ent-…`) | identidade (liga a nota à entidade mesmo com renomeação) |
-| `kalango-tipo` | tipo da entidade (pt-BR) | dica para a extração; numa nota da pessoa, `procedimento` faz dela uma **proposta** de procedimento (PLANO 6.8, origem 2), nunca um confirmado |
+| `kalango-tipo` | tipo da entidade (pt-BR) | dica para a extração; `procedimento` numa nota fora de `Kalango/Procedimentos/` não cria proposta: só a pasta conta (PLANO 6.8, origem 2), e nada se confirma por ela |
 | `kalango-estado` | `fato` \| `hipótese` \| `confirmado` (espelho) | **nunca** como estado: mudar à mão gera um pedido na fila |
 | `kalango-confianca` | número 0–1 com 2 casas (espelho) | ignorado |
 | `kalango-valido-desde`, `kalango-valido-ate` | datas (espelho da validade do mundo) | mudar à mão = afirmação da pessoa sobre a validade (vai à fila) |
@@ -85,10 +85,10 @@ Só em notas geradas (sempre) e, com a opção ligada, em notas da pessoa:
 | `kalango-gerado` | `true` (só em notas que o motor criou) | marca de nota gerada |
 | `kalango-hash` | SHA-256 do corpo como o motor o escreveu | detectar edição da pessoa |
 | `kalango-instancia` | id aleatório da instalação que gerou | nota de outra instalação (sincronizada) nunca é sobrescrita |
-| `kalango-versao` | número da versão confirmada de um procedimento (espelho, PLANO 6.8) | ignorado; mudar à mão não muda a versão |
+| `kalango-versao` | número da versão confirmada de um procedimento (espelho, PLANO 6.8) | ignorado; mudar à mão não muda a versão, e o app mostra "difere da versão aprovada" |
 | `kalango-quando-usar` | o "quando usar" de um procedimento | mudar à mão = proposta de versão nova (vai à fila) |
 | `kalango-ferramentas` | lista das ferramentas do "quando usar" | mudar à mão = proposta de versão nova (vai à fila) |
-| `kalango-fluxo` | id e versão do Fluxo ligado, ou vazio | mudar à mão = proposta de versão nova, que mostra o Fluxo novo (vai à fila) |
+| `kalango-fluxo` | id e versão do Fluxo ligado; só existe depois da mudança (a) da plataforma de agentes (PLANO 6.8) | mudar à mão = proposta de versão nova, que mostra o Fluxo novo (vai à fila) |
 
 ### 4.3 Edição de propriedades e da seção delimitada
 
@@ -189,7 +189,9 @@ NFC): senão mudaria a resolução dos links da pessoa. Se a pessoa já tem `Pro
 gerada, o motor renomeia **a própria** nota (acrescenta ` (Kalango)`) e corrige os links nas notas geradas, nunca nas
 dela. Nomes que só diferem em maiúsculas também contam como iguais (cofres sincronizados com macOS e Windows).
 Os espelhos de procedimento são a exceção: ficam em `Kalango/Procedimentos/` e levam sempre ` (Kalango)` no nome,
-porque a pessoa também cria notas ali, e as notas dela nessa pasta viram propostas (PLANO 6.8).
+porque a pessoa também cria notas ali, que viram propostas quando a origem 2 estiver ligada (PLANO 6.8). Um arquivo só
+é espelho se estiver em `documents` como `gerada` naquele caminho; as propriedades sozinhas não provam nada. A pasta
+inteira fica fora da indexação comum e da extração, e o `kalangod` a protege contra leitura e escrita de agentes.
 
 **Edições da pessoa numa nota gerada** (o `kalango-hash` não bate):
 
@@ -199,8 +201,10 @@ porque a pessoa também cria notas ali, e as notas dela nessa pasta viram propos
 - texto novo sem `^c-` → unidade de texto da pessoa, vai para a extração como qualquer nota;
 - mudança em `kalango-estado` ou `kalango-confianca` → pedido na fila; o banco não muda;
 - num espelho de procedimento (`Kalango/Procedimentos/<nome> (Kalango).md`, PLANO 6.8): item `^p-…` alterado,
-  acrescentado, apagado ou movido → **proposta de versão nova** do procedimento, com a diferença dos passos; os ids
-  `^p-<id>` são estáveis (não dependem da posição), e nada se confirma pelo arquivo;
+  acrescentado, apagado ou movido, mudança em "Como saber que deu certo" ou "Cuidados", ou em `kalango-quando-usar`,
+  `kalango-ferramentas` ou `kalango-fluxo` → **proposta de versão nova** do procedimento, com a diferença (nada disso
+  vai para a extração comum); os ids `^p-<id>` são estáveis (não dependem da posição), e nada se confirma pelo
+  arquivo;
 - a nota gerada apagada → pedido "esquecer a entidade ou só parar de espelhar?"; o motor não a recria até a resposta.
 
 ## 8. Conflitos: a pessoa edita enquanto o motor escreve
