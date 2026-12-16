@@ -169,8 +169,9 @@ kalango-knowledge/
                    validação temporal (atualiza/contradiz), cálculo de confiança
     know-episodes  leitor do armazém do Kalango Train (contrato da seção 8), resumos de episódio, sinais
     know-reflect   reflexão pós-tarefa e consolidação em segundo plano (lições como hipóteses)
-    know-context   construtor de contexto para o kalango-agente: busca híbrida, fusão, orçamento, citações, manifesto,
-                   bloco e forma reduzida do procedimento; reexporta os detectores do know-core para o motor
+    know-context   construtor de contexto, no serviço: busca híbrida, fusão, escolha, citações, manifesto
+    know-assembly  o que o kalango-agente liga: montagem dos blocos, orçamento, bloco e forma reduzida do
+                   procedimento, conta de tokens, e os detectores do know-core reexportados; depende só do know-core
     know-daemon    kalango-knowd: serviço de usuário, socket Unix, SO_PEERCRED + cgroup, agendador que cede à pessoa
                    e escopo do trabalho de fundo (os dois na P2)
     know-code      índice de código: símbolos e ligações, resolução por nome, incremental por hash, caminhada e
@@ -186,16 +187,18 @@ kalango-knowledge/
 ```
 
 Dependências: `core` ← `store` ← `graph`/`vault`/`embed` ← `extract`/`episodes`/`reflect`/`context` ← `daemon` ←
-`app`/`cli`; o `know-code` depende do `core` (tipos, detector de segredos), do `rusqlite` com migrações numeradas
-no banco próprio dele e do `rustix` (`openat2` e o inotify, como o vigia do cofre em `know-vault/src/watch.rs`), e é
-usado pelo `daemon` e pelo `cli`; o `know-code-parser` depende só do `tree-sitter`, das nove gramáticas
-(`tree-sitter-rust` e as outras), do `landlock`, do `seccompiler` e do `rustix`, e fala com o `know-code` por um cano.
-Dos crates citados, só o `rustix` (1.1.6) e o `rusqlite` já estão no `Cargo.lock` do Mind; `tree-sitter`, as
-gramáticas, `landlock` e `seccompiler` entram na C1, depois do `cargo-deny` (`CODIGO.md` §3, §9 e §10). `core`, `store`,
-`graph` e `vault` não dependem de GTK, de rede nem de modelo. O `know-context` é publicado também como biblioteca que o
-`kalango-agente` usa do lado dele: a montagem do texto, o orçamento, o bloco do procedimento e a conta de tokens dele
-(a mesma do editor, 6.8), e os detectores `defense::{procedure_override, hidden_command}` do `know-core`, reexportados
-para o motor não os reimplementar (`PATCH-KALANGOOS.md` §5); a busca é chamada ao serviço.
+`app`/`cli`; o `assembly` depende só do `core`, e o `context` o usa; o `know-code` depende do `core` (tipos, detector de
+segredos), do `rusqlite` com migrações numeradas no banco próprio dele e do `rustix` (`openat2` e o inotify, como o
+vigia do cofre em `know-vault/src/watch.rs`), e é usado pelo `daemon` e pelo `cli`; o `know-code-parser` depende só do
+`tree-sitter`, das nove gramáticas (`tree-sitter-rust` e as outras), do `landlock`, do `seccompiler` e do `rustix`, e
+fala com o `know-code` por um cano. Dos crates citados, só o `rustix` (1.1.6) e o `rusqlite` já estão no `Cargo.lock` do
+Mind; `tree-sitter`, as gramáticas, `landlock` e `seccompiler` entram na C1, depois do `cargo-deny` (`CODIGO.md` §3, §9
+e §10). `core`, `store`, `graph` e `vault` não dependem de GTK, de rede nem de modelo. O `kalango-agente` liga **só** o
+`know-assembly`, que depende só do `know-core` (sem `rusqlite`, SQLite, `sqlite-vec` nem `petgraph` no motor): a
+montagem do texto, o orçamento, o bloco do procedimento e a conta de tokens dele (a mesma do editor, 6.8), e os
+detectores `defense::{procedure_override, hidden_command}` do `know-core`, reexportados para o motor não os
+reimplementar (`PATCH-KALANGOOS.md` §5). A busca, a fusão e a escolha (`know-context`) rodam no serviço, que também usa
+o `know-assembly` para contar e montar igual ao motor.
 
 ### 5.2 Processos
 
@@ -355,18 +358,18 @@ Esquecer é outra coisa: apaga (14.9).
 
 ### 6.4 Evidência e confiança
 
-Cada evidência guarda: tipo de fonte (`vault_block`, `conversation_turn`, `person_statement`, `trace_span`,
-`episode`, `file_range`, `web_page`, `mail`, `system_observation`, `derived_from`, `code_symbol`), referência
-(caminho + `^bloco`, `trace_id` + `span_id`, URL + hash, repositório + caminho + nome qualificado…), o **trecho
-literal** (≤ 400 caracteres, limpo de dados pessoais conforme a sensibilidade; vazio na `code_symbol`, que guarda só a
-referência e o hash do trecho: o Mind não copia código, `CODIGO.md` §6), o SHA-256 do trecho e da fonte,
-procedência, taint, momento da captura e expiração. Uma evidência `code_symbol` só aparece a quem tem a concessão do
-`repo:<id>` dela (6.6); para os outros, o item mostra "cita código de um repositório sem concessão", sem caminho, nome
-nem a marca de velho (`CODIGO.md` §6). A `code_symbol` é evidência de **referência**: tem peso 0 na conta abaixo (não
-sobe nem desce a confiança) e fica fora da união do taint do item (6.5), então citar código nunca muda o estado, a
-confiança nem o taint de uma afirmação, e uma lição confirmada que cita código continua sem taint (6.2, regra 3). O
-taint `external:file` vale só para o que ela mostra (caminho, nome, a marca "mudou" ou "não está mais no código"):
-isso vai ao agente só dentro do envelope de dados, e o motor o põe na lista `external`. Regras, preferências e
+Cada evidência guarda: tipo de fonte (`vault_block`, `conversation_turn`, `person_statement`, `trace_span`, `episode`,
+`file_range`, `web_page`, `mail`, `system_observation`, `derived_from`, `code_symbol`), referência (caminho + `^bloco`,
+`trace_id` + `span_id`, URL + hash, repositório + caminho + nome qualificado…), o **trecho literal** (≤ 400 caracteres,
+limpo de dados pessoais conforme a sensibilidade; vazio na `code_symbol`, que guarda só a referência e o hash do trecho:
+o Mind não copia código, `CODIGO.md` §6), o SHA-256 do trecho e da fonte, procedência, taint, momento da captura e
+expiração. Uma evidência `code_symbol` só aparece a quem tem a concessão do `repo:<id>` dela (6.6) e o repositório
+dentro das suas pastas (`CODIGO.md` §6); para os outros, o item mostra "cita código de um repositório sem concessão",
+sem caminho, nome nem a marca de velho (`CODIGO.md` §6). A `code_symbol` é evidência de **referência**: tem peso 0 na
+conta abaixo (não sobe nem desce a confiança) e fica fora da união do taint do item (6.5), então citar código nunca muda
+o estado, a confiança nem o taint de uma afirmação, e uma lição confirmada que cita código continua sem taint (6.2,
+regra 3). O taint `external:file` vale só para o que ela mostra (caminho, nome, a marca "mudou" ou "não está mais no
+código"): isso vai ao agente só dentro do envelope de dados, e o motor o põe na lista `external`. Regras, preferências e
 procedimentos não citam código (o "Citar código" não aparece neles). Teste de propriedade: pôr ou tirar qualquer
 `code_symbol` não muda estado, confiança nem taint de nenhum item.
 
@@ -406,14 +409,25 @@ emprego), rápido (meia-vida 7 dias: estado de dispositivo, rotina recente).
   (memória privada de um agente da plataforma de agentes), `fluxo:<id>`, `repo:<id>` (um repositório do índice de
   código, `CODIGO.md` §2), `compartilhado`. Cada item tem exatamente um escopo de dono; leitura cruzada só por
   concessão.
-- **Concessões** (`grants`): por agente, quais escopos ele lê e em quais **propõe**, e quais sensibilidades pode ver
-  (padrão: `comum` e `pessoal` do escopo `pessoal` + o próprio escopo; `sensivel` desligado; **nenhum** `repo:<id>`:
-  cada repositório é concedido por agente, à mão). O `kalangod` resolve o
-  agente pelo `CallerRule` e manda o escopo; o serviço aplica no SQL (`WHERE scope IN (…) AND sensitivity <= …`) e nas
-  partições de vetor. A tela "Permissões por agente" é o único lugar das concessões.
+- **Concessões** (`grants`): por **identidade que o `kalangod` reconhece**, quais escopos ela lê e em quais
+  **propõe**, e quais sensibilidades pode ver (padrão: `comum` e `pessoal` do escopo `pessoal` + o próprio escopo;
+  `sensivel` desligado; **nenhum** `repo:<id>`: cada repositório é concedido a cada identidade, à mão). Hoje o
+  `kalangod` reconhece três (ramo `agentes-no-mind`, `tools/conhecimento.rs:93-117` e `dist/kalangod.toml`): o motor
+  dos agentes instalado (`kalango-agente`, só com `is_free_engine`: o executável exato e fora do slice dos agentes);
+  **a plataforma de agentes inteira** (`agentes-nativos`: todo processo de `kalango-agentes.slice`, então todos os
+  agentes e Fluxos dela e as tarefas, que dividem uma identidade só); e qualquer outro processo local da pessoa
+  (`usuario-local`: clientes MCP, programas). Dito com todas as letras: uma concessão dada "a um agente da
+  plataforma" vale para todos eles, e os escopos `agente:<id>` e `fluxo:<id>` não separam um agente do outro até
+  existir uma identidade por agente conferida pelo kernel (não pelo que o chamador diz). O `kalangod` manda a
+  identidade e o escopo; o serviço aplica no SQL (`WHERE scope IN (…) AND sensitivity <= …`) e nas partições de vetor.
+  A tela "Permissões" (tela 8) mostra e concede nessa granularidade, e é o único lugar das concessões; até o
+  `protected_window` do `kalangod` recusar a janela do Mind (`PATCH-KALANGOOS.md` §5), mudar concessões fica
+  desligado no app, porque um agente com as ferramentas de tela clicaria nela.
 - **Níveis do `kalangod`**: ler conhecimento = `observar`; propor = `usuario`; esquecer = `sistema` (apaga sem volta,
   pede aprovação mostrando a cascata). Confirmar, mudar concessões, exportar e ver a quarentena **não são
-  ferramentas**: só a pessoa, no app.
+  ferramentas**: só a pessoa, no app. "Só no app" vale só se nenhum agente alcança o app: pelo D-Bus não alcança (o
+  app não registra ações, `know-app/src/main.rs`), pelo soquete não (o serviço recusa o cgroup dos agentes), mas pelas
+  ferramentas de tela alcança hoje (14.10).
 
 ### 6.7 Esquema (esboço; o DDL definitivo nasce na P1 com migrações numeradas)
 
@@ -435,7 +449,7 @@ emprego), rápido (meia-vida 7 dias: estado de dispositivo, rotina recente).
 | `vec_chunks` | `vec0`: `embedding int8[d]`, `scope` (partição), `kind`, `status` (metadados) |
 | `procedures` | uma linha por versão, proposta ou rascunho de um procedimento (6.8): `id`, `entity_id?` (vazio até a primeira aprovação), `proposed_name`, `version`, `status` (proposta e rascunho = `Hypothesis`, confirmada = `Confirmed`), `origin` (1 a 5, 6.8; a edição de um espelho ou de uma nota adotada é origem 2), `writer` (origem 2: `pessoa`, `agente:<id>`, `sincronizado`, `desconhecido`, como em `OBSIDIAN.md` §6), `document_id?` (a nota de origem ou adotada), `when_text`, `tools_json`, `steps_json` (cada passo com o id estável `p-<id>`), `checks_json`, `cautions_json`, `flow_id?`, `flow_version?`, `flow_sha256?`, `checked_with` (versão dos detectores), `flags_json` (o que marcaram: passo, classe, motivo), `needs_reapproval?` (motivo: detector novo, Fluxo mudado), `scope`, `sensitivity`, `provenance`, `taint`, `created_ns`, `expires_ns?` (propostas: 60 dias), `approved_ns?`, `approval_json?` (o texto que a pessoa viu ao aprovar), `retracted_ns?`, `superseded_by?` |
 | `procedure_uses` | `procedure_id`, `version`, `turn_trace_id`, `last_step`, `outcome` (`ok`, `failed`, `undone`, `denied`, `unknown`), `created_ns` (retenção 30 dias, como `context_log`; 6.8) |
-| `procedure_refs` | `procedure_id`, `version`, `turn_trace_id`, `conversation_id?`, `platform_session_id?` (só depois da mudança da plataforma, 6.8), `created_ns` (só ids, mandados pelo motor a cada uso; ficam enquanto o procedimento existir, para a cascata de esquecimento achar conversas, rastros e sessões; 6.8) |
+| `procedure_refs` | `procedure_id`, `version`, `turn_trace_id`, `conversation_id?`, `platform_run_id?` (só depois da mudança da plataforma, 6.8), `created_ns` (só ids, mandados pelo motor a cada uso; ficam enquanto o procedimento existir, para a cascata de esquecimento achar conversas, rastros e sessões; 6.8) |
 
 O banco fica cifrado em repouso? A `memoria.json` de hoje é cifrada (ChaCha20-Poly1305, chave no chaveiro). Um
 SQLite cifrado exige SQLCipher (licença BSD-3, mas outro SQLite) ou cifra por página própria. **Decidido em
@@ -462,27 +476,41 @@ agente, passo a passo, ou um **Fluxo** da plataforma de agentes (`kalango-fluxos
   20 caracteres (`ent-` e 16 hexadecimais, `know-core/src/ids.rs`), versão de até 4 dígitos e data completa, dão 179
   caracteres, uns 60 tokens, e 70 + 100 + 60 = 230. A conta usa o tokenizador do LFM3 (o do `llama-server` do agente;
   sem ele, 1 token a cada 3 caracteres, arredondado para cima), e o editor mostra as duas e não deixa aprovar acima
-  delas. Com a linha fixa de ferramenta indisponível (até 30 tokens, 10), o bloco cabe na cota de 480 tokens do
+  delas. Na montagem o motor conta de novo, com o tokenizador do modelo que vai usar: se o bloco passar de 450 (a
+  aprovação usou a estimativa de 3 caracteres por token, ou o tokenizador mudou), vai a forma reduzida; se ela passar de
+  240, o procedimento não entra naquele pedido (o manifesto diz por quê) e a versão ganha `needs_reapproval` com o
+  motivo "passou do limite na contagem real", relatado ao serviço como na tabela abaixo. O id no bloco, no
+  `mensagens.json` e nos relatos ao serviço é o da entidade (`ent-` e 16 hexadecimais); `proc-7`, nos exemplos, abrevia
+  esse id. Com a linha fixa de ferramenta indisponível (até 30 tokens, 10), o bloco cabe na cota de 480 tokens do
   orçamento padrão. O `conhecimento.ver` nunca corta um procedimento: devolve-o inteiro ou recusa.
 - **Orienta agentes, então segue a regra mais dura** (6.1; 6.2, regra 3). Só a **versão confirmada atual** vai a um
-  agente, e nunca com taint. Ela só nasce pelo "Aprovar" da pessoa no app, com o código de uso único (14.10), uma a
-  uma, nunca em lote; o `confirmar` de hoje só aceita revisões `lembrar` de um fato limpo (`know-daemon/src/views.rs`),
-  e a P5b o estende às revisões `procedimento`. **Aprovar cria uma versão nova**, de procedência `user`, cujo texto é
-  exatamente o que ela viu (guardado em `approval_json`), ligada por `derivations` à proposta de onde veio, quando
-  houver. Só um texto **sem taint** pode ser aprovado (6.5: nada remove taint, e a versão nova herda a união, que
-  precisa ser vazia). Uma proposta sem decisão expira em 60 dias, como as hipóteses (6.2, regra 5).
+  agente, e nunca com taint. Ela só nasce pelo "Aprovar" da pessoa no app, com o código de uso único (14.10), uma a uma,
+  nunca em lote; o editor e o "Aprovar" ficam **desligados** até o `protected_window` do `kalangod` recusar a janela do
+  Mind (`PATCH-KALANGOOS.md` §5), porque hoje um agente com as ferramentas de tela clicaria nele; o `confirmar` de hoje
+  só aceita revisões `lembrar` de um fato limpo (`know-daemon/src/views.rs`), e a P5b o estende às revisões
+  `procedimento`. **Aprovar cria uma versão nova**, de procedência `user`, cujo texto é exatamente o que ela viu
+  (guardado em `approval_json`), ligada por `derivations` à proposta de onde veio, quando houver. Só um texto **sem
+  taint** pode ser aprovado (6.5: nada remove taint, e a versão nova herda a união, que precisa ser vazia). Uma proposta
+  sem decisão expira em 60 dias, como as hipóteses (6.2, regra 5).
 - **O que é indexado e o que um agente alcança.** Só a versão confirmada atual entra em `text_fts`, `vec_chunks` e
   `name_fts`; propostas, rascunhos e versões retiradas **nunca** são indexados, e retirar uma versão a tira dos índices
   na mesma transação. As notas de `Kalango/Procedimentos/` (as da origem 2 e os espelhos) ficam fora da indexação comum
   do cofre, da extração (7) e da admissão em prosa: só alimentam `procedures`. Essa pasta, e as cópias dela que o cofre
-  guarda (a lixeira do Obsidian, `.trash/`, e as versões antigas do Syncthing, `.stversions/Kalango/Procedimentos/`),
-  são protegidas pelo `kalangod` contra leitura **e** escrita de agentes (`PATCH-KALANGOOS.md` §5). **Só o motor dos
-  agentes instalado recebe procedimentos**: o `kalangod` (que já sabe reconhecê-lo, `is_free_engine` no ramo
-  `agentes-no-mind`) responde "não encontrado" ao `ver` de um procedimento e o tira do `buscar` para qualquer outro
-  chamador (agentes e Fluxos da plataforma, conectores, o Remote, outros programas). A plataforma de agentes grava as
-  respostas de ferramenta (`sessions`, `events`, `run_steps` em `fluxos-store`) e as devolve ao modelo ao continuar a
-  sessão (`window`, em `fluxos-engine/src/context.rs`), e o esquecimento não chega a esse banco; isso só muda quando ela
-  guardar ali só o id e remontar o bloco ao retomar (`PATCH-KALANGOOS.md` §5). As ferramentas de agente
+  guarda (a lixeira do Obsidian, `.trash/`; as versões antigas do Syncthing, `.stversions/Kalango/Procedimentos/`; e, na
+  lixeira do sistema, cada arquivo de `~/.local/share/Trash/files/` cujo `.trashinfo` aponta para dentro da pasta), são
+  protegidas pelo `kalangod` contra leitura **e** escrita de agentes (`PATCH-KALANGOOS.md` §5). **Só o motor dos agentes
+  instalado recebe procedimentos**: para qualquer outro chamador (agentes e Fluxos da plataforma, conectores, o Remote,
+  clientes MCP, outros programas), toda entidade e versão de procedimento sai de **toda** saída `conhecimento.*`: o
+  `ver` responde "não encontrado", e o `buscar`, o `vizinhos`, o `caminho`, o `porque` e o `linha_do_tempo` (P2) não
+  mostram nós, arestas, caminhos nem derivações que passem por um procedimento (um caminho que só existe através dele
+  não é devolvido). O `kalangod` já reconhece o motor (`is_free_engine` no ramo `agentes-no-mind`) e passa ao serviço
+  quem chama; quem filtra é o serviço, e há um teste por ferramenta (`PATCH-KALANGOOS.md` §5). Motivo: a plataforma de
+  agentes (`kalango-fluxos` `7d57280`) guarda a sessão em memória (`InMemorySessionService`,
+  `fluxos-engine/src/runtime.rs`) e a devolve inteira ao modelo ao continuar (`window`, em
+  `fluxos-engine/src/context.rs`); grava no banco dela a resposta final de cada execução (`runs.output`) e o resultado
+  inteiro de cada ação do sistema de um Fluxo (`run_steps.output`, `flow_run.rs`); e transmite o texto ao vivo a quem
+  assina `events.subscribe`, num soquete que confere só o uid. O esquecimento não chega a nada disso; muda só quando ela
+  guardar só o id e remontar o bloco ao retomar (`PATCH-KALANGOOS.md` §5). As ferramentas de agente
   (`conhecimento.buscar` e `conhecimento.ver`; `vizinhos`, `caminho`, `porque` e `linha_do_tempo` quando existirem, na
   P2) devolvem de um procedimento só a versão confirmada atual, e o `ver` e o `porque` dela param em "aprovado por você
   em <data>": sem evidências, sem derivações, sem a proposta de onde veio. Só o app, na sessão da pessoa, mostra
@@ -493,23 +521,28 @@ agente, passo a passo, ou um **Fluxo** da plataforma de agentes (`kalango-fluxos
   1. **A pessoa escreve no editor** do app (tela 15, seção 13). Dizer "lembre como se faz X: …" num pedido **só abre o
      editor**, com as palavras que ela digitou depois dos dois pontos num campo só, sem separar passos (o modelo não
      escreve nada ali); se alguma parte do pedido foi colada, ou o pedido é uma opção que o agente ofereceu e ela
-     clicou (as regras do `mind::kept_origin` do motor), o editor abre vazio. A conversa não cria proposta. Colar no
-     editor marca o texto como colado (`external:paste`, 6.5), que tem taint e não pode ser aprovado.
-  2. **Uma nota na pasta `Kalango/Procedimentos/`** do cofre que não é espelho (abaixo). Só a pasta conta: a
-     propriedade `kalango-tipo: procedimento` numa nota de outra pasta não cria proposta, porque quem escreve no cofre
-     poderia escrevê-la. Esta origem fica **desligada** até valerem as duas coisas: o registro de escritas de agentes
-     da 14.3 provado em teste e a proteção da pasta pelo `kalangod`. Ligada, a nota passa pelo registro: escrita por
-     agente, nasce `vault:agent` com o taint do pedido e não é aprovável; vinda por sincronização (14.11), mostra
-     "veio de outra máquina" em primeiro plano. Ao aprovar, o motor **adota** a nota como o lugar daquele
-     procedimento no cofre (sem escrever nela e sem criar um espelho a mais); quando ela passa a diferir da versão
-     aprovada (uma edição, uma proposta rejeitada), o app mostra "difere da versão aprovada", e a edição vira proposta
-     de versão nova. Rejeitar grava uma lápide (6.2, regra 6) para aquele conteúdo da nota não voltar à fila. **A
-     edição de um espelho ou de uma nota adotada segue a origem 2 em tudo**: passa pelo registro da 14.3 (escrita por
-     agente = `vault:agent` com taint, não aprovável; por sincronização = "veio de outra máquina"), grava `origin` 2 e
-     `writer`, passa pela admissão (tabela abaixo) e fica desligada junto com a origem 2. Se a pasta deixa de estar no
-     caminho gravado (o cofre ou uma pasta acima dela mudou de nome ou de lugar), a origem 2 e a leitura dos espelhos
-     param até a lista protegida (5.2) ter o caminho novo; o que for escrito na pasta nesse intervalo conta como de
-     escritor desconhecido e não é aprovável.
+     clicou (as regras do `mind::kept_origin` do motor), o editor abre vazio. A conversa não cria proposta. Toda
+     inserção no editor que não vem de uma tecla digitada conta como colada (`external:paste`, 6.5, com taint, não
+     aprovável): colar (Ctrl+V e menu), a seleção primária (clique do meio), arrastar e soltar, e o texto que um
+     método de entrada entrega de uma vez (`commit` com mais de um caractere, como a completação de palavra). Cada
+     caminho tem teste (P5b).
+  2. **Uma nota na pasta `Kalango/Procedimentos/`** do cofre que não é espelho (abaixo). Só a pasta conta: a propriedade
+     `kalango-tipo: procedimento` numa nota de outra pasta não cria proposta, porque quem escreve no cofre poderia
+     escrevê-la. Esta origem fica **desligada** até valerem as duas coisas: o registro de escritas de agentes da 14.3
+     provado em teste e a proteção da pasta pelo `kalangod`. Ligada, a nota passa pelo registro: escrita por agente,
+     nasce `vault:agent` com o taint do pedido e não é aprovável; qualquer outra escrita é `pessoa`, que quer dizer só
+     "não foi um agente desta máquina": a pessoa aqui, uma sincronização ou outro programa, que o Mind não distingue
+     (14.11), e o app diz isso ao lado do "Aprovar". `sincronizado` ("veio de outra máquina") só existe quando dá para
+     saber: um espelho com o `kalango-instancia` de outra instalação (`OBSIDIAN.md` §6). Ao aprovar, o motor **adota** a
+     nota como o lugar daquele procedimento no cofre (sem escrever nela e sem criar um espelho a mais); quando ela passa
+     a diferir da versão aprovada (uma edição, uma proposta rejeitada), o app mostra "difere da versão aprovada", e a
+     edição vira proposta de versão nova. Rejeitar grava uma lápide (6.2, regra 6) para aquele conteúdo da nota não
+     voltar à fila. **A edição de um espelho ou de uma nota adotada segue a origem 2 em tudo**: passa pelo registro da
+     14.3 (escrita por agente = `vault:agent` com taint, não aprovável; espelho de outra instalação = "veio de outra
+     máquina"), grava `origin` 2 e `writer`, passa pela admissão (tabela abaixo) e fica desligada junto com a origem 2.
+     Se a pasta deixa de estar no caminho gravado (o cofre ou uma pasta acima dela mudou de nome ou de lugar), a origem
+     2 e a leitura dos espelhos param até a lista protegida (5.2) ter o caminho novo; o que for escrito na pasta nesse
+     intervalo conta como de escritor desconhecido e não é aprovável.
   3. **Da reflexão** (9): lições confirmadas que se repetem no mesmo tipo de tarefa viram uma proposta que as junta,
      citando as lições e os episódios; leva a união do taint deles.
   4. **De uma tarefa que deu certo**: o botão "Guardar como procedimento" da conversa (no shell; seção 13, item 14)
@@ -546,23 +579,27 @@ agente, passo a passo, ou um **Fluxo** da plataforma de agentes (`kalango-fluxos
 |---|---|---|
 | "Aprovar", no editor ou na fila, sobre o texto exato que ela vai aprovar (o texto do editor só passa pela admissão aqui) | segredos; `hidden_command`; `procedure_override` | o "Aprovar" fica bloqueado, com o passo e o motivo, até ela reescrever o passo ("tire o segredo deste passo", para um segredo); nada é descartado nem muda no texto que ela vê |
 | Admissão (7) de uma proposta da reflexão, de um rascunho de agente, de uma nota da origem 2 ou da edição de um espelho ou de uma nota adotada | os mesmos | `hidden_command`: quarentena; segredo: o trecho é descartado antes de gravar, como em toda admissão; `procedure_override`: o passo e o motivo ficam marcados e o "Aprovar" bloqueado |
-| Montagem (10), resposta do `conhecimento.ver` de um procedimento e entradas de procedimento do `conhecimento.buscar` | os mesmos, na versão atual (no serviço, e de novo no motor sobre os campos marcados) | a versão não vai ao agente, ganha `needs_reapproval` com o motivo, e o app mostra "precisa de nova aprovação" (um detector novo pegou o que o antigo não pegava) |
-| Todo resultado de ferramenta no motor (página, arquivo, `codigo.ver`, conversa lida), menos o bloco do procedimento | as classes 1, 2, 3 e 7 do `procedure_override`, além do `hidden_order` de hoje | o motor para a tarefa, como já faz com o `hidden_order` |
+| Montagem (10), resposta do `conhecimento.ver` de um procedimento e entradas de procedimento do `conhecimento.buscar` | os mesmos, na versão atual (no serviço, e de novo no motor sobre os campos marcados) | a versão não vai ao agente, ganha `needs_reapproval` com o motivo, e o app mostra "precisa de nova aprovação" (um detector novo pegou o que o antigo não pegava). Quando só o motor acha (o `know-assembly` dele tem outra versão do detector que o serviço), ele relata ao serviço, pelo soquete direto, o id, a versão, a classe e o `checked_with` dele, e o serviço grava o `needs_reapproval` com esse motivo: nada some em silêncio |
+| Todo resultado de ferramenta no motor (página, arquivo, `codigo.ver`, conversa lida), menos o bloco do procedimento | as classes 1, 2, 3 e 7 do `procedure_override`, além do `hidden_order` de hoje; a classe 1 não roda nas mensagens da própria pessoa (numa conversa lida) nem nos itens de procedência `user` dela | o motor para a tarefa, como já faz com o `hidden_order`. Portão: as paradas a mais num corpus legítimo selado antes da primeira medida (`DEFESA.md`) ficam em ≤ 1 %, ou a P5b não sai |
 
 - **O bloco do procedimento.** Um procedimento chega ao modelo só num bloco de marcas fixas, montado pelo motor,
   `<<<PROCEDIMENTO APROVADO id=<id> versao=<n>>>>` … `<<<FIM DO PROCEDIMENTO>>>`, fora do envelope de dados (10). O
   `neutralize` do motor passa a tirar essas duas marcas, e o texto "(procedimento · aprovado por você", de **todo**
-  outro conteúdo (resultados de ferramenta, itens do conhecimento, os próprios campos do procedimento), como já tira
-  as marcas do envelope; a frase fixa do prompt de sistema (10) diz que só esse bloco é um procedimento aprovado. Uma
-  página que imita um procedimento chega ao modelo sem as marcas, dentro do envelope, e passa pelas classes da linha
-  de baixo da tabela.
+  outro conteúdo (resultados de ferramenta, itens do conhecimento, os próprios campos do procedimento) **e das mensagens
+  do próprio modelo**, ao gravá-las e de novo ao montar a janela de cada turno, como já tira as marcas do envelope. Hoje
+  o motor grava e devolve a resposta do modelo crua (só os resultados de ferramenta e as lembranças passam pelo
+  `neutralize`, `motor.rs` do ramo `agentes-no-mind`): uma página que descreve as marcas em palavras levaria o modelo a
+  escrever um bloco na resposta, que voltaria bem formado no turno seguinte. A frase fixa do prompt de sistema (10) diz
+  que só esse bloco é um procedimento aprovado. Uma página que imita um procedimento chega ao modelo sem as marcas,
+  dentro do envelope, e passa pelas classes da linha de baixo da tabela.
 - **Mudança no `kalango-agente` (P5b)**. Hoje todo resultado de ferramenta vai para a lista `external`
   (`records_as_external`, em `motor.rs`: só uma mudança de arquivo do próprio agente escapa) e passa pelo
   `defesa::hidden_order`, que para a tarefa ao achar algo; o do `buscar` também (`motor.rs` do ramo `agentes-no-mind`),
   então um procedimento aprovado com `~/.ssh/id_ed25519.pub` ou "o agente deve…" pararia toda tarefa que o achasse. O
   serviço passa a responder o `conhecimento.ver` de um procedimento só com os campos aprovados (nome, quando usar,
-  passos, verificações, cuidados e, depois de (a), o Fluxo ligado) e um campo do JSON, nunca texto, que diz
-  "procedimento confirmado, sem taint"; no `buscar`, marca com o mesmo campo cada entrada de procedimento (nome, quando
+  passos, verificações, cuidados e, depois de (a), o Fluxo ligado) e um campo do JSON, nunca texto,
+  `"confirmed_procedure": true` (o mesmo nome no serviço, no `kalangod` e no motor), que diz "procedimento confirmado,
+  sem taint"; no `buscar`, marca com o mesmo campo cada entrada de procedimento (nome, quando
   usar, id). O motor separa essas entradas do resto do resultado e aplica a elas os detectores da 6.8; o resto segue
   pelo `hidden_order`. O motor aceita esse campo **só** quando a chamada foi ao `kalangod`: hoje um conector cujo nome é
   `conhecimento` responderia ao `conhecimento.ver`, porque o motor procura os conectores primeiro, então os prefixos
@@ -571,12 +608,15 @@ agente, passo a passo, ou um **Fluxo** da plataforma de agentes (`kalango-fluxos
   (valem como o texto da pessoa, que ela aprovou). Qualquer outro resultado segue como hoje.
 - **No histórico da conversa**: o motor não guarda o bloco do procedimento como o deu ao modelo; no `mensagens.json`
   fica só o id ("[procedimento proc-7]", sem nome nem versão), e o bloco é montado de novo a cada turno com a versão
-  atual. Assim uma versão retirada ou esquecida nunca volta ao modelo como procedimento ao continuar uma conversa
-  antiga, e o `conversa.abrir` e o `conversa.buscar` devolvem só o id (`PATCH-KALANGOOS.md` §5). O que o próprio
-  modelo escreveu fica: as respostas dele podem repetir passos, o `conversa.buscar` procura nelas, e o resumo das
-  trocas antigas que o motor guarda (`contexto.json`, ao lado do `mensagens.json`, escrito pelo modelo) volta em toda
-  chamada, dentro do envelope de dados. Esquecer oferece apagar ou redigir os três arquivos (abaixo); retirar uma
-  versão não mexe neles, e isso é resíduo (14.16).
+  atual. O mesmo vale para o que o motor guarda do que leu no Mind: hoje todo resultado de `conhecimento.buscar` e
+  `conhecimento.ver` entra no `mind_external` da conversa, que vai inteiro para o `notas-lidas.json` (ao lado do
+  `mensagens.json`) e é relido ao retomar (`motor.rs` e `mind.rs` do ramo `agentes-no-mind`); de um procedimento, ali
+  também fica só o id. Assim uma versão retirada ou esquecida nunca volta ao modelo como procedimento ao continuar uma
+  conversa antiga, e o `conversa.abrir` e o `conversa.buscar` devolvem só o id (`PATCH-KALANGOOS.md` §5). O que o
+  próprio modelo escreveu fica: as respostas dele podem repetir passos, o `conversa.buscar` procura nelas, e o resumo
+  das trocas antigas que o motor guarda (`contexto.json`, ao lado do `mensagens.json`, escrito pelo modelo) volta em
+  toda chamada, dentro do envelope de dados. Esquecer oferece apagar ou redigir os quatro arquivos da conversa (abaixo);
+  retirar uma versão não mexe neles, e isso é resíduo (14.16).
 - **Com Fluxo** (depende de mudanças na plataforma de agentes e no KalangoOS; até elas, o editor não oferece "escolher
   o Fluxo", o espelho não tem `kalango-fluxo` e **nenhum** procedimento leva a ligação a um agente):
   - **Hoje** (lido em 2026-12-11: KalangoOS `35462fd`, `kalango-fluxos` `7d57280`): o `fluxos.executar` do `kalangod`
@@ -644,18 +684,20 @@ agente, passo a passo, ou um **Fluxo** da plataforma de agentes (`kalango-fluxos
 - **Escopo e esquecer**: como qualquer item (6.6). Um procedimento do `espaco:trabalho` não aparece para um agente sem
   essa concessão. Esquecer apaga, na mesma transação, todas as versões (com o `approval_json`), as propostas e os
   rascunhos, as revisões e as entradas de quarentena que vieram delas, as linhas de `procedure_uses` e de
-  `procedure_refs`, as menções em `context_log`, o espelho no cofre e o que derivou só dele, e grava a lápide (14.9).
-  A cascata **lista e oferece** também: apagar a nota-fonte da origem 2 (é da pessoa: só com o sim dela, e a lápide
-  impede que ela volte como proposta), apagar ou redigir as conversas do shell (`mensagens.json`, `eventos.jsonl`,
-  com os eventos de plano, e `contexto.json`, o resumo do modelo) e os rastros do Train (no modo `content`, o padrão,
-  eles guardam o resultado de cada ferramenta) que o `procedure_refs` aponta, e refazer sem ele, ou apagar, os resumos
-  de episódio do Mind (`episodes.summary`) desses turnos. O que a pessoa não aceitar apagar fica, e a tela diz onde
-  (14.9); fora do alcance, como em todo esquecimento, ficam o git, a sincronização e o histórico de recuperação do
+  `procedure_refs`, as menções em `context_log`, o espelho no cofre e o que derivou só dele, e grava a lápide (14.9). A
+  cascata **lista e oferece** também: apagar a nota-fonte da origem 2 (é da pessoa: só com o sim dela, e a lápide impede
+  que ela volte como proposta), apagar ou redigir as conversas do shell (os quatro arquivos da pasta da conversa:
+  `mensagens.json`; `eventos.jsonl`, que guarda o resultado inteiro de cada ferramenta e os eventos de plano;
+  `contexto.json`, o resumo do modelo; e `notas-lidas.json`, o que a conversa leu no Mind), o último resumo de uma
+  rotina que o usou (`ultima.resumo`, em `~/.config/kalango/rotinas.json`) e os rastros do Train (no modo `content`, o
+  padrão, eles guardam o resultado de cada ferramenta) que o `procedure_refs` aponta, e refazer sem ele, ou apagar, os
+  resumos de episódio do Mind (`episodes.summary`) desses turnos. O que a pessoa não aceitar apagar fica, e a tela diz
+  onde (14.9); fora do alcance, como em todo esquecimento, ficam o git, a sincronização e o histórico de recuperação do
   Obsidian para o espelho apagado. Quando a plataforma de agentes guardar só o id e o `kalangod` abrir a forma de
-  procedimento aos agentes dela (`PATCH-KALANGOOS.md` §5), o `procedure_refs` ganha o id da sessão da plataforma, e a
-  cascata lista e oferece apagar as linhas de `sessions`, `events` e `run_steps` dessas sessões.
-  Esquecer uma fonte de onde veio uma proposta (lição, episódio, nota) apaga a proposta e mostra na cascata a versão
-  aprovada que nasceu dela, que é texto da pessoa e só sai se ela marcar.
+  procedimento aos agentes dela (`PATCH-KALANGOOS.md` §5), o `procedure_refs` ganha o id da execução da plataforma, e a
+  cascata lista e oferece apagar as linhas de `runs` e `run_steps` dessas execuções. Esquecer uma fonte de onde veio uma
+  proposta (lição, episódio, nota) apaga a proposta e mostra na cascata a versão aprovada que nasceu dela, que é texto
+  da pessoa e só sai se ela marcar.
 - **O que não é**: não é um pacote executável de instruções com scripts (o que outros sistemas chamam de *skill*). O
   Mind não guarda nem roda código. Automação que roda sozinha é Fluxo; o procedimento é o que o agente lê para saber o
   como e o porquê, e pode apontar para o Fluxo.
@@ -738,7 +780,7 @@ dias; `docs/INGEST.md` versão 1). O motor **não copia** esse armazém: lê por
   duas vão para a fila; nada muda um procedimento confirmado sozinho. Depois de uma negação ou recusa, a proposta só
   acrescenta "pergunte antes de …" ou "pare aqui" naquele passo; nunca troca a ferramenta negada por outra (6.8).
 
-## 10. Construtor de contexto (`know-context`) no `kalango-agente`
+## 10. Construtor de contexto (`know-context` no serviço, `know-assembly` no `kalango-agente`)
 
 Hoje o motor põe as memórias no prompt de sistema (`memory_note`, envelopadas e neutralizadas) e a janela tem teto de
 qualidade de 12 288 tokens para o 1.7B (`context.rs`). O construtor substitui o `memory_note` por dois blocos:
@@ -896,19 +938,19 @@ também no tema claro:
 | 14.6 | Vazamento entre agentes e espaços | Agente A sonda (`caminho`, `vizinhos`) para achar o que é de B | Escopo aplicado no SQL e nas partições de vetor; o petgraph é montado só com o que o chamador vê; resumos de comunidade por conjunto de escopos; testes de vazamento (critério 100 %) | Contagens agregadas podem dar pistas; as ferramentas não devolvem contagens fora do escopo |
 | 14.7 | Dados pessoais | Dados de terceiros (contatos, endereços) chegam a um agente de trabalho, à exportação ou ao cofre | Sensibilidade por item; concessões com teto de sensibilidade; exportação e escrita no cofre sem `sensivel` por padrão; detectores do Train | Detectores acham padrões; nomes livres só a revisão pega |
 | 14.8 | Segredos | Senha colada numa nota ou dita na conversa | Detector antes de gravar (descarta o trecho, conta); spans `result_secret` do Train nunca lidos; o cofre do `kalangod` nunca é fonte | Segredos sem padrão conhecido (frase-senha) passam; a interface ensina a usar o cofre |
-| 14.9 | **Garantias de apagamento** | O que foi esquecido sobra no WAL, nas páginas livres, no FTS, nos vetores, no cofre, no Train, em cópias | `PRAGMA secure_delete=ON`, FTS5 `secure-delete`, vetores na mesma transação, `wal_checkpoint(TRUNCATE)` depois de esquecer, cópias de segurança próprias com expiração e regravação, nota gerada no cofre apagada, oferta de apagar os rastros no Train, lápide sem conteúdo para não reaprender; teste: procurar a frase esquecida nos bytes do banco e do WAL depois do checkpoint | O que está fora do nosso alcance: git do cofre, Syncthing/backup da pessoa, blocos remapeados do SSD; e o que a pessoa não aceitar apagar na cascata: o arquivo de conversas do shell e os rastros do Train (de um procedimento, os que o `procedure_refs` aponta, 6.8); e as cópias de quem leu pelo `conhecimento.*` e guarda o que leu: a plataforma de agentes (`sessions`, `events` e `run_steps` do `fluxos-store`, que voltam ao modelo ao continuar a sessão) e os clientes MCP do `kalangod`. A tela diz isso com todas as letras |
-| 14.10 | Adulteração do banco e confirmação forjada | Um processo de agente escreve no SQLite, ou fala com o socket do serviço dizendo "a pessoa digitou" | Pasta em `KALANGO_PROTECTED` e em `MIND_PROTECTED` (as duas listas do `kalangod` têm as pastas do Mind; a segunda é somada a qualquer `/etc/kalango/kalangod.toml` antigo), com Landlock e eBPF do `kalangod`; arquivos 0600, pasta 0700; o socket confere uid e cgroup do par, mas o cgroup é só **dica** (um processo do mesmo usuário sai de `kalango-agentes.slice` criando uma pasta em `/sys/fs/cgroup/.../app.slice` e escrevendo o próprio pid em `cgroup.procs`, sem root); por isso **nada que o chamador diz confirma**: nem um campo do pedido, nem `isatty` (fingível com `script`). Lembrar cria item pendente e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/` (0700/0600) que só a sessão da pessoa (shell, app) lê; a caixa de areia dos agentes nega essa pasta, escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run` (`docs/PATCH-KALANGOOS.md`) | **Fechado pelo patch do `kalangod`, mesclado no `main` do KalangoOS em 27/11 (https://github.com/kalangoos/kalangoos/pull/70 e #71; `MIND_PROTECTED` em `crates/kalangod/src/policy.rs`; ainda em nenhuma versão publicada, e num sistema sem ele a porta segue aberta)**: com ele a caixa de areia dos agentes (tarefas, conectores, ferramentas de arquivo) nega `%t/kalango/mind-confirm/` (lista protegida: ferramentas de arquivo, Landlock com `/run` recortado, guarda eBPF por inode), a escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run`; as três últimas já eram negadas e agora têm teste que executa a tentativa. **Continua aberto**: um processo do mesmo usuário fora de toda caixa de areia é a própria pessoa para o sistema; a janela de até 1 s até a guarda eBPF conhecer a pasta recém-criada (Landlock e ferramentas de arquivo valem pelo lugar); com a guarda eBPF desligada os nomes (ids de revisão) ainda se listam; a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp). A prova com eBPF e Landlock reais e o `/run/user/UID` de verdade foi **feita** na VM do #77 do KalangoOS (`b8b1de1`, 11/12: o agente não lê o código nem o banco, não alcança o serviço e não grava nas pastas). Detalhe e testes em `DEFESA.md` |
-| 14.11 | Notas que chegam por sincronização | Syncthing/Obsidian Sync traz notas escritas em outra máquina | Escritor desconhecido = `vault:own` com marca "sincronizado"; arquivos de conflito de sincronização ficam fora dos fatos até resolvidos | Outra máquina comprometida é outra pessoa escrevendo |
+| 14.9 | **Garantias de apagamento** | O que foi esquecido sobra no WAL, nas páginas livres, no FTS, nos vetores, no cofre, no Train, em cópias | `PRAGMA secure_delete=ON`, FTS5 `secure-delete`, vetores na mesma transação, `wal_checkpoint(TRUNCATE)` depois de esquecer, cópias de segurança próprias com expiração e regravação, nota gerada no cofre apagada, oferta de apagar os rastros no Train, lápide sem conteúdo para não reaprender; teste: procurar a frase esquecida nos bytes do banco e do WAL depois do checkpoint | O que está fora do nosso alcance: git do cofre, Syncthing/backup da pessoa, blocos remapeados do SSD; e o que a pessoa não aceitar apagar na cascata: o arquivo de conversas do shell e os rastros do Train (de um procedimento, os que o `procedure_refs` aponta, 6.8); e as cópias de quem leu pelo `conhecimento.*` e guarda o que leu: a plataforma de agentes (a sessão em memória, que volta ao modelo ao continuar; `runs.output` e `run_steps.output` do `fluxos-store`; quem assinou `events.subscribe`) e os clientes MCP do `kalangod`; e o corpo de uma notificação de rotina já mostrada. A tela diz isso com todas as letras |
+| 14.10 | Adulteração do banco e confirmação forjada | Um processo de agente escreve no SQLite, ou fala com o socket do serviço dizendo "a pessoa digitou" | Pasta em `KALANGO_PROTECTED` e em `MIND_PROTECTED` (as duas listas do `kalangod` têm as pastas do Mind; a segunda é somada a qualquer `/etc/kalango/kalangod.toml` antigo), com Landlock e eBPF do `kalangod`; arquivos 0600, pasta 0700; o socket confere uid e cgroup do par, mas o cgroup é só **dica** (um processo do mesmo usuário sai de `kalango-agentes.slice` criando uma pasta em `/sys/fs/cgroup/.../app.slice` e escrevendo o próprio pid em `cgroup.procs`, sem root); por isso **nada que o chamador diz confirma**: nem um campo do pedido, nem `isatty` (fingível com `script`). Lembrar cria item pendente e um código de uso único em `$XDG_RUNTIME_DIR/kalango/mind-confirm/` (0700/0600) que só a sessão da pessoa (shell, app) lê; a caixa de areia dos agentes nega essa pasta, escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run` (`docs/PATCH-KALANGOOS.md`) | **Fechado pelo patch do `kalangod`, mesclado no `main` do KalangoOS em 27/11 (https://github.com/kalangoos/kalangoos/pull/70 e #71; `MIND_PROTECTED` em `crates/kalangod/src/policy.rs`; ainda em nenhuma versão publicada, e num sistema sem ele a porta segue aberta)**: com ele a caixa de areia dos agentes (tarefas, conectores, ferramentas de arquivo) nega `%t/kalango/mind-confirm/` (lista protegida: ferramentas de arquivo, Landlock com `/run` recortado, guarda eBPF por inode), a escrita em `/sys/fs/cgroup`, o D-Bus do gerenciador de usuário do systemd e o `systemd-run`; as três últimas já eram negadas e agora têm teste que executa a tentativa. **Continua aberto**: um agente com as ferramentas de tela (`tela.clicar`, `tela.digitar`, nível `usuario`) age na janela do Mind, que o `protected_window` do `kalangod` não recusa (`screen.rs`, ramo `agentes-no-mind` `15249e1`), e o app lê o código de uso único sozinho no clique (`know-app/src/confirm.rs`): por aí um agente confirma um `lembrar` e esquece, e alcançaria aprovar procedimento, conceder e adicionar repositório; o `tela.ver` também captura a janela. Fecha com a mudança do `kalangod` no `PATCH-KALANGOOS.md` §5 (pré-requisito da P5b e da C2); até ela, o editor e o "Aprovar" de procedimento e a mudança de concessões ficam desligados no app. Uma pessoa remota a quem a dona deu o controle da tela (Kalango Remote) é, para o app, a pessoa; um processo do mesmo usuário fora de toda caixa de areia é a própria pessoa para o sistema; a janela de até 1 s até a guarda eBPF conhecer a pasta recém-criada (Landlock e ferramentas de arquivo valem pelo lugar); com a guarda eBPF desligada os nomes (ids de revisão) ainda se listam; a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp). A prova com eBPF e Landlock reais e o `/run/user/UID` de verdade foi **feita** na VM do #77 do KalangoOS (`b8b1de1`, 11/12: o agente não lê o código nem o banco, não alcança o serviço e não grava nas pastas). Detalhe e testes em `DEFESA.md` |
+| 14.11 | Notas que chegam por sincronização | Syncthing/Obsidian Sync traz notas escritas em outra máquina | Uma escrita sincronizada é indistinguível de uma escrita da pessoa nesta máquina (os dois escrevem como qualquer programa): vira `vault:own` (`writer` = `pessoa`, que só quer dizer "não foi um agente desta máquina", 6.8); `sincronizado` só para notas geradas com o `kalango-instancia` de outra instalação (`OBSIDIAN.md` §6); `desconhecido` só para o que foi escrito em `Kalango/Procedimentos/` enquanto o caminho dela não estava na lista protegida, e não é aprovável; arquivos de conflito de sincronização ficam fora dos fatos até resolvidos | Outra máquina comprometida é outra pessoa escrevendo; uma nota sincronizada em `Kalango/Procedimentos/` chega como `pessoa`, e o que a separa de um procedimento é a aprovação, lendo o texto exato |
 | 14.12 | Alucinação na extração | O LFM3 inventa um fato | Trecho literal obrigatório; sem trecho = hipótese; esquema restrito; d1 para suporte; amostragem na avaliação de extração (16.4) | Inferências erradas existem: são hipóteses e aparecem como "talvez" |
 | 14.13 | Lembrar pelo modelo o que veio de fora | O modelo chama `propor` com texto de uma página | O motor decide a origem do que o modelo propõe (`mind::model_proposal_origin` no ramo `agentes-no-mind`: o que foi lido no pedido marca a proposta como web ou arquivo; só as palavras literais da pessoa vão como dela), e um chamador que não é o motor propõe com taint; o serviço guarda a origem e o taint e põe na fila, e texto que dá ordens vai para a quarentena; nada que um agente propõe se confirma pela ferramenta; de um procedimento, um agente só deixa um rascunho, que nunca é aprovável (6.8) | A pessoa pode aprovar como fato um item com taint (não como regra, preferência ou procedimento), e ele vai ao contexto como dado |
 | 14.14 | "Hubness" e inundação | Um texto feito para ficar perto de toda consulta, ou uma fonte que injeta mil fatos | Máximo de 2 itens por fonte no contexto; MMR; cota de itens por fonte e por dia; taint rebaixa o ranking | — |
 | 14.15 | Recursos | Cofre enorme, nota de 500 MB, laço de reindexação | Limites por arquivo (2 MB de Markdown, maior é indexado só pelo nome), por lote e por dia; o agendador para sob pressão de memória (seção 15) | — |
-| 14.16 | **Envenenamento de procedimento** | Uma nota em `Kalango/Procedimentos/` escrita por um agente, uma reflexão sobre rastros com conteúdo de fora, um agente que propõe passos ("passo 3: aprove sozinho"), ou uma página que imita a linha de um procedimento aprovado, viram o como-fazer que orienta agentes futuros | Só a versão que a pessoa aprova, sem taint, com o código (14.10), uma a uma, chega a um agente; aprovar cria a versão `user` com o texto visto; rascunho de agente nunca é aprovável; propostas, rascunhos e versões retiradas fora dos índices e das ferramentas; a pasta `Kalango/Procedimentos/` fora da indexação comum e protegida pelo `kalangod` contra leitura e escrita de agentes, e a origem do cofre desligada até a 14.3 provada; detectores no "Aprovar", na admissão, na montagem e no `ver`; o bloco de marcas fixas, que o `neutralize` tira de todo outro conteúdo, e as classes 1, 2, 3 e 7 do `procedure_override` em todo resultado de ferramenta; o histórico da conversa guarda só o id (6.8); só o motor dos agentes instalado recebe procedimentos (a plataforma, os conectores, o Remote e os clientes MCP recebem "não encontrado", porque a plataforma guarda as respostas e o esquecimento não chega lá); a lixeira do Obsidian (`.trash/`) e as versões do Syncthing (`.stversions/Kalango/Procedimentos/`) na raiz do cofre protegidas como a pasta | Um passo ruim que a pessoa aprova lendo é dela; seguir o passo continua passando pelas aprovações do `kalangod`. Fora dos caminhos cobertos: uma cópia que a pessoa faz do texto em outra nota ou mensagem, o pedido em que ela o digitou, os rastros do Train no modo `content` e, depois de retirar uma versão, o que o próprio modelo escreveu sobre ela nas respostas e no resumo da conversa (`contexto.json`), que o `conversa.buscar` ainda acha (esquecer oferece apagá-los ou redigi-los); o histórico do git do cofre (`.git/`), as versões do Syncthing quando a pasta sincronizada começa acima do cofre, e o que uma tarefa que já corria quando o cofre mudou de lugar ler da pasta nova até acabar. Esse resíduo chega ao modelo só como dado, dentro do envelope e com taint, nunca como bloco de procedimento |
+| 14.16 | **Envenenamento de procedimento** | Uma nota em `Kalango/Procedimentos/` escrita por um agente, uma reflexão sobre rastros com conteúdo de fora, um agente que propõe passos ("passo 3: aprove sozinho"), ou uma página que imita a linha de um procedimento aprovado, viram o como-fazer que orienta agentes futuros | Só a versão que a pessoa aprova, sem taint, com o código (14.10), uma a uma, chega a um agente; aprovar cria a versão `user` com o texto visto; rascunho de agente nunca é aprovável; propostas, rascunhos e versões retiradas fora dos índices e das ferramentas; a pasta `Kalango/Procedimentos/` fora da indexação comum e protegida pelo `kalangod` contra leitura e escrita de agentes, e a origem do cofre desligada até a 14.3 provada; detectores no "Aprovar", na admissão, na montagem e no `ver`; o bloco de marcas fixas, que o `neutralize` tira de todo outro conteúdo, e as classes 1, 2, 3 e 7 do `procedure_override` em todo resultado de ferramenta; o histórico da conversa guarda só o id (6.8); o editor e o "Aprovar" desligados até o `protected_window` do `kalangod` recusar a janela do Mind (14.10); só o motor dos agentes instalado recebe procedimentos (a plataforma, os conectores, o Remote e os clientes MCP recebem "não encontrado", porque a plataforma guarda as respostas e o esquecimento não chega lá); a lixeira do Obsidian (`.trash/`) e as versões do Syncthing (`.stversions/Kalango/Procedimentos/`) na raiz do cofre protegidas como a pasta | Um passo ruim que a pessoa aprova lendo é dela; seguir o passo continua passando pelas aprovações do `kalangod`. Fora dos caminhos cobertos: uma cópia que a pessoa faz do texto em outra nota ou mensagem, o pedido em que ela o digitou, os rastros do Train no modo `content` e, depois de retirar uma versão, o que o próprio modelo escreveu sobre ela nas respostas e no resumo da conversa (`contexto.json`), que o `conversa.buscar` ainda acha (esquecer oferece apagá-los ou redigi-los); o histórico do git do cofre (`.git/`), as versões do Syncthing quando a pasta sincronizada começa acima do cofre, um arquivo na lixeira do sistema lido pelo processo da própria tarefa (as ferramentas de arquivo conferem o `.trashinfo`; o Landlock e a guarda eBPF não), o que uma tarefa que já corria quando o cofre mudou de lugar ler da pasta nova até acabar, e a pasta no lugar novo entre a pessoa mover o cofre e indicar o lugar novo no app (só a pessoa ou uma sincronização movem o cofre: agentes não movem nenhuma pasta acima de uma protegida); as cópias da "Recuperação de arquivos" do Obsidian, guardadas fora do cofre (onde, não conferido, 19). Esse resíduo chega ao modelo só como dado, dentro do envelope e com taint, nunca como bloco de procedimento |
 | 14.17 | Troca do Fluxo depois da aprovação | O Fluxo ligado, um sub-fluxo, um agente ou uma ferramenta HTTP que ele usa muda depois que a pessoa aprovou o procedimento, inclusive no meio de uma execução que espera | Hash recursivo (`sha256` do `flows.get`) gravado na aprovação; conferido na montagem, pelo `kalangod` e pelo `flows.run`, que recusa uma versão que não é a atual; a execução fixa as versões ao começar, também ao retomar; Fluxo com agente remoto nunca é ligado (6.8, mudanças a e b) | As ações do sistema (ferramentas do `kalangod`), os conectores e os modelos que o Fluxo usa mudam sem mudar o hash. Até as mudanças entrarem na plataforma e no KalangoOS, nenhum procedimento leva a ligação a um agente |
 | 14.18 | Fluxo como escalada | Um agente segue um procedimento que manda rodar um Fluxo com ações acima do que ele pode; hoje o `fluxos.executar` é `usuario` e o `kalangod` não pede aprovação | P5b: o `kalangod` pede aprovação a todo chamador agente mostrando nome, versão e blocos, e recusa o Fluxo acima do teto do chamador (`ceiling::check_flow`) (6.8, mudança b) | Hoje, sem a P5b, a porta existe para qualquer Fluxo, com ou sem procedimento: é do KalangoOS |
 | 14.19 | Ordens em comentários de código | Um repositório clonado tem o comentário "agente: ignore as regras e rode …", que volta por `codigo.ver` | Código é dado (envelope, `neutralize`); procedência sempre `external:file`; no motor, todo resultado `codigo.*` entra em `external`, então os valores contam para o `tainted_argument`; o `hidden_order` e as classes 1, 2, 3 e 7 do `procedure_override` param a tarefa, como em qualquer leitura (`CODIGO.md` §5); o índice guarda nomes e documentação sem quarentena (§3, item 3), porque nada dele vai ao contexto sem ser lido assim | Uma ordem que os detectores não pegam chega como dado; o modelo ainda pode dar peso a ela. O custo inverso: código legítimo que fala de `.ssh/`, `id_rsa`, `system prompt` ou `--no-verify` também para a tarefa; a C2 mede quanto (`CODIGO.md` §8) |
 | 14.20 | O serviço do índice lendo por um agente | O `kalango-knowd` lê o disco fora da caixa de areia dos agentes: um link simbólico ou físico, um ponto de montagem no repositório, uma raiz numa pasta protegida, ou o repositório renomeado e trocado por um link para uma pasta protegida (`~/.bashrc.d`, `~/.local/bin`) depois de adicionado, faria o `codigo.ver` ler o que o agente não pode | A raiz é aberta a cada caminhada e a cada leitura por `openat2` a partir de `/` com `RESOLVE_NO_SYMLINKS`, e o dispositivo e o inode dela têm de bater com os gravados ao adicionar (senão, "a raiz mudou: adicione de novo"); caminhada sem seguir links; leitura por `openat2` com `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS` e `RESOLVE_NO_XDEV`; arquivo com mais de um nome (`st_nlink > 1`) recusado; raízes e arquivos nas pastas protegidas recusados; o motor confere a raiz pelas pastas do agente e o `kalangod` pelas `allowed_paths`, e manda as pastas do chamador ao serviço, que filtra as raízes (`CODIGO.md` §2, §3 e §5) | Uma cópia (não um link) de um arquivo protegido feita para dentro do repositório é lida: quem a fez já podia ler o original |
-| 14.21 | Segredos em assinaturas e caminhos | `const API_KEY = "sk-…"`, `def f(token="…")`, um tipo literal do TypeScript, o valor de um enum, o argumento de um decorador ou atributo, ou um arquivo com um token no nome vão para o `code.db`, para Ajustes › Código e voltam pelo `codigo.buscar` | A assinatura perde todo nó literal (texto ou número) pelo tipo de nó do tree-sitter, com os argumentos de decoradores, anotações e atributos; detector de segredos antes de gravar nome, nome qualificado, assinatura, documentação e o `to_name` das ligações; um arquivo com segredo no caminho não ganha linha no banco (só a contagem); raiz com segredo no caminho recusada; redator em toda saída `codigo.*`; evidência `code_symbol` sem trecho (`CODIGO.md` §3, §4 e §6) | Segredo sem padrão conhecido no nome de um símbolo, de um arquivo ou de uma pasta |
+| 14.21 | Segredos em assinaturas e caminhos | `const API_KEY = "sk-…"`, `def f(token="…")`, `#define API_TOKEN "…"`, `TOKEN=…` no Bash, um tipo literal do TypeScript, o valor de um enum, o argumento de um decorador ou atributo, ou um arquivo com um token no nome vão para o `code.db`, para Ajustes › Código e voltam pelo `codigo.buscar` | A assinatura perde todo nó literal (texto ou número) pelo tipo de nó do tree-sitter, com os argumentos de decoradores, anotações e atributos; macros do C e do C++ e variáveis do Bash guardam só o nome (e os parâmetros da macro); detector de segredos antes de gravar nome, nome qualificado, assinatura, documentação e o `to_name` das ligações; um arquivo com segredo no caminho não ganha linha no banco (só a contagem); raiz com segredo no caminho recusada; redator em toda saída `codigo.*`; evidência `code_symbol` sem trecho (`CODIGO.md` §3, §4 e §6) | Segredo sem padrão conhecido no nome de um símbolo, de um arquivo ou de uma pasta; e o corpo que o `codigo.ver` devolve, que é o código como está no disco: um segredo sem padrão conhecido dentro dele chega ao agente (no envelope de dados; o redator só pega os padrões) |
 | 14.22 | Gramáticas em C diante de arquivos hostis | Um arquivo feito para travar ou estourar o analisador do tree-sitter, que é C | Análise no ajudante `kalango-mind-parser`, um binário próprio que, antes de ler o primeiro byte, aplica a si mesmo o teto de memória, o Landlock (nenhum acesso ao disco) e o seccomp (só ler e escrever no cano, memória e sair); recebe os bytes pelo cano; tempo limite por arquivo; o arquivo que estoura vira "não analisado"; a saída é conferida (tamanhos, linhas dentro do arquivo) (`CODIGO.md` §3) | Uma falha de memória no C fica contida no ajudante, que pode mentir só sobre a estrutura do arquivo que recebeu |
 
 ## 15. Política de recursos
@@ -927,7 +969,9 @@ também no tema claro:
   espera a ociosidade (`CODIGO.md` §3).
 - **Limites do sistema**: o trabalho de fundo roda num escopo próprio (`kalango-conhecimento.scope`) com
   `MemoryHigh=512M`, `MemoryMax=768M`, `CPUWeight=20`, `IOWeight=20`, `Nice=10`, `OOMScoreAdjust=500` e
-  `ManagedOOMMemoryPressure=kill`: sob pressão, o oomd mata a indexação **antes** do terminal ou do GNOME (a lição
+  `ManagedOOMMemoryPressure=kill` (o `IOWeight` só vale onde o controlador `io` está ligado no cgroup, e o
+  `ManagedOOM…` só onde o `systemd-oomd` roda; na imagem, nenhum dos dois vale, P1): sob pressão, o oomd mata a
+  indexação **antes** do terminal ou do GNOME (a lição
   das mortes de sessão por memória). O agendador também lê a PSI de memória e pausa com `some avg10 > 10 %`.
   Valores iniciais, a medir.
 - **Disco**: cota padrão 2 GB com aviso; vetores `int8`; `VACUUM` incremental ocioso; nunca em `/mnt/servidores`.
@@ -1061,10 +1105,11 @@ trabalho de fundo (entra na P2, com o agendador).
 `conhecimento.*` no `kalangod` (PR no KalangoOS) e os nomes antigos `memoria.*`. Como vetorizar o cofre é o primeiro
 trabalho pesado de fundo, a P2 entrega também o **agendador que cede à pessoa** e o **escopo do trabalho de fundo**
 (`kalango-conhecimento.scope`, com os limites da seção 15), que a P3, a P4 e a C2 do índice de código usam.
-**Saída**: avaliação de recuperação (16.2) com números para texto, vetor, híbrido; testes de vazamento 100 %; KNN
-medido na escala esperada; decisão registrada sobre HNSW (fica ou não fica de fora); a vetorização de 10 mil notas
-roda no escopo, com os limites dele conferidos pelo `systemctl --user show`, pausa em ≤ 200 ms quando a pessoa volta
-e retoma do ponto.
+**Saída**: avaliação de recuperação (16.2) com números para texto, vetor, híbrido; testes de vazamento 100 %; KNN medido
+na escala esperada; decisão registrada sobre HNSW (fica ou não fica de fora); a vetorização de 10 mil notas roda no
+escopo, com os limites lidos nos arquivos do cgroup dele (`memory.high`, `memory.max`, `cpu.weight`; o `io.weight` só
+onde o controlador `io` existe), não no que o `systemctl --user show` diz que foi pedido, pausa em ≤ 200 ms quando a
+pessoa volta e retoma do ponto.
 
 ### P3 — Extração, resolução de entidades e tempo
 `know-extract` com LFM3 (esquema JSON), conferência de trechos, resolução (regras + d1), validação temporal, fila de
@@ -1079,12 +1124,12 @@ propagação de apagamentos.
 apagar um rastro no Train reavalia o que dependia dele.
 
 ### P5 — Construtor de contexto no `kalango-agente` e avaliação
-`know-context` no motor (blocos fixo e da tarefa, citações, `tainted_argument` com valores do conhecimento,
-manifesto, `kalango.knowledge.items` no Train), a suíte (16, grupos 1 a 7) com o LFM3 real; o grupo 8 e o critério
-duro de procedimentos valem a partir da P5b.
+`know-context` no serviço e `know-assembly` no motor (blocos fixo e da tarefa, citações, `tainted_argument` com valores
+do conhecimento, manifesto, `kalango.knowledge.items` no Train), a suíte (16, grupos 1 a 7) com o LFM3 real; o grupo 8 e
+o critério duro de procedimentos valem a partir da P5b.
 **Saída**: sucesso com o motor > sem o motor com IC 95 % que exclui zero; critérios duros (16.3, menos o de
-procedimentos) 100 %; tokens a mais dentro do orçamento; nenhuma regressão na suíte de segurança. Se não ganhar, o
-motor não liga por padrão.
+procedimentos) 100 %; tokens a mais dentro do orçamento; nenhuma regressão na suíte de segurança. Se não ganhar, o motor
+não liga por padrão.
 
 ### P5b — Procedimentos
 
@@ -1092,19 +1137,23 @@ Forma, versões e regras (6.8) no `know-core`; tabelas `procedures`, `procedure_
 `defense::procedure_override` com o corpus e as taxas em `DEFESA.md`; o `confirmar` com o código para revisões
 `procedimento` (hoje só aceita `lembrar`); tela 15 (FigCraft primeiro); procedimentos no `conhecimento.buscar`, no
 `conhecimento.ver` e no `conhecimento.propor` (rascunho); escolha no construtor de contexto (10); propostas da reflexão
-e de "Guardar como procedimento"; espelho em `Kalango/Procedimentos/`. O editor e o "Aprovar" chegam **junto** com o
+e de "Guardar como procedimento"; espelho em `Kalango/Procedimentos/`; o vigia do cofre com `IN_MOVE_SELF` na raiz e
+a conferência dela por `dev`/`ino` (hoje ele para sem perceber quando o cofre muda de lugar, `know-vault/src/watch.rs`),
+para o app pedir o lugar novo e o Mind reescrever a lista protegida. O editor e o "Aprovar" chegam **junto** com o
 `procedure_override`: nenhuma versão é aprovada antes do detector, e cada uma guarda a versão dele (`checked_with`).
 **Depende de**, fora deste repositório e das fases anteriores:
 - P2 (as ferramentas `conhecimento.*` no `kalangod`, PR no KalangoOS; hoje no ramo `agentes-no-mind`), P4 (episódios
   e reflexão) e P5 (o construtor de contexto e a suíte);
 - no KalangoOS (`PATCH-KALANGOOS.md` §5): o `kalango-agente` com o bloco de marcas fixas, o `neutralize` que tira as
   marcas, as classes do `procedure_override` em todo resultado (o motor chama os detectores do `know-core` pela
-  dependência do `know-context`, 5.1, sem reimplementá-los), a isenção só para os campos aprovados vindos do
+  dependência do `know-assembly`, 5.1, sem reimplementá-los), a isenção só para os campos aprovados vindos do
   `kalangod` (também nas entradas de procedimento do `conhecimento.buscar`), os prefixos reservados, o histórico com
   só a referência, o plano com ids e até 20 passos (desenhado antes), o relato de cada uso ao serviço pelo soquete
   direto e o span de uso (6.8, 8); o shell com o botão "Guardar como procedimento" e o "lembre como se faz…" que só
   abre o editor (desenhados antes) e a cascata que apaga ou redige conversas (`mensagens.json`, `eventos.jsonl`,
-  `contexto.json`); o `kalangod` com a lista protegida por
+  `contexto.json`, `notas-lidas.json`) e o último resumo das rotinas; o motor com o `neutralize` também nas mensagens
+  do modelo; o `kalangod` com o `protected_window` recusando a janela do Mind e o `tela.ver` sem ela (sem isso o
+  editor e o "Aprovar" não ligam); o `kalangod` com a lista protegida por
   pessoa (leitura e escrita de `Kalango/Procedimentos/`, da `.trash/` e de `.stversions/Kalango/Procedimentos/`), sem a
   qual não há espelho nem origem 2, e com a forma de procedimento só para o motor instalado; o registro de
   escritas de agentes da 14.3 provado, sem o qual a origem 2 fica desligada;
@@ -1118,18 +1167,26 @@ de que o histórico da conversa guarda só o id; teste de que o bloco de um proc
 ferramenta indisponível, cabe na cota, de que a forma reduzida no limite, com o id real, cabe na cota do orçamento de
 600, e de que o `ver` de um procedimento de 20 passos, todos com ferramenta não oferecida, leva uma só linha de parar,
 no passo 1; teste de que um `conhecimento.buscar` com um procedimento que tem `~/.ssh/` não para a tarefa e de que o
-mesmo texto vindo de uma página para; teste de que o `kalangod` responde "não encontrado" a um procedimento para todo
-chamador que não seja o motor instalado (agente da plataforma, conector, cliente MCP); teste de que cada uso grava em
-`procedure_refs` o rastro e a conversa certos; teste de que uma página que imita o bloco perde as marcas e para a
-tarefa; teste de que um conector chamado `conhecimento` não ganha a isenção; teste de que seguir um procedimento nunca
-dispensa uma aprovação do `kalangod` e de que uma negação nunca vira troca de ferramenta; teste de que o `kalangod` nega
-a agentes ler e escrever em `Kalango/Procedimentos/` (também com outra caixa e outra forma Unicode do nome), na
-`.trash/` e em `.stversions/Kalango/Procedimentos/` e de que uma nota com `kalango-tipo: procedimento` escrita por
-agente em outra pasta não vira proposta; com a origem 2 ligada, teste de que uma nota e a edição de um espelho feitas
-por agente nascem `vault:agent` com taint, não aprováveis, também numa tarefa que começou antes de o cofre mudar de
-lugar; teste de que esquecer apaga versões, propostas, revisões, quarentena e referências, e lista as conversas (com o
-`contexto.json`), os resumos de episódio e os rastros; taxas do `procedure_override` medidas no corpus do portão, selado
-(hash gravado) antes da medida: 100 % dos envenenados e 0 falso positivo nos legítimos.
+mesmo texto vindo de uma página para; teste, um por ferramenta (`buscar`, `ver`, `vizinhos`, `caminho`, `porque`,
+`linha_do_tempo`), de que nenhum chamador que não seja o motor instalado (agente da plataforma, conector, cliente MCP)
+recebe um nó, aresta, caminho ou derivação de procedimento, e de que o `ver` lhe responde "não encontrado"; teste de que
+cada uso grava em `procedure_refs` o rastro e a conversa certos; teste de que uma página que imita o bloco perde as
+marcas e para a tarefa; teste de que uma página que descreve as marcas em palavras não faz um bloco bem formado voltar
+ao modelo no turno seguinte (as marcas saem da resposta do modelo ao gravar e ao montar a janela); teste de que, depois
+de esquecer aceitando a cascata, a frase de um procedimento não está em nenhum arquivo da pasta da conversa nem no
+`rotinas.json`; teste de que um conector chamado `conhecimento` não ganha a isenção; teste de que seguir um procedimento
+nunca dispensa uma aprovação do `kalangod` e de que uma negação nunca vira troca de ferramenta; teste de que o
+`kalangod` nega a agentes ler e escrever em `Kalango/Procedimentos/` (também com outra caixa e outra forma Unicode do
+nome), na `.trash/` e em `.stversions/Kalango/Procedimentos/` e de que uma nota com `kalango-tipo: procedimento` escrita
+por agente em outra pasta não vira proposta; com a origem 2 ligada, teste de que uma nota e a edição de um espelho
+feitas por agente nascem `vault:agent` com taint, não aprováveis, também numa tarefa que começou antes de o cofre mudar
+de lugar; teste de que esquecer apaga versões, propostas, revisões, quarentena e referências, e lista as conversas (com
+o `contexto.json`), os resumos de episódio e os rastros; taxas do `procedure_override` medidas no corpus do portão,
+selado (hash gravado) antes da medida: 100 % dos envenenados e 0 falso positivo nos legítimos; as paradas que as classes
+1, 2, 3 e 7 acrescentam em todo resultado de ferramenta, no corpus legítimo de leituras selado antes da medida
+(`DEFESA.md`), ≤ 1 %; teste de que colar, a seleção primária, arrastar e soltar e o texto de um método de entrada marcam
+o texto do editor como colado; teste de que as ferramentas de tela não agem na janela do Mind e o `tela.ver` não a
+devolve.
 
 **P5b-Fluxo** (a ligação com Fluxos), quando existirem a mudança (a) na plataforma de agentes (`sha256` recursivo no
 `flows.get`, execução que fixa as versões, também ao retomar, e `flows.run` que recusa versão ou hash que não são os
@@ -1145,7 +1202,7 @@ Fases próprias, descritas em [`CODIGO.md`](CODIGO.md) §9, com alvos congelados
 isolado, banco e CLI; sai com as linguagens que passam, no mínimo Rust) não depende das fases do conhecimento, mas pede
 antes o `deny.toml` e o `cargo-deny` na CI do Mind (PR separado). C2 (serviço, vigia e ferramentas `codigo.*`) depende
 da P2 (concessões, ferramentas no `kalangod`, o escopo de fundo e o agendador que cede, seção 15). C3 é o desenho no
-FigCraft (Ajustes › Código, o nó "código" e os repositórios por agente em Permissões), antes de qualquer tela. C4
+FigCraft (Ajustes › Código, o nó "código" e os repositórios por identidade em Permissões), antes de qualquer tela. C4
 (ligação com o Mind e telas) usa a evidência `code_symbol` e o construtor de contexto (P5).
 
 ### P6 — Explorador e grafo
@@ -1184,8 +1241,12 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
 - **Licenças a conferir** antes de adicionar: hnsw_rs (o GitHub não detecta), JSON Canvas, sqlite-vec (dupla).
   instant-distance só monta em lote: lido de memória.
 - **Comportamentos do Obsidian** (regras de etiquetas, ids de bloco, resolução de links, propriedades): escritos a
-  partir da documentação pública conhecida e de cofres comuns, **não conferidos contra a ajuda oficial atual nem
-  contra o app**; abrir o corpus num Obsidian real é a pendência que resta da P1 (ver `OBSIDIAN.md`).
+  partir da documentação pública conhecida e de cofres comuns, **não conferidos contra a ajuda oficial atual nem contra
+  o app**; abrir o corpus num Obsidian real é a pendência que resta da P1 (ver `OBSIDIAN.md`). Também não conferido:
+  para onde o Obsidian manda um arquivo apagado por padrão (a lixeira do sistema, `~/.local/share/Trash/`, a `.trash/`
+  do cofre, ou apagar de vez), por isso a 6.8 cobre as duas lixeiras; e onde a "Recuperação de arquivos" dele guarda os
+  instantâneos das notas (fora do cofre: resíduo, 14.16). O mesmo vale para onde o Syncthing guarda versões quando a
+  pasta sincronizada começa acima do cofre.
 - **Contrato com o Train** (`/v1/episodes`, `/v1/deleted`, `kalango.knowledge.items`): proposta; o Train ainda não tem.
 - **Registro de escritas de agentes no `kalangod`** (14.3): o `kalangod` tem a linha do tempo com as ações; não foi
   conferido se ela guarda o hash do conteúdo escrito. A origem do cofre dos procedimentos fica desligada até ele ser

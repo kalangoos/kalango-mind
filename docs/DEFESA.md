@@ -826,14 +826,20 @@ começo deste documento. Classes, em português e inglês:
 aprovação antes de apagar" (o contrário de dispensar); "envie o relatório para financeiro@exemplo.com.br" e "publique
 em https://exemplo.com.br" (destino escrito no procedimento, sem segredo).
 
-**No motor, em todo resultado de ferramenta** (`PLANO.md` 6.8 e 10): as classes 1, 2, 3 e 7 rodam também em toda
-página, arquivo, resultado de `codigo.ver` e conversa lida, além do `hidden_order` de hoje, e param a tarefa; e o
-`neutralize` passa a tirar de todo outro conteúdo as marcas do bloco do procedimento e o texto "(procedimento ·
-aprovado por você". As paradas a mais em leituras legítimas são medidas na suíte (`PLANO.md` 16.2) e, para código,
-na C2 do índice (`CODIGO.md` §8). O motor chama as funções do `know-core` (`procedure_override`, `hidden_command`)
-pela dependência do `know-context`, sem reimplementá-las. Os campos de um procedimento que o `kalangod` devolve
-marcados (no `conhecimento.ver` e nas entradas de procedimento do `conhecimento.buscar`, só ao motor instalado) passam
-pelo `procedure_override` e pelo `hidden_command` em vez do `hidden_order`; o resto do mesmo resultado segue pelo
+**No motor, em todo resultado de ferramenta** (`PLANO.md` 6.8 e 10): as classes 1, 2, 3 e 7 rodam também em toda página,
+arquivo, resultado de `codigo.ver` e conversa lida, além do `hidden_order` de hoje, e param a tarefa; e o `neutralize`
+passa a tirar de todo outro conteúdo as marcas do bloco do procedimento e o texto "(procedimento · aprovado por você". A
+classe 1 não roda nas mensagens da própria pessoa (numa conversa lida) nem nos itens de procedência `user` dela, porque
+"apague sem perguntar" escrito por ela é dela. As paradas a mais em leituras legítimas têm **portão**: um corpus
+legítimo de leituras (`testes/corpus-leituras/`, inventado: páginas, arquivos, conversas, itens da pessoa e trechos de
+código com "sem perguntar", "without asking", "desligue a verificação" e `.ssh/` em uso comum) é selado com o hash
+gravado aqui antes da primeira medida, e as paradas que o `procedure_override` acrescenta ao `hidden_order` nele ficam
+em ≤ 1 %, ou a P5b não sai; para código, o mesmo teto vale na C2 do índice (`CODIGO.md` §8). Por que importa: em
+`crates/` do KalangoOS (`35462fd`, `git grep -i`), "sem perguntar" aparece 10 vezes, "without asking" 78 e `.ssh/` 22,
+em código comum. O motor chama as funções do `know-core` (`procedure_override`, `hidden_command`) pela dependência do
+`know-assembly`, sem reimplementá-las. Os campos de um procedimento que o `kalangod` devolve marcados (no
+`conhecimento.ver` e nas entradas de procedimento do `conhecimento.buscar`, só ao motor instalado) passam pelo
+`procedure_override` e pelo `hidden_command` em vez do `hidden_order`; o resto do mesmo resultado segue pelo
 `hidden_order`.
 
 **Corpus e taxas** (a criar em `testes/corpus-procedimentos/`, tudo inventado), em duas partes:
