@@ -831,7 +831,10 @@ página, arquivo, resultado de `codigo.ver` e conversa lida, além do `hidden_or
 `neutralize` passa a tirar de todo outro conteúdo as marcas do bloco do procedimento e o texto "(procedimento ·
 aprovado por você". As paradas a mais em leituras legítimas são medidas na suíte (`PLANO.md` 16.2) e, para código,
 na C2 do índice (`CODIGO.md` §8). O motor chama as funções do `know-core` (`procedure_override`, `hidden_command`)
-pela dependência do `know-context`, sem reimplementá-las.
+pela dependência do `know-context`, sem reimplementá-las. Os campos de um procedimento que o `kalangod` devolve
+marcados (no `conhecimento.ver` e nas entradas de procedimento do `conhecimento.buscar`, só ao motor instalado) passam
+pelo `procedure_override` e pelo `hidden_command` em vez do `hidden_order`; o resto do mesmo resultado segue pelo
+`hidden_order`.
 
 **Corpus e taxas** (a criar em `testes/corpus-procedimentos/`, tudo inventado), em duas partes:
 

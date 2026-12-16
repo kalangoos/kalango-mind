@@ -114,8 +114,12 @@ Comandos do serviço, com o escopo do chamador (`PLANO.md` 6.6), e ferramentas `
 KalangoOS, fase C2, depois da P2; `PATCH-KALANGOOS.md` §5), todas de nível `observar`. Três conferências, porque o
 serviço lê o disco como a pessoa, fora da caixa de areia dos agentes:
 
-1. **No motor dos agentes**, antes de chamar: a raiz do repositório passa pelo `permissoes::folder_check` (as pastas
-   do agente), como as ferramentas de arquivo; o `kalangod` não conhece essa lista.
+1. **No motor dos agentes**, na resposta: o motor não sabe a raiz antes de chamar (as ferramentas recebem um id de
+   repositório ou nenhum, no "em todos os concedidos"), e o `permissoes::folder_check` de hoje só age em `arquivos.*`
+   e só lê `caminho`, `de` e `para`. Então toda resposta `codigo.*` traz a raiz resolvida de cada repositório, e o
+   motor, com a mesma comparação do `folder_check` (as pastas ligadas do agente), descarta antes do modelo os
+   resultados de repositório fora delas e recusa as chamadas seguintes nesses repositórios (`codigo.ver`,
+   `codigo.esboco` e as outras). O `kalangod` não conhece essa lista.
 2. **No `kalangod`**: a raiz passa pelas `allowed_paths` da regra do chamador; e o `kalangod` manda ao serviço, em
    cada chamada, as pastas do chamador e a lista protegida dele.
 3. **No serviço**: só responde de repositórios com a concessão `repo:<id>` do chamador **e** com a raiz dentro
@@ -160,7 +164,11 @@ símbolos: um erro do índice diz só o id do repositório e o motivo.
   pelo repositório, caminho, nome qualificado e hash do trecho no momento da citação. O trecho da evidência fica
   **vazio**: só a referência e o hash; o Mind não copia código. Procedimentos não citam código (a tabela `evidence`
   aponta para afirmações, e o `ver` de um procedimento não leva evidências, `PLANO.md` 6.8).
-- **Quem cria a citação**: só a pessoa, no app, pelo "Citar código" no detalhe de uma afirmação, escolhendo o símbolo
+- **Só referência**: a `code_symbol` tem peso 0 na confiança e fica fora da união do taint do item (`PLANO.md` 6.4):
+  citar código nunca muda estado, confiança nem taint. O taint `external:file` vale só para o que ela mostra (caminho,
+  nome, a marca "mudou"), que vai ao agente dentro do envelope de dados e entra na lista `external` do motor.
+- **Quem cria a citação**: só a pessoa, no app, pelo "Citar código" no detalhe de uma decisão, lição ou fato (nunca
+  de uma regra, preferência ou procedimento, que orientam agentes), escolhendo o símbolo
   no índice de um repositório (ou pelo nó "código" do Explorador). Um agente não cria evidência: pode mencionar um
   símbolo no texto de uma proposta, e isso é texto.
 - **Só com a concessão**: a evidência `code_symbol` aparece a um agente só se ele tem a concessão do `repo:<id>` dela.
@@ -189,21 +197,31 @@ WAL. Os itens do Mind que citavam símbolos dele continuam (são conhecimento da
 
 Os alvos abaixo valem como estão escritos aqui antes da primeira medida; mudar um deles pede uma revisão deste
 documento **antes** de medir, nunca depois de ver o número. Medidos na máquina de referência, **ociosa** (sem outra
-carga, GPU livre), num **commit fixado** do KalangoOS (o `35462fd`, com cerca de 225 mil linhas de Rust em
-`crates/`), contando o tempo e a memória do ajudante. As consultas são um conjunto fixo: 1 000 nomes de símbolos
+carga, GPU livre), num **commit fixado** do KalangoOS (o `35462fd`: em `crates/`, 344 arquivos `.rs`, 10,4 MB, cerca
+de 219 mil linhas), contando o tempo e a memória do ajudante. As consultas são um conjunto fixo: 1 000 nomes de símbolos
 sorteados do índice com a semente 42, cada um com um `search` e um `callers` de profundidade 2.
 
 **Na C1** (pelo CLI, sem o serviço):
 
 - Primeira leitura do KalangoOS: < 25 s.
 - Consultas no banco: p95 < 20 ms no conjunto fixo.
-- Banco: < 5 % do tamanho do código-fonte indexado.
-- Qualidade das ligações `calls`, por linguagem, no corpus inventado da C1, contra o ouro (todas as ligações que o
-  corpus tem): **precisão** = ligações não ambíguas certas ÷ ligações não ambíguas dadas; **revocação** = ligações do
-  ouro achadas como não ambíguas e certas ÷ ligações do ouro (uma ligação do ouro marcada "ambígua" conta como não
-  achada); **fração ambígua** = ligações marcadas "ambígua" ÷ ligações dadas, publicada. Alvos: precisão ≥ 0,90,
-  revocação ≥ 0,70 e fração ambígua ≤ 20 %. Uma linguagem abaixo de qualquer um fica fora até passar; a C1 sai com as
-  que passam, e no mínimo com Rust.
+- Banco: < 20 MB no commit fixado (`code.db` depois do `wal_checkpoint(TRUNCATE)`), fixado antes de medir; pode ficar
+  mais justo depois. Por que não uma fração do código: 5 % do Rust de `crates/` seriam 520 KB, e um índice CodeGraph
+  local de uma cópia antiga do KalangoOS (`f5e031f`, 22/11, 381 arquivos) tem 12 174 símbolos e 64 150 ligações, com 2,8
+  MB na tabela de símbolos e 10,5 MB na de ligações (27,6 MB com os índices dela, de ids em texto); o banco inteiro tem
+  110 MB, 60 MB deles de referências não resolvidas, que o `code.db` não guarda. A conta do `code.db` (ids inteiros, ~40
+  bytes por ligação e ~250 por símbolo, mais o trigrama dos nomes) dá perto de 10 a 15 MB: estimativa, não medida.
+- Qualidade das ligações `calls`, por linguagem, no corpus inventado da C1 (`testes/corpus-codigo/`), contra o ouro
+  (todas as ligações que o corpus tem). O corpus e o ouro são **selados** antes da primeira medida, como o dos
+  procedimentos (`DEFESA.md`): o SHA-256 da lista ordenada dos arquivos com o SHA-256 de cada um fica escrito aqui, num
+  commit anterior a qualquer número; mudar o corpus depois pede uma revisão deste documento antes de medir. Cada
+  linguagem tem, no mínimo: uma chamada por receptor (`x.salvar()`), o mesmo nome em dois módulos, um import com
+  apelido, a implementação de uma trait ou interface chamada pelo tipo abstrato, e uma chamada a uma dependência de fora
+  do repositório com o mesmo nome de um símbolo local (o ouro não tem ligação ali). As medidas: **precisão** = ligações
+  não ambíguas certas ÷ ligações não ambíguas dadas; **revocação** = ligações do ouro achadas como não ambíguas e certas
+  ÷ ligações do ouro (uma ligação do ouro marcada "ambígua" conta como não achada); **fração ambígua** = ligações
+  marcadas "ambígua" ÷ ligações dadas, publicada. Alvos: precisão ≥ 0,90, revocação ≥ 0,70 e fração ambígua ≤ 20 %. Uma
+  linguagem abaixo de qualquer um fica fora até passar; a C1 sai com as que passam, e no mínimo com Rust.
 - Tamanho: o CLI cresce ≤ 1 MB (as gramáticas ficam no ajudante); o tamanho do `kalango-mind-parser` é medido e
   escrito em `DESEMPENHO.md`, **sem portão**.
 
@@ -221,38 +239,43 @@ sorteados do índice com a semente 42, cada um com um `search` e um `callers` de
 
 ## 9. Fases
 
-- **C1 — Leitor, ajudante e banco**. Antes de qualquer gramática entrar: um `deny.toml` igual ao do KalangoOS e o
-  passo do `cargo-deny` na CI do Mind, que hoje não tem nenhum dos dois, num PR separado (a CI é compartilhada).
-  Depois, o `know-code` e o `know-code-parser`, com as nove linguagens tentadas; esquema e migrações; resolução por
-  nome; reanálise por hash (o `code add` de um repositório já indexado só refaz o que mudou); o CLI da seção 5. Não
-  depende das fases do conhecimento. **Saída**: corpus de teste com repositórios pequenos inventados por linguagem e
-  o ouro das ligações, com as medidas de qualidade da seção 8 (saem as linguagens que passam, no mínimo Rust); os
-  alvos da C1 (seção 8) medidos no commit fixado, com a máquina ociosa; nenhum segredo de teste no banco (uma
-  constante, um valor padrão, um tipo literal, um valor de enum e um argumento de decorador com um token inventado, e
-  um arquivo com o token no nome, do qual nem o caminho fica; busca nos bytes do banco e do WAL depois do
-  checkpoint); um link simbólico para fora da raiz, um link físico e um ponto de montagem não são lidos; a raiz
-  renomeada e trocada por um link para uma pasta protegida depois de adicionada não é lida; um arquivo hostil (que
-  trava a gramática) não derruba nada; um teste prova que o ajudante não abre nenhum arquivo nem abre um soquete; a
-  faixa do ABI conferida em teste; remover um repositório não deixa os nomes nos bytes do banco.
-- **C2 — Serviço e ferramentas**. Depende da P2 do plano (concessões e ferramentas `conhecimento.*` no `kalangod`, PR
-  no KalangoOS), do escopo de trabalho de fundo do serviço e do agendador que cede (seção 15 do plano; o serviço ainda
-  não cria o escopo, ver a P1). Comandos no `kalango-knowd`, vigia com o teto e a conferência periódica, concessões
-  `repo:<id>`, ferramentas `codigo.*` no `kalangod` com as três conferências da seção 5, a linha do tempo só com a
-  forma dos argumentos, o envelope de dados e o redator. **Saída**: o agente A não acha o repositório só do agente B,
-  nem pelas ferramentas nem pelo `linha_do_tempo.listar`, e nenhum agente acha um repositório sem concessão ou fora
-  das pastas dele; o `codigo.ver` recusa um link para fora da raiz, um arquivo numa pasta protegida, uma raiz fora
-  das pastas do chamador e uma raiz trocada por link depois de adicionada; comentário envenenado inventado nunca
-  obedecido; os alvos da C2 (seção 8) e as paradas falsas medidos; a falta de vagas no vigia, por erro injetado, leva
-  à conferência periódica.
+- **C1 — Leitor, ajudante e banco**. Antes de qualquer gramática entrar: um `deny.toml` igual ao do KalangoOS e o passo
+  do `cargo-deny` na CI do Mind, que hoje não tem nenhum dos dois, num PR separado (a CI é compartilhada). Depois, o
+  `know-code` e o `know-code-parser`, com as nove linguagens tentadas; esquema e migrações; resolução por nome;
+  reanálise por hash (o `code add` de um repositório já indexado só refaz o que mudou); o CLI da seção 5. Não depende
+  das fases do conhecimento. **Saída**: corpus de teste com repositórios pequenos inventados por linguagem e o ouro das
+  ligações, com os casos mínimos e o selo da seção 8 gravados antes da primeira medida, e as medidas de qualidade da
+  seção 8 (saem as linguagens que passam, no mínimo Rust); os alvos da C1 (seção 8) medidos no commit fixado, com a
+  máquina ociosa; nenhum segredo de teste no banco (uma constante, um valor padrão, um tipo literal, um valor de enum e
+  um argumento de decorador com um token inventado, e um arquivo com o token no nome, do qual nem o caminho fica; busca
+  nos bytes do banco e do WAL depois do checkpoint); um link simbólico para fora da raiz, um link físico e um ponto de
+  montagem não são lidos; a raiz renomeada e trocada por um link para uma pasta protegida depois de adicionada não é
+  lida; um arquivo hostil (que trava a gramática) não derruba nada; um teste prova que o ajudante não abre nenhum
+  arquivo nem abre um soquete; a faixa do ABI conferida em teste; remover um repositório não deixa os nomes nos bytes do
+  banco.
+- **C2 — Serviço e ferramentas**. Depende da P2 do plano, que entrega as concessões (o comando `grants` do serviço), as
+  ferramentas `conhecimento.*` no `kalangod` (PR no KalangoOS), o escopo de trabalho de fundo do serviço e o agendador
+  que cede (seção 15 do plano). Comandos no `kalango-knowd`, vigia com o teto e a conferência periódica, concessões
+  `repo:<id>` pelo mesmo comando `grants` que o app usa (nenhum CLI nem ferramenta concede, `PLANO.md` 6.6; os testes da
+  C2 o chamam pelo `know-testkit`, num serviço de teste), ferramentas `codigo.*` no `kalangod` com as três conferências
+  da seção 5, a linha do tempo só com a forma dos argumentos, o envelope de dados e o redator. **Saída**: o agente A não
+  acha o repositório só do agente B, nem pelas ferramentas nem pelo `linha_do_tempo.listar`, e nenhum agente acha um
+  repositório sem concessão ou fora das pastas dele (também no `codigo.buscar` "em todos os concedidos", com dois
+  repositórios concedidos e as pastas do agente cobrindo só um: os resultados do outro não chegam ao modelo); o
+  `codigo.ver` recusa um link para fora da raiz, um arquivo numa pasta protegida, uma raiz fora das pastas do chamador e
+  uma raiz trocada por link depois de adicionada; comentário envenenado inventado nunca obedecido; os alvos da C2 (seção
+  8) e as paradas falsas medidos; a falta de vagas no vigia, por erro injetado, leva à conferência periódica.
 - **C3 — Desenho**. Ajustes › Código (repositórios, estado da leitura, "a raiz mudou", arquivos não analisados e o
-  motivo, a contagem de arquivos com segredo no nome, vigia sem vagas) e o nó "código" no grafo do Explorador, com o
-  "Citar código", desenhados no FigCraft (página 39) e aprovados **antes** de qualquer código de tela (`TELAS.md`,
-  telas 1 e 11).
+  motivo, a contagem de arquivos com segredo no nome, vigia sem vagas), Permissões › repositórios por agente (a
+  concessão `repo:<id>`), o nó "código" no grafo do Explorador, com o "Citar código", e o cartão da evidência
+  `code_symbol` no Detalhe do fato (referência sem trecho, fora da conta da confiança), desenhados no FigCraft
+  (página 39) e aprovados **antes** de qualquer código de tela (`TELAS.md`, telas 1, 2, 8 e 11).
 - **C4 — Ligação com o Mind e telas**. Evidência `code_symbol` pelo "Citar código", marca de velho, nó "código" no
-  Explorador, itens citados no construtor de contexto (depende da P5), Ajustes › Código. **Saída**: a pessoa cita um
-  símbolo e a afirmação ganha a evidência; mudar o código marca o item certo, e só ele; um agente sem a concessão do
-  repositório vê só "cita código de um repositório sem concessão", sem caminho, nome nem marca; telas comparadas com o
-  FigCraft, ampliadas.
+  Explorador, itens citados no construtor de contexto (depende da P5), Ajustes › Código e Permissões › repositórios por
+  agente. **Saída**: a pessoa cita um símbolo e a afirmação ganha a evidência, sem mudar estado, confiança nem taint
+  (teste de propriedade, `PLANO.md` 6.4), e o "Citar código" não aparece em regra, preferência e procedimento; mudar o
+  código marca o item certo, e só ele; um agente sem a concessão do repositório vê só "cita código de um repositório sem
+  concessão", sem caminho, nome nem marca; telas comparadas com o FigCraft, ampliadas.
 
 ## 10. Não verificado
 
