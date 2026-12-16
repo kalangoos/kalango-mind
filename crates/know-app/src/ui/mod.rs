@@ -968,6 +968,9 @@ pub fn build(
             }
         });
     }
+    // only in a test build too: a node picked or a step clicked in the graph (`KALANGO_MIND_TEST_GRAFO`)
+    #[cfg(any(test, feature = "test-hooks"))]
+    graph::test_hook(&shell.ctx.window);
     // only for the captures: a toast on open, to see where toasts sit over a page
     if let Some(t) = std::env::var("KALANGO_MIND_AVISO_DE_TESTE")
         .ok()

@@ -470,16 +470,19 @@ fn geometry_problems(
 }
 
 /// Which side of the canvas a control over the graph is held to (its distance from that side is the design's).
-#[derive(Clone, Copy)]
+/// `Both`: it stretches with the canvas, held to both sides (the list of neighbours), so its distance from each is
+/// compared and not its size: the app's canvas is the design's plus the window's 1 px border on each side.
+#[derive(Clone, Copy, PartialEq)]
 enum Side {
     Start,
     End,
+    Both,
 }
 
 /// The controls over the graph, per golden: `(widget name, golden node name, horizontal side, vertical side, size
 /// held)`, placed relative to the canvas ([`GRAPH_CANVASES`]), so a page whose header is taller still has them where
 /// the design has them over its canvas. The focus bar's width follows its text (the node's name), so only its height.
-const GRAPH_CONTROLS: [(&str, &str, &str, Side, Side, bool); 7] = [
+const GRAPH_CONTROLS: &[(&str, &str, &str, Side, Side, bool)] = &[
     (
         "explorador-largo",
         "zoom",
@@ -536,11 +539,40 @@ const GRAPH_CONTROLS: [(&str, &str, &str, Side, Side, bool); 7] = [
         Side::Start,
         true,
     ),
+    // the graph's states (GRAPH_STATES): the list of neighbours and its button, the empty canvas's words, the narrow
+    // focus bar, the "Why" page's picked node; each `-claro` twin the same
+    ("explorador-lista-de-vizinhos-largo", "graph-list", "lista de vizinhos · painel", Side::Start, Side::Both, true),
+    ("explorador-lista-de-vizinhos-largo", "graph-tools", "lista de vizinhos · botão (aberta)", Side::End, Side::Start, true),
+    ("explorador-lista-de-vizinhos-largo", "zoom", "zoom", Side::End, Side::Start, true),
+    ("explorador-lista-de-vizinhos-media-1024", "graph-list", "lista de vizinhos · painel", Side::Both, Side::Both, true),
+    ("explorador-lista-de-vizinhos-media-1024", "graph-tools", "lista de vizinhos · botão (aberta)", Side::End, Side::Start, true),
+    ("explorador-lista-de-vizinhos-media-1024", "zoom", "zoom", Side::End, Side::Start, true),
+    ("explorador-lista-de-vizinhos-estreito-480", "graph-list", "lista de vizinhos · painel", Side::Both, Side::Both, true),
+    ("explorador-lista-de-vizinhos-estreito-480", "graph-tools", "lista de vizinhos · botão (aberta)", Side::End, Side::End, true),
+    ("explorador-lista-de-vizinhos-estreito-480", "zoom", "zoom", Side::End, Side::End, true),
+    ("explorador-nada-em-foco-largo", "graph-status", "sem foco · Nada em foco", Side::Start, Side::Start, true),
+    ("explorador-nada-em-foco-media-1024", "graph-status", "sem foco · Nada em foco", Side::Start, Side::Start, true),
+    ("explorador-barra-de-foco-estreito-480", "graph-focus-bar", "barra de foco", Side::Start, Side::Start, false),
+    ("explorador-barra-de-foco-estreito-480", "zoom", "zoom", Side::End, Side::End, true),
+    ("explorador-barra-de-foco-estreito-480", "graph-tools", "lista de vizinhos · botão", Side::End, Side::End, true),
+    ("explorador-barra-de-foco-estreito-480", "graph-legend-button", "legenda", Side::Start, Side::End, true),
+    ("por-que-no-escolhido-e-traco-do-passo-largo", "zoom", "zoom", Side::End, Side::Start, true),
+    ("por-que-no-escolhido-e-traco-do-passo-largo", "graph-tools", "lista de vizinhos · botão", Side::End, Side::Start, true),
+    ("por-que-no-escolhido-e-traco-do-passo-largo", "graph-pick", "nó escolhido · cartão", Side::Start, Side::End, false),
+    ("por-que-no-escolhido-e-traco-do-passo-media-1024", "zoom", "zoom", Side::End, Side::Start, true),
+    ("por-que-no-escolhido-e-traco-do-passo-media-1024", "graph-tools", "lista de vizinhos · botão", Side::End, Side::Start, true),
+    ("por-que-no-escolhido-e-traco-do-passo-media-1024", "graph-pick", "nó escolhido · cartão", Side::Start, Side::End, false),
+    ("por-que-no-escolhido-e-traco-do-passo-estreito-480", "graph-tools", "lista de vizinhos · botão", Side::End, Side::End, true),
+    ("por-que-no-escolhido-e-traco-do-passo-estreito-480", "graph-pick", "nó escolhido · cartão", Side::Start, Side::End, false),
+    ("por-que-passo-clicado-largo", "zoom", "zoom", Side::End, Side::Start, true),
+    ("por-que-passo-clicado-largo", "graph-tools", "lista de vizinhos · botão", Side::End, Side::Start, true),
+    ("por-que-passo-clicado-media-1024", "zoom", "zoom", Side::End, Side::Start, true),
+    ("por-que-passo-clicado-media-1024", "graph-tools", "lista de vizinhos · botão", Side::End, Side::Start, true),
 ];
 
 /// The graph's canvas in each golden that has one, and whether what sits above it is fixed chrome (the Explorer's
 /// bars) or depends on the data (the "Why" head wraps the fact's own words, which are not the design's).
-const GRAPH_CANVASES: [(&str, &str, bool); 4] = [
+const GRAPH_CANVASES: &[(&str, &str, bool)] = &[
     ("explorador-largo", "Grafo (canvas nativo, GSK)", true),
     (
         "explorador-estreito-480",
@@ -557,13 +589,30 @@ const GRAPH_CANVASES: [(&str, &str, bool); 4] = [
         "Grafo · caminho do porquê",
         false,
     ),
+    ("explorador-lista-de-vizinhos-largo", "Grafo (canvas nativo, GSK)", true),
+    ("explorador-lista-de-vizinhos-media-1024", "Grafo (canvas nativo, GSK)", true),
+    ("explorador-lista-de-vizinhos-estreito-480", "Grafo (canvas nativo, GSK)", true),
+    ("explorador-nada-em-foco-largo", "Grafo (canvas nativo, GSK)", true),
+    ("explorador-nada-em-foco-media-1024", "Grafo (canvas nativo, GSK)", true),
+    ("explorador-barra-de-foco-estreito-480", "Grafo (canvas nativo, GSK)", true),
+    ("por-que-no-escolhido-e-traco-do-passo-largo", "Grafo · caminho do porquê", false),
+    ("por-que-no-escolhido-e-traco-do-passo-media-1024", "Grafo · caminho do porquê", false),
+    ("por-que-no-escolhido-e-traco-do-passo-estreito-480", "Grafo · caminho do porquê", false),
+    ("por-que-passo-clicado-largo", "Grafo · caminho do porquê", false),
+    ("por-que-passo-clicado-media-1024", "Grafo · caminho do porquê", false),
 ];
+
+/// The golden a `-claro` golden is the light twin of (the controls' places are the same in both themes).
+fn dark_twin(golden: &str) -> String {
+    golden.replacen("-claro", "", 1)
+}
 
 /// The graph against its golden: the canvas as wide and as tall as the design's, at its top where that is fixed (2 px
 /// of the window's border), and every control
 /// over it at the design's distance from the canvas's sides, with the design's size.
 fn graph_frame_problems(shot: &Shot, golden: &str) -> Vec<String> {
-    let Some((_, design, fixed_top)) = GRAPH_CANVASES.iter().find(|(g, _, _)| *g == golden) else {
+    let twin = dark_twin(golden);
+    let Some((_, design, fixed_top)) = GRAPH_CANVASES.iter().find(|(g, _, _)| *g == twin) else {
         return Vec::new();
     };
     let (_, nodes) = golden_nodes(golden);
@@ -591,28 +640,32 @@ fn graph_frame_problems(shot: &Shot, golden: &str) -> Vec<String> {
             c.y, c.h, gc.y, gc.h
         ));
     }
-    for (_, widget, design, h, v, size) in GRAPH_CONTROLS.iter().filter(|c| c.0 == golden) {
+    for (_, widget, design, h, v, size) in GRAPH_CONTROLS.iter().filter(|c| c.0 == twin) {
         let (Some(g), Some(a)) = (node(design), shot.geometry.get(*widget).and_then(Rect::of))
         else {
             out.push(format!("{widget} or the design's “{design}” is missing"));
             continue;
         };
-        let gap = |side: Side, a0: f64, a1: f64, c0: f64, c1: f64| match side {
-            Side::Start => a0 - c0,
-            Side::End => c1 - a1,
+        // the distances from the sides it is held to, the app's and the design's
+        let gaps = |side: Side, (a0, a1): (f64, f64), (c0, c1): (f64, f64)| match side {
+            Side::Start => vec![a0 - c0],
+            Side::End => vec![c1 - a1],
+            Side::Both => vec![a0 - c0, c1 - a1],
         };
         let (ax, gx) = (
-            gap(*h, a.x, a.x + a.w, c.x, c.x + c.w),
-            gap(*h, g.x, g.x + g.w, gc.x, gc.x + gc.w),
+            gaps(*h, (a.x, a.x + a.w), (c.x, c.x + c.w)),
+            gaps(*h, (g.x, g.x + g.w), (gc.x, gc.x + gc.w)),
         );
         let (ay, gy) = (
-            gap(*v, a.y, a.y + a.h, c.y, c.y + c.h),
-            gap(*v, g.y, g.y + g.h, gc.y, gc.y + gc.h),
+            gaps(*v, (a.y, a.y + a.h), (c.y, c.y + c.h)),
+            gaps(*v, (g.y, g.y + g.h), (gc.y, gc.y + gc.h)),
         );
-        let sized = close(a.h, g.h) && (!size || close(a.w, g.w));
-        if !(close(ax, gx) && close(ay, gy) && sized) {
+        let held = |a: &[f64], g: &[f64]| a.iter().zip(g).all(|(a, g)| close(*a, *g));
+        let sized = (*v == Side::Both || close(a.h, g.h))
+            && (!size || *h == Side::Both || close(a.w, g.w));
+        if !(held(&ax, &gx) && held(&ay, &gy) && sized) {
             out.push(format!(
-                "{widget} is {a:?}, {ax} and {ay} px from the canvas's sides; the design's “{design}” is {g:?}, {gx} and {gy} px"
+                "{widget} is {a:?}, {ax:?} and {ay:?} px from the canvas's sides; the design's “{design}” is {g:?}, {gx:?} and {gy:?} px"
             ));
         }
     }
@@ -945,6 +998,176 @@ fn display_the_frame_of_every_screen_matches_its_golden_within_one_pixel() {
         }
     }
     let _ = std::fs::write(out_dir().join("pixels.txt"), notes.join("\n") + "\n");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The graph's states drawn in their own frames ("Explorador": the list of neighbours, nothing in focus, the narrow
+/// focus bar; "Por quê": the picked node and the step's line to its edge, a step clicked), dark and light: the golden,
+/// the window's size, and how the test reaches the state (the Explorer's or the "Why" page's arguments, a click on a
+/// named button, a node picked or a step clicked through `KALANGO_MIND_TEST_GRAFO`).
+struct GraphState {
+    golden: String,
+    width: u32,
+    height: u32,
+    why: bool,
+    hook: Option<(&'static str, &'static str)>,
+}
+
+/// The node of the corpus's "Why" graph the captures pick (on the belief's path, as the design's "Marina Duarte").
+const PICKED: &str = "no:Bruno Siqueira";
+
+fn graph_states() -> Vec<GraphState> {
+    let mut out = Vec::new();
+    for light in [false, true] {
+        let theme = if light { "-claro" } else { "" };
+        let mut add = |frame: &str, size: &str, why: bool, hook: Option<(&'static str, &'static str)>| {
+            let (width, height) = match size {
+                "largo" => (1640, 930),
+                "media-1024" => (1024, 930),
+                _ => (480, 860),
+            };
+            out.push(GraphState {
+                golden: format!("{frame}{theme}-{size}"),
+                width,
+                height,
+                why,
+                hook,
+            });
+        };
+        let list = Some(("KALANGO_MIND_TEST_CLICK", "graph-list-toggle"));
+        let leave = Some(("KALANGO_MIND_TEST_CLICK", "btn-leave-focus"));
+        let pick = Some(("KALANGO_MIND_TEST_GRAFO", PICKED));
+        let step = Some(("KALANGO_MIND_TEST_GRAFO", "passo:2"));
+        for size in ["largo", "media-1024", "estreito-480"] {
+            add("explorador-lista-de-vizinhos", size, false, list);
+        }
+        for size in ["largo", "media-1024"] {
+            add("explorador-nada-em-foco", size, false, leave);
+        }
+        add("explorador-barra-de-foco", "estreito-480", false, None);
+        for size in ["largo", "media-1024", "estreito-480"] {
+            add("por-que-no-escolhido-e-traco-do-passo", size, true, pick);
+        }
+        for size in ["largo", "media-1024"] {
+            add("por-que-passo-clicado", size, true, step);
+        }
+    }
+    out
+}
+
+/// What the state itself shows, beyond the frame's places: the list open with its rows, the empty canvas's words
+/// (where the results are: the column beside it, or the "Lista" tab), the picked node's card, the clicked step's card
+/// lit in the accent (its 2 px outline) and in view.
+fn graph_state_problems(shot: &Shot, s: &GraphState) -> Vec<String> {
+    let mut out = Vec::new();
+    let text = |name: &str| {
+        shot.geometry
+            .get(name)
+            .and_then(|v| v.get("text"))
+            .and_then(|t| t.as_str())
+            .map(str::to_owned)
+    };
+    let frame = dark_twin(&s.golden);
+    if frame.starts_with("explorador-lista-de-vizinhos") {
+        match text("graph-list-title") {
+            Some(t) if t == "Vizinhos de Farol" => {}
+            t => out.push(format!("the list's title is {t:?}, not “Vizinhos de Farol”")),
+        }
+        if text("graph-list-count").is_none_or(|t| t.parse::<u32>().is_err()) {
+            out.push("the list's count is missing".into());
+        }
+        let keys = shot.geometry.contains_key("graph-list-keys");
+        if keys != (s.width >= 700) {
+            out.push(format!("the keys under the list are shown: {keys}"));
+        }
+    }
+    if frame.starts_with("explorador-nada-em-foco") {
+        let wanted = if s.width >= 1340 {
+            "Escolha um resultado na lista para ver o que está em volta dele."
+        } else {
+            "Escolha um resultado na aba Lista para ver o que está em volta dele."
+        };
+        if text("graph-status-title").as_deref() != Some("Nada em foco")
+            || text("graph-status-text").as_deref() != Some(wanted)
+        {
+            out.push(format!(
+                "the empty canvas says {:?} / {:?}, not “Nada em foco” / “{wanted}”",
+                text("graph-status-title"),
+                text("graph-status-text")
+            ));
+        }
+    }
+    if frame.starts_with("por-que-no-escolhido") && text("graph-pick-name").as_deref() != Some("Bruno Siqueira") {
+        out.push(format!("the picked node's card names {:?}", text("graph-pick-name")));
+    }
+    if frame.starts_with("por-que-passo-clicado") {
+        match shot.geometry.get("why-step-2").and_then(Rect::of) {
+            Some(r) if r.y >= 0.0 && r.y + r.h <= f64::from(s.height) => {
+                // the outline: the card's left edge (its first pixels: the window's 1 px may shift it), half way down,
+                // in the accent (dark #A5A1E2, light #34CB79)
+                let accent: [u8; 3] = if s.golden.contains("-claro") {
+                    [0x34, 0xCB, 0x79]
+                } else {
+                    [0xA5, 0xA1, 0xE2]
+                };
+                let y = (r.y + r.h / 2.0) as usize;
+                let edge: Vec<&[u8]> = (0..3)
+                    .map(|d| {
+                        let i = (y * shot.image.width + r.x as usize + d) * 4;
+                        &shot.image.rgba[i..i + 3]
+                    })
+                    .collect();
+                let lit = |px: &&[u8]| px.iter().zip(accent).all(|(a, b)| a.abs_diff(b) <= 24);
+                if !edge.iter().any(lit) {
+                    out.push(format!("the clicked step's card is not lit at its edge ({edge:?})"));
+                }
+            }
+            r => out.push(format!("the clicked step's card is not in view ({r:?})")),
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "needs a virtual display and the app built: see the module's note"]
+fn display_the_graph_states_match_their_frames() {
+    if !wanted("graph-states") {
+        return;
+    }
+    let limits = Limits::load();
+    let w = imported_world();
+    let fact = a_fact(&w);
+    let mut problems = Vec::new();
+    let mut notes = Vec::new();
+    for s in graph_states() {
+        let args: Vec<String> = if s.why {
+            ["--section", "why", "--fact", fact.as_str()].map(str::to_owned).to_vec()
+        } else {
+            ["--section", "explorer", "--search", "Farol"].map(str::to_owned).to_vec()
+        };
+        let mut env: Vec<(&str, std::ffi::OsString)> = Vec::new();
+        if s.golden.contains("-claro") {
+            env.push(("KALANGO_MIND_TEMA", "claro".into()));
+        }
+        if let Some((k, v)) = s.hook {
+            env.push((k, v.into()));
+        }
+        // a step clicked lights its card for 1,3 s from 500 ms before the capture: the capture waits for the data
+        env.push(("KALANGO_MIND_CAPTURA_MS", "2500".into()));
+        let name = format!("estado-{}", s.golden);
+        let shot = shoot_with(&w, &name, s.width, s.height, &args, &env);
+        problems.extend(
+            fit_problems(&shot, s.width, s.height)
+                .into_iter()
+                .chain(graph_frame_problems(&shot, &s.golden))
+                .chain(graph_state_problems(&shot, &s))
+                .map(|p| format!("{name}: {p}")),
+        );
+        let (note, problem) = note_pixels(&name, &shot, &s.golden, &limits);
+        notes.push(note);
+        problems.extend(problem.map(|p| format!("{name}: {p}")));
+    }
+    let _ = std::fs::write(out_dir().join("pixels-estados.txt"), notes.join("\n") + "\n");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -1475,20 +1698,49 @@ fn every_screen_has_both_goldens_and_every_anchor_is_in_the_wide_frames() {
 }
 
 #[test]
+fn every_graph_state_has_its_golden_and_the_nodes_its_checks_read() {
+    let states = graph_states();
+    assert_eq!(states.len(), 22);
+    for st in states {
+        let (frame, nodes) = golden_nodes(&st.golden);
+        assert_eq!((frame.w as u32, frame.h as u32), (st.width, st.height), "{}", st.golden);
+        let twin = dark_twin(&st.golden);
+        let (_, design, _) = GRAPH_CANVASES
+            .iter()
+            .find(|(g, _, _)| *g == twin)
+            .unwrap_or_else(|| panic!("{}: no canvas", st.golden));
+        for name in std::iter::once(*design).chain(
+            GRAPH_CONTROLS
+                .iter()
+                .filter(|c| c.0 == twin)
+                .map(|c| c.2),
+        ) {
+            assert!(
+                nodes.iter().any(|(n, _)| n == name),
+                "{}: “{name}”",
+                st.golden
+            );
+        }
+    }
+}
+
+#[test]
 fn the_pixel_limits_file_parses_and_names_only_known_goldens() {
     let l = Limits::load();
     assert_eq!(
         (l.different, l.different_narrow, l.block),
         (0.015, 0.03, 0.08)
     );
-    let known: Vec<&str> = screens("asr-x")
+    let known: Vec<String> = screens("asr-x")
         .iter()
         .flat_map(|s| [s.wide, s.narrow])
         .chain(["primeiro-uso-largo", "primeiro-uso-estreito-480"])
+        .map(str::to_owned)
+        .chain(graph_states().into_iter().map(|g| g.golden))
         .collect();
     for g in l.frozen.keys() {
         assert!(
-            known.contains(&g.as_str()),
+            known.contains(g),
             "{g} is not a golden of the test"
         );
     }

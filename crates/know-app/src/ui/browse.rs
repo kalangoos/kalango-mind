@@ -671,8 +671,9 @@ impl Browse {
         stack.set_visible_child_name("graph");
         tabs_box.set_halign(gtk::Align::Start);
 
-        // the filter bar wraps onto more lines when the middle is narrow (never a fixed row)
-        let bar = wrap_row(8, 6);
+        // the filter bar wraps onto more lines when the middle is narrow (never a fixed row), 8 px apart as on the
+        // design's 1 024 px screen
+        let bar = wrap_row(8, 8);
         bar.set_widget_name("filter-bar");
         bar.append(&tabs_box);
         let mut filter_ui = Vec::new();
@@ -935,6 +936,19 @@ impl Browse {
     pub fn set_width(&self, width: i32) {
         self.width.set(width);
         self.set_layout(self.layout.get());
+        // an empty graph's words say where the results are, and that moves with the width
+        self.graph
+            .retell(tr("Nothing in focus"), self.nothing_in_focus_text());
+    }
+
+    /// The words over a graph with nothing in focus: where to pick a result (the column beside it, or the "Lista"
+    /// tab, which holds the results on a window too narrow for the column).
+    fn nothing_in_focus_text(&self) -> &'static str {
+        if results_column_visible(self.layout.get(), self.width.get(), true) {
+            tr("Pick a result in the list to see what is around it.")
+        } else {
+            tr("Pick a result in the List tab to see what is around it.")
+        }
     }
 
     // ---- search
@@ -1764,10 +1778,8 @@ impl Browse {
     fn leave_focus(self: &Rc<Self>) {
         let from = self.focused.borrow_mut().take();
         self.graph_gen.set(self.graph_gen.get() + 1);
-        self.graph.clear(
-            tr("Nothing in focus"),
-            tr("Pick a result to see what is around it."),
-        );
+        self.graph
+            .clear(tr("Nothing in focus"), self.nothing_in_focus_text());
         if self.layout.get() == Layout::Narrow {
             self.arrange_filters(true);
         }

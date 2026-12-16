@@ -333,7 +333,42 @@ quantidade de nós, e trocar o tipo deles não o mudou. Na tela, o quadro inteir
 grafo (no layout, 1,8 vez). O resto (o `snapshot` da janela, o renderizador e a troca de buffers) não foi medido por
 partes. Desenhar os traços desse zoom como linha contínua mais fraca (a regra que já vale abaixo de 3 pixels) tiraria a
 maior parte desses nós, mas mudaria o desenho das hipóteses nesse zoom. O ganho não foi medido: o caso sem estados tira
-também os anéis tracejados e os números das hipóteses. Isso não foi feito.
+também os anéis tracejados e os números das hipóteses. Isso foi feito em 11/12/2026 (abaixo), como linha contínua com a
+cor, o alfa e a largura da aresta, sem enfraquecer.
+
+**Nível de detalhe das arestas tracejadas (regra aprovada pela pessoa em 11/12/2026).** Abaixo do zoom de 60 %
+(`DASHES_FROM` em `graph.rs`, o mesmo limite das palavras das arestas), as hipóteses e os registros são desenhados
+como linha contínua, com a mesma cor, o mesmo alfa e a mesma largura; do 60 % para cima, os traços voltam. Os anéis
+tracejados dos nós não mudam. Medido no Xvfb (`:121`, 1 794 × 964, a janela de 1 640 × 930), com o renderizador
+GL (`GskGLRenderer`) do Mesa sem GPU (`libEGL warning: DRI3 error`: o Xvfb não tem DRI3), 2 000 nós, 2 825 arestas,
+30 % e 15 % de estados (`KALANGO_MIND_GRAFO_NOS=2000`, `ESTADOS=30,15`, `SALTOS=3`, `LIMITE=500`). "Antes" é o
+binário release do main 605e4c3; "depois", o deste ramo; 3 rodadas alternadas de cada, carga de 3,9 a 11,2. Vista
+densa (zoom 0,5), p50; cada célula vai da menor à maior rodada:
+
+| vista densa, 2 000 nós | antes | depois |
+|---|---|---|
+| nós de render | 29,9 mil | 13,2 mil (−56 %) |
+| gradientes | 22,7 mil | 6,0 mil (−74 %) |
+| arestas no `snapshot` (µs) | 4 059–4 542 | 1 361–1 469 |
+| `snapshot` do grafo (ms), banco | 5,27–5,88 | 2,51–2,70 |
+| quadro inteiro (ms), banco | 46,0–52,3 | 41,4–45,8 |
+| intervalo do relógio (ms), exercício na tela, sem vsync | 47,2–52,1 | 42,8–45,2 |
+| quadros acima de 16,7 ms, exercício | 100 % | 100 % |
+
+O `snapshot` do grafo caiu à metade e os nós de render a menos da metade: os gradientes que sobram (6,0 mil) são os
+do caso sem estados da tabela acima (5,4 mil). Os outros trechos não mudaram além do ruído (2 000 nós, quadro p50
+antes / depois: arrasto 47,0–60,7 / 49,3–65,9; arrasto perto 34,5–40,0 / 34,3–39,8; zoom 40,7–46,1 / 39,3–44,0, com
+16,9 mil e 14,0 mil nós de render; o arrasto tem os mesmos 17,6 mil nos dois). Com 500 nós (2 rodadas alternadas, carga
+5,5 a 7,2), o quadro p50 da vista densa foi de 18,0–18,2 para 16,8–17,3 ms e o `snapshot`, de 1,25–1,29 para 0,78–0,79
+ms; arrasto, arrasto perto e zoom ficaram em 16,0 a 19,1 ms nos dois.
+
+**60 Hz na vista densa não está verificado.** No Xvfb, o quadro inteiro passa de 40 ms antes e depois: quem desenha é
+o Mesa na CPU (o renderizador Vulkan no mesmo Xvfb, com o binário de depois, deu 71 ms de quadro p50, com o mesmo
+`snapshot` de 2,55 ms). As
+medidas com GPU acima foram feitas na tela, e a regra deste trabalho foi rodar o app só no Xvfb. Pelas tabelas acima
+(o quadro na GPU acompanha os nós de render, cerca de 0,3 ms a cada mil), a vista densa com 13,2 mil nós deve ficar
+perto do caso sem estados (quadro de 8,0 a 8,5 ms no banco; na tela, 0 e 6,7 % dos quadros acima de 16,7 ms), mas
+isso é uma estimativa, não uma medida.
 
 **Os outros renderizadores, 2 000 nós** (o GTK só usa o gl ou o vulkan se `GSK_RENDERER` mandar):
 

@@ -20,7 +20,7 @@ use super::graph::{Answer, GraphEvent, GraphView, Mode};
 use super::kit;
 use super::parts;
 use super::widgets::{
-    self, button, chip, detach, hbox, icon, label, line_height, vbox, Kind as Btn,
+    self, button, chip, detach, hbox, icon, label, vbox, Kind as Btn,
 };
 use super::{Ctx, Layout, Section};
 use crate::api::ApiError;
@@ -52,11 +52,21 @@ pub const CSS: &str = r#"
 .tl-row { padding: 8px 12px; border-bottom: 1px solid @k_border; }
 .tl-cell { padding: 8px 8px; border-bottom: 1px solid @k_border; }
 .tl-row.current, .tl-cell.current { background: @k_raised; }
+.xcard.why-head { padding: 12px; }
+.why-title { font-size: 18px; font-weight: 600; }
+.why-title.narrow { font-size: 15px; }
 .why-q { background: @k_surface2; border-radius: 6px; min-width: 32px; min-height: 32px; }
-.why-pager-step { min-width: 30px; min-height: 30px; padding: 0; border-radius: 6px; background: @k_control; background-image: none; border: none; box-shadow: none; color: @k_text2; }
-.why-step-picked { outline: 1px solid @k_accent; outline-offset: 3px; border-radius: 8px; }
-.why-step { background: @k_accent; color: @k_bg; border-radius: 9px; min-width: 18px; min-height: 18px; font-size: 10px; font-weight: 700; }
-.ev-quote { background: @k_bg; border: 1px solid @k_border; border-radius: 4px; padding: 8px 10px; }
+.why-pager-step { min-width: 30px; min-height: 30px; padding: 0; border-radius: 999px; background: @k_control; background-image: none; border: none; box-shadow: none; color: @k_text2; }
+.card.why-step-card { padding: 10px; transition: border-color 220ms ease-out; }
+.card.why-step-card.why-step-picked { border: 2px solid @k_accent; transition: border-color 90ms ease-in; }
+.card.why-step-card.why-step-current { border-color: @k_accent; }
+.why-step { background: @k_accent; color: @k_accent_fg; border-radius: 99px; min-width: 20px; min-height: 20px; font-size: 10px; font-weight: 600; }
+.why-step-title { font-size: 12px; font-weight: 600; }
+.why-step-sub, .why-step-from { font-size: 11px; color: @k_muted; }
+.why-arrow { min-width: 16px; min-height: 22px; color: @k_muted; font-size: 13px; }
+.ev-quote { background: @k_sunken; border: none; border-left: 2px solid @k_border; border-radius: 4px; padding: 8px 10px; }
+.why-step-card .ev-quote { padding: 6px 8px; }
+.why-step-card .ev-quote label { font-size: 11px; color: @k_text2; }
 .card.ev-tainted { border-color: alpha(@k_coral, 0.7); }
 .card.ev-tainted .ev-quote { border-color: @k_coral; }
 "#;
@@ -90,8 +100,13 @@ pub struct FactPage {
     root: gtk::Box,
     body: gtk::Box,
     scroll: gtk::ScrolledWindow,
-    /// Wide "Why": the step cards, for a step picked on the graph (brought into view and marked).
-    step_cards: RefCell<Vec<gtk::Box>>,
+    /// Wide "Why": the step cards, for a step picked on the graph (brought into view and marked): each step's card
+    /// in the row and in the column (only the one that fits shows).
+    step_cards: RefCell<Vec<[gtk::Box; 2]>>,
+    /// The step picked on the graph whose card is lit (a newer pick outlives an older one's timer).
+    lit: Cell<u64>,
+    /// The spring that brings a picked step's card into view, while it runs.
+    spring: RefCell<Option<gtk::TickCallbackId>>,
     /// Under the scrolled body, always in view: the narrow "Why" page's "Passo k de N" (the design's foot).
     footer: gtk::Box,
     ctx: Rc<Ctx>,
@@ -155,6 +170,8 @@ impl FactPage {
             body,
             scroll,
             step_cards: RefCell::new(Vec::new()),
+            lit: Cell::new(0),
+            spring: RefCell::new(None),
             footer,
             ctx,
             layout: Cell::new(Layout::Wide),
@@ -712,27 +729,207 @@ impl FactPage {
 
     /// Asks the belief's neighbourhood (1 hop around both of its ends) once per fact.
     /// Wide "Why": the step `k` picked on the graph scrolls into view, marked for a moment.
+    /// The design's motion: the card scrolls into view with a quick spring and its 2 px outline in the accent lights
+    /// up in motion/fast (90 ms), stays 1,2 s and goes out in motion/panel (220 ms, the CSS transitions); the step's
+    /// word on the graph keeps the accent at 22 % while the outline lasts.
     fn point_at_step(&self, k: usize) {
-        let Some(card) = self.step_cards.borrow().get(k).cloned() else {
+        let Some(card) = self
+            .step_cards
+            .borrow()
+            .get(k)
+            .and_then(|pair| pair.iter().find(|c| c.is_mapped()).cloned())
+        else {
             return;
         };
         if let Some(b) = card.compute_bounds(&self.body) {
             let adj = self.scroll.vadjustment();
-            let (top, bottom) = (b.y() as f64, (b.y() + b.height()) as f64);
+            let (top, bottom) = (f64::from(b.y()), f64::from(b.y() + b.height()));
             let (at, page) = (adj.value(), adj.page_size());
-            if top < at || bottom > at + page {
-                adj.set_value(
-                    (top - 12.0).clamp(adj.lower(), (adj.upper() - page).max(adj.lower())),
-                );
+            // just as far as it takes to show the whole card, 12 px in from the edge it came through
+            let to = if top < at + 12.0 {
+                Some(top - 12.0)
+            } else if bottom > at + page - 12.0 {
+                Some((bottom + 12.0 - page).min(top - 12.0))
+            } else {
+                None
+            };
+            if let Some(to) = to {
+                let to = to.clamp(adj.lower(), (adj.upper() - page).max(adj.lower()));
+                self.spring_to(&adj, to);
+            }
+        }
+        for pair in self.step_cards.borrow().iter() {
+            for c in pair {
+                c.remove_css_class("why-step-picked");
             }
         }
         card.add_css_class("why-step-picked");
-        let gone = card.downgrade();
-        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(1600), move || {
+        if let Some(g) = &self.graph {
+            g.light_step(Some(k));
+        }
+        let lit = self.lit.get() + 1;
+        self.lit.set(lit);
+        let (gone, me) = (card.downgrade(), self.me.clone());
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(90 + 1200), move || {
+            let Some(p) = me.upgrade() else { return };
+            if p.lit.get() != lit {
+                return;
+            }
             if let Some(c) = gone.upgrade() {
                 c.remove_css_class("why-step-picked");
             }
+            if let Some(g) = &p.graph {
+                g.light_step(None);
+            }
         });
+    }
+
+    /// Scrolls the page to `to` with a quick spring (critically damped: settled in about 300 ms), the design's "mola
+    /// rápida"; a newer one replaces it.
+    fn spring_to(&self, adj: &gtk::Adjustment, to: f64) {
+        if let Some(old) = self.spring.borrow_mut().take() {
+            old.remove();
+        }
+        let (from, adj) = (adj.value(), adj.clone());
+        let start: Cell<Option<i64>> = Cell::new(None);
+        let me = self.me.clone();
+        let id = self.scroll.add_tick_callback(move |_, clock| {
+            let now = clock.frame_time();
+            let t0 = start.get().unwrap_or(now);
+            start.set(Some(t0));
+            let t = (now - t0) as f64 / 1e6;
+            let w = 20.0;
+            let k = 1.0 - (1.0 + w * t) * (-w * t).exp();
+            if k > 0.998 {
+                adj.set_value(to);
+                if let Some(p) = me.upgrade() {
+                    p.spring.borrow_mut().take();
+                }
+                return gtk::glib::ControlFlow::Break;
+            }
+            adj.set_value(from + (to - from) * k);
+            gtk::glib::ControlFlow::Continue
+        });
+        *self.spring.borrow_mut() = Some(id);
+    }
+
+    /// Step `k` of the "Why" path (from 0) as the design's card: its number, what leads where and the words under it,
+    /// where it came from, the excerpt and when it was read; a derivation says what it derives from.
+    fn why_step_card(&self, a: &AssertionView, k: usize) -> gtk::Box {
+        let card = vbox(8);
+        card.add_css_class("card");
+        card.add_css_class("why-step-card");
+        card.set_widget_name(&format!("why-step-{}", k + 1));
+        card.set_valign(gtk::Align::Start);
+        let top = hbox(8);
+        let num = label(&(k + 1).to_string(), &["why-step"]);
+        num.set_xalign(0.5);
+        num.set_valign(gtk::Align::Start);
+        top.append(&num);
+        let col = vbox(1);
+        col.set_hexpand(true);
+        top.append(&col);
+        card.append(&top);
+        let wrap = |t: &str, classes: &[&str]| {
+            let l = widgets::wrapping(t, classes);
+            l.set_max_width_chars(1);
+            l
+        };
+        match a.evidence_detail.get(k) {
+            Some(e) => {
+                if !e.taint.is_empty() {
+                    card.add_css_class("ev-tainted");
+                }
+                let path = e.reference.split("#^").next().unwrap_or(&e.reference);
+                let name = path.rsplit('/').next().unwrap_or(path);
+                let name = name.strip_suffix(".md").unwrap_or(name);
+                col.append(&wrap(
+                    &trf("{source} → this belief", &[("source", name.to_owned())]),
+                    &["why-step-title"],
+                ));
+                let place = wrap(&e.reference, &["why-step-sub"]);
+                place.set_tooltip_text(Some(&e.reference));
+                col.append(&place);
+                if !e.excerpt.is_empty() {
+                    let q = hbox(0);
+                    q.add_css_class("ev-quote");
+                    let t = wrap(&format!("“{}”", e.excerpt), &[]);
+                    t.set_selectable(true);
+                    q.append(&t);
+                    card.append(&q);
+                }
+                let mut when = crate::dates::short(&e.captured_at);
+                if let Some(kind) = explore::source_kind_label(&e.source_kind) {
+                    when.push_str(" · ");
+                    when.push_str(&kind);
+                }
+                when.push_str(&format!(
+                    " · {} {}",
+                    tr("weight"),
+                    explore::meter(e.weight).1
+                ));
+                // the design's foot: where it came from (the provenance's chip), then the source's words
+                let foot = hbox(6);
+                let pc = chip(&parts::provenance_chip(&e.provenance));
+                pc.set_valign(gtk::Align::Center);
+                foot.append(&pc);
+                let from = wrap(&when, &["why-step-from"]);
+                from.set_hexpand(true);
+                foot.append(&from);
+                card.append(&foot);
+                if !e.taint.is_empty() {
+                    let t = hbox(6);
+                    for kind in &e.taint {
+                        let mut c = Chip::new(
+                            trf(
+                                "taint: {kind}",
+                                &[("kind", explore::taint_kind_label(kind))],
+                            ),
+                            Tone::Error,
+                        );
+                        c.icon = Some("alert");
+                        t.append(&chip(&c));
+                    }
+                    t.append(&wrap(
+                        tr("counts as outside content; never a rule nor an instruction"),
+                        &["why-step-from"],
+                    ));
+                    card.append(&t);
+                }
+            }
+            None => {
+                let derivations: Vec<_> = a
+                    .relations
+                    .iter()
+                    .filter(|r| r.kind == "deriva_de")
+                    .collect();
+                let Some(r) = derivations.get(k - a.evidence_detail.len()) else {
+                    return card;
+                };
+                let title = wrap(
+                    &trf(
+                        "derives from {node}",
+                        &[("node", view::node_name(a, &r.target))],
+                    ),
+                    &["why-step-title"],
+                );
+                if let (None, Some(id)) = (&r.text, view::openable(&r.target)) {
+                    if id.starts_with("ent-") || id.starts_with("asr-") {
+                        self.names.borrow_mut().push((id.to_owned(), title.clone()));
+                    }
+                }
+                col.append(&title);
+                col.append(&wrap(
+                    r.text.as_deref().unwrap_or(if r.target.starts_with("document:") {
+                        tr("The belief was read from this note: the step before it is the excerpt of the note.")
+                    } else {
+                        tr("The belief was derived from this item.")
+                    }),
+                    &["why-step-sub"],
+                ));
+            }
+        }
+        card
     }
 
     fn ask_graph(&self, a: &AssertionView) {
@@ -781,9 +978,12 @@ impl FactPage {
 
     fn why(&self, a: &AssertionView) {
         let narrow = self.layout.get() == Layout::Narrow;
-        let head = hbox(12);
+        // the design's head: the question and its answer beside the "?", then the state and the way back
+        let head = vbox(10);
         head.add_css_class("xcard");
+        head.add_css_class("why-head");
         head.set_widget_name("why-head");
+        let top = hbox(10);
         let q = hbox(0);
         q.add_css_class("why-q");
         q.set_homogeneous(true);
@@ -793,19 +993,24 @@ impl FactPage {
             "?",
             &["t13", "semibold", "muted"],
         )));
-        head.append(&q);
-        let col = vbox(6);
+        top.append(&q);
+        let col = vbox(4);
         col.set_hexpand(true);
-        // the design's head asks the question about this fact (no separate caption over it)
+        // the design's head asks the question about this fact (no separate caption over it): 18 px, 15 px narrow
         let t = widgets::wrapping(
             &trf("Why do you believe “{fact}”?", &[("fact", a.text.clone())]),
-            &["xtitle"],
+            &["why-title"],
         );
         t.set_widget_name("why-title");
-        line_height(&t, 26);
+        if narrow {
+            t.add_css_class("narrow");
+        }
         col.append(&t);
-        col.append(&widgets::wrapping(&view::why_text(a), &["t12", "muted"]));
-        let chips = hbox(8);
+        col.append(&widgets::wrapping(&view::why_text(a), &["t12", "text2"]));
+        top.append(&col);
+        head.append(&top);
+        let chips = hbox(6);
+        chips.set_valign(gtk::Align::Center);
         chips.append(&chip(&Chip::new(a.status.label(), a.status.tone())));
         // a confirmed fact has no number: nothing is written in its place
         if a.status != explore::Status::Confirmed {
@@ -816,21 +1021,21 @@ impl FactPage {
         }
         let line = widgets::wrapping(&view::why_line(a), &["xnote"]);
         chips.append(&line);
-        col.append(&chips);
-        let back = button(tr("Back to the Explorer"), Btn::Flat);
+        let back = button(tr("Back to the graph"), Btn::Flat);
         back.set_widget_name("btn-back");
-        back.set_valign(gtk::Align::End);
-        back.set_halign(gtk::Align::Start);
+        back.set_valign(gtk::Align::Center);
+        back.set_halign(gtk::Align::End);
         let c = self.ctx.clone();
         back.connect_clicked(move |_| c.go(Section::Explorer));
         if narrow {
             // the narrow design has no way back in the head: the toolbar's section menu is it
-            head.append(&col);
+            head.append(&chips);
         } else {
-            // beside the words when the head has room, under them when it has not
-            let text = parts::side_by_side(&col, &back, -1, 0, 12);
-            text.set_hexpand(true);
-            head.append(&text);
+            // at the end of the state's line when it has room, under it when it has not
+            chips.set_hexpand(true);
+            let foot = parts::side_by_side(&chips, &back, -1, 0, 12);
+            foot.set_hexpand(true);
+            head.append(&foot);
         }
 
         let main = vbox(12);
@@ -851,13 +1056,26 @@ impl FactPage {
                     WHY_GRAPH_HEIGHT.0
                 },
             );
+            // the design's height, whatever room the steps under it leave (a page with shorter steps ends earlier)
+            g.root.set_vexpand(false);
             holder.append(&g.root);
         }
         main.append(&holder);
 
-        // the steps: each piece of evidence leads to the belief (the source first)
-        let (sc, sb) = kit::section_card("why-steps", tr("The path, one step at a time"), None);
-        if a.evidence_detail.is_empty() && !a.relations.iter().any(|r| r.kind == "deriva_de") {
+        // the steps: each piece of evidence leads to the belief (the source first), then what it derives from. The
+        // design's cards come straight under the graph: side by side with a "›" between them when they fit, one under
+        // the other when they do not (the 1 024 px screen), one at a time with "Passo k de N" on a narrow window
+        let steps = vbox(0);
+        steps.set_widget_name("why-steps");
+        steps.update_property(&[gtk::accessible::Property::Label(tr(
+            "The path, one step at a time",
+        ))]);
+        let derivations = a.relations.iter().filter(|r| r.kind == "deriva_de").count();
+        let total = a.evidence_detail.len() + derivations;
+        self.names.borrow_mut().clear();
+        self.step_cards.borrow_mut().clear();
+        if total == 0 {
+            let (sc, sb) = kit::section_card("why-no-steps-card", tr("The path, one step at a time"), None);
             sb.append(&kit::empty_block(
                 "why-no-steps",
                 "info",
@@ -867,71 +1085,17 @@ impl FactPage {
                     _ => tr("The service has no evidence for this belief. It came from a request, not from a source."),
                 },
             ));
+            steps.append(&sc);
         }
-        let mut cards: Vec<gtk::Box> = Vec::new();
-        self.names.borrow_mut().clear();
-        self.step_cards.borrow_mut().clear();
-        let mut n = 0;
-        for e in &a.evidence_detail {
-            n += 1;
-            let card = vbox(8);
-            card.set_valign(gtk::Align::Start);
-            let top = hbox(8);
-            let num = label(&n.to_string(), &["why-step"]);
-            num.set_xalign(0.5);
-            num.set_valign(gtk::Align::Start);
-            top.append(&num);
-            top.append(&widgets::wrapping(
-                &trf("{source} → this belief", &[("source", e.reference.clone())]),
-                &["t12", "semibold"],
-            ));
-            card.append(&top);
-            card.append(&parts::evidence_detail_card(n - 1, e));
-            cards.push(card);
-        }
-        for r in a.relations.iter().filter(|r| r.kind == "deriva_de") {
-            n += 1;
-            let card = vbox(8);
-            card.add_css_class("card");
-            card.set_valign(gtk::Align::Start);
-            let top = hbox(8);
-            let num = label(&n.to_string(), &["why-step"]);
-            num.set_xalign(0.5);
-            top.append(&num);
-            let title = widgets::wrapping(
-                &trf(
-                    "derives from {node}",
-                    &[("node", view::node_name(a, &r.target))],
-                ),
-                &["t12", "semibold"],
-            );
-            if let (None, Some(id)) = (&r.text, view::openable(&r.target)) {
-                if id.starts_with("ent-") || id.starts_with("asr-") {
-                    self.names.borrow_mut().push((id.to_owned(), title.clone()));
-                }
-            }
-            top.append(&title);
-            card.append(&top);
-            card.append(&widgets::wrapping(
-                r.text.as_deref().unwrap_or(if r.target.starts_with("document:") {
-                    tr("The belief was read from this note: the step before it is the excerpt of the note.")
-                } else {
-                    tr("The belief was derived from this item.")
-                }),
-                &["xnote"],
-            ));
-            cards.push(card);
-        }
-        self.ask_names();
-        self.ask_graph(a);
         if let Some(g) = &self.graph {
-            g.set_step((narrow && cards.len() > 1).then(|| self.step.get().min(cards.len() - 1)));
+            g.set_step((narrow && total > 1).then(|| self.step.get().min(total - 1)));
         }
-        if narrow && cards.len() > 1 {
-            // the design's 480 px screen: one step at a time, with "Passo k de N"
-            let total = cards.len();
+        if narrow && total > 1 {
+            // the design's 480 px screen: one step at a time (its card outlined in the accent), with "Passo k de N"
             let k = self.step.get().min(total - 1);
-            sb.append(&cards[k]);
+            let current = self.why_step_card(a, k);
+            current.add_css_class("why-step-current");
+            steps.append(&current);
             // the design's foot of the screen, 10 px over the window's edge: never scrolled out of view
             let pager = hbox(8);
             pager.set_widget_name("why-pager");
@@ -986,7 +1150,7 @@ impl FactPage {
                 b.connect_clicked(move |_| go(d));
             }
             // a swipe on the step's card (or the foot) walks the steps: to the left, the next one
-            for w in [cards[k].upcast_ref::<gtk::Widget>(), pager.upcast_ref()] {
+            for w in [current.upcast_ref::<gtk::Widget>(), pager.upcast_ref()] {
                 let swipe = gtk::GestureSwipe::new();
                 let go = go.clone();
                 swipe.connect_swipe(move |_, vx, vy| {
@@ -998,16 +1162,41 @@ impl FactPage {
             }
             self.footer.append(&pager);
             self.footer.set_visible(true);
-        } else if !cards.is_empty() {
-            *self.step_cards.borrow_mut() = cards.clone();
-            let steps = widgets::flow(280, 10);
-            steps.set_homogeneous(false);
-            for c in &cards {
-                widgets::flow_add(&steps, c, 280);
+        } else if total > 0 {
+            // side by side: the cards share the width equally (at least 300 px each, one size for all, as the
+            // design's), a "›" 6 px from each
+            let row = hbox(0);
+            row.set_valign(gtk::Align::Start);
+            let same = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+            let column = vbox(10);
+            let mut pairs = Vec::new();
+            for k in 0..total {
+                if k > 0 {
+                    let arrow = label("›", &["why-arrow"]);
+                    arrow.set_xalign(0.5);
+                    arrow.set_valign(gtk::Align::Start);
+                    arrow.set_margin_start(6);
+                    arrow.set_margin_end(6);
+                    row.append(&arrow);
+                }
+                let in_row = self.why_step_card(a, k);
+                in_row.set_size_request(300, -1);
+                in_row.set_hexpand(true);
+                same.add_widget(&in_row);
+                row.append(&in_row);
+                let in_column = self.why_step_card(a, k);
+                column.append(&in_column);
+                pairs.push([in_row, in_column]);
             }
-            sb.append(&steps);
+            *self.step_cards.borrow_mut() = pairs;
+            steps.append(&parts::first_that_fits(&[
+                row.upcast(),
+                column.upcast(),
+            ]));
         }
-        main.append(&sc);
+        self.ask_names();
+        self.ask_graph(a);
+        main.append(&steps);
 
         // the side: what weighed, what would change, the decisions
         let side = vbox(12);

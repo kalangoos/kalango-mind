@@ -57,13 +57,31 @@ pub const CSS: &str = r#"
 .chip.graph-legend-chip { min-height: 14px; border-width: 0; padding: 0 6px 0 5px; font-size: 10px; font-weight: 600; border-radius: 99px; }
 .graph-legend-button { min-height: 24px; padding: 0 8px; border-radius: 4px; background: @k_surface; background-image: none; border: 1px solid @k_border; box-shadow: none; color: @k_text2; font-size: 11px; font-weight: 400; }
 .graph-legend-button:checked { border-color: @k_accent; }
-.graph-list { padding: 10px; }
-.graph-pick { min-height: 34px; padding: 0 6px 0 10px; }
-.graph-list-title { font-size: 12px; font-weight: 600; }
+.graph-tools.on { background: alpha(@k_accent, 0.18); border-color: @k_accent; }
+.graph-tools.on .graph-tool, .graph-tools.on .graph-tool:hover, .graph-tools.on .graph-tool:checked { background: none; color: @k_accent_text; }
+.graph-list { padding: 12px; }
+.graph-list-title { font-size: 13px; font-weight: 600; }
+.graph-list-count, .graph-list-note, .graph-list-keys, .graph-list-sub { font-size: 11px; color: @k_muted; }
+button.graph-action { min-height: 28px; padding: 0 10px; border-radius: 4px; background: @k_control; background-image: none; border: none; box-shadow: none; color: @k_text; font-size: 12px; font-weight: 500; }
+button.graph-action:hover { background: @k_raised; }
+.graph-list-divider { background: @k_border; min-height: 1px; }
 .graph-list list { background: none; color: @k_text; }
-.graph-list row { border-radius: 4px; padding: 6px 8px; background: none; }
-.graph-list row:selected, .graph-list row:hover { background: @k_control; }
-.graph-status { padding: 14px 18px; }
+.graph-list row { border-radius: 4px; padding: 6px 8px; margin-bottom: 2px; background: none; outline: none; }
+.graph-list row:selected, .graph-list row:hover, .graph-list row:focus { background: @k_surface2; }
+.graph-list-name { font-size: 12px; font-weight: 500; }
+.graph-type { min-width: 20px; min-height: 20px; border-radius: 99px; color: @k_accent_fg; }
+.graph-type.person { background: @k_blue; }
+.graph-type.project { background: @k_accent; }
+.graph-type.note { background: @k_cream; }
+.graph-type.concept { background: @k_purple; }
+.graph-type.place { background: @k_text2; }
+.graph-type.episode { background: @k_dim; }
+.graph-pick { padding: 6px 6px 6px 8px; }
+.graph-pick-name { font-size: 12px; font-weight: 600; }
+.graph-pick-sub { font-size: 11px; color: @k_muted; }
+.graph-status-icon { min-width: 48px; min-height: 48px; border-radius: 8px; background: @k_surface2; color: @k_accent_text; }
+.graph-status-title { font-size: 15px; font-weight: 600; }
+.graph-status-text { font-size: 12px; color: @k_text2; }
 "#;
 
 /// Below this zoom the faded context is drawn without names (a sea of dots); the nodes drawn in full keep theirs
@@ -82,6 +100,21 @@ const FRAME_FLOOR: f64 = 0.2;
 /// The opening view takes the faded context in too when the whole graph fits at this zoom or more (the canvas is
 /// filled, the nodes about the design's size).
 const WHOLE_FROM: f64 = 0.85;
+
+/// Below this zoom the dashed edges (hypotheses, records) are drawn as solid lines, with the same colour, alpha and
+/// width: a level of detail the person approved on 2026-12-11. At the dense far view (zoom 0,5, 2 000 nodes) the
+/// dashes' pieces were most of a frame's render nodes (docs/DESEMPENHO.md, "O grafo do app"); from here up, where the
+/// edges' words show too, the dashes come back. The design's frames are at the normal zoom, dashed.
+const DASHES_FROM: f64 = 0.6;
+
+/// The dashes an edge whose state draws `dash` is drawn with at `zoom`: none below [`DASHES_FROM`].
+fn edge_dash(dash: &'static [f32], zoom: f64) -> &'static [f32] {
+    if zoom < DASHES_FROM {
+        &[]
+    } else {
+        dash
+    }
+}
 
 /// What the person did in the graph, for the page around it.
 #[derive(Clone, Debug, PartialEq)]
@@ -112,6 +145,8 @@ struct Palette {
     border: gdk::RGBA,
     surface: gdk::RGBA,
     base: gdk::RGBA,
+    /// The canvas's own fill (a step's dot on its edge is ringed with it).
+    sunken: gdk::RGBA,
     text: gdk::RGBA,
     text2: gdk::RGBA,
     muted: gdk::RGBA,
@@ -149,6 +184,7 @@ impl Palette {
             border: get("k_border"),
             surface: get("k_surface"),
             base: get("k_base"),
+            sunken: get("k_sunken"),
             text: get("k_text"),
             text2: get("k_text2"),
             muted: get("k_muted"),
@@ -551,6 +587,9 @@ struct Scene {
     path: WhyPath,
     /// The "Why" page's current step on a narrow window (from 0): earlier steps are done, later ones faded.
     step: Option<usize>,
+    /// The step whose word was just clicked (from 0): its word is lit (the accent at 22 %) while its card's outline
+    /// lasts.
+    lit: Option<usize>,
     narrow: bool,
     palette: Palette,
     /// The steps' words as last drawn (world units, for a click on one), their step, and how far each sits from its
@@ -597,6 +636,7 @@ impl Scene {
             selected: None,
             path: WhyPath::default(),
             step: None,
+            lit: None,
             narrow: false,
             palette: Palette::load(),
             step_hits: Vec::new(),
@@ -876,7 +916,7 @@ impl Scene {
             s.scale(cam.zoom as f32, cam.zoom as f32);
             let detail = cam.zoom >= NAMES_FROM;
             let t0 = Instant::now();
-            let steps = self.draw_edges(s, &vis, cam.zoom >= 0.6);
+            let steps = self.draw_edges(s, &vis, cam.zoom >= DASHES_FROM);
             let t1 = Instant::now();
             let (dots, full, texts) = self.draw_nodes(s, &vis, detail);
             self.drawn.edges_us += (t1 - t0).as_micros() as usize;
@@ -928,7 +968,7 @@ impl Scene {
                 curve: c,
                 color,
                 width,
-                dash,
+                dash: edge_dash(dash, self.camera.zoom),
             });
             let on_path = self.mode == Mode::Why && self.path.edges.contains_key(&e);
             // "Why": only the path's words and those of the edges that touch it (the context stays quiet)
@@ -1054,10 +1094,14 @@ impl Scene {
             s,
             from,
             end,
-            1.0,
+            1.25,
             &self.palette.accent,
             self.camera.zoom * self.device_scale,
         );
+        // the design's point on the edge: 7 px of the accent, ringed 1,5 px with the canvas's fill
+        let (x, y) = from;
+        rounded_fill(s, &rrect(x - 5.0, y - 5.0, 10.0, 10.0, 5.0), &self.palette.sunken);
+        rounded_fill(s, &rrect(x - 3.5, y - 3.5, 7.0, 7.0, 3.5), &self.palette.accent);
         gap
     }
 
@@ -1106,6 +1150,14 @@ impl Scene {
         }
         let outer = rrect(r.x, r.y, r.w, r.h, radius);
         rounded_fill(s, &outer, &p.base);
+        // the step just clicked: its word lit with the accent at 22 % while its card's outline lasts
+        if let (Some(k), Some(st)) = (self.lit, &steps) {
+            if st.iter().any(|x| x - 1 == k) {
+                let mut lit = p.accent;
+                lit.set_alpha(0.22);
+                rounded_fill(s, &outer, &lit);
+            }
+        }
         rounded_ring(s, &outer, stroke_w as f32, &stroke_color);
         let mut x = r.x
             + if steps.is_some() {
@@ -1199,9 +1251,11 @@ impl Scene {
                 count(&one);
                 let alpha = if self.faded[i] { 0.32 } else { 1.0 };
                 one.flush(s, &self.palette, alpha);
-                // the selection ring: 4 px out, 1,5 px, the accent
+                // the selection ring, 1,5 px of the accent: 5,5 px out round the Explorer's node (its focus is
+                // drawn a size up), 4 px out round the node picked on the "Why" page (the design's "anel")
                 let r = Rect::around(self.pos[i], self.looks[i].size);
-                let (x, y, w, h) = (r.x - 5.5, r.y - 5.5, r.w + 11.0, r.h + 11.0);
+                let out = if self.mode == Mode::Why { 4.0 } else { 5.5 };
+                let (x, y, w, h) = (r.x - out, r.y - out, r.w + 2.0 * out, r.h + 2.0 * out);
                 rounded_ring(s, &rrect(x, y, w, h, h / 2.0), 1.5, &self.palette.accent);
             });
         }
@@ -2604,6 +2658,9 @@ mod imp {
         /// A sharp redraw is due (pictures stood in while the zoom moved): when the last frame with a stand-in was
         /// drawn.
         pub(super) sharp_due: Cell<Option<Instant>>,
+        /// The list of neighbours floats over the canvas's left up to here (0: no list beside the graph): a layout
+        /// that ends moves the neighbourhood right of it.
+        pub(super) room: Cell<f64>,
     }
 
     impl Default for Canvas {
@@ -2618,6 +2675,7 @@ mod imp {
                 held: RefCell::new(Arc::default()),
                 pointer: Cell::new((0.0, 0.0)),
                 pinch: Cell::new(None),
+                room: Cell::new(0.0),
                 exercise: RefCell::new(None),
                 resized: RefCell::new(None),
                 spread: Cell::new(1.0),
@@ -3619,6 +3677,11 @@ impl Canvas {
     }
 
     fn layout_ended(&self) {
+        // the list beside the graph: what the layout laid out under it moves into the room right of it
+        let room = self.imp().room.get();
+        if room > 0.0 {
+            self.make_room(room);
+        }
         if !measuring() {
             return;
         }
@@ -3771,12 +3834,18 @@ pub struct GraphView {
     legend_button: gtk::ToggleButton,
     list_panel: gtk::Box,
     list_title: gtk::Label,
+    list_count: gtk::Label,
+    /// What the list may miss (links not in the graph, the service's reading ceiling).
+    list_note: gtk::Label,
+    list_keys: gtk::Label,
     list: gtk::ListBox,
     list_expand: gtk::Button,
     list_open: gtk::Button,
     /// "Why" (a page with no inspector): the node the person picked, with its way to the detail.
     pick: gtk::Box,
+    pick_type: gtk::Box,
     pick_name: gtk::Label,
+    pick_sub: gtk::Label,
     /// The controls in their compact places (the narrow design's): see [`compact_for`].
     narrow: Cell<bool>,
     window_narrow: Cell<bool>,
@@ -3793,7 +3862,11 @@ pub struct GraphView {
 type Held = Arc<Mutex<Vec<(usize, P)>>>;
 
 /// The list of neighbours' width (wide: it floats at the canvas's left).
-const LIST_WIDTH: i32 = 280;
+const LIST_WIDTH: i32 = 300;
+
+/// Below this canvas width the list of neighbours does not float beside the graph (the room right of it would be too
+/// narrow for a neighbourhood): it takes the canvas, up to the controls on the right (the design's 1 024 px screen).
+const LIST_BESIDE_FROM: i32 = 760;
 
 /// The nodes a page's filters let through (the focus always shows).
 pub type Keep = Rc<dyn Fn(&gm::Node) -> bool>;
@@ -3823,15 +3896,29 @@ impl GraphView {
         root.set_vexpand(true);
         root.set_overflow(gtk::Overflow::Hidden);
 
-        // the state over an empty canvas (loading, nothing around, failed)
-        let status = vbox(6);
+        // the state over an empty canvas (loading, nothing around, failed): the design's "Nada em foco", the graph's
+        // icon in its 48 px tile, 20 px over the title, the words 8 px under it, all centred in the canvas
+        let status = vbox(8);
         status.add_css_class("graph-status");
         status.set_halign(gtk::Align::Center);
         status.set_valign(gtk::Align::Center);
+        status.set_margin_start(12);
+        status.set_margin_end(12);
         status.set_widget_name("graph-status");
-        let status_title = label("", &["t13", "semibold"]);
-        let status_text = widgets::wrapping("", &["t12", "muted"]);
-        status_text.set_max_width_chars(42);
+        let tile = hbox(0);
+        tile.add_css_class("graph-status-icon");
+        tile.set_halign(gtk::Align::Center);
+        tile.set_homogeneous(true);
+        tile.append(&icon("graph-big", 20, &[]));
+        tile.set_margin_bottom(12);
+        status.append(&tile);
+        let status_title = label("", &["graph-status-title"]);
+        status_title.set_widget_name("graph-status-title");
+        status_title.set_xalign(0.5);
+        let status_text = widgets::wrapping("", &["graph-status-text"]);
+        status_text.set_widget_name("graph-status-text");
+        status_text.set_max_width_chars(70);
+        status_text.set_xalign(0.5);
         status_text.set_justify(gtk::Justification::Center);
         status.append(&status_title);
         status.append(&status_text);
@@ -3896,6 +3983,7 @@ impl GraphView {
         let tools = vbox(0);
         tools.add_css_class("graph-float");
         tools.add_css_class("graph-tools");
+        tools.set_widget_name("graph-tools");
         tools.set_halign(gtk::Align::End);
         let list_toggle = gtk::ToggleButton::new();
         list_toggle.add_css_class("graph-tool");
@@ -3909,23 +3997,32 @@ impl GraphView {
         root.add_overlay(&tools);
 
         // "Why": the picked node and "Abrir detalhe" (bottom left; the Explorer's inspector does this there)
-        let pick = hbox(8);
+        // the design's card: the type's circle, the name over "Pessoa · confirmado · 3 ligações", the button
+        let pick = hbox(10);
         pick.add_css_class("graph-float");
         pick.add_css_class("graph-pick");
         pick.set_widget_name("graph-pick");
         pick.set_halign(gtk::Align::Start);
         pick.set_valign(gtk::Align::End);
         pick.set_margin_start(12);
-        pick.set_margin_bottom(12);
+        pick.set_margin_bottom(9);
         pick.set_margin_end(58);
-        let pick_name = label("", &["t12", "semibold"]);
-        pick_name.set_ellipsize(pango::EllipsizeMode::End);
+        let pick_type = hbox(0);
+        pick_type.set_valign(gtk::Align::Center);
+        pick.append(&pick_type);
+        let pick_col = vbox(1);
+        pick_col.set_valign(gtk::Align::Center);
+        pick_col.set_size_request(170, -1);
+        pick_col.set_hexpand(true);
+        let pick_name = widgets::ellipsized("", &["graph-pick-name"]);
+        pick_name.set_widget_name("graph-pick-name");
         pick_name.set_max_width_chars(28);
-        pick_name.set_valign(gtk::Align::Center);
-        pick.append(&pick_name);
-        let pick_open = widgets::button(tr("Open detail"), widgets::Kind::Secondary);
-        pick_open.add_css_class("small");
-        pick_open.set_widget_name("btn-graph-pick-open");
+        pick_col.append(&pick_name);
+        let pick_sub = widgets::ellipsized("", &["graph-pick-sub"]);
+        pick_sub.set_max_width_chars(28);
+        pick_col.append(&pick_sub);
+        pick.append(&pick_col);
+        let pick_open = action_button(tr("Open detail"), "btn-graph-pick-open");
         pick.append(&pick_open);
         pick.set_visible(false);
         root.add_overlay(&pick);
@@ -3940,19 +4037,32 @@ impl GraphView {
         list_panel.set_margin_top(12);
         list_panel.set_margin_bottom(12);
         list_panel.set_size_request(LIST_WIDTH, -1);
-        let list_title = widgets::wrapping("", &["graph-list-title"]);
-        list_title.set_max_width_chars(1);
-        list_panel.append(&list_title);
-        let list_expand = widgets::button(tr("Bring its neighbours"), widgets::Kind::Secondary);
-        list_expand.add_css_class("small");
-        list_expand.set_widget_name("btn-graph-expand");
-        let list_open = widgets::button(tr("Open detail"), widgets::Kind::Secondary);
-        list_open.add_css_class("small");
-        list_open.set_widget_name("btn-graph-open");
-        let list_actions = hbox(8);
+        // "Vizinhos de Orla 7", the actions, a line, the rows, the keys
+        let list_head = hbox(8);
+        let list_title = widgets::ellipsized("", &["graph-list-title"]);
+        list_title.set_widget_name("graph-list-title");
+        list_title.set_hexpand(false);
+        list_title.set_max_width_chars(30);
+        list_head.append(&list_title);
+        let list_count = label("", &["graph-list-count"]);
+        list_count.set_widget_name("graph-list-count");
+        list_count.set_valign(gtk::Align::Baseline);
+        list_title.set_valign(gtk::Align::Baseline);
+        list_head.append(&list_count);
+        list_panel.append(&list_head);
+        let list_note = widgets::wrapping("", &["graph-list-note"]);
+        list_note.set_max_width_chars(1);
+        list_note.set_visible(false);
+        list_panel.append(&list_note);
+        let list_expand = action_button(tr("Bring its neighbours"), "btn-graph-expand");
+        let list_open = action_button(tr("Open detail"), "btn-graph-open");
+        let list_actions = hbox(6);
         list_actions.append(&list_expand);
         list_actions.append(&list_open);
         list_panel.append(&list_actions);
+        let list_line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        list_line.add_css_class("graph-list-divider");
+        list_panel.append(&list_line);
         let list = gtk::ListBox::new();
         list.set_selection_mode(gtk::SelectionMode::None);
         list.set_activate_on_single_click(true);
@@ -3962,6 +4072,14 @@ impl GraphView {
         sw.set_vexpand(true);
         sw.set_child(Some(&list));
         list_panel.append(&sw);
+        // the keys, under the rows (not on a narrow window: fingers, not keys)
+        let list_keys = widgets::wrapping(
+            tr("↑ ↓ pick · Enter opens the detail · Space brings the neighbours"),
+            &["graph-list-keys"],
+        );
+        list_keys.set_max_width_chars(1);
+        list_keys.set_widget_name("graph-list-keys");
+        list_panel.append(&list_keys);
         list_panel.set_visible(false);
         root.add_overlay(&list_panel);
 
@@ -4005,11 +4123,16 @@ impl GraphView {
             legend_button,
             list_panel,
             list_title,
+            list_count,
+            list_note,
+            list_keys,
             list,
             list_expand,
             list_open,
             pick,
+            pick_type,
             pick_name,
+            pick_sub,
             narrow: Cell::new(false),
             window_narrow: Cell::new(false),
             full: RefCell::new(Graph::default()),
@@ -4032,6 +4155,19 @@ impl GraphView {
                 });
             }
             let compact = compact_for(v.mode, v.window_narrow.get(), width, height);
+            // an open list beside the graph on a canvas that got too narrow for both (or the other way round)
+            let fills = compact || (width > 0 && width < LIST_BESIDE_FROM);
+            if v.list_panel.is_visible()
+                && compact == v.narrow.get()
+                && fills != (v.list_panel.halign() == gtk::Align::Fill)
+            {
+                let w = v.me.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(v) = w.upgrade() {
+                        v.place_overlays();
+                    }
+                });
+            }
             if compact != v.narrow.get() {
                 // after this allocation: the controls change their size requests
                 let w = v.me.clone();
@@ -4054,16 +4190,18 @@ impl GraphView {
         view.list_toggle.connect_toggled(move |t| {
             if let Some(v) = w.upgrade() {
                 v.list_panel.set_visible(t.is_active());
-                v.canvas.queue_draw();
+                // the open list's button is lit (the design's "aberta": the accent at 18 %, its border)
+                if t.is_active() {
+                    v.tools.add_css_class("on");
+                } else {
+                    v.tools.remove_css_class("on");
+                }
+                v.place_overlays();
                 if t.is_active() {
                     v.render_list();
-                    v.list.grab_focus();
-                    // beside the list (wide), the neighbourhood moves into the room right of it
-                    if !v.narrow.get() {
-                        v.canvas
-                            .make_room(f64::from(v.list_panel.margin_start() + LIST_WIDTH));
-                    }
+                    v.focus_row(None);
                 }
+                v.keep_room();
             }
         });
         let w = view.me.clone();
@@ -4125,7 +4263,7 @@ impl GraphView {
         view.place_overlays();
         view.show_status(Some((
             tr("Nothing in focus"),
-            tr("Pick a result to see what is around it."),
+            tr("Pick a result in the list to see what is around it."),
         )));
         view
     }
@@ -4195,19 +4333,21 @@ impl GraphView {
         } else {
             gtk::Align::Start
         });
-        self.tools.set_margin_end(if narrow { 8 } else { 10 });
+        // the narrow "Why" (the list's button alone, at the bottom right) has it 10 px in, as the design
+        let narrow_why = self.window_narrow.get() && self.mode == Mode::Why;
+        self.tools
+            .set_margin_end(if narrow && !narrow_why { 8 } else { 10 });
         // under the zoom (wide), above it (narrow)
         self.tools.set_margin_top(12 + 97 + 8);
         // the narrow "Why" is the graph alone (the design): the pager under it walks the steps, and the keys and the
         // fingers still zoom. A "Why" canvas only narrow (a 700 to 1000 px window, the steps beside it) keeps the zoom,
         // in the narrow design's place
-        let narrow_why = self.window_narrow.get() && self.mode == Mode::Why;
         self.zoom.set_visible(has && !narrow_why);
         // the list of neighbours stays (the graph's other way in, for the keyboard and a screen reader): alone at
         // the bottom right of the narrow "Why"
         self.tools.set_visible(has);
         self.tools
-            .set_margin_bottom(if narrow_why { 12 } else { 23 + 97 + 8 });
+            .set_margin_bottom(if narrow_why { 10 } else { 23 + 97 + 8 });
         // the focus bar everywhere in the Explorer (its "Sair do foco" is the way back to the results on a narrow
         // window); compact, only the name and the button
         self.focus_bar
@@ -4233,18 +4373,61 @@ impl GraphView {
             self.legend.set_margin_bottom(2);
             self.legend.set_margin_start(12);
         }
-        self.list_panel.set_halign(if narrow {
+        // the list: beside the graph (wide), or taking the canvas up to the controls on the right (narrow, and a
+        // canvas too narrow for both, the design's 1 024 px screen); in the Explorer always under the focus bar, and
+        // beside the graph over the legend too
+        // the empty canvas's words in the design's 420 px block, when the canvas has room for it
+        let cw = self.canvas.width();
+        self.status
+            .set_size_request(if cw > 0 && cw < 420 + 24 { -1 } else { 420 }, -1);
+        let fills = self.list_fills();
+        let open = self.list_panel.is_visible();
+        self.canvas.imp().room.set(if open && !fills {
+            f64::from(self.list_panel.margin_start() + LIST_WIDTH)
+        } else {
+            0.0
+        });
+        self.list_panel.set_halign(if fills {
             gtk::Align::Fill
         } else {
             gtk::Align::Start
         });
-        // under the focus bar and over the legend (wide Explorer); the whole height otherwise
-        let wide_explorer = !narrow && self.mode == Mode::Explorer;
+        let explorer = self.mode == Mode::Explorer;
         self.list_panel
-            .set_margin_top(if wide_explorer { 12 + 36 + 8 } else { 12 });
+            .set_margin_top(if explorer { 12 + 36 + 8 } else { 12 });
         self.list_panel
-            .set_margin_bottom(if wide_explorer { 2 + 130 + 8 } else { 12 });
-        self.list_panel.set_margin_end(if narrow { 58 } else { 0 });
+            .set_margin_bottom(if explorer && !fills { 2 + 130 + 8 } else { 12 });
+        // 8 px short of the zoom and the list's button (36 px, 8 or 10 from the edge)
+        self.list_panel.set_margin_end(match (fills, narrow) {
+            (false, _) => 0,
+            (true, true) => 8 + 36 + 8,
+            (true, false) => 10 + 36 + 8,
+        });
+        self.list_keys.set_visible(!narrow);
+        // a list over the whole canvas covers the legend (and its button) too
+        if open && fills {
+            self.legend.set_visible(false);
+            self.legend_button.set_visible(false);
+        }
+    }
+
+    /// Beside the open list (wide), the neighbourhood moves into the room right of it, now and after each layout.
+    fn keep_room(&self) {
+        let room = if self.list_panel.is_visible() && !self.list_fills() {
+            f64::from(self.list_panel.margin_start() + LIST_WIDTH)
+        } else {
+            0.0
+        };
+        self.canvas.imp().room.set(room);
+        if room > 0.0 {
+            self.canvas.make_room(room);
+        }
+    }
+
+    /// The list of neighbours takes the canvas: a narrow one, or one too narrow for the list beside the graph.
+    fn list_fills(&self) -> bool {
+        let w = self.canvas.width();
+        self.narrow.get() || (w > 0 && w < LIST_BESIDE_FROM)
     }
 
     fn show_status(&self, what: Option<(&str, &str)>) {
@@ -4256,6 +4439,13 @@ impl GraphView {
                 self.status.set_visible(true);
             }
             None => self.status.set_visible(false),
+        }
+    }
+
+    /// The words over the empty canvas change (`title` still showing, nothing drawn): `text` in their place.
+    pub fn retell(&self, title: &str, text: &str) {
+        if self.status.is_visible() && !self.has_graph() && self.status_title.text() == title {
+            self.status_text.set_text(text);
         }
     }
 
@@ -4358,13 +4548,19 @@ impl GraphView {
 
     /// "Why": the node the person picked (its name and "Abrir detalhe"), or nothing.
     fn show_pick(&self, id: Option<&str>) {
-        let name = id.filter(|_| self.mode == Mode::Why).and_then(|id| {
+        let node = id.filter(|_| self.mode == Mode::Why).and_then(|id| {
             let sc = self.canvas.imp().scene.borrow();
-            sc.graph.index(id).map(|i| sc.graph.nodes[i].name.clone())
+            sc.graph.index(id).map(|i| sc.graph.nodes[i].clone())
         });
-        match name {
+        match node {
             Some(n) => {
-                self.pick_name.set_text(&n);
+                while let Some(c) = self.pick_type.first_child() {
+                    self.pick_type.remove(&c);
+                }
+                self.pick_type.append(&type_badge(n.group));
+                self.pick_name.set_text(&n.name);
+                self.pick_name.set_tooltip_text(Some(&n.name));
+                self.pick_sub.set_text(&node_line(&n));
                 self.pick.set_visible(true);
             }
             None => self.pick.set_visible(false),
@@ -4513,6 +4709,13 @@ impl GraphView {
         }
     }
 
+    /// The "Why" page's step `k` (from 0) lit on the graph, its word in the accent at 22 % (while its card's outline
+    /// lasts), or none.
+    pub fn light_step(&self, k: Option<usize>) {
+        self.canvas.imp().scene.borrow_mut().lit = k;
+        self.canvas.queue_draw();
+    }
+
     /// The narrow "Why" page's current step (from 0); `None` shows the whole path alike.
     pub fn set_step(&self, k: Option<usize>) {
         self.canvas.imp().scene.borrow_mut().step = k;
@@ -4598,28 +4801,33 @@ impl GraphView {
         let sc = self.canvas.imp().scene.borrow();
         let Some(i) = sc.selected.or_else(|| sc.graph.focus.first().copied()) else {
             self.list_title.set_text("");
+            self.list_count.set_text("");
+            self.list_note.set_visible(false);
             self.list_expand.set_visible(false);
             return;
         };
         let node = &sc.graph.nodes[i];
-        let mut title = trf("Neighbours of {name}", &[("name", node.name.clone())]);
+        let title = trf("Neighbours of {name}", &[("name", node.name.clone())]);
+        self.list_title.set_text(&title);
+        self.list_title.set_tooltip_text(Some(&title));
+        let mut note: Vec<String> = Vec::new();
         let shown = sc.graph.edges_of(i).len();
         if node.degree as usize > shown {
             // the walk saw more links than the graph holds: the button below brings them
-            title.push('\n');
-            title.push_str(&trf(
+            note.push(trf(
                 "{shown} of its {n} links are in the graph.",
                 &[("shown", shown.to_string()), ("n", node.degree.to_string())],
             ));
         }
         if sc.graph.edges_unread {
             // the service's read ceiling stopped the walk: the list may miss links too, and says so
-            title.push('\n');
-            title.push_str(tr(
-                "Some links among these nodes were not read (the service's reading ceiling).",
-            ));
+            note.push(
+                tr("Some links among these nodes were not read (the service's reading ceiling).")
+                    .to_owned(),
+            );
         }
-        self.list_title.set_text(&title);
+        self.list_note.set_text(&note.join("\n"));
+        self.list_note.set_visible(!note.is_empty());
         let can_expand = sc.graph.ask(i).is_some();
         self.list_expand.set_visible(can_expand);
         // one row a neighbour, its links to the node together (A → B and B → A, or two words between them)
@@ -4632,6 +4840,7 @@ impl GraphView {
             }
             l.push(e);
         }
+        self.list_count.set_text(&order.len().to_string());
         for o in order {
             let other = &sc.graph.nodes[o];
             let mut said: Vec<String> = Vec::new();
@@ -4648,7 +4857,7 @@ impl GraphView {
                 if !spoken.contains(&edge.words()) {
                     spoken.push(edge.words());
                 }
-                let st = edge.state.label();
+                let st = edge.state.label().to_lowercase();
                 if !states.contains(&st) {
                     states.push(st);
                 }
@@ -4656,31 +4865,13 @@ impl GraphView {
             let (said, spoken, state) = (said.join(", "), spoken.join(", "), states.join(", "));
             let row = gtk::ListBoxRow::new();
             row.set_widget_name(&other.id);
+            // the design's row: the type's circle (20 px, its icon), the name over the link's words, the type, the
+            // state and the links, in as many lines as they take
             let b = hbox(8);
-            let dot = gtk::DrawingArea::new();
-            dot.set_content_width(14);
-            dot.set_content_height(14);
-            dot.set_valign(gtk::Align::Start);
-            let color = *sc.palette.group(other.group);
-            dot.set_draw_func(move |_, cr, w, h| {
-                cr.set_source_rgba(
-                    f64::from(color.red()),
-                    f64::from(color.green()),
-                    f64::from(color.blue()),
-                    1.0,
-                );
-                cr.arc(
-                    f64::from(w) / 2.0,
-                    f64::from(h) / 2.0,
-                    7.0,
-                    0.0,
-                    std::f64::consts::TAU,
-                );
-                let _ = cr.fill();
-            });
-            b.append(&dot);
+            b.append(&type_badge(other.group));
             let col = vbox(2);
-            col.append(&widgets::ellipsized(&other.name, &["t12", "semibold"]));
+            col.set_valign(gtk::Align::Center);
+            col.append(&widgets::ellipsized(&other.name, &["graph-list-name"]));
             let mut line = format!("{said} · {} · {state}", other.group.label());
             if other.degree > 0 {
                 line.push_str(" · ");
@@ -4690,7 +4881,9 @@ impl GraphView {
                     line.push_str(&trf("{n} links", &[("n", other.degree.to_string())]));
                 }
             }
-            col.append(&widgets::ellipsized(&line, &["t11", "muted"]));
+            let sub = widgets::wrapping(&line, &["graph-list-sub"]);
+            sub.set_max_width_chars(1);
+            col.append(&sub);
             b.append(&col);
             row.set_child(Some(&b));
             row.update_property(&[gtk::accessible::Property::Label(&format!(
@@ -4703,6 +4896,169 @@ impl GraphView {
             self.list.append(&row);
         }
     }
+}
+
+/// Only in a test build (`--features test-hooks`, never the released binary: a pick here acts for the person; the
+/// display tests reach the graph's states with it): `KALANGO_MIND_TEST_GRAFO=no:<name>` picks that node of the graph
+/// on screen once its layout ended, as a click does; `passo:<k>` clicks the word of step `k` (from 1) 500 ms before
+/// the capture (`KALANGO_MIND_CAPTURA_MS`), so the capture shows its card lit.
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn test_hook(window: &gtk::ApplicationWindow) {
+    let Some(what) = std::env::var("KALANGO_MIND_TEST_GRAFO")
+        .ok()
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty())
+    else {
+        return;
+    };
+    let capture = std::env::var("KALANGO_MIND_CAPTURA_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(1500);
+    let wait = if what.starts_with("passo:") {
+        capture.saturating_sub(500)
+    } else {
+        0
+    };
+    let started = Instant::now();
+    let win: gtk::Widget = window.clone().upcast();
+    glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+        if started.elapsed().as_millis() < u128::from(wait) {
+            return glib::ControlFlow::Continue;
+        }
+        let Some(c) = laid_out_canvas(&win) else {
+            return glib::ControlFlow::Continue;
+        };
+        if let Some(name) = what.strip_prefix("no:") {
+            let i = c
+                .imp()
+                .scene
+                .borrow()
+                .graph
+                .nodes
+                .iter()
+                .position(|n| n.name == name);
+            match i {
+                Some(i) => c.select(Some(i), true),
+                None => eprintln!("kalango-mind-app: KALANGO_MIND_TEST_GRAFO: nenhum nó {name}"),
+            }
+        } else if let Some(k) = what.strip_prefix("passo:").and_then(|k| k.parse::<usize>().ok()) {
+            c.emit(GraphEvent::Step(k.saturating_sub(1)));
+        }
+        glib::ControlFlow::Break
+    });
+}
+
+/// The canvas on screen whose layout ended (the test hook's).
+#[cfg(any(test, feature = "test-hooks"))]
+fn laid_out_canvas(w: &gtk::Widget) -> Option<Canvas> {
+    if let Some(c) = w.downcast_ref::<Canvas>() {
+        let ready = {
+            let sc = c.imp().scene.borrow();
+            !sc.pos.is_empty() && !sc.layout_running
+        };
+        if ready && c.is_mapped() {
+            return Some(c.clone());
+        }
+    }
+    let mut child = w.first_child();
+    while let Some(x) = child {
+        if let Some(c) = laid_out_canvas(&x) {
+            return Some(c);
+        }
+        child = x.next_sibling();
+    }
+    None
+}
+
+/// A button of the list and of the "Why" pick (28 px, the control's fill, Medium 12).
+fn action_button(text: &str, name: &str) -> gtk::Button {
+    let b = gtk::Button::with_label(text);
+    b.add_css_class("graph-action");
+    b.set_widget_name(name);
+    b.set_valign(gtk::Align::Center);
+    b
+}
+
+/// The CSS class of a type's circle (`.graph-type.<class>`: the colour the canvas gives the type).
+fn group_class(g: Group) -> &'static str {
+    match g {
+        Group::Person => "person",
+        Group::Project => "project",
+        Group::Note => "note",
+        Group::Concept => "concept",
+        Group::Place => "place",
+        Group::Episode => "episode",
+    }
+}
+
+/// A type's circle with its icon, as the canvas draws it in a node (the list's rows, the "Why" pick): the icon scaled
+/// into the type's size ([`Group::icon_size`]), centred, stroked 1,5 px round in the CSS colour.
+fn type_badge(g: Group) -> gtk::Box {
+    let b = hbox(0);
+    b.add_css_class("graph-type");
+    b.add_css_class(group_class(g));
+    b.set_valign(gtk::Align::Center);
+    b.set_halign(gtk::Align::Center);
+    let d = gtk::DrawingArea::new();
+    d.set_content_width(20);
+    d.set_content_height(20);
+    d.set_can_target(false);
+    d.set_draw_func(move |w, cr, width, height| {
+        let Some(ic) = ICONS.iter().find(|i| i.name == g.icon()) else {
+            return;
+        };
+        let (iw, ih) = g.icon_size();
+        let k = (iw / ic.width).min(ih / ic.height);
+        let x = (f64::from(width) - ic.width * k) / 2.0;
+        let y = (f64::from(height) - ic.height * k) / 2.0;
+        let mut last: Option<(f64, f64)> = None;
+        for sg in ic.segments {
+            if last != Some((sg[0], sg[1])) {
+                cr.move_to(x + sg[0] * k, y + sg[1] * k);
+            }
+            cr.curve_to(
+                x + sg[2] * k,
+                y + sg[3] * k,
+                x + sg[4] * k,
+                y + sg[5] * k,
+                x + sg[6] * k,
+                y + sg[7] * k,
+            );
+            last = Some((sg[6], sg[7]));
+        }
+        let c = w.color();
+        cr.set_source_rgba(
+            f64::from(c.red()),
+            f64::from(c.green()),
+            f64::from(c.blue()),
+            f64::from(c.alpha()),
+        );
+        cr.set_line_width(ICON_LINE);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        let _ = cr.stroke();
+    });
+    b.append(&d);
+    b
+}
+
+/// "Pessoa · confirmado · 3 ligações": a node's type, its state and its links.
+fn node_line(n: &gm::Node) -> String {
+    let mut line = n.group.label().to_owned();
+    if let Some(st) = &n.state {
+        line.push_str(" · ");
+        line.push_str(&st.label().to_lowercase());
+    }
+    if n.degree > 0 {
+        line.push_str(" · ");
+        if n.degree == 1 {
+            line.push_str(tr("1 link"));
+        } else {
+            line.push_str(&trf("{n} links", &[("n", n.degree.to_string())]));
+        }
+    }
+    line
 }
 
 fn tool_button(ic: &'static str, tip: &str, name: &str) -> gtk::Button {
@@ -4967,6 +5323,30 @@ pub(crate) fn measuring() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashed_edges_are_solid_below_the_dense_views_zoom_and_dashed_above_it() {
+        let hypothesis: &'static [f32] = &[5.0, 4.0];
+        let record: &'static [f32] = &[2.0, 3.0];
+        for dash in [hypothesis, record] {
+            // the normal zoom and the threshold itself: dashed, as the design draws them
+            for zoom in [1.0, 0.75, DASHES_FROM] {
+                assert_eq!(edge_dash(dash, zoom), dash, "zoom {zoom}");
+                assert!(
+                    matches!(pen(edge_dash(dash, zoom), 1.25, true, zoom), Pen::Dashed { .. }),
+                    "zoom {zoom}"
+                );
+            }
+            // the dense view (0,5) and farther: one solid stroke, at the line's full ink (its colour, alpha and
+            // width are the edge's own)
+            for zoom in [0.59, 0.5, 0.2] {
+                assert!(edge_dash(dash, zoom).is_empty(), "zoom {zoom}");
+                assert_eq!(pen(edge_dash(dash, zoom), 1.25, true, zoom), Pen::Solid(1.0));
+            }
+        }
+        // a fact's edge is solid at every zoom
+        assert!(edge_dash(&[], 1.0).is_empty());
+    }
 
     #[test]
     fn a_short_explorer_canvas_takes_the_narrow_controls() {

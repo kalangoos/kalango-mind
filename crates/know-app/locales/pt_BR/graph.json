@@ -1,6 +1,7 @@
 {
  "Nothing in focus": "Nada em foco",
- "Pick a result to see what is around it.": "Escolha um resultado para ver o que está em volta dele.",
+ "Pick a result in the list to see what is around it.": "Escolha um resultado na lista para ver o que está em volta dele.",
+ "Pick a result in the List tab to see what is around it.": "Escolha um resultado na aba Lista para ver o que está em volta dele.",
  "Nothing around it": "Nada em volta",
  "This item is not linked to other nodes in the graph.": "Este item não se liga a outros nós do grafo.",
  "Graph: {n} nodes around {name}.": "Grafo: {n} nós em volta de {name}.",
@@ -39,5 +40,6 @@
  "Previous step": "Passo anterior",
  "Next step": "Próximo passo",
  "touch the graph or swipe": "toque no grafo ou deslize",
- "1 link": "1 ligação"
+ "1 link": "1 ligação",
+ "↑ ↓ pick · Enter opens the detail · Space brings the neighbours": "↑ ↓ escolhe · Enter abre o detalhe · Espaço traz os vizinhos"
 }
