@@ -1748,6 +1748,12 @@ fn rendered(s: &str) -> Rendered {
             k += 1;
             continue;
         }
+        // (an escaped bracket shows as itself, and opens or closes nothing)
+        if rest.starts_with("\\[") || rest.starts_with("\\]") {
+            r.text.push(rest.as_bytes()[1] as char);
+            k += 2;
+            continue;
+        }
         // (a link with no text, or only blanks, shows nothing)
         if c == '[' {
             if let Some(t) = empty_link(s, k, &mut next) {
@@ -1853,10 +1859,18 @@ fn contents_joined(s: &str, mode: Joined) -> String {
         if c == '\n' && s.as_bytes().get(k + 1) == Some(&b'\n') {
             open.clear();
         }
-        if c == '[' && !rest.starts_with("[[") {
-            open.push(k);
+        // (a `[[` that closes on its line is a wikilink, whose brackets open no link; one that does not is two `[`; an
+        // escaped `\[` opens nothing)
+        let escaped = k > 0 && s.as_bytes()[k - 1] == b'\\';
+        if c == '[' && !(rest.starts_with("[[") && k < wiki_end) {
+            if !escaped {
+                open.push(k);
+            }
+            if rest.starts_with("[[") {
+                open.push(k + 1);
+            }
         }
-        if c == ']' && !rest.starts_with("]]") {
+        if c == ']' && !escaped && !(rest.starts_with("]]") && k <= wiki_end) {
             let opener = open.pop();
             // (only a `]` that closes a `[` of its paragraph ends a link's text, as the rendered reading takes it)
             let empty = opener.map(|o| s[o + 1..k].trim().is_empty());
@@ -3583,6 +3597,7 @@ mod tests {
             ("[a](<x<y>)", "a(<x)", "y\n"),
             // (a `]` that closes no `[` ends no link's text; spans side by side are one, a shown word parts them)
             ("a](b) c", "a(b) c", ""),
+            ("\\[[`h`](u)] t", "[h t", "h u\n"),
             ("x <!--a--> <!--b--> y <!--c-->", "x   y ", "a b\nc\n"),
             ("<b>[t](u)</b>", "t", "b t u /b\n"),
         ] {
