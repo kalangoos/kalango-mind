@@ -18,6 +18,82 @@ pub struct VaultForgetReport {
     pub files_kept: Vec<String>,
     /// Mirror notes rewritten without the forgotten assertions.
     pub files_rewritten: Vec<String>,
+    /// KalangoOS conversations whose list of what they read here lost what was forgotten
+    /// ([`forget_conversation_reads`]).
+    pub conversations_rewritten: usize,
+}
+
+/// The ids KalangoOS's agents see of what is forgotten (`unit:…`, `asr-…`, `ent-…`, `prop-…`, `qua-…`).
+fn agent_ids(gone: &BTreeSet<NodeRef>) -> BTreeSet<String> {
+    gone.iter()
+        .filter_map(|n| match n {
+            NodeRef::Unit(u) => Some(format!("unit:{u}")),
+            NodeRef::Entity(e) | NodeRef::Assertion(e) | NodeRef::Quarantine(e) => Some(e.clone()),
+            NodeRef::Document(_) | NodeRef::Evidence(_) => None,
+        })
+        .collect()
+}
+
+/// Forgetting reaches what KalangoOS keeps beside a conversation of what it read here: `notas-lidas.json` in each
+/// folder of `conversas/`, next to the Mind's own folder (`<data>/kalango/mind/mind.db` → `<data>/kalango/conversas`),
+/// holds the ids of what the conversation read (never the text). The forgotten ones are taken out, and counted as
+/// reads it cannot read again (`sem_id`: picked up, the conversation takes them as unknown, never as nothing read): no
+/// id of what she forgot, which may carry a name in its hash, stays beside her conversations. Each file is replaced
+/// whole on a handle of its folder, never through a link (`write::safe_write`), and only if it did not change since
+/// it was read. Returns how many were rewritten.
+pub fn forget_conversation_reads(db: &std::path::Path, gone: &BTreeSet<NodeRef>) -> usize {
+    let ids = agent_ids(gone);
+    let Some(kalango) = db
+        .parent()
+        .filter(|m| m.file_name().is_some_and(|n| n == "mind"))
+        .and_then(|m| m.parent())
+    else {
+        return 0;
+    };
+    let root = kalango.join("conversas");
+    if ids.is_empty() || !std::fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()) {
+        return 0;
+    }
+    let mut rewritten = 0;
+    for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        let Some(conversation) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let file = entry.path().join("notas-lidas.json");
+        // (a folder or a file that is a link is left alone: `safe_write` would refuse it too)
+        if !entry.file_type().is_ok_and(|t| t.is_dir())
+            || !std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file())
+        {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&file) else {
+            continue;
+        };
+        let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        let Some(kept) = v["ids"].as_array() else {
+            continue;
+        };
+        let left: Vec<serde_json::Value> = kept
+            .iter()
+            .filter(|i| !i.as_str().is_some_and(|i| ids.contains(i)))
+            .cloned()
+            .collect();
+        let taken = kept.len() - left.len();
+        if taken == 0 {
+            continue;
+        }
+        v["ids"] = serde_json::Value::Array(left);
+        v["sem_id"] = serde_json::json!(v["sem_id"].as_u64().unwrap_or(0) + taken as u64);
+        let out = v.to_string();
+        let expect = write::Expect::Same(know_core::sha256_hex(&bytes));
+        let rel = format!("{conversation}/notas-lidas.json");
+        if write::safe_write(&root, &rel, out.as_bytes(), &expect, &Default::default()).is_ok() {
+            rewritten += 1;
+        }
+    }
+    rewritten
 }
 
 struct Mirror {
@@ -39,16 +115,25 @@ fn mirrors(store: &Store, docs: &BTreeSet<i64>) -> Result<Vec<Mirror>, StoreErro
         let Some(v) = store.vaults()?.into_iter().find(|v| v.id == doc.vault_id) else {
             continue;
         };
-        let base = store.vault_write_base(v.id, &doc.path)?;
         out.push(Mirror {
             root: PathBuf::from(&v.root),
             path: doc.path.clone(),
-            // only what the engine itself wrote last may be removed
-            sha: base.map(|b| know_core::sha256_hex(&b)).unwrap_or_default(),
+            // only what the engine itself wrote last may be removed (the hash it recorded: the merge base may have lost
+            // the lines of facts forgotten since)
+            sha: store.vault_write_sha(v.id, &doc.path)?.unwrap_or_default(),
             mode: v.mode.clone(),
         });
     }
     Ok(out)
+}
+
+/// Whether a file's bytes are what the engine wrote: its recorded hash is keyed (`Store::file_key`).
+fn as_written<'a>(store: &'a Store, keyed: &'a str) -> impl Fn(&[u8]) -> bool + 'a {
+    move |b| {
+        store
+            .file_key(&know_core::sha256_hex(b))
+            .is_ok_and(|k| !keyed.is_empty() && k == keyed)
+    }
 }
 
 pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, StoreError> {
@@ -105,6 +190,7 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
     let database = store.forget(node)?;
     let mut rep = VaultForgetReport {
         database,
+        conversations_rewritten: forget_conversation_reads(store.path(), &preview),
         ..Default::default()
     };
     for m in gone_mirrors {
@@ -112,7 +198,7 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             rep.files_kept.push(m.path);
             continue;
         }
-        match write::safe_remove(&m.root, &m.path, &m.sha) {
+        match write::safe_remove_if(&m.root, &m.path, as_written(store, &m.sha)) {
             Ok(()) => rep.files_removed.push(m.path),
             Err(_) => rep.files_kept.push(m.path),
         }
@@ -145,7 +231,10 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             for p in r.written.iter().chain(r.merged.iter()) {
                 store.tx(|tx| {
                     tx.query_conn()
-                        .execute("DELETE FROM reviews WHERE ref = ?1", [format!("doc:{p}")])
+                        .execute(
+                            "DELETE FROM reviews WHERE ref = ?1 AND (vault_id IS NULL OR vault_id = ?2)",
+                            rusqlite::params![format!("doc:{p}"), vid],
+                        )
                         .map(|_| ())
                         .map_err(Into::into)
                 })?;
@@ -162,7 +251,8 @@ pub fn forget(store: &mut Store, node: &NodeRef) -> Result<VaultForgetReport, St
             continue;
         }
         for (root, path, sha) in store.mirror_writes(&e)? {
-            match write::safe_remove(std::path::Path::new(&root), &path, &sha) {
+            match write::safe_remove_if(std::path::Path::new(&root), &path, as_written(store, &sha))
+            {
                 Ok(()) => {
                     if let Some(v) = store.vault_by_root(&root)? {
                         store.tx(|tx| tx.drop_vault_write(v.id, &path))?;

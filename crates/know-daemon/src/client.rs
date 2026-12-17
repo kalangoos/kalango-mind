@@ -49,6 +49,7 @@ pub fn dispatch(cli: &Cli, args: &[String], sock: Option<&Path>) -> Output {
     };
     let req = Request {
         args: args.to_vec(),
+        agent: None,
     };
     match crate::request(sock, &req, Duration::from_secs(600)) {
         Ok(o) => o,

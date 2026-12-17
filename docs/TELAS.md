@@ -41,7 +41,7 @@ de leitura, e a busca tem orçamento de 800 ms. O serviço é ativado pelo soque
 | `remember <texto> --about --kind [--pasted]` | — | cria item **pendente** + revisão; `id`, `revisao` e o **caminho** do arquivo com o token; texto colado vai para a fila sem token; texto com ordem escondida vai para a quarentena |
 | `confirmar <revisão> --token` | — | confirma **só** revisões `lembrar` de fato limpo (sem taint) e só com o token cujo hash o serviço guardou |
 | `vault import/sync/export` | pasta, modo (`leitura`, `pasta_kalango`, `notas_da_pessoa`), `--allow-large`, `--include-tainted/--include-sensitive`, `--json-file` | resumo do que fez; bloqueia o pedido até terminar |
-| `memoria importar` | `--dir` | importa a `memoria.json`; repetir só traz mudanças |
+| `memoria importar` | `--dir` | importa a `memoria.json` no escopo `pendente` (só a pessoa lê); repetir só traz mudanças |
 | `init` | `--vault` | cria o banco e a pasta do cofre |
 
 Medido (DESEMPENHO.md): busca de texto com 100 000 unidades p50 6 ms, p95 17 ms; serviço responde `status` em ~40 ms

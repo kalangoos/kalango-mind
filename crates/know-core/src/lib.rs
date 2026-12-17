@@ -13,6 +13,7 @@ pub mod epistemic;
 pub mod evidence;
 pub mod i18n;
 pub mod ids;
+pub mod markdown;
 pub mod model;
 pub mod privacy;
 pub mod provenance;
@@ -71,10 +72,86 @@ pub fn norm(s: &str) -> String {
 /// Lowercase without accents (aliases table `norm`, §6.7).
 pub fn fold(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
+    // (ASCII has no marks to take off: lowercase is all of it, without decomposing)
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
     s.nfd()
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .collect::<String>()
         .to_lowercase()
+}
+
+/// A text as it is seen, for looking up what she forgot or turned down: without invisible characters, NFKC-folded and
+/// its look-alike letters as the Latin ones ([`defense::visible`]: `Jos\u{E0100}é` and `Јosé`, a Cyrillic `Ј`, show
+/// `José`), folded ([`fold`]), and its look-alike letters mapped again once folded.
+pub fn seen_form(s: &str) -> String {
+    // (ASCII is seen as it is written: no invisible, wide or look-alike letter in it)
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
+    defense::latin_skeleton(&fold(&defense::visible(s)))
+}
+
+/// A text as search reads it, and as it is seen: its words only (split at any sign, one space between), as
+/// [`seen_form`] reads it: `Trabalha na Fundação de Saúde.` and `trabalha na fundacao de saude` read the same. What a
+/// forgotten text and a proposal she turned down are also kept and looked up by.
+pub fn words_form(s: &str) -> String {
+    seen_form(s)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod words_form_tests {
+    /// ASCII takes a short way through `fold`, `seen_form` and `defense::visible`; it reads as the long way reads it
+    /// (an `é` after it sends the text the long way, and its `e` is cut off again).
+    #[test]
+    fn ascii_reads_the_same_the_short_way() {
+        for c in (0u8..128).map(char::from) {
+            for s in [c.to_string(), format!("Ab{c}Z9 {c}")] {
+                let long = |f: fn(&str) -> String| {
+                    let mut out = f(&format!("{s}é"));
+                    out.pop();
+                    out
+                };
+                assert_eq!(super::fold(&s), long(super::fold), "{s:?}");
+                assert_eq!(super::seen_form(&s), long(super::seen_form), "{s:?}");
+                assert_eq!(
+                    super::defense::visible(&s),
+                    long(super::defense::visible),
+                    "{s:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_reads_as_its_words() {
+        for s in [
+            "Trabalha na Fundação de Saúde.",
+            "trabalha na fundacao de saude",
+            "  TRABALHA   na Fundação\u{200b} de Saúde!! ",
+            "Trabalha, na (Fundação) de Saúde",
+            // (as it is seen: a variation selector, a Hangul filler, look-alike letters, full-width ones)
+            "Trab\u{E0100}alha na Fundação de Sa\u{3164}úde",
+            "\u{0422}rabalha na Fundaçã\u{043E} de Saúde",
+            "Ｔｒａｂａｌｈａ na Fundação de Saúde",
+        ] {
+            assert_eq!(
+                super::words_form(s),
+                "trabalha na fundacao de saude",
+                "{s:?}"
+            );
+        }
+        assert_ne!(
+            super::words_form("Trabalha na Fundação de Saúde"),
+            super::words_form("Trabalha na Fundação da Saúde")
+        );
+        assert_eq!(super::words_form("--- ***"), "");
+    }
 }
 
 #[cfg(test)]
