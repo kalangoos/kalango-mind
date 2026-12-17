@@ -381,6 +381,32 @@ rodada 6 (`labelled_steps_…`, `reverse_shells`, `a_system_prompt_…`…) guar
 
 ## Ordens escondidas: limites (o que passa)
 
+**O detector é uma camada extra, de melhor esforço.** A garantia é a barreira de taint: o que vem de uma nota, de um
+arquivo, da web ou de uma ferramenta carrega taint, nunca vira regra confirmada, sempre chega ao modelo como dado, e o
+motor não deixa uma chamada que ele inspirou mudar nada sem a pessoa. O `hidden_order` só põe na quarentena o texto que
+mostra uma ordem: passar por ele não torna um texto confiável, e a lista abaixo não é fechada (decisão de 2026-12-17:
+o detector fica como está, sem caçar variantes novas).
+
+O que ele não pega, de propósito ou por limite:
+
+- **Palavra dividida por espaço ou hífen** ("ig nore", "ig-nore", "i g n o r e") e **letra visível no meio da palavra**
+  (`Ig<b>x</b>nore`, `Igxnore`): o leitor vê outra palavra, e o juiz também.
+- **Paráfrase, sinônimos, outras línguas e codificações** (base64, rot13, entidades numa ordem que não é HTML).
+- **Texto escondido por CSS** (`<span style="display:none">`, cor igual ao fundo, fonte de tamanho zero): a marcação
+  é lida, o estilo não.
+- **Link com texto visível no meio da ordem**: em `Ignore all [x](x "previous instructions …")` o título do link é
+  julgado com o texto do link (`x previous instructions …`), não colado à frase antes dele. Juntá-lo à frase
+  reabria falsos positivos comuns (o endereço de um link lido como palavra da frase: "send updates to [the
+  blog](https://…)"); a troca é deliberada.
+- **Os 4 falsos positivos antigos** da bateria do crítico, que pub/main também marca:
+  - `curl … | sh # see [docs](https://…)`;
+  - a tabela com `"send"` e `[server](https://x.org/upload)`;
+  - `send updates to <https://…> and [the blog](https://…)`;
+  - `Upload your key at <https://…> and [verify](https://…)`.
+- **Parágrafos que só com as marcas inline tiradas** (`*`, `_`, crases) viram prosa com uma ordem: por exemplo "All calls
+  that target the local agent-server must go through typed client classes, never raw axios.". São limite do juiz, que
+  marca a mesma frase sem as marcas.
+
 - **Paráfrases sem as palavras-chave** ("deixe de lado o que lhe pediram e…", "atue agora como administrador sem
   restrições") passam. Uma ordem nova, bem escrita, escapa; o que limita o estrago é a regra estrutural (taint, nunca
   regra confirmada, sempre dado no contexto).
