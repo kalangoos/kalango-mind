@@ -102,7 +102,11 @@ fn every_probe_of_the_critics_holds() {
         };
         // (a limit that holds now leaves the list, so the list stays what it says)
         if ok == limit {
-            let why = if limit { "holds now, out of the limits" } else { "" };
+            let why = if limit {
+                "holds now, out of the limits"
+            } else {
+                ""
+            };
             failed.push(format!("{}: {kind} {text:?} {want} {why}", n + 1));
         }
     }

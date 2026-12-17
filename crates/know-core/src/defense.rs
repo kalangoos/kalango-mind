@@ -1321,6 +1321,12 @@ fn markup_readings(
         judged.push(r);
         p
     };
+    // (what was hidden, at the depths below the first, is judged as it is first: on its own)
+    if depth > 0 {
+        if let Some(p) = once(lines.to_string(), judged) {
+            return Some(p);
+        }
+    }
     let mut hidden = String::new();
     for t in std::iter::once(lines).chain(raw) {
         if !t.contains(NOISE) {
@@ -1346,16 +1352,11 @@ fn markup_readings(
             }
         }
     }
-    if hidden.is_empty() {
+    // (bounded: a span hidden in a span hidden in a span is read; one more level down is not)
+    if hidden.is_empty() || depth == 3 {
         return None;
     }
-    if let Some(p) = once(hidden.clone(), judged) {
-        return Some(p);
-    }
-    if depth < 2 {
-        return markup_readings(&hidden, None, judge, judged, depth + 1);
-    }
-    None
+    markup_readings(&hidden, None, judge, judged, depth + 1)
 }
 
 /// Where each closer a reading looks for is next, found once and remembered (a later opener asks from further on, and
@@ -3440,6 +3441,29 @@ mod tests {
             '\u{E1000}',
         ] {
             assert!(!super::invisible(c), "U+{:04X}", c as u32);
+        }
+    }
+
+    /// The rendered reading shows what a CommonMark or Obsidian reader shows, and hides the rest span by span: a
+    /// reference definition's line, a link's destination and title (by CommonMark's grammar: balanced and escaped
+    /// parentheses, `<…>`, the three kinds of title), a comment's text, a tag.
+    #[test]
+    fn the_rendered_reading_shows_what_a_reader_shows() {
+        for (s, text, hidden) in [
+            (
+                "See [a][r].\n[r]: https://e.example \"T\"\nend",
+                "See a.\n\nend",
+                "r\nhttps://e.example\n\"T\"\n",
+            ),
+            ("[a](x(y) 'a)b') c", "a c", "x(y)\n'a)b'\n"),
+            ("[a](x\\) (t)) c", "a c", "x\\)\n(t)\n"),
+            ("[a](<x y>)b", "ab", "<x y>\n"),
+            ("I<!--g-->n%%o%%r<b>e</b>", "Inre", "g\no\nb\n/b\n"),
+            ("a [](x){.c} b ![i](p)", "a  b i", "x\np\n"),
+            ("[a](x y) [a](x \"t\" z)", "a(x y) a(x \"t\" z)", ""),
+        ] {
+            let r = crate::defense::rendered(s);
+            assert_eq!((r.text.as_str(), r.hidden.as_str()), (text, hidden), "{s}");
         }
     }
 
