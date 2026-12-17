@@ -183,6 +183,19 @@ impl Store {
             )?;
             tx.commit()?;
         }
+        // (once per detector: what an earlier detector let out, classified by this one, as an import of this version
+        // classifies it; before the texts are cleaned again, so what is classified is what the import read)
+        let detector = know_core::privacy::DETECTOR.to_string();
+        if s.meta("classified_with")?.as_deref() != Some(detector.as_str()) {
+            let tx = s.conn.transaction()?;
+            reclassify(&tx)?;
+            tx.execute(
+                "INSERT INTO meta(key, value) VALUES ('classified_with', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [&detector],
+            )?;
+            tx.commit()?;
+        }
         // (once per cleaner: what an earlier cleaner left in what is stored, as this one takes it out)
         let cleaner = know_core::privacy::CLEANER.to_string();
         if s.meta("cleaned_with")?.as_deref() != Some(cleaner.as_str()) {
@@ -754,19 +767,16 @@ pub const NAME_TOMBSTONES: &[&str] = &["entity", "alias"];
 /// `forget::identity_tombstones`): how a text names it, whatever signs it says it with ([`names_forgotten_in_text`]).
 pub const NAME_WORDS: &str = "name_words";
 
-/// The forms a forgotten text or name is kept by, `v` first: also without its invisible characters (what is read and
-/// shown, `know_core::defense::invisible`: a copy with a zero-width space inside is the text she forgot), by its words
-/// as search reads them (`know_core::words_form`: without accents and signs), and a name also without its accents (search and the aliases read `Jose Souza` as `José Souza`). Any other kind (a hash, an
-/// id, a path) is kept as it is.
+/// The forms a forgotten text or name is kept by, `v` first: by its words as they are seen (`know_core::words_form`:
+/// without accents, signs and invisible characters, look-alike letters as Latin ones: a copy with a zero-width space
+/// or a Cyrillic letter inside is the text she forgot), and a name also without its accents (search and the aliases
+/// read `Jose Souza` as `José Souza`). Every lookup reads the words of what it is given ([`forgotten_as`],
+/// [`names_forgotten_in_text`]). Any other kind (a hash, an id, a path) is kept as it is.
 pub(crate) fn tombstone_forms(kind: &str, v: String) -> Vec<String> {
     let name = NAME_TOMBSTONES.contains(&kind) || kind == NAME_WORDS || kind == NAME_HEAD;
     let mut forms = vec![v];
     if name || TEXT_TOMBSTONES.contains(&kind) {
-        let seen = know_core::defense::without_invisible(&forms[0]);
-        if seen != forms[0] {
-            forms.push(seen);
-        }
-        // (and by its words, as search reads it: `Fundacao de Saude` and `Fundação de Saúde.` say what she forgot)
+        // (by its words, as search reads it: `Fundacao de Saude` and `Fundação de Saúde.` say what she forgot)
         let words = know_core::words_form(&forms[0]);
         if !words.is_empty() && !forms.contains(&words) {
             forms.push(words);
@@ -849,13 +859,14 @@ pub(crate) fn names_forgotten_in_text(conn: &Connection, text: &str) -> Result<b
             }
         }
     }
-    // (and each run without its invisible characters and without its accents, as a name is also kept:
-    // `tombstone_forms`)
+    // (and each run without its invisible characters and without its accents, and by its words as they are seen, as
+    // a name is also kept: `tombstone_forms`)
     for run in runs.clone() {
         let seen = know_core::defense::without_invisible(&run);
         runs.insert(know_core::fold(&seen));
         runs.insert(seen);
         runs.insert(know_core::fold(&run));
+        runs.insert(know_core::words_form(&run));
     }
     let mut found = false;
     for run in runs.iter().filter(|r| !r.trim().is_empty()) {
@@ -1022,9 +1033,10 @@ fn forgotten_as(conn: &Connection, kinds: &[&str], key: &str) -> Result<bool> {
     Ok(found)
 }
 
-/// Schema 7's part in Rust: what the earlier versions indexed, classified by the current rules without waiting for its
-/// file to change (a sync reads again only what changed). A note is as sensitive as its place and its properties; an
-/// excerpt as its title and its note's place; an entity as the notes that stand for it, as its own name, kind and
+/// What the earlier versions indexed, classified by the current rules without waiting for its file to change (a sync
+/// reads again only what changed): schema 7's part in Rust, and again whenever the detector finds more
+/// (`know_core::privacy::DETECTOR`, `meta.classified_with`). A note is as sensitive as its place and its properties; an
+/// excerpt as its title, its words and its note's place (as an import reads it, `know_vault::scan`); an entity as the notes that stand for it, as its own name, kind and
 /// aliases, and, when no note stands for it, as the fact that made it (the first one about it: `remember` makes an
 /// entity as hidden as the fact that names it); a fact as its own words and as whom it is about; a link as what it
 /// joins. Only raises.
@@ -1054,13 +1066,15 @@ fn reclassify(conn: &Connection) -> Result<()> {
             )?;
         }
     }
-    let units: Vec<(i64, Option<i64>, String, i64)> = conn
-        .prepare("SELECT id, document_id, title, sensitivity FROM units")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+    let units: Vec<(i64, Option<i64>, String, String, i64)> = conn
+        .prepare("SELECT id, document_id, title, body, sensitivity FROM units")?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .collect::<std::result::Result<_, _>>()?;
-    for (id, doc, title, level) in units {
+    for (id, doc, title, body, level) in units {
         let place = doc.and_then(|d| place_level.get(&d).copied()).unwrap_or(0);
-        let new = level.max(detect(&title)).max(place);
+        let new = level.max(detect(&title)).max(detect(&body)).max(place);
         if new > level {
             conn.execute(
                 "UPDATE units SET sensitivity = ?2 WHERE id = ?1",

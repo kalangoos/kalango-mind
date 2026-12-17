@@ -1464,15 +1464,18 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
                     return Err(tr("Not confirmed: it is about a name you forgot").into());
                 }
                 let text = st.assertion(&row.reference).map_err(err)?.text;
-                if st.text_forgotten(&text).map_err(err)? {
-                    return Err(tr("Not confirmed: you forgot these words").into());
-                }
-                // (nor a name she forgot said in its words or in whom it is about, as `propose` reads it)
+                // (said alone, or as it is kept and shown, with whom it is about: as `propose` reads it)
                 let excerpt = if e.name == "pessoa" {
                     text.clone()
                 } else {
                     format!("{}: {text}", e.name)
                 };
+                if st.text_forgotten(&text).map_err(err)?
+                    || st.text_forgotten(&excerpt).map_err(err)?
+                {
+                    return Err(tr("Not confirmed: you forgot these words").into());
+                }
+                // (nor a name she forgot said in its words or in whom it is about)
                 if st.names_forgotten_in_text(&excerpt).map_err(err)? {
                     return Err(tr("Not confirmed: it is about a name you forgot").into());
                 }
@@ -1726,12 +1729,13 @@ fn run(cli: &Cli, store: &mut Store, ctx: &Ctx) -> Res<()> {
             let turned_down = by_key(st)?
                 .iter()
                 .any(|p| p.decision.as_deref() == Some("rejeitado"));
-            let discard = if ordered {
-                // (the excerpt held keeps the name: a forgotten one is never stored again, even in the quarantine)
-                names || excerpt_forgotten || text_forgotten || name_forgotten
-            } else {
-                names || text_forgotten || name_forgotten || turned_down
-            };
+            // (what she forgot is looked up also as the proposal is kept and shown, `<about>: <text>`: the name moved
+            // between the two says the same words; an order held keeps the excerpt, and the name, too)
+            let discard = names
+                || excerpt_forgotten
+                || text_forgotten
+                || name_forgotten
+                || !ordered && turned_down;
             if discard {
                 let (id, review) = st
                     .tx(|tx| tx.add_discarded_proposal(agent, &key))
@@ -2028,16 +2032,15 @@ fn person_entity_id(about: &str) -> String {
     )
 }
 
-/// What makes two proposals the same, for every agent: what it is about and the text, folded.
+/// What makes two proposals the same, for every agent: their words as they are kept and shown, `<about>: <text>`, as
+/// search reads them (`know_core::words_form`): `--about Bia "Prefere chá"` and `"Bia prefere cha"` say the same.
 fn proposal_key(about: &str, text: &str) -> String {
-    know_core::sha256_hex(
-        format!(
-            "{}\n{}",
-            know_core::words_form(about),
-            know_core::words_form(text)
-        )
-        .as_bytes(),
-    )
+    let said = if about == "pessoa" {
+        text.to_owned()
+    } else {
+        format!("{about}: {text}")
+    };
+    know_core::sha256_hex(know_core::words_form(&said).as_bytes())
 }
 
 /// [`proposal_key`] as versions before it was read by words made it (`norm`, accents and signs kept).

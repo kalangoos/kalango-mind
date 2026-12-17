@@ -295,8 +295,8 @@ fn walk(
 const STAND_IN: &str = "prop-";
 
 /// The agents' proposals still waiting whose words are those of one of `texts` (what the person is forgetting, read as
-/// search reads it, `know_core::words_form`: without accents, signs or invisible characters): they go with it, as their
-/// reviews become discarded ones ([`cascade`]).
+/// search reads it, `know_core::words_form`: without accents, signs or invisible characters), alone or as they are
+/// kept and shown, `<about>: <text>`: they go with it, as their reviews become discarded ones ([`cascade`]).
 fn pending_proposals_saying(conn: &Connection, texts: &[String]) -> Result<Vec<String>> {
     let texts: Vec<String> = texts
         .iter()
@@ -307,16 +307,27 @@ fn pending_proposals_saying(conn: &Connection, texts: &[String]) -> Result<Vec<S
         return Ok(Vec::new());
     }
     let mut st = conn.prepare_cached(
-        "SELECT a.id, a.text FROM assertions a JOIN reviews r ON r.ref = a.id
+        "SELECT a.id, a.text, coalesce(e.name, 'pessoa') FROM assertions a JOIN reviews r ON r.ref = a.id
+         LEFT JOIN entities e ON e.id = a.subject_id
          WHERE a.scope = 'pendente' AND r.state = 'pendente' AND json_extract(r.detail_json, '$.motivo') = 'agente'",
     )?;
     let all = st
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(all
         .into_iter()
-        .filter(|(_, t)| texts.contains(&know_core::words_form(t)))
-        .map(|(id, _)| id)
+        .filter(|(_, t, about)| {
+            texts.contains(&know_core::words_form(t))
+                || about != "pessoa"
+                    && texts.contains(&know_core::words_form(&format!("{about}: {t}")))
+        })
+        .map(|(id, _, _)| id)
         .collect())
 }
 
@@ -335,9 +346,10 @@ fn names_of(conn: &Connection, e: &str) -> Result<Vec<String>> {
 
 /// Whether a text names entity `e` (its name or an alias, as whole words), or is about it (`<name>: <text>`, how a held
 /// order is kept): what forgetting a name takes of what agents said. Both are read without accents and invisible
-/// characters, as the checks of a later proposal read them (`crate::tombstone_forms`): `Jose Souza` says `José Souza`.
+/// characters and with look-alike letters as Latin ones, as the checks of a later proposal read them
+/// (`know_core::seen_form`, `crate::tombstone_forms`): `Jose Souza` and `Јosé Souza` say `José Souza`.
 fn naming(conn: &Connection, e: &str) -> Result<Option<impl Fn(&str) -> bool>> {
-    let seen = |s: &str| know_core::fold(&know_core::defense::without_invisible(s));
+    let seen = |s: &str| know_core::seen_form(s);
     let names: Vec<String> = names_of(conn, e)?.iter().map(|n| seen(n)).collect();
     if names.is_empty() {
         return Ok(None);

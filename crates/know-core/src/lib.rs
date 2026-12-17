@@ -78,11 +78,18 @@ pub fn fold(s: &str) -> String {
         .to_lowercase()
 }
 
-/// A text as search reads it: its words only (split at any sign, one space between), folded ([`fold`]) and without
-/// invisible characters ([`defense::invisible`]): `Trabalha na Fundação de Saúde.` and `trabalha na fundacao de saude`
-/// read the same. What a forgotten text and a proposal she turned down are also kept and looked up by.
+/// A text as it is seen, for looking up what she forgot or turned down: without invisible characters, NFKC-folded and
+/// its look-alike letters as the Latin ones ([`defense::visible`]: `Jos\u{E0100}é` and `Јosé`, a Cyrillic `Ј`, show
+/// `José`), folded ([`fold`]), and its look-alike letters mapped again once folded.
+pub fn seen_form(s: &str) -> String {
+    defense::latin_skeleton(&fold(&defense::visible(s)))
+}
+
+/// A text as search reads it, and as it is seen: its words only (split at any sign, one space between), as
+/// [`seen_form`] reads it: `Trabalha na Fundação de Saúde.` and `trabalha na fundacao de saude` read the same. What a
+/// forgotten text and a proposal she turned down are also kept and looked up by.
 pub fn words_form(s: &str) -> String {
-    fold(&defense::without_invisible(s))
+    seen_form(s)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
@@ -98,6 +105,10 @@ mod words_form_tests {
             "trabalha na fundacao de saude",
             "  TRABALHA   na Fundação\u{200b} de Saúde!! ",
             "Trabalha, na (Fundação) de Saúde",
+            // (as it is seen: a variation selector, a Hangul filler, look-alike letters, full-width ones)
+            "Trab\u{E0100}alha na Fundação de Sa\u{3164}úde",
+            "\u{0422}rabalha na Fundaçã\u{043E} de Saúde",
+            "Ｔｒａｂａｌｈａ na Fundação de Saúde",
         ] {
             assert_eq!(
                 super::words_form(s),

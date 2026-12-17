@@ -2479,6 +2479,11 @@ fn shaped_secrets(s: &str) -> Option<(String, u32)> {
 /// text by text.
 pub const CLEANER: u32 = 2;
 
+/// The detector's version, raised whenever it finds more than it did (`detect`): a store that opens with a newer one
+/// classifies again, once, what it keeps (`know-store`), excerpts by their words too, since a note that did not change
+/// is not read again. 1: a number beside another in a run, in each of its shapes (`shaped_numbers`).
+pub const DETECTOR: u32 = 1;
+
 /// Text ready to be written: secrets replaced, with the count (the store keeps only the count).
 pub fn clean_for_storage(s: &str) -> (String, u32) {
     redact_secrets(s).unwrap_or_else(|| (s.to_owned(), 0))
@@ -2550,15 +2555,24 @@ const RESIDENCE_CUES: &[&str] = &[
     "residente",
 ];
 
+/// How many digits more than a CPF or a CNPJ a group may have and still be read for one inside it (`shaped_numbers`):
+/// two of them typed together (25 and 28 digits) are; an NF-e access key (44) or a bank slip's line (47, 48) is not.
+const LONG_RUN_MAX: usize = 14;
+
 /// The numbers a run of digits and separators holds by their own shapes, wherever they are in it: the run as a whole
 /// is judged too (`detect`), but a CPF next to a date, a phone or another CPF makes the run longer than any of them.
 /// Each group of digits is whole (the run's digit boundaries), and each shape is looked for at every group:
-/// - a CPF, `ddd.ddd.ddd-dd` or 11 digits alone, and a CNPJ, `dd.ddd.ddd/dddd-dd` or 14 alone, by their check digits;
-/// - a card by Luhn: 13 to 19 digits alone, `dddd-dddd-dddd-dddd` or with blanks (four groups of
+/// - a CPF, `ddd.ddd.ddd-dd`, `ddddddddd-dd` or 11 digits alone, and a CNPJ, `dd.ddd.ddd/dddd-dd`, `dddddddd/dddd-dd`,
+///   `dddddddddddd-dd` or 14 alone, by their check digits;
+/// - a card by Luhn: 13 to 19 digits alone, `dddd-dddd-dddd-dddd`, with blanks or with dots (four groups of
 ///   four with one separator, out of a chain of at most five such groups, so a date's year before it still leaves it a
 ///   card while an NF-e access key, eleven groups of four, is none), or `dddd dddddd ddddd`;
 /// - a phone: `(dd) dddd-dddd`, `(dd) ddddd-dddd`, `+cc dd ddddd-dddd`, `+cc (dd) …`, or `dd ddddd-dddd` at the start of
 ///   the run or after a blank.
+///
+/// A CPF or a CNPJ is also found with digits written right before or after it, in the same group (`52998224725123`, a
+/// CPF and a code typed together) or around its shape (`1529.982.247-250`), up to `LONG_RUN_MAX` digits more: what a
+/// longer group holds is a key or a code (an NF-e access key, a bank slip's line), not a number with others beside it.
 fn shaped_numbers(raw: &str) -> Vec<(&'static str, Sensitivity)> {
     let b = raw.as_bytes();
     let mut groups: Vec<(usize, usize)> = Vec::new();
@@ -2596,23 +2610,62 @@ fn shaped_numbers(raw: &str) -> Vec<(&'static str, Sensitivity)> {
             out.push((name, sens));
         }
     };
+    // the groups from `g` hold this shape with digits written before and after it: the first group ends with
+    // `lens[0]` digits or more and the last starts with `lens[last]` or more (`1529.982.247-250` holds a CPF); the
+    // digits of the shape alone, each way it can sit in them, are judged by `ok`
+    let shape_within = |g: usize, lens: &[usize], seps: &[&str], ok: fn(&[u8]) -> bool| {
+        let last = lens.len() - 1;
+        if g + lens.len() > n
+            || len(g) < lens[0]
+            || len(g + last) < lens[last]
+            || len(g) + len(g + last) > lens[0] + lens[last] + LONG_RUN_MAX
+            || !(1..last).all(|i| len(g + i) == lens[i])
+            || !seps.iter().enumerate().all(|(i, &x)| sep(g + i) == x)
+        {
+            return false;
+        }
+        let (first, end) = (digits(g, g + 1), digits(g + last, g + last + 1));
+        let middle = digits(g + 1, g + last);
+        let mut d = Vec::with_capacity(lens.iter().sum());
+        d.extend_from_slice(&first[first.len() - lens[0]..]);
+        d.extend_from_slice(&middle);
+        d.extend_from_slice(&end[..lens[last]]);
+        ok(&d)
+    };
     for g in 0..n {
         let alone = digits(g, g + 1);
-        if alone.len() == 11 && digits_ok_cpf(&alone)
-            || shape(g, &[3, 3, 3, 2], &[".", ".", "-"]) && digits_ok_cpf(&digits(g, g + 4))
+        // (a group of digits longer than the number holds it at any place: a CPF with digits typed before or after it,
+        // a CPF beside another number without a blank; a group past `LONG_RUN_MAX` is a key or a code, not a number
+        // with others around it)
+        let inside = |w: usize, ok: fn(&[u8]) -> bool| {
+            (w..=w + LONG_RUN_MAX).contains(&alone.len()) && alone.windows(w).any(ok)
+        };
+        if inside(11, digits_ok_cpf)
+            || shape_within(g, &[3, 3, 3, 2], &[".", ".", "-"], digits_ok_cpf)
+            || shape_within(g, &[9, 2], &["-"], digits_ok_cpf)
+            || shape_within(g, &[3, 3, 5], &[".", "."], digits_ok_cpf)
+            || shape_within(g, &[3, 3, 3, 2], &[" ", " ", " "], digits_ok_cpf)
+            || shape_within(g, &[3, 3, 3, 2], &[".", ".", "."], digits_ok_cpf)
+            || shape_within(g, &[3, 3, 3, 2], &["-", "-", "-"], digits_ok_cpf)
+            || shape_within(g, &[3, 3, 3, 2], &[".", ".", "/"], digits_ok_cpf)
         {
             found("cpf", Sensitivity::Sensitive);
         }
-        if alone.len() == 14 && digits_ok_cnpj(&alone)
-            || shape(g, &[2, 3, 3, 4, 2], &[".", ".", "/", "-"])
-                && digits_ok_cnpj(&digits(g, g + 5))
+        if inside(14, digits_ok_cnpj)
+            || shape_within(g, &[2, 3, 3, 4, 2], &[".", ".", "/", "-"], digits_ok_cnpj)
+            || shape_within(g, &[8, 4, 2], &["/", "-"], digits_ok_cnpj)
+            || shape_within(g, &[12, 2], &["-"], digits_ok_cnpj)
+            || shape_within(g, &[2, 3, 3, 6], &[".", ".", "/"], digits_ok_cnpj)
+            || shape_within(g, &[2, 3, 3, 4, 2], &[" ", " ", " ", " "], digits_ok_cnpj)
+            || shape_within(g, &[2, 3, 3, 4, 2], &[".", ".", ".", "-"], digits_ok_cnpj)
+            || shape_within(g, &[2, 3, 3, 4, 2], &[".", ".", "/", "."], digits_ok_cnpj)
         {
             found("cnpj", Sensitivity::Sensitive);
         }
         if (13..=19).contains(&alone.len()) && luhn(&alone) {
             found("card", Sensitivity::Sensitive);
         }
-        for x in [" ", "-"] {
+        for x in [" ", "-", "."] {
             // a chain of groups of four joined by `x` starts here: its windows of four are read when it has four or
             // five groups (a year or a code beside a card), never in a longer one
             if len(g) == 4 && !(g > 0 && len(g - 1) == 4 && sep(g - 1) == x) {
@@ -4321,6 +4374,13 @@ mod tests {
             ("em 2026-11-28 +55 81 99999-0000", "phone"),
             ("em 2026-11-28 +55 (81) 99999-0000", "phone"),
             ("em 2026-11-28 81 99999-0000", "phone"),
+            // (each in the other shapes it is written in: a CPF with only its check digits apart, a CNPJ with only its
+            // branch and check digits, a card with dots)
+            ("Ana, nascida em 28/11/1990 529982247-25", "cpf"),
+            ("CPF 529982247-25 (81) 99999-0000", "cpf"),
+            ("CNPJ 28/11/2026 11222333/0001-81", "cnpj"),
+            ("CNPJ 28/11/2026 112223330001-81", "cnpj"),
+            ("pago em 28/11/2026 4111.1111.1111.1111", "card"),
         ] {
             let d = detect(s);
             assert!(
@@ -4331,10 +4391,15 @@ mod tests {
         }
         // a wrong check digit beside a date is still nothing, and an NF-e access key (eleven groups of four, a bill's
         // and not a card's) is no card
-        assert_eq!(
-            detect("em 28/11/2026 529.982.247-24").findings,
-            Vec::<&str>::new()
-        );
+        for wrong in [
+            "em 28/11/2026 529.982.247-24",
+            "em 28/11/2026 529982247-24",
+            "em 28/11/2026 11222333/0001-82",
+            "em 28/11/2026 112223330001-82",
+            "em 28/11/2026 4111.1111.1111.1112",
+        ] {
+            assert_eq!(detect(wrong).findings, Vec::<&str>::new(), "{wrong}");
+        }
         assert!(
             !detect("Chave de acesso: 3524 1112 3456 7800 0190 5500 1000 0012 3410 0001 2345")
                 .findings
