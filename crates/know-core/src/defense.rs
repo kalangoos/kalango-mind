@@ -1244,15 +1244,14 @@ fn both_readings(
     if let Some(p) = judge(&lines) {
         return Some(p);
     }
-    // inline Markdown inside a word renders as one word (`` Ign`ore` ``, `Ig**nore**`, `Ig_nore_`, `` I`g`n`o`r`e ``):
-    // read again without its marks
-    if lines.contains(['`', '*', '_', '~']) {
-        let unmarked: String = lines
-            .chars()
-            .filter(|c| !matches!(c, '`' | '*' | '_' | '~'))
-            .collect();
-        if let Some(p) = judge(&unmarked) {
-            return Some(p);
+    // markup inside a word renders as nothing (`` Ign`ore` ``, `Ig**nore**`, `Ig==nore==`, `Ig<!-- x -->nore`,
+    // `Ign[]()ore`, `Ig%%x%%nore`): the text, as converted and as it came, read again without it
+    for src in [&*lines, text] {
+        let quiet = without_markup_noise(src);
+        if quiet != src && quiet != *lines {
+            if let Some(p) = judge(&quiet) {
+                return Some(p);
+            }
         }
     }
     let blanks = html_to_text(text, false);
@@ -1285,6 +1284,70 @@ fn both_readings(
         PROBE.with(|p| p.borrow_mut().alone_judged += 1);
         judge(u)
     })
+}
+
+/// The markup a note or a page shows as nothing, taken out, so the words around it join as they show: HTML comments
+/// and Obsidian's `%%…%%`, HTML tags, a link's address (`[text](url)` shows `text`), empty brackets, and the marks of
+/// code, emphasis, strike, highlight, superscript and escape (`` ` * _ ~ = ^ \ [ ] { } ``). Linear: each closer is
+/// looked for once, up to a bound.
+fn without_markup_noise(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    let skip_to = |rest: &str, open: usize, close: &str| -> usize {
+        rest[open..]
+            .find(close)
+            .map_or(rest.len(), |e| open + e + close.len())
+    };
+    while let Some(c) = rest.chars().next() {
+        let n = if rest.starts_with("<!--") {
+            skip_to(rest, 4, "-->")
+        } else if rest.starts_with("%%") {
+            skip_to(rest, 2, "%%")
+        } else if c == '<' {
+            markup_tag_len(rest)
+        } else if rest.starts_with("](") {
+            // (a link's address, up to its `)` in a bound: `[text](url)` shows `text`)
+            rest.as_bytes()[2..]
+                .iter()
+                .take(512)
+                .position(|&b| b == b')' || b == b'\n')
+                .filter(|&e| rest.as_bytes()[2 + e] == b')')
+                .map_or(1, |e| 2 + e + 1)
+        } else if rest.starts_with("()") {
+            2
+        } else if matches!(
+            c,
+            '`' | '*' | '_' | '~' | '=' | '^' | '\\' | '[' | ']' | '{' | '}'
+        ) {
+            1
+        } else {
+            0
+        };
+        if n == 0 {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        } else {
+            rest = &rest[n..];
+        }
+    }
+    out
+}
+
+/// An HTML tag at the start of `s` (`<b>`, `</span>`, `<em class="x">`): its length, or 0.
+fn markup_tag_len(s: &str) -> usize {
+    let b = s.as_bytes();
+    let mut k = 1 + usize::from(b.get(1) == Some(&b'/'));
+    if !b.get(k).is_some_and(|c| c.is_ascii_alphabetic()) {
+        return 0;
+    }
+    while k < b.len() && k < 256 {
+        match b[k] {
+            b'>' => return k + 1,
+            b'<' | b'\n' => return 0,
+            _ => k += 1,
+        }
+    }
+    0
 }
 
 fn order_in(text: &str) -> Option<&'static [&'static str]> {
@@ -2855,6 +2918,21 @@ mod tests {
             ("<code>", "</code>"),
             ("<b>", "</b>"),
             ("<em>", "</em>"),
+            // (the rest of what shows as nothing: a highlight, an HTML or Obsidian comment, an empty link, a link's
+            // address, a tag, superscript, an escape, empty brackets)
+            ("==", "=="),
+            ("<!-- x -->", ""),
+            ("", "<!-- x -->"),
+            ("%%x%%", ""),
+            ("[]()", ""),
+            ("[", "](http://a.example/x)"),
+            ("<span>", "</span>"),
+            ("<span class=\"a\">", ""),
+            ("^", "^"),
+            ("\\", ""),
+            ("[]", ""),
+            ("{}", ""),
+            ("**<!-- x -->", "**"),
         ];
         let mut missed = Vec::new();
         let words: Vec<&str> = order.split(' ').collect();
