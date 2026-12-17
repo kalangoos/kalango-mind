@@ -436,9 +436,9 @@ fn gap_after(s: &str, j: usize) -> Gap {
         let rest = &s[k..];
         // (what an earlier pass took out stays as it is, and may have been the separator, not the value: `PASSWORD==⇒⇒`
         // read as `PASSWORD=` and a value `=⇒⇒`; what follows it is judged as any value)
-        if rest.starts_with(MARK) {
+        if let Some(after) = rest.strip_prefix(MARK) {
             // (only when something is glued to it: `session=[REDACTED]; Path=/` is a value taken out and the next field)
-            let next = rest[MARK.len()..].chars().next();
+            let next = after.chars().next();
             if next.is_none_or(|c| c.is_whitespace() || matches!(c, ';' | ',' | '&')) {
                 break;
             }
