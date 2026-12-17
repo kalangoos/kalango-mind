@@ -3776,6 +3776,8 @@ mod tests {
             ("[a](<x<y>)", "a(<x)", "y\n"),
             // (a `]` that closes no `[` ends no link's text; spans side by side are one, a shown word parts them)
             ("a](b) c", "a(b) c", ""),
+            // (nor one of another paragraph: a link stays in its own)
+            ("[a\n\nb](u) c", "a\n\nb(u) c", ""),
             // (a bracket in a comment or a tag opens no link, for this reading and every other)
             ("<!-- [ -->a](u) b", "a(u) b", "[\n"),
             ("<i t=\"[\">a](u) b", "a(u) b", "i t=\"[\"\n"),
