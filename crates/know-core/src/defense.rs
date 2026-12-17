@@ -1502,17 +1502,30 @@ enum SpanPart {
     Shown(std::ops::Range<usize>),
 }
 
+/// `r` without the blanks at its ends: found once, when the part is made (a part is never trimmed again).
+fn trimmed(s: &str, r: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let t = &s[r.clone()];
+    let start = r.start + (t.len() - t.trim_start().len());
+    let end = (r.end - (t.len() - t.trim_end().len())).max(start);
+    start..end
+}
+
 impl Rendered {
+    /// A part's text: its bounds were trimmed when it was made.
     fn part<'a>(&'a self, s: &'a str, p: &SpanPart) -> &'a str {
         match p {
-            SpanPart::Source(r) => s[r.clone()].trim(),
-            SpanPart::Shown(r) => self.text[r.clone()].trim(),
+            SpanPart::Source(r) => &s[r.clone()],
+            SpanPart::Shown(r) => &self.text[r.clone()],
         }
     }
 
-    /// How long the span is when read: its parts and a blank between each two.
-    fn span_len(&self, s: &str, span: &[SpanPart]) -> usize {
-        span.iter().map(|p| self.part(s, p).len() + 1).sum()
+    /// How long the span is when read: its parts and a blank between each two, from their bounds (nothing scanned).
+    fn span_len(&self, _s: &str, span: &[SpanPart]) -> usize {
+        span.iter()
+            .map(|p| match p {
+                SpanPart::Source(r) | SpanPart::Shown(r) => r.len() + 1,
+            })
+            .sum()
     }
 
     fn span(&self, s: &str, span: &[SpanPart]) -> String {
@@ -1822,9 +1835,16 @@ fn rendered(s: &str) -> Rendered {
     // (what one construct hides is one span, its parts joined by a blank: a link's text, address and title; and a
     // construct right after another, with no shown word between them, joins the other's span)
     let hide = |r: &mut Rendered, since: &mut usize, start: usize, parts: Vec<SpanPart>| {
+        // (each part's bounds are trimmed already, a source's here, once: an empty one is no part)
         let parts: Vec<SpanPart> = parts
             .into_iter()
-            .filter(|p| !r.part(s, p).is_empty())
+            .map(|p| match p {
+                SpanPart::Source(x) => SpanPart::Source(trimmed(s, x)),
+                shown => shown,
+            })
+            .filter(|p| match p {
+                SpanPart::Source(x) | SpanPart::Shown(x) => !x.is_empty(),
+            })
             .collect();
         if parts.is_empty() {
             return;
@@ -1836,10 +1856,28 @@ fn rendered(s: &str) -> Rendered {
         }
         *since = r.text.len();
     };
-    // (the `[` of the links found, by where the shown text was at each: a link's text is what was shown since)
-    let mut open: Vec<(usize, usize)> = Vec::new();
+    // (the `[` of the links found, by where the shown text was at each and where its first shown non-blank is, once
+    // one is: a link's text is what was shown since, its bounds trimmed as the text grows, each character looked at
+    // once; the openers still waiting for a non-blank are the last ones, from `waiting` on)
+    let mut open: Vec<(usize, usize, Option<usize>)> = Vec::new();
+    let mut waiting = 0;
+    // (how far the shown text was looked at, and where its last non-blank ends)
+    let mut looked = 0;
+    let mut last_end = 0;
     let mut k = 0;
     while let Some(c) = s[k..].chars().next() {
+        for (i, ch) in r.text[looked..].char_indices() {
+            if !ch.is_whitespace() {
+                let at = looked + i;
+                let from = waiting.min(open.len());
+                for o in &mut open[from..] {
+                    o.2 = Some(at);
+                }
+                waiting = open.len();
+                last_end = at + ch.len_utf8();
+            }
+        }
+        looked = r.text.len();
         let rest = &s[k..];
         if (k == 0 || b[k - 1] == b'\n') && matches!(c, ' ' | '[') {
             if let Some((end, d)) = reference_definition(s, k) {
@@ -1923,7 +1961,7 @@ fn rendered(s: &str) -> Rendered {
                 k = t.end;
                 continue;
             }
-            open.push((k, r.text.len()));
+            open.push((k, r.text.len(), None));
             k += 1;
             continue;
         }
@@ -1947,13 +1985,18 @@ fn rendered(s: &str) -> Rendered {
             if let Some((o, tail, end)) = link {
                 // (its `[` is the last open one: the links nest as their brackets do)
                 let mut at = r.text.len();
-                while let Some((src, pos)) = open.pop() {
+                let mut first = None;
+                while let Some((src, pos, nb)) = open.pop() {
                     if src == o {
                         at = pos;
+                        first = nb;
                         break;
                     }
                 }
-                let mut parts = vec![SpanPart::Shown(at..r.text.len())];
+                waiting = waiting.min(open.len());
+                // (its text, trimmed: from its first non-blank to the last one shown)
+                let text = first.map_or(at..at, |f| f..last_end.max(f));
+                let mut parts = vec![SpanPart::Shown(text)];
                 parts.extend(tail);
                 hide(&mut r, &mut since, at, parts);
                 k = end;
@@ -3733,6 +3776,9 @@ mod tests {
             ("[a](<x<y>)", "a(<x)", "y\n"),
             // (a `]` that closes no `[` ends no link's text; spans side by side are one, a shown word parts them)
             ("a](b) c", "a(b) c", ""),
+            // (a bracket in a comment or a tag opens no link, for this reading and every other)
+            ("<!-- [ -->a](u) b", "a(u) b", "[\n"),
+            ("<i t=\"[\">a](u) b", "a(u) b", "i t=\"[\"\n"),
             // (backslashes read in pairs: an even run escapes nothing)
             ("\\\\[a](u) b", "a b", "a u\n"),
             ("\\\\\\[a](u) b", "[a(u) b", ""),
@@ -5266,6 +5312,12 @@ mod tests {
             format!("{}{}", "[a ".repeat(50_000), "](x)".repeat(50_000)),
             format!("{}{}", "[a ".repeat(50_000), "](x) b".repeat(50_000)),
             format!("{}{}", "[".repeat(50_000), "a](x)".repeat(50_000)),
+            // (a link's text is trimmed as the text grows, never again for each link: blanks on its ends, a long text
+            // before many small links)
+            format!("{}a{}", "[ ".repeat(50_000), "](x)".repeat(50_000)),
+            format!("{}{}", "[a ".repeat(30_000), "](x) ".repeat(30_000)),
+            format!("{}{}", "a ".repeat(25_000), "[b](x)".repeat(25_000)),
+            format!("{}{}", " ".repeat(25_000), "[ b ](x) ".repeat(25_000)),
         ] {
             let t = cpu_time();
             let _ = hidden_order(&text);
