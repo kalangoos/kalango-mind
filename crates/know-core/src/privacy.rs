@@ -1120,6 +1120,10 @@ const NOT_SECRET_LAST: &[&str] = &[
 ];
 
 fn secret_key_name(key: &str) -> bool {
+    // (no secret's name is shorter than three letters: `pwd`, `pin`, `key`; read on every `key: value`, the rest costs)
+    if key.len() < 3 {
+        return false;
+    }
     // `Secret.Collection`, `Secret.Retrievable`: a type and its member in API docs, not a secret's name
     let segments: Vec<&str> = key.split('.').collect();
     if segments.len() >= 2
@@ -1655,6 +1659,31 @@ fn key_value_secrets(s: &str) -> Option<(String, u32)> {
         // `senha:: valor`, a note's inline field (Dataview): the second colon, a blank after it, splits key and value;
         // and `senha::valor`, `[token::valor]`, wherever the note's reader takes it for a field (`FieldLines`)
         let colons = b[j] == b':' && j >= 2 && b[j - 1] == b':' && b[j - 2] != b':';
+        // (`chave:: valor` at a line's start, after its lead only, with a key that is no secret's name: the reader's
+        // key is that same name, so the reader's whole reading of the text, the costly part, is not needed to pass it)
+        if colons && b.get(j + 1).is_some_and(u8::is_ascii_whitespace) {
+            let mut ke = j - 1;
+            while ke > 0 && b[ke - 1] == b' ' {
+                ke -= 1;
+            }
+            let mut ks = ke;
+            while ks > 0 && ident(b[ks - 1]) {
+                ks -= 1;
+            }
+            let key = &s[ks..ke];
+            lines.advance(s, ks);
+            let lead = &s[lines.start..ks];
+            if !key.is_empty()
+                && !secret_key_name(key)
+                && !key.eq_ignore_ascii_case("frase")
+                && lead.len() <= 64
+                && field_lead(lead) == lead.len()
+                && !lead.contains(['>', '['])
+            {
+                j += 1;
+                continue;
+            }
+        }
         let field_at = if colons {
             lines.field_at(s, j - 1)
         } else {
