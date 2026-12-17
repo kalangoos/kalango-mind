@@ -4779,6 +4779,10 @@ mod tests {
             "`password: ${PASSWORD}`",
             "senha：<sua senha>",
             "token - renovado",
+            // (a name and a word after a blank only: no separator, judged by the passes that read sentences)
+            "secret santa 2026",
+            "Password Manager v8 instalado",
+            "o token 2026 expirou",
         ] {
             assert_eq!(redact_secrets(plain), None, "{plain}");
         }
