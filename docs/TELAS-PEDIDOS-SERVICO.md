@@ -67,8 +67,8 @@ Formato lido hoje (cada comando tem teste contra o serviço real em `crates/know
 11. **[parcial]** **Relações do fato.** Chegaram tipo, alvo, estado e confiança, sem o **nome** do alvo: o app pede `show`
     de cada `ent-`/`asr-` para escrever o nome (o id fica na dica). Pedido: `texto` (o nome) em cada relação, para
     não precisar de um `show` por linha; e N3 para as notas.
-12. **[falta]** **Quem lê este fato.** O desenho mostra, por agente, se pode ler. Pedido: `leitores: [{"agente","acesso":
-    "le|sem_acesso"}]` respeitando o escopo de quem pergunta.
+12. **[falta]** **Quem lê este fato.** O desenho mostra, por identidade que o `kalangod` reconhece (`PLANO.md` 6.6),
+    se pode ler. Pedido: `leitores: [{"identidade","acesso":"le|sem_acesso"}]` respeitando o escopo de quem pergunta.
 13. **[entregue]** **Quem confirmou.** `estado: confirmed` vem sem a pessoa e a data. Pedido: `confirmado_por`, `confirmado_em`.
 14. **[falta]** **Fonte da nota com taint.** O desenho mostra endereço, data de captura e SHA-256 da fonte de uma nota da web.
     Pedido: `fonte: {"endereco","capturado_em","sha256"}` na nota; e o trecho em quarentena ligado ao nó
@@ -175,10 +175,10 @@ T2. **[falta]** `versoes[].quem` (pessoa, agente, importação) e `motivo`, se o
 W1. **[falta]** `why <afirmação> --json` → a árvore de derivação (`passos: [{"de","para","relacao","evidencia","estado"}]`).
 W2. **[parcial]** A conta chegou ("O que pesou"); falta `o_que_mudaria[]` (cartão "ainda não disponível"). `confianca_conta` (ver pedido 10 do Explorador) com `o_que_mudaria[]` (cenários: "um novo DOCX enviado…").
 
-**Permissões por agente** (G)
-G1. **[falta]** `grants list [--agent A] --json` → `{"escopos":[{"escopo","le","propoe"}],"sensibilidades":{"comum","pessoal",
+**Permissões por identidade** (G)
+G1. **[falta]** `grants list [--identity I] --json` → `{"escopos":[{"escopo","le","propoe"}],"sensibilidades":{"comum","pessoal",
     "sensivel"}}` (segredo nunca).
-G2. **[falta]** `grants set <agente> <escopo> --reads on|off --proposes on|off` (só a pessoa; o serviço devolve o valor aplicado).
+G2. **[falta]** `grants set <identidade> <escopo> --reads on|off --proposes on|off` (só a pessoa; o serviço devolve o valor aplicado).
 G3. **[falta]** O roteiro de agentes e fluxos vem do `kalangod`; o app só mostra o que ele (ou o `know`) devolver.
 
 **Inspetor de contexto** (X, P5)
