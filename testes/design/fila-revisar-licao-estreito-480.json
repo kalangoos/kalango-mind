@@ -1,0 +1,612 @@
+{
+"variant": "Mind · Fila · revisar lição · estreito (480 px)",
+"window_id": 566011,
+"w": 480.0,
+"h": 860.0,
+"nodes": [
+{
+"name": "Mind · Fila · revisar lição · estreito (480 px)",
+"type": "frame",
+"x": 0.0,
+"y": 0.0,
+"w": 480.0,
+"h": 860.0,
+"fill": "#16171B"
+},
+{
+"name": "Janela principal",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 858.0
+},
+{
+"name": "Barra de ferramentas",
+"type": "frame",
+"x": 1.0,
+"y": 1.0,
+"w": 478.0,
+"h": 48.0
+},
+{
+"name": "app/Kalango Mind",
+"type": "frame",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "ícone Kalango Mind",
+"type": "rectangle",
+"x": 13.0,
+"y": 13.0,
+"w": 24.0,
+"h": 24.0
+},
+{
+"name": "Kalango Mind",
+"type": "text",
+"x": 47.0,
+"y": 17.0,
+"w": 87.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Kalango Mind"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 144.0,
+"y": 24.5,
+"w": 165.0,
+"h": 1.0
+},
+{
+"name": "página",
+"type": "frame",
+"x": 319.0,
+"y": 10.0,
+"w": 76.0,
+"h": 30.0,
+"fill": "#22232B"
+},
+{
+"name": "Revisão",
+"type": "text",
+"x": 329.0,
+"y": 17.5,
+"w": 46.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Revisão"
+},
+{
+"name": "ícone/down",
+"type": "vector",
+"x": 381.0,
+"y": 23.5,
+"w": 6.0,
+"h": 3.0
+},
+{
+"name": "Controles da janela",
+"type": "instance",
+"x": 405.0,
+"y": 17.0,
+"w": 64.0,
+"h": 16.0
+},
+{
+"name": "min",
+"type": "frame",
+"x": 405.0,
+"y": 21.0,
+"w": 16.0,
+"h": 8.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/min",
+"type": "vector",
+"x": 409.0,
+"y": 25.0,
+"w": 8.0,
+"h": 0.0
+},
+{
+"name": "max",
+"type": "frame",
+"x": 429.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/max",
+"type": "vector",
+"x": 433.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "close",
+"type": "frame",
+"x": 453.0,
+"y": 17.0,
+"w": 16.0,
+"h": 16.0,
+"fill": "#22232B"
+},
+{
+"name": "icon/close",
+"type": "vector",
+"x": 457.0,
+"y": 21.0,
+"w": 8.0,
+"h": 8.0
+},
+{
+"name": "Conteúdo",
+"type": "frame",
+"x": 1.0,
+"y": 49.0,
+"w": 478.0,
+"h": 810.0,
+"fill": "#16171B"
+},
+{
+"name": "revisão",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 710.0
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 68.0
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 11.0,
+"y": 49.0,
+"w": 458.0,
+"h": 19.0
+},
+{
+"name": "selo · Lição",
+"type": "instance",
+"x": 11.0,
+"y": 49.0,
+"w": 55.24,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/spark",
+"type": "vector",
+"x": 18.0,
+"y": 54.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 30.24,
+"y": 52.0,
+"w": 29.0,
+"h": 13.0,
+"fill": "#A6A2E3",
+"text": "Lição"
+},
+{
+"name": "selo · Hipótese",
+"type": "instance",
+"x": 72.24,
+"y": 49.0,
+"w": 73.24,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/spark",
+"type": "vector",
+"x": 79.24,
+"y": 54.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 91.48,
+"y": 52.0,
+"w": 47.0,
+"h": 13.0,
+"fill": "#E5C98C",
+"text": "Hipótese"
+},
+{
+"name": "0,62",
+"type": "text",
+"x": 151.48,
+"y": 50.5,
+"w": 29.0,
+"h": 16.0,
+"fill": "#E5C98C",
+"text": "0,62"
+},
+{
+"name": "Quando exportar o relató",
+"type": "text",
+"x": 11.0,
+"y": 74.0,
+"w": 458.0,
+"h": 22.0,
+"fill": "#E2E2E6",
+"text": "Quando exportar o relatório da Orla, usar PDF"
+},
+{
+"name": "porque a Marina não abre",
+"type": "text",
+"x": 11.0,
+"y": 102.0,
+"w": 458.0,
+"h": 15.0,
+"fill": "#8E8F99",
+"text": "porque a Marina não abre DOCX · proposta em 21/11"
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 11.0,
+"y": 131.0,
+"w": 458.0,
+"h": 150.0
+},
+{
+"name": "título · De onde veio",
+"type": "frame",
+"x": 11.0,
+"y": 131.0,
+"w": 458.0,
+"h": 12.0
+},
+{
+"name": "DE ONDE VEIO",
+"type": "text",
+"x": 11.0,
+"y": 131.0,
+"w": 71.0,
+"h": 12.0,
+"fill": "#8E8F99",
+"text": "DE ONDE VEIO"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 88.0,
+"y": 136.5,
+"w": 381.0,
+"h": 1.0
+},
+{
+"name": "evidência · Episódio 14/11 · exporta",
+"type": "frame",
+"x": 11.0,
+"y": 151.0,
+"w": 458.0,
+"h": 109.0,
+"fill": "#1C1D23"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 22.0,
+"y": 162.0,
+"w": 436.0,
+"h": 29.0
+},
+{
+"name": "fonte",
+"type": "frame",
+"x": 22.0,
+"y": 162.0,
+"w": 24.0,
+"h": 24.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/clock",
+"type": "vector",
+"x": 29.12,
+"y": 169.12,
+"w": 9.76,
+"h": 9.76
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 54.0,
+"y": 162.0,
+"w": 340.0,
+"h": 29.0
+},
+{
+"name": "Episódio 14/11 · exporta",
+"type": "text",
+"x": 54.0,
+"y": 162.0,
+"w": 340.0,
+"h": 15.0,
+"fill": "#E2E2E6",
+"text": "Episódio 14/11 · exportar relatório"
+},
+{
+"name": "trace 9c02…e7a",
+"type": "text",
+"x": 54.0,
+"y": 178.0,
+"w": 340.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "trace 9c02…e7a"
+},
+{
+"name": "procedência · Sistema",
+"type": "instance",
+"x": 402.0,
+"y": 162.0,
+"w": 56.0,
+"h": 19.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 409.0,
+"y": 165.0,
+"w": 42.0,
+"h": 13.0,
+"fill": "#7CC3DF",
+"text": "Sistema"
+},
+{
+"name": "trecho",
+"type": "frame",
+"x": 22.0,
+"y": 199.0,
+"w": 436.0,
+"h": 27.0,
+"fill": "#18191E"
+},
+{
+"name": "“O agente exportou em DO",
+"type": "text",
+"x": 32.0,
+"y": 205.0,
+"w": 418.0,
+"h": 15.0,
+"fill": "#B9BAC4",
+"text": "“O agente exportou em DOCX; você desfez e pediu “manda em PDF”.”"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 22.0,
+"y": 234.0,
+"w": 436.0,
+"h": 15.0
+},
+{
+"name": "ícone/clock",
+"type": "vector",
+"x": 22.0,
+"y": 237.38,
+"w": 8.24,
+"h": 8.24
+},
+{
+"name": "14/11/2026 17:20 · regis",
+"type": "text",
+"x": 35.24,
+"y": 235.0,
+"w": 136.0,
+"h": 13.0,
+"fill": "#8E8F99",
+"text": "14/11/2026 17:20 · registro"
+},
+{
+"name": "espaço",
+"type": "frame",
+"x": 176.24,
+"y": 241.0,
+"w": 216.76,
+"h": 1.0
+},
+{
+"name": "peso 0,45",
+"type": "text",
+"x": 398.0,
+"y": 234.0,
+"w": 60.0,
+"h": 15.0,
+"fill": "#B9BAC4",
+"text": "peso 0,45"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 11.0,
+"y": 268.0,
+"w": 458.0,
+"h": 13.0
+},
+{
+"name": "+ 1 episódio e 1 preferê",
+"type": "text",
+"x": 11.0,
+"y": 268.0,
+"w": 206.0,
+"h": 13.0,
+"fill": "#A6A2E3",
+"text": "+ 1 episódio e 1 preferência confirmada"
+},
+{
+"name": "aviso · Se aprovar",
+"type": "frame",
+"x": 11.0,
+"y": 295.0,
+"w": 458.0,
+"h": 70.0,
+"fill": "#1C1D23"
+},
+{
+"name": "ícone",
+"type": "frame",
+"x": 24.0,
+"y": 314.0,
+"w": 32.0,
+"h": 32.0,
+"fill": "#22232B"
+},
+{
+"name": "ícone/info",
+"type": "vector",
+"x": 34.75,
+"y": 324.75,
+"w": 10.5,
+"h": 10.5
+},
+{
+"name": "coluna",
+"type": "frame",
+"x": 68.0,
+"y": 306.0,
+"w": 388.0,
+"h": 48.0
+},
+{
+"name": "Se aprovar",
+"type": "text",
+"x": 68.0,
+"y": 306.0,
+"w": 68.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Se aprovar"
+},
+{
+"name": "Entra na memória de long",
+"type": "text",
+"x": 68.0,
+"y": 324.0,
+"w": 388.0,
+"h": 30.0,
+"fill": "#B9BAC4",
+"text": "Entra na memória de longo prazo como confirmado por você e vai no bloco fixo dos agentes que leem Trabalho."
+},
+{
+"name": "ações",
+"type": "frame",
+"x": 11.0,
+"y": 769.0,
+"w": 458.0,
+"h": 80.0
+},
+{
+"name": "botão · Aprovar na memória",
+"type": "instance",
+"x": 11.0,
+"y": 769.0,
+"w": 458.0,
+"h": 36.0,
+"fill": "#A5A1E2"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 27.0,
+"y": 779.0,
+"w": 128.0,
+"h": 16.0,
+"fill": "#1C1D24",
+"text": "Aprovar na memória"
+},
+{
+"name": "linha",
+"type": "frame",
+"x": 11.0,
+"y": 813.0,
+"w": 458.0,
+"h": 36.0
+},
+{
+"name": "botão · Editar",
+"type": "instance",
+"x": 11.0,
+"y": 813.0,
+"w": 181.0,
+"h": 36.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 27.0,
+"y": 823.0,
+"w": 37.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Editar"
+},
+{
+"name": "botão · Manter hipótese",
+"type": "instance",
+"x": 200.0,
+"y": 813.0,
+"w": 181.0,
+"h": 36.0,
+"fill": "#22232B"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 216.0,
+"y": 823.0,
+"w": 103.0,
+"h": 16.0,
+"fill": "#E2E2E6",
+"text": "Manter hipótese"
+},
+{
+"name": "botão · Rejeitar",
+"type": "instance",
+"x": 389.0,
+"y": 813.0,
+"w": 80.0,
+"h": 36.0,
+"fill": "#EFA2A6"
+},
+{
+"name": "Rótulo",
+"type": "text",
+"x": 405.0,
+"y": 823.0,
+"w": 48.0,
+"h": 16.0,
+"fill": "#2A1416",
+"text": "Rejeitar"
+}
+]
+}

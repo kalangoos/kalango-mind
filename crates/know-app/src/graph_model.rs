@@ -623,6 +623,15 @@ impl Rect {
     pub fn intersects(&self, o: &Rect) -> bool {
         self.x < o.x + o.w && o.x < self.x + self.w && self.y < o.y + o.h && o.y < self.y + self.h
     }
+    /// The rectangle grown by `d` on every side.
+    pub fn grown(&self, d: f64) -> Rect {
+        Rect {
+            x: self.x - d,
+            y: self.y - d,
+            w: self.w + 2.0 * d,
+            h: self.h + 2.0 * d,
+        }
+    }
     pub fn union(&self, o: &Rect) -> Rect {
         let x0 = self.x.min(o.x);
         let y0 = self.y.min(o.y);
@@ -812,16 +821,34 @@ pub fn curve_at(c: &(P, P, P), t: f64) -> P {
     )
 }
 
+/// The longest trace that ties a step's word set beside its edge to it (local units; TELAS §11: on its edge or up
+/// to 40 px from it).
+pub const MAX_TRACE: f64 = 40.0;
+
 /// Where a label that must show (a step of the "Why" path) sits: on its edge, halfway when that is clear, else
 /// farther along it, else right beside it (across the edge, either side, its box just clear of the line). `covers`
 /// says how much a label's rectangle would cover (0: nothing); with no clear place, the one that covers least,
-/// on the edge first. `far` also tries one more label's depth away. Also the point of the edge the label belongs
-/// to (itself when on the edge) and what it covers there.
+/// on the edge first. `far` (a step's word, tied to its edge by a trace when beside it) also tries one more label's
+/// depth away, never more than [`MAX_TRACE`] from the line, and two more points along it, and would rather its
+/// trace's dot on the line were clear too. Also the point of the edge the label belongs to (itself when on the
+/// edge) and what it covers there.
 pub fn label_place(
     c: &(P, P, P),
     size: P,
     far: bool,
     covers: impl Fn(&Rect) -> u32,
+) -> (P, P, u32) {
+    label_place_apart(c, size, far, &covers, &covers)
+}
+
+/// [`label_place`], with what the trace's dot would cover said apart (`dot_covers`): a dot must keep clear of more
+/// than the label does (the picked node's ring, drawn round it).
+pub fn label_place_apart(
+    c: &(P, P, P),
+    size: P,
+    far: bool,
+    covers: impl Fn(&Rect) -> u32,
+    dot_covers: impl Fn(&Rect) -> u32,
 ) -> (P, P, u32) {
     let (a, b) = (c.0, c.2);
     let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt().max(1e-6);
@@ -835,25 +862,84 @@ pub fn label_place(
     } else {
         &[1.0, -1.0]
     };
+    let ts: &[f64] = if far {
+        &[0.5, 0.38, 0.62, 0.26, 0.74]
+    } else {
+        &[0.5, 0.38, 0.62]
+    };
     let across = depths.iter().flat_map(|&k: &f64| {
-        [0.5, 0.38, 0.62].map(|t| {
+        ts.iter().map(move |&t| {
             let p = curve_at(c, t);
             let d = reach * k + (k.abs() - 1.0) * 4.0 * k.signum();
             (p, (p.0 + nx * d, p.1 + ny * d))
         })
     });
-    let mut best: Option<(u32, P, P)> = None;
+    // the best so far: what its label covers, then what its trace's dot covers
+    let mut best: Option<((u32, u32), P, P)> = None;
+    let trace = |on: P, r: &Rect| {
+        let end = (on.0.clamp(r.x, r.x + r.w), on.1.clamp(r.y, r.y + r.h));
+        (end.0 - on.0).hypot(end.1 - on.1)
+    };
+    let dot_at = |on: P| dot_covers(&Rect::around(on, (7.0, 7.0)));
     for (on, at) in along.into_iter().map(|p| (p, p)).chain(across) {
-        let cost = covers(&Rect::around(at, size));
-        if cost == 0 {
+        let r = Rect::around(at, size);
+        let beside = far && on != at;
+        if beside && trace(on, &r) > MAX_TRACE {
+            continue;
+        }
+        let cost = covers(&r);
+        // the design's dot is 7 px: under a node or a word it does not show where the word belongs. Covered there,
+        // it slides along the edge to the middle of a clear stretch the trace still reaches
+        let (on, dot) = if beside {
+            match dot_at(on) {
+                0 => (on, 0),
+                n => clear_dot(c, on, |p| {
+                    dot_at(p) == 0 && (4.0..=MAX_TRACE).contains(&trace(p, &r))
+                })
+                .map_or((on, n), |p| (p, 0)),
+            }
+        } else {
+            (on, 0)
+        };
+        if cost == 0 && dot == 0 {
             return (at, on, 0);
         }
-        if best.is_none_or(|(c, _, _)| cost < c) {
-            best = Some((cost, at, on));
+        if best.is_none_or(|(c, _, _)| (cost, dot) < c) {
+            best = Some(((cost, dot), at, on));
         }
     }
     let mid = curve_mid(c);
-    best.map_or((mid, mid, 0), |(cost, at, on)| (at, on, cost))
+    best.map_or((mid, mid, 0), |((cost, _), at, on)| (at, on, cost))
+}
+
+/// A point of curve `c` for a step's trace dot when the one at `on` is covered: among the points along it (every 1 %
+/// of the way) where `fits` (the dot clear, the trace within reach of its word), the one deepest into its clear
+/// stretch (the middle of the line between two nodes), the nearest to `on` of those; `None` when no point fits.
+fn clear_dot(c: &(P, P, P), on: P, fits: impl Fn(P) -> bool) -> Option<P> {
+    let pts: Vec<P> = (2..=98)
+        .map(|i| curve_at(c, f64::from(i) / 100.0))
+        .collect();
+    let ok: Vec<bool> = pts.iter().map(|p| fits(*p)).collect();
+    let mut best: Option<(usize, f64, P)> = None;
+    let mut i = 0;
+    while i < ok.len() {
+        if !ok[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < ok.len() && ok[i] {
+            i += 1;
+        }
+        for (j, p) in pts.iter().enumerate().take(i).skip(start) {
+            let depth = (j - start).min(i - 1 - j);
+            let near = (p.0 - on.0).hypot(p.1 - on.1);
+            if best.is_none_or(|(d, n, _)| depth > d || (depth == d && near < n)) {
+                best = Some((depth, near, *p));
+            }
+        }
+    }
+    best.map(|(_, _, p)| p)
 }
 
 /// The share of `r` (0 to 1) under `covers` (each counted alone: the covers do not overlap each other).
@@ -1844,6 +1930,53 @@ mod tests {
         let near = label_place(&c, size, false, |r| u32::from(r.intersects(&band)));
         let far = label_place(&c, size, true, |r| u32::from(r.intersects(&band)));
         assert!(near.2 > 0 && far.2 == 0, "{near:?} {far:?}");
+        // a step's word beside its edge: never farther than its trace's longest, and where its dot shows
+        let tall = (40.0, 90.0);
+        let wide_band = Rect::around(mid, (400.0, 120.0));
+        let (p, on, _) = label_place(&c, tall, true, |r| u32::from(r.intersects(&wide_band)));
+        let r = Rect::around(p, tall);
+        let end = (on.0.clamp(r.x, r.x + r.w), on.1.clamp(r.y, r.y + r.h));
+        assert!(
+            (end.0 - on.0).hypot(end.1 - on.1) <= MAX_TRACE,
+            "{p:?} {on:?}"
+        );
+        // a node lying on the middle of the line: the word beside it, its dot where the line shows
+        let over_mid = Rect::around(mid, (80.0, 6.0));
+        let (p, on, cost) = label_place(&c, size, true, |r| u32::from(r.intersects(&over_mid)));
+        assert_eq!(cost, 0, "{p:?}");
+        assert!(
+            p != on && !Rect::around(on, (7.0, 7.0)).intersects(&over_mid),
+            "{p:?} {on:?}"
+        );
+    }
+
+    #[test]
+    fn a_step_dot_slides_off_the_nodes_into_the_middle_of_the_line_between_them() {
+        // two nodes 35 px apart on a line (the picked one with its ring up to x 45, the other from x 80), as when a
+        // node is dragged up to the picked one on a narrow window: the only clear place for the word (20 × 12) is
+        // beside the picked node, where its dot would sit on the node
+        let c = ((0.0, 0.0), (50.0, 0.0), (100.0, 0.0));
+        let band = Rect::around((50.0, 0.0), (300.0, 2.0));
+        let crowd = Rect {
+            x: 37.0,
+            y: -100.0,
+            w: 200.0,
+            h: 200.0,
+        };
+        let covers = |r: &Rect| u32::from(r.intersects(&band) || r.intersects(&crowd));
+        let nodes = |r: &Rect| u32::from(r.x < 45.0 || r.x + r.w > 80.0);
+        let (at, on, cost) = label_place_apart(&c, (20.0, 12.0), true, covers, nodes);
+        assert_eq!(cost, 0);
+        assert!((at.0 - 26.0).abs() < 1e-9, "{at:?}");
+        // the dot left the node for the line between the two, near its middle, still within the trace's reach
+        assert_eq!(nodes(&Rect::around(on, (7.0, 7.0))), 0, "{on:?}");
+        assert!((55.0..=70.0).contains(&on.0) && on.1.abs() < 1e-9, "{on:?}");
+        let r = Rect::around(at, (20.0, 12.0));
+        let end = (on.0.clamp(r.x, r.x + r.w), on.1.clamp(r.y, r.y + r.h));
+        assert!((end.0 - on.0).hypot(end.1 - on.1) <= MAX_TRACE);
+        // with nothing clear on the line, the dot stays where its word put it
+        let (_, on, _) = label_place_apart(&c, (20.0, 12.0), true, covers, |_| 1);
+        assert!((on.0 - 26.0).abs() < 1e-9, "{on:?}");
     }
 
     #[test]

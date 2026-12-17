@@ -1274,12 +1274,17 @@ quadro passava de 16,7 ms (intervalo p50 de 47 a 157 ms no renderizador padrão,
 que a GPU desenha sozinha (`DESEMPENHO.md`): p50 de 4,4 a 6,8 ms no layout e no arrasto e de 8,7 a 10,7 ms no zoom e no
 arrasto perto, com 0 a 8,9 % dos quadros acima de 16,7 ms. A vista densa (zoom 0,5, 23,6 mil nós de render por quadro)
 não cabe em 60 Hz: p50 de 12,9 a 15,9 ms, e de 6,7 a 37 % dos quadros acima de 16,7 ms. Nas medidas, o quadro dela
-cresce com os nós de render (cerca de 0,3 ms a cada mil, no banco), e a maior parte são traços das arestas tracejadas;
-desenhá-los como linha contínua nesse zoom mudaria o desenho das hipóteses, e isso não foi feito. Com 500 nós, de 0 a
-0,5 % dos quadros passam de 16,7 ms. O vulkan, que não é o padrão do GTK 4.14, passa de 16,7 ms em 38 a 83 % dos quadros
-do zoom com 2 mil nós. Com vsync, num monitor de 50 Hz, o app ficou em cerca de 33 ms por quadro nesta área de trabalho
-até com um grafo de 12 nós: nem 50 qps foram alcançados, por um limite fora do grafo que não foi investigado. Não
-verificados: o monitor de 60 Hz, a escala fracionária, o Wayland e máquinas sem GPU dedicada.
+cresce com os nós de render (cerca de 0,3 ms a cada mil, no banco), e a maior parte são traços das arestas tracejadas.
+Com a regra aprovada pela pessoa em 11/12 (abaixo do zoom de 60 %, as arestas tracejadas viram linha contínua), medida
+na mesma tela em 16/12 (2 rodadas alternadas com o main, sem vsync), a vista densa foi de 12,5–14,0 ms de p50 e 4,8 a
+7,7 % dos quadros acima de 16,7 ms para 8,5–9,4 ms de p50, p99 de 13,1 a 15,1 ms e nenhum quadro acima de 16,7 ms. Com
+500 nós, de 0 a 0,5 % dos quadros passam de 16,7 ms. O vulkan, que não é o padrão do GTK 4.14, passa de 16,7 ms em 38 a
+83 % dos quadros do zoom com 2 mil nós. Com vsync, o app fica em 30 a 40 ms por quadro nesta área de trabalho (GNOME 46
+em X11) até com 12 nós, e uma janela GTK 4 vazia também: o mutter avisa que o quadro foi desenhado duas atualizações
+depois, e o GTK no X11 espera esse aviso (`DESEMPENHO.md`, "Por que 33 a 40 ms com vsync"). Não verificados: um
+app num compositor a 60 Hz (foi medido com o relógio do mutter em 50 Hz, que valia até no monitor de 60 Hz; a janela
+vazia, refeita com o relógio em 60 Hz, ficou em 33,3 ms), a escala fracionária, o Wayland (a sessão do KalangoOS) e
+máquinas sem GPU dedicada.
 
 ### P7 — Comunidades e perguntas globais
 Leiden (implementação própria, a partir do artigo de Traag et al., 2019) por conjunto de escopos, resumos de
@@ -1317,12 +1322,12 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
   provado (6.8, P5b).
 - **Ociosidade e PSI**: como saber "sem entrada da pessoa há 60 s" no niri (dica de ociosidade do logind? protocolo
   `ext-idle-notify`?) e se os limiares da PSI servem.
-- **GSK** para um grafo de 2 mil nós a 60 qps em GTK 4.14: medido sem vsync em 11/12, com o desenho sem caminhos. No ngl
-  (o padrão), o layout, o arrasto, o zoom e o arrasto perto ficam abaixo de 16,7 ms em 91 % dos quadros ou mais. A vista
-  densa (zoom 0,5) ainda não: o quadro dela cresce com os nós de render, e a maior parte são traços das arestas
-  tracejadas. O vulkan não chega lá no zoom. Com vsync, num monitor de 50 Hz, o app ficou em cerca de 33 ms por quadro
-  até com 12 nós. Faltam a vista densa, 60 qps com vsync, o monitor de 60 Hz, a escala fracionária, o Wayland e máquinas
-  sem GPU dedicada (`DESEMPENHO.md`).
+- **GSK** para um grafo de 2 mil nós a 60 qps em GTK 4.14: medido sem vsync em 11/12 e 16/12, com o desenho sem caminhos
+  e, desde 16/12, as arestas tracejadas contínuas abaixo do zoom de 60 %. No ngl (o padrão), cada trecho fica abaixo
+  de 16,7 ms em 97,9 % dos quadros ou mais, e a vista densa (zoom 0,5) em todos. O vulkan não chega lá no zoom. Com
+  vsync, nesta área de trabalho (GNOME 46 em X11), qualquer janela GTK 4 fica em 30 a 40 ms por quadro, até vazia: é o
+  aviso de quadro desenhado do mutter, que chega duas atualizações depois. Faltam 60 qps com vsync num compositor a
+  60 Hz, a escala fracionária, o Wayland (o niri do KalangoOS) e máquinas sem GPU dedicada (`DESEMPENHO.md`).
 - **SQLCipher** ou cifra própria do banco: custo não medido (6.7).
 - **Procedimentos** (6.8): se o LFM3 1.7B segue os passos de um procedimento no bloco da tarefa melhor do que sem ele,
   se para antes de um passo cuja ferramenta não foi oferecida e se a escolha pelo "quando usar" acerta: não medido. O

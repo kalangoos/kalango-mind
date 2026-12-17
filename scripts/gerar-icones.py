@@ -1,9 +1,14 @@
-#!/usr/bin/env python3 -I
+#!/usr/bin/env -S python3 -I
 """Gera crates/know-app/src/icon_data.rs a partir das redes vetoriais da pagina "39 · Kalango Mind" do FigCraft.
 
 Cada icone vira segmentos cubicos [x0,y0,c1x,c1y,c2x,c2y,x1,y1] no espaco do proprio vetor (traco 1,5, pontas e juntas
 redondas). Dado gerado: mude no design e gere de novo, nunca a mao.
-Uso: scripts/gerar-icones.py <arquivo.figcraft> > crates/know-app/src/icon_data.rs
+Le o formato do FigCraft 0.20 (a rede de um vetor fica em "vectors", apontada por "vectorRef") e o antigo (a rede
+dentro do no). Um nome pode valer para mais de um tamanho: a entrada com tamanho pega so o vetor daquele tamanho.
+Os icones copiados da pagina do Train (do marcador "below: from the Train's page" ate o fim) sao mantidos como estao
+no icon_data.rs atual.
+Uso: scripts/gerar-icones.py <arquivo.figcraft | convertido.json> > crates/know-app/src/icon_data.rs.novo
+     (e depois mv do .novo sobre o icon_data.rs: o script le o arquivo atual para manter os icones copiados)
 """
 import json, os, subprocess, sys, tempfile, shutil, unicodedata
 
@@ -18,19 +23,40 @@ d = json.load(open(js))
 N = d["nodes"]
 page = [N[str(p)] for p in d["pages"] if "Kalango Mind" in N[str(p)]["name"]][0]
 
-# nome no design -> nome no codigo (ingles)
-WANT = {
-    "icon/share": "graph", "icon/check": "check", "icon/clock": "clock", "icon/folder": "folder", "icon/eye": "eye",
-    "icon/shield": "shield", "icon/alert": "alert", "icon/trash": "trash", "icon/gear": "gear", "icon/spark": "spark",
-    "ícone/list": "list", "icon/min": "min", "icon/max": "max", "icon/close": "close", "ícone/graph": "graph-big",
-    "ícone/alert": "alert-big", "ícone/bolt": "bolt", "icon/search": "search", "icon/chevron-down": "down",
-}
+# nome no design (e o tamanho, quando o mesmo nome tem mais de um desenho) -> nome no codigo (ingles)
+WANT = [
+    ("icon/share", None, "graph"), ("icon/check", None, "check"), ("icon/clock", None, "clock"),
+    ("icon/folder", None, "folder"), ("icon/eye", None, "eye"), ("icon/shield", None, "shield"),
+    ("icon/alert", None, "alert"), ("icon/trash", None, "trash"), ("icon/gear", None, "gear"),
+    ("icon/spark", None, "spark"), ("ícone/list", (8.66, 6.5), "list"), ("ícone/list", (12.0, 8.0), "list-wide"),
+    ("icon/min", None, "min"), ("icon/max", None, "max"), ("icon/close", None, "close"),
+    ("ícone/graph", (18.66, 17.5), "graph-big"), ("ícone/graph", (9.34, 8.75), "graph-small"),
+    ("ícone/right", (3.5, 7.0), "step-arrow"), ("ícone/alert", None, "alert-big"), ("ícone/bolt", None, "bolt"),
+    ("icon/search", None, "search"), ("icon/chevron-down", None, "down"),
+]
+VECTORS = d.get("vectors") or []
+def network(n):
+    if n.get("network"):
+        return n["network"]
+    ref = n.get("vectorRef")
+    return VECTORS[ref] if isinstance(ref, int) and 0 <= ref < len(VECTORS) else None
 found = {}
+seen = set()
 def walk(i):
+    # a mirror (0.20) shows its source's layers: the icons of the page's instances live under the sources
+    if i in seen or str(i) not in N:
+        return
+    seen.add(i)
     n = N[str(i)]
-    if n["type"] == "vector" and n["name"] in WANT and WANT[n["name"]] not in found and n.get("network"):
-        found[WANT[n["name"]]] = n
-    for c in n.get("children", []):
+    if n.get("source") is not None:
+        walk(n["source"])
+    if n.get("type") == "vector" and network(n):
+        size = (round(n["width"], 2), round(n["height"], 2))
+        for name, want_size, code in WANT:
+            if n["name"] == name and (want_size is None or want_size == size) and code not in found:
+                found[code] = n
+                break
+    for c in n.get("children") or []:
         walk(c)
 for c in page["children"]:
     walk(c)
@@ -57,7 +83,7 @@ def filled(n):
 r = lambda v: ("%.3f" % v).rstrip("0").rstrip(".") if abs(v) > 1e-9 else "0.0"
 f = lambda v: r(v) if "." in r(v) else r(v) + ".0"
 for name in sorted(found):
-    n = found[name]; nw = n["network"]; V = nw["vertices"]
+    n = found[name]; nw = network(n); V = nw["vertices"]
     w = (n.get("stroke") or {}).get("weight", 1.5)
     print(f'    IconData {{ name: "{name}", width: {f(n["width"])}, height: {f(n["height"])}, stroke: {f(w)}, fill: {"true" if filled(n) else "false"}, segments: &[')
     for s in nw["segments"]:
@@ -65,7 +91,14 @@ for name in sorted(found):
         row = [a["x"], a["y"], a["x"] + s["ta"][0], a["y"] + s["ta"][1], b["x"] + s["tb"][0], b["y"] + s["tb"][1], b["x"], b["y"]]
         print("        [" + ", ".join(f(v) for v in row) + "],")
     print("    ] },")
+# the icons copied from the Train's page are kept as they are in the current file
+here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates", "know-app", "src", "icon_data.rs")
+mark = "    // below: from the Train's page"
+old = open(here, encoding="utf-8").read() if os.path.exists(here) else ""
+if mark in old:
+    tail = old[old.index(mark):]
+    print(tail[: tail.rindex("];")].rstrip("\n"))
 print("];")
-missing = set(WANT.values()) - set(found)
+missing = {code for _, _, code in WANT} - set(found)
 if missing:
     print("// faltam no design:", sorted(missing), file=sys.stderr)

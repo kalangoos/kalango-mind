@@ -130,6 +130,12 @@ fn geometry(win: &gtk::ApplicationWindow) -> String {
                             "w": r.w, "h": r.h, "longe": gap})
                     });
                 }
+                // where a word set beside its edge is tied to it (the dot)
+                for (n, (x, y)) in c.step_dots() {
+                    out.entry(n).or_insert_with(|| {
+                        serde_json::json!({"x": f64::from(o.x()) + x, "y": f64::from(o.y()) + y, "w": 0.0, "h": 0.0})
+                    });
+                }
             }
         }
         if !name.is_empty() && w.is_mapped() && !name.starts_with("Gtk") {

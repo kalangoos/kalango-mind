@@ -333,7 +333,42 @@ quantidade de nós, e trocar o tipo deles não o mudou. Na tela, o quadro inteir
 grafo (no layout, 1,8 vez). O resto (o `snapshot` da janela, o renderizador e a troca de buffers) não foi medido por
 partes. Desenhar os traços desse zoom como linha contínua mais fraca (a regra que já vale abaixo de 3 pixels) tiraria a
 maior parte desses nós, mas mudaria o desenho das hipóteses nesse zoom. O ganho não foi medido: o caso sem estados tira
-também os anéis tracejados e os números das hipóteses. Isso não foi feito.
+também os anéis tracejados e os números das hipóteses. Isso foi feito em 11/12/2026 (abaixo), como linha contínua com a
+cor, o alfa e a largura da aresta, sem enfraquecer.
+
+**Nível de detalhe das arestas tracejadas (regra aprovada pela pessoa em 11/12/2026).** Abaixo do zoom de 60 %
+(`DASHES_FROM` em `graph.rs`, o mesmo limite das palavras das arestas), as hipóteses e os registros são desenhados
+como linha contínua, com a mesma cor, o mesmo alfa e a mesma largura; do 60 % para cima, os traços voltam. Os anéis
+tracejados dos nós não mudam. Medido no Xvfb (`:121`, 1 794 × 964, a janela de 1 640 × 930), com o renderizador
+GL (`GskGLRenderer`) do Mesa sem GPU (`libEGL warning: DRI3 error`: o Xvfb não tem DRI3), 2 000 nós, 2 825 arestas,
+30 % e 15 % de estados (`KALANGO_MIND_GRAFO_NOS=2000`, `ESTADOS=30,15`, `SALTOS=3`, `LIMITE=500`). "Antes" é o
+binário release do main 605e4c3; "depois", o deste ramo; 3 rodadas alternadas de cada, carga de 3,9 a 11,2. Vista
+densa (zoom 0,5), p50; cada célula vai da menor à maior rodada. Os brutos (`lod-{antes,depois}-{banco,exercicio}-N.json`,
+`lod-*-banco500-N.json` e o `medir-lod.sh` que os gerou) estão em `~/.cache/noite-grafo-gpu/medidas/lod-xvfb/`:
+
+| vista densa, 2 000 nós | antes | depois |
+|---|---|---|
+| nós de render | 29,9 mil | 13,2 mil (−56 %) |
+| gradientes | 22,7 mil | 6,0 mil (−74 %) |
+| arestas no `snapshot` (µs) | 4 059–4 542 | 1 361–1 469 |
+| `snapshot` do grafo (ms), banco | 5,27–5,88 | 2,51–2,70 |
+| quadro inteiro (ms), banco | 46,0–52,3 | 41,4–45,8 |
+| intervalo do relógio (ms), exercício na tela, sem vsync | 47,2–52,1 | 42,8–45,2 |
+| quadros acima de 16,7 ms, exercício | 100 % | 100 % |
+
+O `snapshot` do grafo caiu à metade e os nós de render a menos da metade: os gradientes que sobram (6,0 mil) são os
+do caso sem estados da tabela acima (5,4 mil). Os outros trechos não mudaram além do ruído (2 000 nós, quadro p50
+antes / depois: arrasto 47,0–60,7 / 49,3–65,9; arrasto perto 34,5–40,0 / 34,3–39,8; zoom 40,7–46,1 / 39,3–44,0, com
+16,9 mil e 14,0 mil nós de render; o arrasto tem os mesmos 17,6 mil nos dois). Com 500 nós (2 rodadas alternadas, carga
+5,5 a 7,2), o quadro p50 da vista densa foi de 18,0–18,2 para 16,8–17,3 ms e o `snapshot`, de 1,25–1,29 para 0,78–0,79
+ms; arrasto, arrasto perto e zoom ficaram em 16,0 a 19,1 ms nos dois.
+
+**60 Hz na vista densa não estava verificado** (medido na tela em 16/12: abaixo, "Na tela, 16/12"). No Xvfb, o quadro
+inteiro passa de 40 ms antes e depois: quem desenha é o Mesa na CPU (o renderizador Vulkan no mesmo Xvfb, com o binário
+de depois, deu 71 ms de quadro p50, com o mesmo `snapshot` de 2,55 ms). As medidas com GPU acima foram feitas na tela, e
+a regra deste trabalho foi rodar o app só no Xvfb. Pelas tabelas acima (o quadro na GPU acompanha os nós de render,
+cerca de 0,3 ms a cada mil), a vista densa com 13,2 mil nós deve ficar perto do caso sem estados (quadro de 8,0 a 8,5 ms
+no banco; na tela, 0 e 6,7 % dos quadros acima de 16,7 ms), mas isso é uma estimativa, não uma medida.
 
 **Os outros renderizadores, 2 000 nós** (o GTK só usa o gl ou o vulkan se `GSK_RENDERER` mandar):
 
@@ -506,8 +541,9 @@ anterior deste ramo e carga de 4,2 a 14), o relógio também informou 20 ms no m
 ficou em cerca de 40 ms. No de 50 Hz, numa rodada de 500 nós do desenho novo, o p50 ficou em 20 a 21 ms nos trechos do
 exercício, mas o p95 ficou em 40 a 42 ms, e de 29 a 35 % dos intervalos do relógio de quadros (e não do de parede, o das
 tabelas) passaram de 25 ms; na rodada seguinte, o p50 ficou em 38 a 40 ms. **Assim, 60 quadros por segundo com vsync não
-foram alcançados nesta área de trabalho.** O limite está fora do grafo, porque o grafo de 12 nós também fica nele, e a
-causa não foi investigada. Em 79 % das amostras desta série, a GPU estava nos estados de economia (P5 e P8).
+foram alcançados nesta área de trabalho.** O limite está fora do grafo, porque o grafo de 12 nós também fica nele; a
+causa foi medida em 16/12 (abaixo, "Por que 33 a 40 ms com vsync"). Em 79 % das amostras desta série, a GPU estava nos
+estados de economia (P5 e P8).
 
 **Depois de juntar com o main.** O binário final (árvore `crates/` 16de904, de que este commit difere só em comentários,
 testes e na ponta redonda da linha curta que liga o número de um passo do "Por quê" à aresta, que voltou a ter a tinta
@@ -524,10 +560,77 @@ ms no arrasto, 9,3 no zoom, 9,0 no arrasto perto e 11,4 no denso. Os números fi
 confirmação; `x2-binario.log`) desenhou o banco com 2 000 nós (canvas de 900 × 825, ou 1 800 × 1 650 pixels). Nas fotos,
 os anéis, os ícones e os tracejados saem nítidos, nos pixels da superfície.
 
-**Não verificado:** o monitor de 60 Hz nesta série (todas as janelas abriram no de 50 Hz), a escala fracionária (o X11
-não tem; a conta da posição dos ícones e dos anéis é a mesma, com a escala da superfície), o Wayland, o GTK 4.16 ou mais
-novo (outros renderizadores) e máquinas sem GPU dedicada. **Não alcançado:** a vista densa com 2 000 nós em 60 Hz, o
-vulkan em 60 Hz e 60 quadros por segundo com vsync nesta área de trabalho.
+**Na tela, 16/12 (este ramo, com os tracejados contínuos abaixo de 60 %).** Mesma máquina (Ryzen 7 5700G, RTX 3090
+com o driver 580.196.07), a sessão da pessoa no `:0`: GNOME Shell 46.0 em X11 (mutter 46.2), GTK 4.14.5, renderizador
+padrão (ngl), o mesmo laboratório e o mesmo exercício de 12 s (`KALANGO_MIND_GRAFO_EXERCICIO`). "Antes" é o release do
+main (17b5e3a, com `crates/` igual ao 29bf322); "depois", o release deste ramo (537682c). Rodadas alternadas, uma
+janela por vez, fechada pelo PID: 2 rodadas de cada com 2 000 nós (30 % de hipóteses e 15 % de registros), 1 rodada
+com o grafo de 12 nós (1 salto), das 23:00 às 23:04, carga de 1,8 a 3,9. Todas as janelas abriram no monitor de
+3 440 × 1 440 (DP-4, a 50 Hz), com o canvas de 622 a 624 × 789 a 793 pixels, o mesmo tamanho das séries acima. Nas
+374 amostras do `nvidia-smi`, a GPU esteve em P5 (194), P2 (104), P3 (48) e P8 (28). Os números brutos ficam em
+`~/.cache/noite-grafo-gpu/medidas/gs-*` (e `gt-*`, as rodadas de diagnóstico; a janela de prova e os scripts, em
+`sonda-vsync/`).
+
+Sem vsync (`GDK_DEBUG=no-vsync`), 2 000 nós: intervalo pelo relógio de parede p50 / p95 / p99 (ms) e a parte dos
+quadros acima de 16,7 ms, da menor à maior rodada:
+
+| trecho | antes (main) | depois (este ramo) |
+|---|---|---|
+| layout | 3,6–3,8 / 14,6–15,4 / 18,2–18,3; 4,0–4,1 % | 3,5 / 9,7–10,7 / 17,7–18,3; 1,6–2,1 % |
+| arrasto | 5,1–5,3 / 8,1–8,3 / 9,5–9,8; 0 % | 5,0 / 7,9–8,1 / 9,4–9,7; 0 % |
+| zoom | 8,3–8,9 / 13,6–14,3 / 15,6–17,6; 0,6–1,2 % | 6,6–6,9 / 11,7–12,0 / 13,7–14,1; 0,2–0,5 % |
+| arrasto perto | 7,8–9,0 / 11,5–12,8 / 13,3–16,7; 0,3–0,9 % | 7,7–8,8 / 11,1–12,4 / 13,8–14,5; 0–0,3 % |
+| **denso (zoom 0,5)** | 12,5–14,0 / 16,6–17,4 / 19,2–20,3; 4,8–7,7 % | **8,5–9,4 / 11,7–13,3 / 13,1–15,1; 0 %** |
+
+Na vista densa, o `snapshot` do grafo foi de 4,15–4,61 para 2,18–2,33 ms (p50) e o quadro inteiro, de 12,4–13,8 para
+8,4–9,4 ms. **O quadro da vista densa com 2 000 nós cabe em 60 Hz nesta máquina** (nenhum quadro passou de 16,7 ms nas
+duas rodadas: o p99 foi de 13,1 a 15,1 ms e o mais lento, 16,4 ms). Com o grafo de 12 nós, o intervalo p50 ficou em 0,6
+a 3,0 ms antes e 0,6 a 2,7 ms depois.
+
+Com vsync (o jeito normal do app), intervalo p50 pelo relógio de parede e pelo relógio de quadros do GTK, e o quadro
+inteiro p50 (ms), dos quatro trechos do exercício:
+
+| grafo | antes: parede / GTK / quadro | depois: parede / GTK / quadro |
+|---|---|---|
+| 12 nós | 31,6–33,2 / 39,0–39,3 / 0,89–2,22 | 26,8–33,3 / 31,6–37,8 / 0,85–2,26 |
+| 2 000 nós | 28,1–32,9 / 22,9–37,3 / 5,25–11,81 | 28,4–31,9 / 36,4–39,1 / 5,65–8,20 |
+
+Com vsync, os dois ficam em cerca de 30 quadros por segundo, com 12 ou com 2 000 nós, e o quadro leva de 1 a 12 ms.
+Numa janela que abriu no monitor de 60 Hz (DP-2, 1 080 × 1 920; rodadas `gt-*`, só deste ramo, canvas de 622 × 791), o
+relógio do GTK também informou 20 ms de atualização: 12 nós com o intervalo p50 de 25,1 a 39,7 ms; 2 000 nós de 38,2 a
+39,2 ms com vsync e, sem vsync, a vista densa em 8,4 / 12,1 / 14,6 ms (p50 / p95 / p99), 0,6 % acima de 16,7 ms.
+
+**Por que 33 a 40 ms com vsync.** Não é o grafo nem o renderizador, e nada disso é nosso para corrigir:
+
+- Uma janela GTK 4 de dez linhas (Python, sem nada do app: um `DrawingArea` redesenhado a cada tique, 1 640 × 930;
+  `sonda-vsync/tick.py`) fica no mesmo lugar no `:0`. Com o relógio em 20 ms (DP-4 a 50 Hz), 3 s de cada com
+  `GDK_DEBUG=frames`: intervalo do relógio p50 de 36,6 ms no ngl e de 39,6 ms no cairo, 40,0 ms pelo relógio de parede
+  nos dois (`frames.log`, `frames-cairo.log`, 75 e 77 quadros). Refeita às 23h34 de 16/12, quando o DP-4 já estava em
+  60 Hz (o modo foi trocado depois das medidas do app, não por mim) e o relógio em 16,67 ms: 33,3 ms p50 no ngl (242
+  quadros em 8 s) e no cairo (247 quadros em 8 s), um quadro a cada duas atualizações também a 60 Hz
+  (`tick-0-ngl-8s.txt`, `tick-0-cairo-8s.txt`). A mesma janela num Xvfb sem gerenciador de janelas fica em 16,7 ms
+  (299 quadros em 5 s; `tick-xvfb-5s.txt`, e `frames-xvfb.log` com 179 quadros em 3 s).
+- `GDK_DEBUG=frames` nessa janela, no `:0` com o relógio em 20 ms, 3 s de cada, sem o quadro 0 (o da abertura): no
+  ngl, o quadro termina de 5,6 a 8,4 ms depois de começar (p50 6,6), o GTK prevê a apresentação em 20 ms, e o aviso de
+  quadro desenhado do mutter (`_NET_WM_FRAME_DRAWN`) chega de 29,0 a 41,0 ms depois do começo (p5 38,7, p50 39,9; 72
+  de 73 quadros, 98,6 %, acima de 30 ms), duas atualizações de 20 ms; no cairo, o aviso chega com p50 de 39,9 ms, 72
+  de 76 quadros (95 %) acima de 30 ms. Com o relógio em 16,67 ms (`frames-0-ngl-16dez-2.log`), o aviso chega de 13,6
+  a 33,4 ms (p50 33,2; 87 de 90 acima de 30 ms), de novo duas atualizações. O GTK no X11 só começa o quadro seguinte
+  quando esse aviso chega; daí um quadro a cada duas atualizações (às vezes um a cada uma: por isso os p50 de 20 a 33
+  ms em alguns trechos). Os brutos estão em `~/.cache/noite-grafo-gpu/medidas/sonda-vsync/`.
+- No app, com 12 nós, nenhuma troca acerta a cadência: `GDK_DEBUG=gl-glx` (GLX em vez de EGL), `__GL_SYNC_TO_VBLANK=0`
+  (o driver não espera o vblank na troca de buffers) e `GSK_RENDERER=cairo` (sem GL) dão intervalos p50 de 20 a 40 ms
+  conforme o trecho, como o padrão.
+- O mutter do X11 tem um relógio só para todos os monitores: o GTK recebeu 20 ms (50 Hz) também na janela do monitor de
+  60 Hz. O DP-4 tem os modos de 60, 120, 144 e 165 Hz, mas está em 50 Hz; não troquei o modo da tela da pessoa.
+
+O KalangoOS roda o niri (Wayland), em que o GTK não usa esse aviso do X11; o grafo lá não foi medido.
+
+**Não verificado:** o Wayland (a sessão do KalangoOS), o app num monitor a 60 Hz ou mais com o relógio do compositor
+nessa taxa (o app foi medido com o relógio do mutter em 50 Hz; só a janela vazia foi medida a 60 Hz), a escala fracionária (o X11 não tem; a conta da
+posição dos ícones e dos anéis é a mesma, com a escala da superfície), o GTK 4.16 ou mais novo (outros renderizadores)
+e máquinas sem GPU dedicada. **Não alcançado:** 60 quadros por segundo na tela com vsync nesta área de trabalho
+(GNOME 46 em X11), com qualquer número de nós, até numa janela GTK 4 vazia; o vulkan em 60 Hz.
 
 ## Esquecer
 

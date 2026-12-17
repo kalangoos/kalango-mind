@@ -338,8 +338,10 @@ quadro (sem papel de parede, barra nem dock) a 1x, em PNG, mais um JSON de geome
 preenchimento dos nós nomeados: barra lateral, cabeçalho, cartões, botões, chips, ícones). Vão para
 `testes/design/<tela>-<variante>.{png,json}`, com o SHA-256 do `.figcraft` de origem no manifesto. Se o export em 1x do
 nó da janela não for possível, o fallback é exportar o quadro todo e recortar pelo retângulo do nó, e isso fica
-registrado no manifesto. Feito: 54 ouros (escuros e claros, largos e de 480 px) em `testes/design/`, a 1x, com o
-SHA-256 do `.figcraft` em `testes/design/manifesto.json`.
+registrado no manifesto. Feito: 88 ouros (escuros e claros; largos, de 1 024 e de 480 px) em `testes/design/`, a 1x,
+com o SHA-256 do `.figcraft` em `testes/design/manifesto.json`. Quem os gera é `scripts/exportar-ouros.py
+<arquivo.figcraft> [filtro] [--paralelo N]`, com o `figcraft-cli` 0.20 ou mais novo (o formato salvo pelo 0.20 tem nós
+espelho, cujas propriedades vêm da fonte com as trocas por cima, e guarda o tipo e o texto em `kind`); só lê o arquivo.
 
 ### 8.3 Captura e comparação
 
@@ -409,8 +411,9 @@ Orçamentos a medir e escrever em `docs/DESEMPENHO.md` (antes e depois, números
   `gtk::Snapshot` (nós de renderização GSK, GPU quando o renderizador for GL/Vulkan, cairo como queda); texto do nó em
   `pango::Layout` em cache; só desenha o que está na área visível; layout de forças incremental (Barnes-Hut a partir de
   ~500 nós) numa thread, posições devolvidas por canal, com orçamento de 4 ms por quadro. Meta da P6 do plano: **2 mil
-  nós a 60 qps**, medida numa tela com GPU em 11/12 (`DESEMPENHO.md`; a vista densa e o vsync ainda não chegam lá); a
-  versão 1 só promete 300.
+  nós a 60 qps**, medida numa tela com GPU em 11/12 e 16/12 (`DESEMPENHO.md`): sem vsync, com 2 mil nós, 97,9 % dos
+  quadros ou mais de cada trecho cabem em 16,7 ms, e todos os da vista densa; com vsync, o GNOME 46 em X11 desta
+  máquina segura qualquer janela GTK 4 em 30 a 40 ms, e o Wayland não foi medido; a versão 1 só promete 300.
 - **Arranque e repouso**: a janela abre antes do primeiro dado (esqueleto do design) e a primeira busca não bloqueia;
   o app não sonda enquanto está oculto; RSS em repouso com a janela aberta e vazia a medir (alvo declarado só depois da
   medida, sem número inventado).
@@ -478,7 +481,8 @@ código, saiu daqui):
   `know-app/tests/pixel.toml` estão congelados no medido mais uma folga; o pixel só pega uma tela que mudar de
   repente (regressão). Quem diz "igual ao desenho" é a moldura, mais o olhar.
 - O app é escuro. Os tokens claros respondem só a `KALANGO_MIND_TEMA=claro` (um tema claro do sistema não liga o app
-  no claro) e **não** foram comparados com os ouros claros.
+  no claro). Só os 11 estados claros do grafo (acima) foram comparados com os seus ouros claros; as outras telas
+  claras, não.
 - **Clique protegido** (decisão da memória das telas): o app lê a chave de uso único só no clique, da pasta 0700 da
   sessão; recusa aprovar quando roda no slice dos agentes; agente nenhum recebe a chave; a cópia em memória é zerada
   depois do envio. Tudo isso tem teste contra o serviço (`service_tests.rs`). **Não** há atraso nem segundo gesto:
@@ -551,17 +555,27 @@ código, saiu daqui):
   tem "Trazer os vizinhos" e "Abrir detalhe", e o botão dela fica também no "Por quê" estreito. Com a lista aberta, outra
   crença no "Por quê" troca as linhas dela. No "Por quê" largo, um número de passo clicado no grafo traz o cartão desse
   passo para a vista e o contorna por um instante (no estreito, ele mostra o passo, como no desenho).
-- **Sem desenho (dívida com o FigCraft)**: estas peças do grafo não estão em nenhum ouro e foram feitas com as peças
-  vizinhas do próprio desenho (a superfície flutuante, os botões pequenos):
-  - o botão e o painel da lista de vizinhos (a alternativa ao canvas para o teclado e o leitor de tela);
-  - o cartão do nó escolhido com "Abrir detalhe" no "Por quê";
-  - a barra de foco no Explorador de 480 px (o nome e "Sair do foco": sem ela não há volta aos resultados);
-  - o traço que liga um número de passo à sua aresta;
-  - o contorno do cartão do passo clicado no "Por quê" largo;
-  - o canvas depois de "Sair do foco": vazio, com "Nada em foco" (o desenho mostra o grafo em volta de um foco, com
-    "8 de 1 284 nós"; a V1 só tem o foco por vizinhança, e sem foco não há grafo a mostrar).
-
-  Precisam ser desenhadas no FigCraft e virar ouro antes de mudar.
+- **Os estados do grafo têm desenho** (página 39 do FigCraft, 22 quadros, escuros e claros, a 1 640, 1 024 e 480 px):
+  a lista de vizinhos (o painel de 300 px ao lado do grafo no largo; no médio e no estreito, por cima do canvas, até
+  8 px do zoom), "Nada em foco" depois de "Sair do foco", a barra de foco no estreito, o cartão do nó escolhido no
+  "Por quê" (com o traço do passo: a linha de 1,25 px e o ponto na aresta), o cartão do passo clicado
+  (contorno de 2 px no acento; o rótulo de um passo sozinho aceso, como o "2 prefere" do desenho, não aparece em
+  nenhum dos 22 estados, porque os passos 1 e 2 do corpus dividem a mesma aresta: não verificado), e o cabeçalho do "Por quê" em duas linhas (a pergunta; o estado e "Voltar ao grafo").
+  O teste `display_the_graph_states_match_their_frames` captura os 22 com o serviço do corpus e compara cada um com
+  o seu ouro: o canvas com a largura a ±2 px e a altura a ±3 px do desenho (a borda de 1 px da janela, que o desenho
+  tem e o app deixa ao compositor, explica 2 px), e o topo a ±2 px onde o que está acima dele não depende dos dados (o
+  Explorador; no "Por quê", o cabeçalho quebra as palavras do fato); os controles por cima dele a ±1 px dos lados do
+  canvas, com o tamanho a ±1 px (a lista, que se estica com o canvas, pelos dois lados; a barra de foco e o cartão do
+  nó escolhido, cuja largura segue o nome, só pela altura); no "Por quê", o inspetor ("O
+  que pesou na confiança") a ±1 px do lugar e da largura do desenho em todos os estados, com o passo clicado ou não, e
+  o ponto do traço do passo fora dos nós e do anel do nó escolhido; com a lista por cima do canvas (abaixo de 1 340
+  px), nem minimapa nem legenda; os textos de cada estado, o cartão do passo clicado aceso na borda e o pixel
+  (`pixel.toml`). Os dados do corpus não são os do desenho (o Farol e 2 vizinhos, não a Orla e 7; 2 passos em vez de
+  3), e o pixel fica congelado no medido.
+- **Nível de detalhe das arestas tracejadas** (regra aprovada pela pessoa em 11/12/2026): abaixo do zoom de 60 % (a
+  vista densa é a 50 %), as hipóteses e os registros são desenhados como linha contínua, com a mesma cor, o mesmo alfa
+  e a mesma largura; do 60 % para cima, onde também aparecem as palavras das arestas, os traços voltam. Os quadros do
+  desenho estão no zoom normal e não mudam. As medidas estão em `DESEMPENHO.md`.
 - Arestas nos dois sentidos entre os mesmos nós (A → B e B → A) ficam em curvas de lados opostos, e as que dizem a
   mesma coisa levam uma palavra só. Ao abrir a lista de vizinhos ao lado do canvas, a vizinhança vai para o espaço à
   direita dela. As palavras das arestas não ficam sob o que flutua por cima (barra de foco, zoom, legenda, lista,
@@ -571,7 +585,7 @@ código, saiu daqui):
   nós em cheio ("vizinhança de 2 saltos"). O total de nós diz "pelo menos" quando a contagem do serviço foi cortada, e
   as ligações que o teto da página deixou de fora aparecem no tooltip e na lista de vizinhos. Quando o teto de leitura
   do serviço parou a caminhada no meio, os dois dizem também que algumas ligações entre esses nós não foram lidas.
-- Os orçamentos de desempenho (8.4) não foram medidos para o app, exceto o grafo (`DESEMPENHO.md`, medido no Xvfb, sem
-  GPU).
+- Os orçamentos de desempenho (8.4) não foram medidos para o app, exceto o grafo (`DESEMPENHO.md`: no Xvfb, sem GPU, e
+  na tela com GPU, em X11).
 - Nada foi testado no KalangoOS de verdade (diálogos do sistema, portal, Editor): o §5.4 diz o que a sessão faz, lido
   dos arquivos do KalangoOS.
