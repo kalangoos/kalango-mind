@@ -1279,8 +1279,9 @@ na mesma tela em 16/12 (2 rodadas alternadas com o main, sem vsync), a vista den
 83 % dos quadros do zoom com 2 mil nós. Com vsync, o app fica em 30 a 40 ms por quadro nesta área de trabalho (GNOME 46
 em X11) até com 12 nós, e uma janela GTK 4 vazia também: o mutter avisa que o quadro foi desenhado duas atualizações
 depois, e o GTK no X11 espera esse aviso (`DESEMPENHO.md`, "Por que 33 a 40 ms com vsync"). Não verificados: um
-compositor a 60 Hz (o relógio do mutter fica em 50 Hz aqui, até no monitor de 60 Hz), a escala fracionária, o Wayland
-(a sessão do KalangoOS) e máquinas sem GPU dedicada.
+app num compositor a 60 Hz (foi medido com o relógio do mutter em 50 Hz, que valia até no monitor de 60 Hz; a janela
+vazia, refeita com o relógio em 60 Hz, ficou em 33,3 ms), a escala fracionária, o Wayland (a sessão do KalangoOS) e
+máquinas sem GPU dedicada.
 
 ### P7 — Comunidades e perguntas globais
 Leiden (implementação própria, a partir do artigo de Traag et al., 2019) por conjunto de escopos, resumos de

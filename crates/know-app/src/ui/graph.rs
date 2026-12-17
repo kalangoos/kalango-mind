@@ -1565,14 +1565,16 @@ fn place_words(
         };
         let how = word(e);
         if how == Word::Step {
+            // the word keeps clear of the picked node's ring where it can (a ring counts less than a node or a word:
+            // short of room, the word may touch it rather than cover a node), and its dot always does
+            let ringed = |r: &Rect| u32::from(ring.is_some_and(|g| g.intersects(r)));
             let covers = |r: &Rect| {
-                u32::from(nodes.hits(r))
-                    + 2 * taken.iter().filter(|t| t.intersects(r)).count() as u32
+                2 * u32::from(nodes.hits(r))
+                    + 4 * taken.iter().filter(|t| t.intersects(r)).count() as u32
+                    + ringed(r)
             };
-            // the dot keeps clear of the picked node's ring too, not only of the node inside it
-            let (at, on_edge, _) = gm::label_place_apart(&c, size, true, covers, |r| {
-                covers(r) + u32::from(ring.is_some_and(|g| g.intersects(r)))
-            });
+            let (at, on_edge, _) =
+                gm::label_place_apart(&c, size, true, covers, |r| covers(r) + 2 * ringed(r));
             taken.push(Rect::around(at, size));
             steps.push((e, at, on_edge));
             continue;

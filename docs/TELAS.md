@@ -561,9 +561,16 @@ código, saiu daqui):
   "Por quê" (com o traço do passo: a linha de 1,25 px e o ponto na aresta), o rótulo e o cartão do passo clicado
   (contorno de 2 px no acento), e o cabeçalho do "Por quê" em duas linhas (a pergunta; o estado e "Voltar ao grafo").
   O teste `display_the_graph_states_match_their_frames` captura os 22 com o serviço do corpus e compara cada um com
-  o seu ouro: o canvas e os controles por cima dele a ±1 px (a lista, que se estica com o canvas, pelos dois lados),
-  os textos de cada estado, o cartão do passo clicado aceso na borda e o pixel (`pixel.toml`). Os dados do corpus não
-  são os do desenho (o Farol e 2 vizinhos, não a Orla e 7; 2 passos em vez de 3), e o pixel fica congelado no medido.
+  o seu ouro: o canvas com a largura a ±2 px e a altura a ±3 px do desenho (a borda de 1 px da janela, que o desenho
+  tem e o app deixa ao compositor, explica 2 px), e o topo a ±2 px onde o que está acima dele não depende dos dados (o
+  Explorador; no "Por quê", o cabeçalho quebra as palavras do fato); os controles por cima dele a ±1 px dos lados do
+  canvas, com o tamanho a ±1 px (a lista, que se estica com o canvas, pelos dois lados; a barra de foco e o cartão do
+  nó escolhido, cuja largura segue o nome, só pela altura); no "Por quê", o inspetor ("O
+  que pesou na confiança") a ±1 px do lugar e da largura do desenho em todos os estados, com o passo clicado ou não, e
+  o ponto do traço do passo fora dos nós e do anel do nó escolhido; com a lista por cima do canvas (abaixo de 1 340
+  px), nem minimapa nem legenda; os textos de cada estado, o cartão do passo clicado aceso na borda e o pixel
+  (`pixel.toml`). Os dados do corpus não são os do desenho (o Farol e 2 vizinhos, não a Orla e 7; 2 passos em vez de
+  3), e o pixel fica congelado no medido.
 - **Nível de detalhe das arestas tracejadas** (regra aprovada pela pessoa em 11/12/2026): abaixo do zoom de 60 % (a
   vista densa é a 50 %), as hipóteses e os registros são desenhados como linha contínua, com a mesma cor, o mesmo alfa
   e a mesma largura; do 60 % para cima, onde também aparecem as palavras das arestas, os traços voltam. Os quadros do

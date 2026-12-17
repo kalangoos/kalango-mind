@@ -343,7 +343,8 @@ tracejados dos nós não mudam. Medido no Xvfb (`:121`, 1 794 × 964, a janela d
 GL (`GskGLRenderer`) do Mesa sem GPU (`libEGL warning: DRI3 error`: o Xvfb não tem DRI3), 2 000 nós, 2 825 arestas,
 30 % e 15 % de estados (`KALANGO_MIND_GRAFO_NOS=2000`, `ESTADOS=30,15`, `SALTOS=3`, `LIMITE=500`). "Antes" é o
 binário release do main 605e4c3; "depois", o deste ramo; 3 rodadas alternadas de cada, carga de 3,9 a 11,2. Vista
-densa (zoom 0,5), p50; cada célula vai da menor à maior rodada:
+densa (zoom 0,5), p50; cada célula vai da menor à maior rodada. Os brutos (`lod-{antes,depois}-{banco,exercicio}-N.json`,
+`lod-*-banco500-N.json` e o `medir-lod.sh` que os gerou) estão em `~/.cache/noite-grafo-gpu/medidas/lod-xvfb/`:
 
 | vista densa, 2 000 nós | antes | depois |
 |---|---|---|
@@ -601,15 +602,22 @@ relógio do GTK também informou 20 ms de atualização: 12 nós com o intervalo
 
 **Por que 33 a 40 ms com vsync.** Não é o grafo nem o renderizador, e nada disso é nosso para corrigir:
 
-- Uma janela GTK 4 de dez linhas (Python, sem nada do app: um `DrawingArea` redesenhado a cada tique, 1 640 × 930)
-  fica no mesmo lugar no `:0`: 40,0 ms de intervalo p50 (198 quadros em 8 s), no ngl e no cairo. A mesma janela num
-  Xvfb sem gerenciador de janelas fica em 16,7 ms (299 quadros em 5 s).
-- `GDK_DEBUG=frames` nessa janela, no `:0`, 3 s de cada: no ngl, o quadro termina de 5,8 a 8,4 ms depois de começar
-  (p50 6,6), o GTK prevê a apresentação em 20 ms, e o aviso de quadro desenhado do mutter (`_NET_WM_FRAME_DRAWN`)
-  chega de 38,7 a 41,0 ms depois do começo (p50 39,9; todos acima de 30 ms), duas atualizações de 20 ms; no cairo, o
-  aviso chega com p50 de 39,9 ms, 98 % acima de 30 ms. O GTK no X11 só começa o quadro seguinte quando esse aviso
-  chega; daí um quadro a cada duas atualizações (às vezes um a cada uma: por isso os p50 de 20 a 33 ms em alguns
-  trechos).
+- Uma janela GTK 4 de dez linhas (Python, sem nada do app: um `DrawingArea` redesenhado a cada tique, 1 640 × 930;
+  `sonda-vsync/tick.py`) fica no mesmo lugar no `:0`. Com o relógio em 20 ms (DP-4 a 50 Hz), 3 s de cada com
+  `GDK_DEBUG=frames`: intervalo do relógio p50 de 36,6 ms no ngl e de 39,6 ms no cairo, 40,0 ms pelo relógio de parede
+  nos dois (`frames.log`, `frames-cairo.log`, 75 e 77 quadros). Refeita às 23h34 de 16/12, quando o DP-4 já estava em
+  60 Hz (o modo foi trocado depois das medidas do app, não por mim) e o relógio em 16,67 ms: 33,3 ms p50 no ngl (242
+  quadros em 8 s) e no cairo (247 quadros em 8 s), um quadro a cada duas atualizações também a 60 Hz
+  (`tick-0-ngl-8s.txt`, `tick-0-cairo-8s.txt`). A mesma janela num Xvfb sem gerenciador de janelas fica em 16,7 ms
+  (299 quadros em 5 s; `tick-xvfb-5s.txt`, e `frames-xvfb.log` com 179 quadros em 3 s).
+- `GDK_DEBUG=frames` nessa janela, no `:0` com o relógio em 20 ms, 3 s de cada, sem o quadro 0 (o da abertura): no
+  ngl, o quadro termina de 5,6 a 8,4 ms depois de começar (p50 6,6), o GTK prevê a apresentação em 20 ms, e o aviso de
+  quadro desenhado do mutter (`_NET_WM_FRAME_DRAWN`) chega de 29,0 a 41,0 ms depois do começo (p5 38,7, p50 39,9; 72
+  de 73 quadros, 98,6 %, acima de 30 ms), duas atualizações de 20 ms; no cairo, o aviso chega com p50 de 39,9 ms, 72
+  de 76 quadros (95 %) acima de 30 ms. Com o relógio em 16,67 ms (`frames-0-ngl-16dez-2.log`), o aviso chega de 13,6
+  a 33,4 ms (p50 33,2; 87 de 90 acima de 30 ms), de novo duas atualizações. O GTK no X11 só começa o quadro seguinte
+  quando esse aviso chega; daí um quadro a cada duas atualizações (às vezes um a cada uma: por isso os p50 de 20 a 33
+  ms em alguns trechos). Os brutos estão em `~/.cache/noite-grafo-gpu/medidas/sonda-vsync/`.
 - No app, com 12 nós, nenhuma troca acerta a cadência: `GDK_DEBUG=gl-glx` (GLX em vez de EGL), `__GL_SYNC_TO_VBLANK=0`
   (o driver não espera o vblank na troca de buffers) e `GSK_RENDERER=cairo` (sem GL) dão intervalos p50 de 20 a 40 ms
   conforme o trecho, como o padrão.
@@ -618,8 +626,8 @@ relógio do GTK também informou 20 ms de atualização: 12 nós com o intervalo
 
 O KalangoOS roda o niri (Wayland), em que o GTK não usa esse aviso do X11; o grafo lá não foi medido.
 
-**Não verificado:** o Wayland (a sessão do KalangoOS), um monitor a 60 Hz ou mais com o relógio do compositor nessa
-taxa (nesta área de trabalho, o relógio do mutter fica em 50 Hz), a escala fracionária (o X11 não tem; a conta da
+**Não verificado:** o Wayland (a sessão do KalangoOS), o app num monitor a 60 Hz ou mais com o relógio do compositor
+nessa taxa (o app foi medido com o relógio do mutter em 50 Hz; só a janela vazia foi medida a 60 Hz), a escala fracionária (o X11 não tem; a conta da
 posição dos ícones e dos anéis é a mesma, com a escala da superfície), o GTK 4.16 ou mais novo (outros renderizadores)
 e máquinas sem GPU dedicada. **Não alcançado:** 60 quadros por segundo na tela com vsync nesta área de trabalho
 (GNOME 46 em X11), com qualquer número de nós, até numa janela GTK 4 vazia; o vulkan em 60 Hz.
