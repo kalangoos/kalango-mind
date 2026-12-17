@@ -44,3 +44,5 @@ d4b7125e1948b001e3fccb59b4d7bc8825d996f7:crates/know-core/src/privacy.rs:generic
 
 # crates/know-vault/tests/record_limits.rs: teste do corte de caminho: token do GitHub inventado (o alfabeto em sequência)
 7f4a9e4eff54d33a54778ca595801766fb928aa7:crates/know-vault/tests/record_limits.rs:github-pat:319
+# crates/know-core/src/privacy.rs: teste de abridor sem fecho antes de um segredo: senha inventada (a mesma Zq8vR2… dos outros testes)
+b728056f3277b76c0bf0912c7a7d4cc270f124f8:crates/know-core/src/privacy.rs:generic-api-key:5274
