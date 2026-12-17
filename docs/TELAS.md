@@ -411,8 +411,9 @@ Orçamentos a medir e escrever em `docs/DESEMPENHO.md` (antes e depois, números
   `gtk::Snapshot` (nós de renderização GSK, GPU quando o renderizador for GL/Vulkan, cairo como queda); texto do nó em
   `pango::Layout` em cache; só desenha o que está na área visível; layout de forças incremental (Barnes-Hut a partir de
   ~500 nós) numa thread, posições devolvidas por canal, com orçamento de 4 ms por quadro. Meta da P6 do plano: **2 mil
-  nós a 60 qps**, medida numa tela com GPU em 11/12 (`DESEMPENHO.md`; a vista densa e o vsync ainda não chegam lá); a
-  versão 1 só promete 300.
+  nós a 60 qps**, medida numa tela com GPU em 11/12 e 16/12 (`DESEMPENHO.md`): sem vsync, com 2 mil nós, 97,9 % dos
+  quadros ou mais de cada trecho cabem em 16,7 ms, e todos os da vista densa; com vsync, o GNOME 46 em X11 desta
+  máquina segura qualquer janela GTK 4 em 30 a 40 ms, e o Wayland não foi medido; a versão 1 só promete 300.
 - **Arranque e repouso**: a janela abre antes do primeiro dado (esqueleto do design) e a primeira busca não bloqueia;
   o app não sonda enquanto está oculto; RSS em repouso com a janela aberta e vazia a medir (alvo declarado só depois da
   medida, sem número inventado).
@@ -576,7 +577,7 @@ código, saiu daqui):
   nós em cheio ("vizinhança de 2 saltos"). O total de nós diz "pelo menos" quando a contagem do serviço foi cortada, e
   as ligações que o teto da página deixou de fora aparecem no tooltip e na lista de vizinhos. Quando o teto de leitura
   do serviço parou a caminhada no meio, os dois dizem também que algumas ligações entre esses nós não foram lidas.
-- Os orçamentos de desempenho (8.4) não foram medidos para o app, exceto o grafo (`DESEMPENHO.md`, medido no Xvfb, sem
-  GPU).
+- Os orçamentos de desempenho (8.4) não foram medidos para o app, exceto o grafo (`DESEMPENHO.md`: no Xvfb, sem GPU, e
+  na tela com GPU, em X11).
 - Nada foi testado no KalangoOS de verdade (diálogos do sistema, portal, Editor): o §5.4 diz o que a sessão faz, lido
   dos arquivos do KalangoOS.
