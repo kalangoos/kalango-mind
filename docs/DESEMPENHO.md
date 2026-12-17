@@ -851,7 +851,8 @@ escopo.
   um evento àquela janela de microssegundos não foi feito; os bytes lidos são devolvidos ao chamador para isso.
 - **Registro de escritas de agentes do `kalangod`** (procedência `vault:agent`): o tipo existe, a fonte não (depende
   do kalangod guardar o hash do que um agente escreve, não conferido).
-- **Conferir o corpus num Obsidian real** (`conferido_no_obsidian` continua `false`).
+- **Conferir o corpus num Obsidian real**: a P1 foi fechada sem isso por decisão do mantenedor (16/12, `PLANO.md`,
+  seção 18). `conferido_no_obsidian` continua `false`, e o risco que sobra está na seção 11 do `OBSIDIAN.md`.
 - **Confirmação**: o serviço não confia no chamador (nem num campo `typed`, nem num terminal, nem no cgroup, que um
   processo do mesmo usuário consegue trocar); lembrar cria item pendente e confirmar exige o código de uso único de
   `mind-confirm/`. A tela da pessoa que mostra o item e usa o código é da P6 (o app GTK); até lá o código é lido do
