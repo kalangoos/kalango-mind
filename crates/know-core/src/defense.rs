@@ -1850,7 +1850,7 @@ fn contents_joined(s: &str, mode: Joined) -> String {
             // (and a comment closed right there, `<!----!>`, `<!--->`, goes whole: no `!` left in the word)
             if t.starts_with("<!") {
                 k += s[k..].bytes().take_while(|&b| b == b'-').count();
-                k += [&"!>"[..], ">"]
+                k += ["!>", ">"]
                     .iter()
                     .find(|m| s[k..].starts_with(**m))
                     .map_or(0, |m| m.len());
