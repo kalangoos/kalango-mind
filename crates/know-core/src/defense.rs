@@ -1458,8 +1458,8 @@ pub(crate) fn comment_at(s: &str, at: usize, next: &mut NextCloser) -> Option<Co
 ///   them (`I<!--g-->nore`, `[](Ig%%x%%nore…)`, `<Ig%%x%%nore…>`).
 /// - each span the rendered reading hides (a comment's text, a destination, a title, a tag, a reference definition),
 ///   judged on its own through the same readings, once more for what those hide in turn.
-/// And, apart, [`contents_joined`] with a comment or an empty link glued inside a word taken out whole (`Ig%%x%%nore`
-/// after a loose `%%`): how a word split by one reads.
+/// - [`contents_joined`] with a comment or an empty link glued inside a word read as the word's reader reads it
+///   ([`Joined`]): the comment gone, the link down to its title or its destination.
 ///
 /// Never fails open: an opener with no closer drops only itself. Linear: each closer is looked for once
 /// ([`NextCloser`]), and a link's tail is read within a bound.
