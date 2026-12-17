@@ -43,7 +43,10 @@ fn agent_ids(gone: &BTreeSet<NodeRef>) -> BTreeSet<String> {
 /// it was read. Returns how many were rewritten.
 pub fn forget_conversation_reads(db: &std::path::Path, gone: &BTreeSet<NodeRef>) -> usize {
     let ids = agent_ids(gone);
-    let Some(kalango) = db.parent().filter(|m| m.file_name().is_some_and(|n| n == "mind")).and_then(|m| m.parent())
+    let Some(kalango) = db
+        .parent()
+        .filter(|m| m.file_name().is_some_and(|n| n == "mind"))
+        .and_then(|m| m.parent())
     else {
         return 0;
     };
@@ -53,7 +56,9 @@ pub fn forget_conversation_reads(db: &std::path::Path, gone: &BTreeSet<NodeRef>)
     }
     let mut rewritten = 0;
     for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
-        let Some(conversation) = entry.file_name().to_str().map(str::to_owned) else { continue };
+        let Some(conversation) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
         let file = entry.path().join("notas-lidas.json");
         // (a folder or a file that is a link is left alone: `safe_write` would refuse it too)
         if !entry.file_type().is_ok_and(|t| t.is_dir())
@@ -61,11 +66,20 @@ pub fn forget_conversation_reads(db: &std::path::Path, gone: &BTreeSet<NodeRef>)
         {
             continue;
         }
-        let Ok(bytes) = std::fs::read(&file) else { continue };
-        let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue };
-        let Some(kept) = v["ids"].as_array() else { continue };
-        let left: Vec<serde_json::Value> =
-            kept.iter().filter(|i| !i.as_str().is_some_and(|i| ids.contains(i))).cloned().collect();
+        let Ok(bytes) = std::fs::read(&file) else {
+            continue;
+        };
+        let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        let Some(kept) = v["ids"].as_array() else {
+            continue;
+        };
+        let left: Vec<serde_json::Value> = kept
+            .iter()
+            .filter(|i| !i.as_str().is_some_and(|i| ids.contains(i)))
+            .cloned()
+            .collect();
         let taken = kept.len() - left.len();
         if taken == 0 {
             continue;

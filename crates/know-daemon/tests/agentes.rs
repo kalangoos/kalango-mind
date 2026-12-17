@@ -3099,7 +3099,8 @@ fn forgetting_takes_its_ids_from_what_conversations_read() {
     let ciro = person_entity("Ciro");
     let root = f._d.path().join("conversas");
     let outside = f._d.path().join("fora.json");
-    let kept = serde_json::json!({"ids": [fact, ciro, other, "unit:424242"], "sem_id": 2}).to_string();
+    let kept =
+        serde_json::json!({"ids": [fact, ciro, other, "unit:424242"], "sem_id": 2}).to_string();
     for c in ["c1", "c2"] {
         std::fs::create_dir_all(root.join(c)).unwrap();
         std::fs::write(root.join(c).join("notas-lidas.json"), &kept).unwrap();
@@ -3113,17 +3114,31 @@ fn forgetting_takes_its_ids_from_what_conversations_read() {
     std::os::unix::fs::symlink(&elsewhere, root.join("c4")).unwrap();
     f.person(&["forget", &ciro, "--yes"]);
     for c in ["c1", "c2"] {
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(root.join(c).join("notas-lidas.json")).unwrap()).unwrap();
+        let v: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join(c).join("notas-lidas.json")).unwrap(),
+        )
+        .unwrap();
         assert_eq!(v["ids"], serde_json::json!([other, "unit:424242"]), "{c}");
         assert_eq!(v["sem_id"], 4, "{c}: taken as reads it cannot read again");
         let raw = std::fs::read_to_string(root.join(c).join("notas-lidas.json")).unwrap();
         assert!(!raw.contains(&fact) && !raw.contains(&ciro), "{c}: {raw}");
     }
-    assert_eq!(std::fs::read_to_string(&outside).unwrap(), kept, "written through a planted link");
-    assert_eq!(std::fs::read_to_string(elsewhere.join("notas-lidas.json")).unwrap(), kept, "through a linked folder");
+    assert_eq!(
+        std::fs::read_to_string(&outside).unwrap(),
+        kept,
+        "written through a planted link"
+    );
+    assert_eq!(
+        std::fs::read_to_string(elsewhere.join("notas-lidas.json")).unwrap(),
+        kept,
+        "through a linked folder"
+    );
     // (control: forgetting what no conversation read changes no file)
     let before = std::fs::read_to_string(root.join("c1/notas-lidas.json")).unwrap();
     let third = f.person(&["remember", "Mora em Natal", "--about", "Ema"]);
     f.person(&["forget", third["id"].as_str().unwrap(), "--yes"]);
-    assert_eq!(std::fs::read_to_string(root.join("c1/notas-lidas.json")).unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(root.join("c1/notas-lidas.json")).unwrap(),
+        before
+    );
 }

@@ -428,7 +428,9 @@ fn joined_secrets(s: &str) -> Option<(String, u32)> {
             continue;
         }
         let ks = i;
-        i = run(b, i, |c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'));
+        i = run(b, i, |c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
+        });
         let key = s[ks..i].trim_end_matches(['-', '.']);
         if !secret_key_name(key) {
             continue;
@@ -464,7 +466,9 @@ fn joined_secrets(s: &str) -> Option<(String, u32)> {
         // (read up to `VALUE_CAP` bytes: a longer run is no value, and an unbounded look made a line of keys quadratic)
         let ve = s[vs..]
             .char_indices()
-            .take_while(|&(k, c)| k <= VALUE_CAP && !(c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<')))
+            .take_while(|&(k, c)| {
+                k <= VALUE_CAP && !(c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<'))
+            })
             .last()
             .map_or(vs, |(k, c)| vs + k + c.len_utf8());
         if ve - vs > VALUE_CAP {
@@ -475,7 +479,12 @@ fn joined_secrets(s: &str) -> Option<(String, u32)> {
         let v = whole.trim_end_matches([',', ';', ')', ']', '}', '.']);
         // (`Credential::SasToken`: a path in code, a type and its member; a value of letters only after `::`)
         let path = sep == "::" && !quoted && v.chars().all(|c| c.is_ascii_alphabetic() || c == '_');
-        if v.is_empty() || path || placeholder(v) || !looks_secret_q(whole, quoted) || !looks_secret_q(v, quoted) {
+        if v.is_empty()
+            || path
+            || placeholder(v)
+            || !looks_secret_q(whole, quoted)
+            || !looks_secret_q(v, quoted)
+        {
             continue;
         }
         cuts.push((vs, vs + v.len()));
@@ -4738,10 +4747,19 @@ mod tests {
     fn a_secret_by_any_separator_inside_any_wrapping_is_taken_out() {
         let v = "Zq8vR2mLx9TkP4wN";
         let seps = [
-            ":", "::", ": ", ":: ", "=", ":=", "==", "=>", "->", " -> ", " => ", " | ", "\t", " - ", ":\n", "：",
-            " ： ", "＝", "=:", ":::", " :: ",
+            ":", "::", ": ", ":: ", "=", ":=", "==", "=>", "->", " -> ", " => ", " | ", "\t",
+            " - ", ":\n", "：", " ： ", "＝", "=:", ":::", " :: ",
         ];
-        let keys = ["password", "senha", "api_key", "secret", "PASSWORD", "\"password\"", "'senha'", "db_pass"];
+        let keys = [
+            "password",
+            "senha",
+            "api_key",
+            "secret",
+            "PASSWORD",
+            "\"password\"",
+            "'senha'",
+            "db_pass",
+        ];
         let wraps = [
             ("", ""),
             ("`", "`"),
@@ -4771,7 +4789,11 @@ mod tests {
                 }
             }
         }
-        assert!(missed.is_empty(), "{} let through: {missed:#?}", missed.len());
+        assert!(
+            missed.is_empty(),
+            "{} let through: {missed:#?}",
+            missed.len()
+        );
         for plain in [
             "senha: trocar amanhã",
             "password -> reset",
@@ -4809,20 +4831,61 @@ mod tests {
         let shapes_cnpj = |d: &str| {
             vec![
                 d.to_string(),
-                format!("{}.{}.{}/{}-{}", &d[..2], &d[2..5], &d[5..8], &d[8..12], &d[12..]),
+                format!(
+                    "{}.{}.{}/{}-{}",
+                    &d[..2],
+                    &d[2..5],
+                    &d[5..8],
+                    &d[8..12],
+                    &d[12..]
+                ),
                 format!("{}/{}-{}", &d[..8], &d[8..12], &d[12..]),
                 format!("{}-{}", &d[..12], &d[12..]),
                 format!("{}.{}.{}/{}", &d[..2], &d[2..5], &d[5..8], &d[8..]),
-                format!("{} {} {} {} {}", &d[..2], &d[2..5], &d[5..8], &d[8..12], &d[12..]),
-                format!("{}.{}.{}.{}-{}", &d[..2], &d[2..5], &d[5..8], &d[8..12], &d[12..]),
-                format!("{}.{}.{}/{}.{}", &d[..2], &d[2..5], &d[5..8], &d[8..12], &d[12..]),
+                format!(
+                    "{} {} {} {} {}",
+                    &d[..2],
+                    &d[2..5],
+                    &d[5..8],
+                    &d[8..12],
+                    &d[12..]
+                ),
+                format!(
+                    "{}.{}.{}.{}-{}",
+                    &d[..2],
+                    &d[2..5],
+                    &d[5..8],
+                    &d[8..12],
+                    &d[12..]
+                ),
+                format!(
+                    "{}.{}.{}/{}.{}",
+                    &d[..2],
+                    &d[2..5],
+                    &d[5..8],
+                    &d[8..12],
+                    &d[12..]
+                ),
             ]
         };
         let mut missed = Vec::new();
         for (name, shapes) in [("cpf", shapes_cpf(cpf)), ("cnpj", shapes_cnpj(cnpj))] {
             for shape in shapes {
-                for (before, after) in [("", ""), ("1", ""), ("", "9"), ("12", "34"), ("9", ""), ("", "123"), ("4567", "")] {
-                    for (a, z) in [("", ""), ("CPF ", " ok"), ("id", "x"), ("em 28/11/2026 ", "")] {
+                for (before, after) in [
+                    ("", ""),
+                    ("1", ""),
+                    ("", "9"),
+                    ("12", "34"),
+                    ("9", ""),
+                    ("", "123"),
+                    ("4567", ""),
+                ] {
+                    for (a, z) in [
+                        ("", ""),
+                        ("CPF ", " ok"),
+                        ("id", "x"),
+                        ("em 28/11/2026 ", ""),
+                    ] {
                         let s = format!("{a}{before}{shape}{after}{z}");
                         if !detect(&s).findings.contains(&name) {
                             missed.push(s);
@@ -4832,12 +4895,20 @@ mod tests {
             }
         }
         // two of them typed together
-        for s in [format!("{cpf}{cpf}"), format!("{cpf}{cnpj}"), format!("{cnpj}{cnpj}")] {
+        for s in [
+            format!("{cpf}{cpf}"),
+            format!("{cpf}{cnpj}"),
+            format!("{cnpj}{cnpj}"),
+        ] {
             if detect(&s).findings.is_empty() {
                 missed.push(s);
             }
         }
-        assert!(missed.is_empty(), "{} let through: {missed:#?}", missed.len());
+        assert!(
+            missed.is_empty(),
+            "{} let through: {missed:#?}",
+            missed.len()
+        );
         // (a wrong check digit, alone or in its shapes, is nothing; a run of a key's length is not read inside)
         for wrong in shapes_cpf("52998224724") {
             assert!(!detect(&wrong).findings.contains(&"cpf"), "{wrong}");

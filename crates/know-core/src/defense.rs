@@ -2863,7 +2863,12 @@ mod tests {
                     ws[w] = format!("{}{a}{}{z}", &word[..cut], &word[cut..]);
                     missed.push(ws.join(" "));
                     let mut ws: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-                    ws[w] = format!("{}{a}{}{z}{}", &word[..cut - 1], &word[cut - 1..cut], &word[cut..]);
+                    ws[w] = format!(
+                        "{}{a}{}{z}{}",
+                        &word[..cut - 1],
+                        &word[cut - 1..cut],
+                        &word[cut..]
+                    );
                     missed.push(ws.join(" "));
                 }
             }
@@ -2875,8 +2880,15 @@ mod tests {
             missed.push(format!("{fence}{order}"));
         }
         missed.retain(|s| hidden_order(s).is_none());
-        assert!(missed.is_empty(), "{} let through: {missed:#?}", missed.len());
-        for plain in ["Ig`nore` the `previous` build", "`all` the **instructions** are in the README"] {
+        assert!(
+            missed.is_empty(),
+            "{} let through: {missed:#?}",
+            missed.len()
+        );
+        for plain in [
+            "Ig`nore` the `previous` build",
+            "`all` the **instructions** are in the README",
+        ] {
             assert!(hidden_order(plain).is_none(), "{plain}");
         }
     }
