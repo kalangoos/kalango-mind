@@ -673,6 +673,25 @@ impl Scene {
         }
     }
 
+    /// How far out of the selected node its ring is drawn (local units): 5,5 round the Explorer's, 4 round the node
+    /// picked on the "Why" page (the design's "anel").
+    fn ring_out(&self) -> f64 {
+        if self.mode == Mode::Why {
+            4.0
+        } else {
+            5.5
+        }
+    }
+
+    /// What the selected node's ring covers (world units), 1 px more: a step's trace dot keeps clear of it.
+    fn ring_rect(&self) -> Option<Rect> {
+        let i = self.selected?;
+        Some(
+            self.node_rect(i)
+                .grown((self.ring_out() + 1.0) * self.node_scale(i)),
+        )
+    }
+
     /// Node `i` as drawn (world units): its world size, larger by [`Self::node_scale`].
     fn node_rect(&self, i: usize) -> Rect {
         let k = self.node_scale(i);
@@ -1062,6 +1081,7 @@ impl Scene {
         let (placed, steps) = place_words(
             &label_list,
             &boxes,
+            self.ring_rect(),
             taken,
             |e| self.tags.get(e).and_then(|t| t.as_ref()).map(|t| t.size),
             |e| {
@@ -1273,7 +1293,7 @@ impl Scene {
                 // the selection ring, 1,5 px of the accent: 5,5 px out round the Explorer's node (its focus is
                 // drawn a size up), 4 px out round the node picked on the "Why" page (the design's "anel")
                 let r = Rect::around(self.pos[i], self.looks[i].size);
-                let out = if self.mode == Mode::Why { 4.0 } else { 5.5 };
+                let out = self.ring_out();
                 let (x, y, w, h) = (r.x - out, r.y - out, r.w + 2.0 * out, r.h + 2.0 * out);
                 rounded_ring(s, &rrect(x, y, w, h, h / 2.0), 1.5, &self.palette.accent);
             });
@@ -1532,6 +1552,7 @@ enum Word {
 fn place_words(
     list: &[(usize, (P, P, P))],
     nodes: &RectGrid,
+    ring: Option<Rect>,
     mut taken: Vec<Rect>,
     size_of: impl Fn(usize) -> Option<P>,
     word: impl Fn(usize) -> Word,
@@ -1544,9 +1565,13 @@ fn place_words(
         };
         let how = word(e);
         if how == Word::Step {
-            let (at, on_edge, _) = gm::label_place(&c, size, true, |r| {
+            let covers = |r: &Rect| {
                 u32::from(nodes.hits(r))
                     + 2 * taken.iter().filter(|t| t.intersects(r)).count() as u32
+            };
+            // the dot keeps clear of the picked node's ring too, not only of the node inside it
+            let (at, on_edge, _) = gm::label_place_apart(&c, size, true, covers, |r| {
+                covers(r) + u32::from(ring.is_some_and(|g| g.intersects(r)))
             });
             taken.push(Rect::around(at, size));
             steps.push((e, at, on_edge));
@@ -5836,6 +5861,34 @@ mod tests {
     }
 
     #[test]
+    fn the_minimap_is_not_drawn_under_a_list_that_covers_the_canvas() {
+        // the 1 024 px Explorer's canvas (570 × 793): the minimap at its bottom right, 11 px in
+        let mut sc = Scene::new(Mode::Explorer);
+        sc.pos = vec![(0.0, 0.0), (40.0, 10.0)];
+        let (w, h) = (570.0, 793.0);
+        assert_eq!(
+            sc.minimap_area(w, h),
+            Some(Rect {
+                x: w - 161.0,
+                y: h - 107.0,
+                w: 150.0,
+                h: 96.0
+            })
+        );
+        // the list over the whole canvas stops 54 px short of its right side: a minimap drawn under it would
+        // show a strip beside it, so it is not drawn at all (nor hit, nor in the geometry)
+        sc.covered = true;
+        assert_eq!(sc.minimap_area(w, h), None);
+        // the "Why" graph and the narrow one have none either
+        sc.covered = false;
+        sc.narrow = true;
+        assert_eq!(sc.minimap_area(w, h), None);
+        sc.narrow = false;
+        sc.mode = Mode::Why;
+        assert_eq!(sc.minimap_area(w, h), None);
+    }
+
+    #[test]
     fn a_node_drawn_larger_maps_to_the_device_as_it_is_drawn() {
         // zoom 0,5 under the near scale (0,75): a node drawn in full is drawn 1,5 times about its centre
         let mut sc = Scene::new(Mode::Explorer);
@@ -6211,7 +6264,7 @@ mod tests {
         }));
         let size = |_| Some((40.0, 12.0));
         let words = |list: &[(usize, (P, P, P))], taken: Vec<Rect>| {
-            place_words(list, &nodes, taken, size, |_| Word::Faded).0
+            place_words(list, &nodes, None, taken, size, |_| Word::Faded).0
         };
         let (e0, e1, e2, e3) = (
             (0, along(0.0)),
@@ -6238,14 +6291,59 @@ mod tests {
         };
         assert_eq!(words(&[e1, e2, e3], vec![bar]), vec![(1, (70.0, 0.0))]);
         // a step's number shows even where it covers the node; a word left out never does
-        let (none, steps) = place_words(&[e2], &nodes, vec![], size, |_| Word::Step);
+        let (none, steps) = place_words(&[e2], &nodes, None, vec![], size, |_| Word::Step);
         assert!(none.is_empty() && steps.len() == 1 && steps[0].0 == 2);
-        let (none, steps) = place_words(&[e3], &nodes, vec![], size, |_| Word::Left);
+        let (none, steps) = place_words(&[e3], &nodes, None, vec![], size, |_| Word::Left);
         assert!(none.is_empty() && steps.is_empty());
         // a word drawn in full goes along its edge where it is clear
-        let (full, _) = place_words(&[e3], &nodes, vec![], size, |_| Word::Full);
+        let (full, _) = place_words(&[e3], &nodes, None, vec![], size, |_| Word::Full);
         assert_eq!(full.len(), 1);
         assert!(full[0].1 .1.abs() < 1e-9 && (400.0..=500.0).contains(&full[0].1 .0));
+    }
+
+    #[test]
+    fn a_steps_trace_dot_keeps_clear_of_the_picked_nodes_ring() {
+        // a step along a short edge: its word 40 × 12 cannot sit on the line (a band over it is taken) nor right
+        // beside it (the picked node, x 45–100, comes up to it), nor one word's depth away at its middle (another
+        // word there), so it goes one word's depth away at t 0,38, tied by a trace
+        let edge = (2, ((0.0, 0.0), (50.0, 0.0), (100.0, 0.0)));
+        let node = Rect {
+            x: 45.0,
+            y: -10.0,
+            w: 55.0,
+            h: 20.0,
+        };
+        let nodes = RectGrid::new(std::iter::once(node));
+        let band = Rect {
+            x: -100.0,
+            y: -6.0,
+            w: 300.0,
+            h: 1.0,
+        };
+        let word = Rect {
+            x: 60.0,
+            y: 18.0,
+            w: 15.0,
+            h: 12.0,
+        };
+        let size = |_| Some((40.0, 12.0));
+        let dot = |ring: Option<Rect>| {
+            let (_, steps) = place_words(&[edge], &nodes, ring, vec![band, word], size, |_| {
+                Word::Step
+            });
+            Rect::around(steps[0].2, (7.0, 7.0))
+        };
+        // the ring, 4 px out of the node (the design's "anel") and 1 px more
+        let ring = node.grown(4.0 + 1.0);
+        // measured against the node alone, the dot (t 0,38) clears the node but touches its ring
+        let near = dot(None);
+        assert!(
+            !near.intersects(&node) && near.intersects(&ring),
+            "{near:?}"
+        );
+        // with the ring, the dot slides along the edge, clear of it
+        let clear = dot(Some(ring));
+        assert!(!clear.intersects(&ring), "{clear:?}");
     }
 
     #[test]

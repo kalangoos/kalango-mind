@@ -1318,6 +1318,7 @@ fn graph_state_problems(shot: &Shot, s: &GraphState) -> Vec<String> {
         if keys != (s.width >= 700) {
             out.push(format!("the keys under the list are shown: {keys}"));
         }
+        out.extend(covered_problems(shot, s.width));
     }
     if frame.starts_with("explorador-nada-em-foco") {
         let wanted = if s.width >= 1340 {
@@ -1363,6 +1364,10 @@ fn graph_state_problems(shot: &Shot, s: &GraphState) -> Vec<String> {
                 out.push(format!("{dot}: its word is {far:?} px from the edge"));
             }
         }
+        out.extend(dot_problems(shot, "Bruno Siqueira"));
+    }
+    if frame.starts_with("por-que") {
+        out.extend(inspector_problems(shot, s));
     }
     if frame.starts_with("por-que-passo-clicado") {
         match shot.geometry.get("why-step-2").and_then(Rect::of) {
@@ -1392,6 +1397,104 @@ fn graph_state_problems(shot: &Shot, s: &GraphState) -> Vec<String> {
         }
     }
     out
+}
+
+/// The trace's dots (7 px) on their edges, clear of every node drawn in full, and of the picked node's ring (4 px out
+/// of it, 1 more for the eye): a dot on a node or touching the ring does not show which line the word belongs to.
+fn dot_problems(shot: &Shot, picked: &str) -> Vec<String> {
+    let nodes: Vec<(&String, Rect)> = shot
+        .geometry
+        .iter()
+        .filter(|(n, _)| n.starts_with("nó · "))
+        .filter_map(|(n, v)| Some((n, Rect::of(v)?)))
+        .collect();
+    let mut out = Vec::new();
+    for (name, v) in shot
+        .geometry
+        .iter()
+        .filter(|(n, _)| n.starts_with("traço do passo "))
+    {
+        let (Some(x), Some(y)) = (v["x"].as_f64(), v["y"].as_f64()) else {
+            continue;
+        };
+        let (x0, y0, x1, y1) = (x - 3.5, y - 3.5, x + 3.5, y + 3.5);
+        for (n, r) in &nodes {
+            let out_by = if n.as_str() == format!("nó · {picked}") {
+                5.0
+            } else {
+                0.0
+            };
+            if x0 < r.x + r.w + out_by
+                && r.x - out_by < x1
+                && y0 < r.y + r.h + out_by
+                && r.y - out_by < y1
+            {
+                out.push(format!(
+                    "{name} at ({x:.1}, {y:.1}) touches {n} {r:?}{}",
+                    if out_by > 0.0 { " or its ring" } else { "" }
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Beside the open list (1 340 px and up) the legend and the minimap stay in view; a list over the whole canvas
+/// (narrower) covers them: none of them is drawn, not even a strip of the minimap beside the list.
+fn covered_problems(shot: &Shot, width: u32) -> Vec<String> {
+    let beside = width >= 1340;
+    let mut out = Vec::new();
+    for (name, wanted) in [
+        ("minimapa", beside),
+        ("legenda", beside),
+        ("graph-legend-button", false),
+    ] {
+        if shot.geometry.contains_key(name) != wanted {
+            out.push(format!(
+                "with the list open at {width} px, {name} is {}",
+                if wanted { "missing" } else { "drawn" }
+            ));
+        }
+    }
+    out
+}
+
+/// The "Why" page's inspector ("O que pesou na confiança"): side by side with the path (700 px and up), at the
+/// design's place and width in every state, a step clicked or not (it does not scroll with the path); narrow, under
+/// the graph, as wide as the head.
+fn inspector_problems(shot: &Shot, s: &GraphState) -> Vec<String> {
+    let Some(a) = shot.geometry.get("why-weighed").and_then(Rect::of) else {
+        return vec!["the inspector (why-weighed) is not in the geometry".into()];
+    };
+    if s.width < 700 {
+        let (Some(c), Some(h)) = (
+            shot.geometry.get("graph-canvas").and_then(Rect::of),
+            shot.geometry.get("why-head").and_then(Rect::of),
+        ) else {
+            return vec!["the graph or the head is missing".into()];
+        };
+        if a.y < c.y + c.h || !close(a.x, h.x) || !close(a.w, h.w) {
+            return vec![format!(
+                "narrow, the inspector is {a:?}: not under the graph {c:?} as wide as the head {h:?}"
+            )];
+        }
+        return Vec::new();
+    }
+    let (_, nodes) = golden_nodes(&s.golden);
+    let Some(g) = nodes
+        .iter()
+        .find(|(n, _)| n == "o que pesou")
+        .map(|(_, r)| *r)
+    else {
+        return vec![format!("{} has no node “o que pesou”", s.golden)];
+    };
+    let e = expected(g, Edge::Start, Edge::Start);
+    if !(close(a.x, e.x) && close(a.y, e.y) && close(a.w, e.w)) {
+        return vec![format!(
+            "the inspector is {a:?}, the design's “o que pesou” at {e:?} (±1 px, its height is the data's)"
+        )];
+    }
+    Vec::new()
 }
 
 #[test]
@@ -1812,6 +1915,112 @@ fn shot_of(width: usize, height: usize, rects: &[(&str, f64, f64, f64, f64)]) ->
             rgba: vec![0; width * height * 4],
         },
         geometry,
+    }
+}
+
+#[test]
+fn an_inspector_scrolled_with_the_path_is_caught_in_every_why_state() {
+    // every "Why" state of the checks, the step clicked or not, at its own size (the captures' numbers)
+    for s in graph_states().into_iter().filter(|s| s.why) {
+        let (w, h) = (s.width as usize, s.height as usize);
+        let shot = |inspector: (f64, f64, f64, f64)| {
+            shot_of(
+                w,
+                h,
+                &[
+                    (
+                        "why-weighed",
+                        inspector.0,
+                        inspector.1,
+                        inspector.2,
+                        inspector.3,
+                    ),
+                    ("why-head", 10.0, 48.0, 458.0, 110.0),
+                    ("graph-canvas", 10.0, 170.0, 458.0, 489.0),
+                ],
+            )
+        };
+        let (fine, scrolled) = if s.width < 700 {
+            // narrow: under the graph, as wide as the head; one over the graph is not
+            (
+                shot((10.0, 812.0, 458.0, 179.0)),
+                shot((10.0, 400.0, 458.0, 179.0)),
+            )
+        } else {
+            // side by side: the design's “o que pesou” (x 653, y 49) less the window's 1 px border; the 1 024 px
+            // step clicked moved it up with the path (y −20) before the path scrolled on its own
+            let x = if s.width == 1024 { 652.0 } else { 1268.0 };
+            (
+                shot((x, 48.0, 360.0, 193.0)),
+                shot((x, -20.0, 360.0, 193.0)),
+            )
+        };
+        assert!(
+            inspector_problems(&fine, &s).is_empty(),
+            "{}: {:?}",
+            s.golden,
+            inspector_problems(&fine, &s)
+        );
+        assert_eq!(inspector_problems(&scrolled, &s).len(), 1, "{}", s.golden);
+        // and the state's check runs it
+        let p = graph_state_problems(&scrolled, &s);
+        assert!(
+            p.iter().any(|p| p.contains("inspector")),
+            "{}: {p:?}",
+            s.golden
+        );
+    }
+}
+
+#[test]
+fn a_step_dot_on_a_node_or_touching_the_picked_ones_ring_is_caught() {
+    // the captures before the dot kept clear of the ring: on the wide window it touched Bruno's ring, on the narrow
+    // one it sat on Bruno himself
+    let shot = |dot: (f64, f64), bruno: (f64, f64)| {
+        shot_of(
+            1640,
+            930,
+            &[
+                ("traço do passo 1", dot.0, dot.1, 0.0, 0.0),
+                ("nó · Bruno Siqueira", bruno.0, bruno.1, 132.0, 33.0),
+                ("nó · Farol", 429.5, 535.7, 76.0, 33.0),
+            ],
+        )
+    };
+    let touching = dot_problems(&shot((539.5, 560.9), (545.5, 535.7)), "Bruno Siqueira");
+    assert!(
+        touching.len() == 1 && touching[0].contains("ring"),
+        "{touching:?}"
+    );
+    let on = dot_problems(&shot((212.6, 426.1), (109.1, 416.2)), "Bruno Siqueira");
+    assert_eq!(on.len(), 1, "{on:?}");
+    // in the middle of the line between Farol and Bruno, clear of both
+    assert!(dot_problems(&shot((522.2, 560.4), (545.5, 535.7)), "Bruno Siqueira").is_empty());
+}
+
+#[test]
+fn a_minimap_or_legend_beside_a_list_over_the_canvas_is_caught() {
+    let geometry = |names: &[&str]| {
+        let rects: Vec<(&str, f64, f64, f64, f64)> =
+            names.iter().map(|n| (*n, 0.0, 0.0, 10.0, 10.0)).collect();
+        shot_of(1024, 930, &rects)
+    };
+    // 1 024 px: the list covers the canvas, nothing of the minimap or the legend shows
+    assert!(covered_problems(&geometry(&["graph-list"]), 1024).is_empty());
+    for drawn in ["minimapa", "legenda", "graph-legend-button"] {
+        let p = covered_problems(&geometry(&["graph-list", drawn]), 1024);
+        assert!(p.len() == 1 && p[0].contains(drawn), "{p:?}");
+    }
+    // 1 640 px: beside the list, both stay
+    assert!(covered_problems(&geometry(&["graph-list", "minimapa", "legenda"]), 1640).is_empty());
+    assert_eq!(covered_problems(&geometry(&["graph-list"]), 1640).len(), 2);
+    // and the lists' states run it
+    for s in graph_states()
+        .into_iter()
+        .filter(|s| s.golden.starts_with("explorador-lista-de-vizinhos") && s.width == 1024)
+    {
+        let p = graph_state_problems(&geometry(&["graph-list", "minimapa"]), &s);
+        assert!(p.iter().any(|p| p.contains("minimapa")), "{p:?}");
     }
 }
 

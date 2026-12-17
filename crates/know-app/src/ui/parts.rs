@@ -318,6 +318,36 @@ pub fn side_by_side(
     b
 }
 
+/// [`side_by_side`] where each column scrolls on its own while they are side by side: the page around it stays put
+/// (its height is the room it is given), so scrolling the main column leaves the side where it is, as the design's
+/// inspector. Stacked, the columns take their whole height and the page around them scrolls, as one column would.
+/// Also the main column's scroller (what scrolls it into view).
+pub fn side_by_side_scrolled(
+    main: &impl IsA<gtk::Widget>,
+    side: &impl IsA<gtk::Widget>,
+    side_px: i32,
+    floor: i32,
+    gap: i32,
+) -> (gtk::Box, gtk::ScrolledWindow) {
+    let scroller = |child: &gtk::Widget| {
+        let s = gtk::ScrolledWindow::new();
+        s.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        s.set_child(Some(child));
+        s
+    };
+    let (m, sd) = (scroller(main.upcast_ref()), scroller(side.upcast_ref()));
+    m.set_widget_name("column-main");
+    sd.set_widget_name("column-side");
+    let b = hbox(0);
+    let l = layouts::SideBySide::new(side_px, floor, gap);
+    l.set_scrolls(true);
+    b.set_layout_manager(Some(l));
+    b.set_vexpand(true);
+    b.append(&m);
+    b.append(&sd);
+    (b, m)
+}
+
 /// Shows the first of `options` whose minimum width fits the width it gets (a table, then its cards), the last one
 /// when none does; the others are kept, out of sight. Asks for the smallest minimum and the first one's natural width.
 pub fn first_that_fits(options: &[gtk::Widget]) -> gtk::Box {
@@ -505,6 +535,9 @@ mod layouts {
             pub side: Cell<i32>,
             pub floor: Cell<i32>,
             pub gap: Cell<i32>,
+            /// The columns are scrollers ([`super::super::side_by_side_scrolled`]): side by side they take the
+            /// height they are given, stacked their content's.
+            pub scrolls: Cell<bool>,
         }
 
         impl SideBySide {
@@ -522,6 +555,26 @@ mod layouts {
                     self.floor.get(),
                     self.gap.get(),
                 )
+            }
+
+            /// A column's heights at `width`: a scroller's are its content's when the columns are stacked (the page
+            /// scrolls them, not the scroller).
+            fn stacked_heights(&self, w: &gtk::Widget, width: i32) -> (i32, i32) {
+                let content = self
+                    .scrolls
+                    .get()
+                    .then(|| {
+                        w.downcast_ref::<gtk::ScrolledWindow>()
+                            .and_then(|s| s.child())
+                    })
+                    .flatten();
+                match content {
+                    Some(c) => {
+                        let n = heights(&c, width).1;
+                        (n, n)
+                    }
+                    None => heights(w, width),
+                }
             }
 
             /// The natural width: both columns at theirs, side by side.
@@ -581,7 +634,10 @@ mod layouts {
                                 }
                                 None => {
                                     let w = width.max(widths(main).0).max(widths(side).0);
-                                    let (m, s) = (heights(main, w), heights(side, w));
+                                    let (m, s) = (
+                                        self.stacked_heights(main, w),
+                                        self.stacked_heights(side, w),
+                                    );
                                     (m.0 + gap + s.0, m.1 + gap + s.1)
                                 }
                             }
@@ -603,8 +659,8 @@ mod layouts {
                             side.size_allocate(&gtk::Allocation::new(mw + gap, 0, sw, height), -1);
                         }
                         None => {
-                            let (mmin, mnat) = heights(main, width);
-                            let (smin, _) = heights(side, width);
+                            let (mmin, mnat) = self.stacked_heights(main, width);
+                            let (smin, _) = self.stacked_heights(side, width);
                             let mh = (height - gap - smin).min(mnat).max(mmin);
                             main.size_allocate(&gtk::Allocation::new(0, 0, width, mh), -1);
                             side.size_allocate(
@@ -670,6 +726,10 @@ mod layouts {
             i.floor.set(floor);
             i.gap.set(gap);
             l
+        }
+
+        pub fn set_scrolls(&self, scrolls: bool) {
+            self.imp().scrolls.set(scrolls);
         }
     }
 }

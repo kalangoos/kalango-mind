@@ -98,6 +98,9 @@ pub struct FactPage {
     root: gtk::Box,
     body: gtk::Box,
     scroll: gtk::ScrolledWindow,
+    /// Wide "Why": the path's column, which scrolls on its own beside the inspector (the design's: what weighed stays
+    /// in view while the steps scroll); a step picked on the graph scrolls it, not the page.
+    main_scroll: RefCell<Option<(gtk::ScrolledWindow, gtk::Box)>>,
     /// Wide "Why": the step cards, for a step picked on the graph (brought into view and marked): each step's card
     /// in the row and in the column (only the one that fits shows).
     step_cards: RefCell<Vec<[gtk::Box; 2]>>,
@@ -167,6 +170,7 @@ impl FactPage {
             root,
             body,
             scroll,
+            main_scroll: RefCell::new(None),
             step_cards: RefCell::new(Vec::new()),
             lit: Cell::new(0),
             spring: RefCell::new(None),
@@ -331,6 +335,7 @@ impl FactPage {
 
     fn render(&self) {
         widgets::clear(&self.body);
+        *self.main_scroll.borrow_mut() = None;
         widgets::clear(&self.footer);
         self.footer.set_visible(false);
         self.set_margins();
@@ -364,6 +369,13 @@ impl FactPage {
         self.body.set_margin_start(side);
         self.body.set_margin_end(side + 2);
         self.body.set_margin_top(top);
+        // the wide "Why" columns scroll on their own and keep the 10 px under their content
+        self.body
+            .set_margin_bottom(if self.which == Which::Why && !narrow {
+                0
+            } else {
+                10
+            });
     }
 
     fn nothing(&self) -> gtk::Box {
@@ -739,8 +751,14 @@ impl FactPage {
         else {
             return;
         };
-        if let Some(b) = card.compute_bounds(&self.body) {
-            let adj = self.scroll.vadjustment();
+        // the path's column when it scrolls on its own (side by side with the inspector), else the page
+        let column = self.main_scroll.borrow().clone().filter(|(s, _)| {
+            let a = s.vadjustment();
+            s.is_mapped() && a.upper() - a.page_size() > 0.5
+        });
+        let (scroller, inside) = column.unwrap_or_else(|| (self.scroll.clone(), self.body.clone()));
+        if let Some(b) = card.compute_bounds(&inside) {
+            let adj = scroller.vadjustment();
             let (top, bottom) = (f64::from(b.y()), f64::from(b.y() + b.height()));
             let (at, page) = (adj.value(), adj.page_size());
             // just as far as it takes to show the whole card, 12 px in from the edge it came through
@@ -1318,12 +1336,19 @@ impl FactPage {
         // wide: the side at the design's 360 px (its wrapping lines never take the width of the path), narrower when
         // the page is short of room, and under the path when even that does not fit
         let columns = if narrow {
+            *self.main_scroll.borrow_mut() = None;
             let c = vbox(12);
             c.append(&main);
             c.append(&side);
             c
         } else {
-            parts::side_by_side(&main, &side, SIDE_WIDTH, SIDE_FLOOR, 10)
+            // each column scrolls on its own: the inspector stays in view while the path scrolls
+            main.set_margin_bottom(10);
+            side.set_margin_bottom(10);
+            let (c, scroller) =
+                parts::side_by_side_scrolled(&main, &side, SIDE_WIDTH, SIDE_FLOOR, 10);
+            *self.main_scroll.borrow_mut() = Some((scroller, main.clone()));
+            c
         };
         self.body.append(&columns);
         self.ctx.anims.fade_in(&self.body);
