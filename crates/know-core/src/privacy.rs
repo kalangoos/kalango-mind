@@ -362,6 +362,20 @@ fn secret_at(s: &str, lower: &[u8], i: usize, scan: &mut Scan) -> Option<(usize,
 /// Train's rules, `KEY=value` with a secret-like key name, the password in a URI, then secrets introduced by a
 /// keyword in a sentence (see [`keyword_led`]).
 pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
+    // the text as it is seen first (`seen_text`: comments, tags, links and entities as they show, disguised letters as
+    // the letters they look like): every pass reads it, and what they take out of it is taken out of `s`
+    let seen = seen_text(s).and_then(|v| {
+        let (out, _) = passes(&v.text)?;
+        splice(s, &seen_cuts(&v, &out))
+    });
+    match (passes(seen.as_ref().map_or(s, |t| t.0.as_str())), seen) {
+        (Some((t, k)), seen) => Some((t, k + seen.map_or(0, |t| t.1))),
+        (None, seen) => seen,
+    }
+}
+
+/// Every pass of [`redact_secrets`], in order, over `s` as it is.
+fn passes(s: &str) -> Option<(String, u32)> {
     let mut text = s.to_owned();
     let mut n = 0;
     for pass in [
@@ -382,6 +396,305 @@ pub fn redact_secrets(s: &str) -> Option<(String, u32)> {
         }
     }
     (n > 0).then_some((text, n))
+}
+
+/// A text as it is seen, and where each of its bytes came from in the text it was read from (`start[k]..end[k]`).
+struct Seen {
+    text: String,
+    start: Vec<usize>,
+    end: Vec<usize>,
+}
+
+/// `s` as a reader sees it, for finding a secret's name however it is written: comments taken out (HTML's rules and
+/// Obsidian's `%%`, `defense::comment_at`; an unclosed opener only itself), a link's address or reference out
+/// (`[senha](x)` and `[senha][1]` read `[senha`, `[[senha|s]]` and `[[senha]]` read `senha`; tags stay: the run after a
+/// name reads them, whatever their number, and `Option<String>` is no tag), entities decoded (`&#58;`, `&colon;`,
+/// `&nbsp;`), invisible characters out, every other character NFKC-folded and its look-alike letters as Latin ones
+/// (`ｓｅｎｈａ`, `sеnha` with a Cyrillic `е`). `None` when it is `s`.
+fn seen_text(s: &str) -> Option<Seen> {
+    use unicode_normalization::UnicodeNormalization;
+    if !seen_differs(s) {
+        return None;
+    }
+    let mut v = Seen {
+        text: String::with_capacity(s.len()),
+        start: Vec::with_capacity(s.len()),
+        end: Vec::with_capacity(s.len()),
+    };
+    let push = |v: &mut Seen, t: &str, a: usize, z: usize| {
+        v.text.push_str(t);
+        v.start.extend(std::iter::repeat_n(a, t.len()));
+        v.end.extend(std::iter::repeat_n(z, t.len()));
+    };
+    let mut next = crate::defense::NextCloser::default();
+    let mut wiki = false;
+    // (a link's text was opened on this line: only then is `](` or `][` a link's address)
+    let mut bracket = false;
+    let mut buf = [0u8; 4];
+    let b = s.as_bytes();
+    // (the end of a link's address or alias, `)` or `]`, within a bound and on its line)
+    let closer = |from: usize, close: u8| -> Option<usize> {
+        b[from..]
+            .iter()
+            .take(512)
+            .position(|&c| c == close || c == b'\n')
+            .filter(|&e| b[from + e] == close)
+            .map(|e| from + e + 1)
+    };
+    let mut k = 0;
+    while k < s.len() {
+        let rest = &s[k..];
+        if rest.starts_with(MARK) {
+            push(&mut v, MARK, k, k + MARK.len());
+            k += MARK.len();
+            continue;
+        }
+        if let Some(c) = crate::defense::comment_at(s, k, &mut next) {
+            k += match c {
+                crate::defense::Comment::Closed { len, .. } => len,
+                crate::defense::Comment::Unclosed { opener } => opener,
+            };
+            continue;
+        }
+        if rest.starts_with("[[") {
+            wiki = true;
+            k += 2;
+            continue;
+        }
+        if wiki && rest.starts_with("]]") {
+            wiki = false;
+            k += 2;
+            continue;
+        }
+        if wiki && rest.starts_with('|') {
+            if let Some(e) = closer(k, b']') {
+                k = e - 1;
+                continue;
+            }
+        }
+        if bracket && (rest.starts_with("](") || rest.starts_with("][")) {
+            if let Some(e) = closer(
+                k + 2,
+                if rest.as_bytes()[1] == b'(' {
+                    b')'
+                } else {
+                    b']'
+                },
+            ) {
+                k = e;
+                continue;
+            }
+        }
+        if rest.starts_with('&') {
+            if let Some((len, c)) = seen_entity(s, k) {
+                if let Some(c) = c {
+                    push(&mut v, c.encode_utf8(&mut buf), k, k + len);
+                }
+                k += len;
+                continue;
+            }
+        }
+        let c = rest.chars().next().unwrap_or(' ');
+        let z = k + c.len_utf8();
+        match c {
+            '[' => bracket = true,
+            ']' | '\n' => bracket = false,
+            _ => {}
+        }
+        if !crate::defense::invisible(c) {
+            if c.is_ascii() {
+                push(&mut v, c.encode_utf8(&mut buf), k, z);
+            } else {
+                let one: String = std::iter::once(c).nfkc().collect();
+                push(&mut v, &crate::defense::latin_skeleton(&one), k, z);
+            }
+        }
+        k = z;
+    }
+    (v.text != s).then_some(v)
+}
+
+/// Whether [`seen_text`] would read `s` otherwise than it is: a comment's or a link's opener, an entity, or a character
+/// that is invisible or reads as another (looked at byte by byte: a text with none costs one pass, nothing built).
+fn seen_differs(s: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    let b = s.as_bytes();
+    // (most texts have none of the bytes that start one: found by `memchr`, before looking closer)
+    if s.is_ascii() && !b"<%[]&".iter().any(|c| b.contains(c)) {
+        return false;
+    }
+    b.iter().enumerate().any(|(i, &c)| match c {
+        b'<' => matches!(b.get(i + 1), Some(b'!' | b'?')),
+        b'%' => b.get(i + 1) == Some(&b'%'),
+        b'[' => b.get(i + 1) == Some(&b'['),
+        b']' => matches!(b.get(i + 1), Some(b'(' | b'[')),
+        b'&' => seen_entity(s, i).is_some(),
+        // (the first byte of a character that is not ASCII)
+        0xc0.. => s[i..].chars().next().is_some_and(|ch| {
+            let one: String = std::iter::once(ch).nfkc().collect();
+            crate::defense::invisible(ch)
+                || one != ch.to_string()
+                || crate::defense::latin_skeleton(&one) != one
+        }),
+        _ => false,
+    })
+}
+
+/// An entity at byte `i` of `s` as a page shows it: its length, and the character (None: it shows as nothing). Numeric
+/// (`&#58;`, `&#x3a;`, the `;` optional) or one of the names of what may stand between a name and its value.
+fn seen_entity(s: &str, i: usize) -> Option<(usize, Option<char>)> {
+    let b = s.as_bytes();
+    if b.get(i + 1) == Some(&b'#') {
+        let hex = matches!(b.get(i + 2), Some(b'x' | b'X'));
+        let st = i + 2 + usize::from(hex);
+        let mut j = st;
+        while j < b.len() && j - st < 8 && (b[j] as char).is_digit(if hex { 16 } else { 10 }) {
+            j += 1;
+        }
+        if j == st {
+            return None;
+        }
+        let c = u32::from_str_radix(&s[st..j], if hex { 16 } else { 10 })
+            .ok()
+            .and_then(char::from_u32)?;
+        let len = j - i + usize::from(b.get(j) == Some(&b';'));
+        return Some((len, (!crate::defense::invisible(c)).then_some(c)));
+    }
+    let j = i
+        + 1
+        + b[i + 1..]
+            .iter()
+            .take(32)
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .count();
+    if j == i + 1 || b.get(j) != Some(&b';') {
+        return None;
+    }
+    let c = match &s[i + 1..j] {
+        "colon" => ':',
+        "equals" => '=',
+        "semi" => ';',
+        "comma" => ',',
+        "period" => '.',
+        "sol" => '/',
+        "bsol" => '\\',
+        "verbar" | "vert" | "VerticalLine" => '|',
+        "lpar" => '(',
+        "rpar" => ')',
+        "lsqb" | "lbrack" => '[',
+        "rsqb" | "rbrack" => ']',
+        "lcub" | "lbrace" => '{',
+        "rcub" | "rbrace" => '}',
+        "lt" => '<',
+        "gt" => '>',
+        "amp" => '&',
+        "quot" => '"',
+        "apos" => '\'',
+        "grave" => '`',
+        "ast" | "midast" => '*',
+        "lowbar" | "UnderBar" => '_',
+        "hyphen" | "dash" | "minus" => '-',
+        "excl" => '!',
+        "num" => '#',
+        "dollar" => '$',
+        "percnt" => '%',
+        "plus" => '+',
+        "commat" => '@',
+        "quest" => '?',
+        "Hat" => '^',
+        "tilde" => '~',
+        "nbsp" | "ensp" | "emsp" | "thinsp" | "hairsp" | "numsp" | "puncsp" | "Tab"
+        | "NonBreakingSpace" => ' ',
+        "shy" | "zwnj" | "zwj" | "ZeroWidthSpace" | "NoBreak" => return Some((j - i + 1, None)),
+        _ => return None,
+    };
+    Some((j - i + 1, Some(c)))
+}
+
+/// Where the passes took values out of a seen text (`out` is `v.text` with each value as [`MARK`]), as byte ranges of
+/// the text it was read from. Each value is between two runs of `out` that are `v.text`'s own; where those runs could
+/// sit in more than one place, every gap of the first and of the last placement is taken (more, never less). When they
+/// cannot be placed at all, all that differs (from the first byte to the last) goes.
+fn seen_cuts(v: &Seen, out: &str) -> Vec<(usize, usize)> {
+    let t = v.text.as_str();
+    let chunks: Vec<&str> = out.split(MARK).collect();
+    let gaps = |left: bool| -> Option<Vec<(usize, usize)>> {
+        let last = chunks.len() - 1;
+        let mut at = vec![0usize; chunks.len()];
+        if left {
+            if !t.starts_with(chunks[0]) {
+                return None;
+            }
+            let mut pos = chunks[0].len();
+            for (i, c) in chunks.iter().enumerate().skip(1) {
+                let from = (pos + 1..=t.len()).find(|&p| t.is_char_boundary(p))?;
+                let p = if i == last {
+                    let p = t.len().checked_sub(c.len())?;
+                    (p >= from && t.ends_with(c)).then_some(p)?
+                } else {
+                    from + t[from..].find(c)?
+                };
+                at[i] = p;
+                pos = p + c.len();
+            }
+        } else {
+            if !t.ends_with(chunks[last]) {
+                return None;
+            }
+            let mut pos = t.len().checked_sub(chunks[last].len())?;
+            at[last] = pos;
+            for i in (0..last).rev() {
+                let c = chunks[i];
+                let until = (0..pos).rev().find(|&p| t.is_char_boundary(p))?;
+                let p = if i == 0 {
+                    (c.len() <= until && t.starts_with(c)).then_some(0)?
+                } else {
+                    t[..until].rfind(c)?
+                };
+                at[i] = p;
+                pos = p;
+            }
+        }
+        Some(
+            (1..chunks.len())
+                .map(|i| (at[i - 1] + chunks[i - 1].len(), at[i]))
+                .collect(),
+        )
+    };
+    let mut cuts: Vec<(usize, usize)> = match (gaps(true), gaps(false)) {
+        (Some(a), Some(b)) => a.into_iter().chain(b).filter(|(x, y)| x < y).collect(),
+        _ => {
+            let p = t
+                .bytes()
+                .zip(out.bytes())
+                .take_while(|(x, y)| x == y)
+                .count();
+            let q = t
+                .bytes()
+                .rev()
+                .zip(out.bytes().rev())
+                .take_while(|(x, y)| x == y)
+                .count();
+            vec![(
+                p.min(t.len()),
+                t.len().saturating_sub(q).max(p.min(t.len())),
+            )]
+        }
+    };
+    cuts.retain(|(x, y)| x < y);
+    let mut mapped: Vec<(usize, usize)> = cuts
+        .into_iter()
+        .map(|(x, y)| (v.start[x], v.end[y - 1]))
+        .collect();
+    mapped.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (a, z) in mapped {
+        match merged.last_mut() {
+            Some(m) if a <= m.1 => m.1 = m.1.max(z),
+            _ => merged.push((a, z)),
+        }
+    }
+    merged
 }
 
 /// An HTML tag of a few letters at the start of `s` (`<code>`, `</b>`, `<em class="x">`): markup that wraps a name or
@@ -432,7 +745,9 @@ fn gap_after(s: &str, j: usize) -> Gap {
         quoted: false,
     };
     let mut k = j;
-    while k < s.len() && k - j <= GAP_CAP {
+    // (the cap counts the signs only: blanks and markup, however long, never end the run before its value)
+    let mut signs = 0usize;
+    while k < s.len() && signs <= GAP_CAP {
         let rest = &s[k..];
         // (what an earlier pass took out stays as it is, and may have been the separator, not the value: `PASSWORD==⇒⇒`
         // read as `PASSWORD=` and a value `=⇒⇒`; what follows it is judged as any value)
@@ -470,6 +785,7 @@ fn gap_after(s: &str, j: usize) -> Gap {
             g.marks += 1;
         } else if !c.is_whitespace() {
             g.marks += 1;
+            signs += c.len_utf8();
             g.markup |= matches!(c, '`' | '*' | '_' | '~' | '(' | '[' | '{' | '<' | '>');
             g.quoted = matches!(c, '"' | '\'' | '`');
         }
@@ -489,8 +805,8 @@ fn ticket_like(v: &str) -> bool {
     })
 }
 
-/// How far after a name [`joined_secrets`] looks for its value: room for a separator wrapped in markup
-/// (`</code></strong> :: <code>`), never a sentence.
+/// How many bytes of signs after a name [`joined_secrets`] reads before its value (blanks and markup do not count): room
+/// for any separator, never a sentence.
 const GAP_CAP: usize = 40;
 
 /// The text as it is seen, for finding secret names (`ｓｅｎｈａ`, `sеnha` with a Cyrillic `е`, `se\u{200b}nha`): without
@@ -2926,29 +3242,87 @@ fn number_sep(x: &str) -> bool {
         && x.bytes().filter(|&c| c != b' ').count() <= 1
 }
 
-/// `s` with what a number is typed with read as the ASCII it stands for, character for character (so every place in it
-/// is the same): full-width digits as digits; every dash (en, em, minus, figure, full-width) as `-`; a no-break, thin,
-/// figure or narrow blank and `_` as a blank; `,` and the full-width `．` as `.`, the full-width `／` as `/`.
+/// `s` with what a number is typed with read as the ASCII it stands for, character for character ([`digit_char`]): by
+/// classes (every blank, every dash), never a list of the few a keyboard was seen to type.
 fn digit_view(s: &str) -> std::borrow::Cow<'_, str> {
-    let odd = |c: char| {
-        matches!(c, '０'..='９' | '‐'..='―' | '−' | '－' | '\u{a0}' | '\u{2007}' | '\u{2009}' | '\u{202f}'
-            | '_' | ',' | '．' | '／')
-    };
-    if !s.chars().any(odd) {
+    // (ASCII but `_`, `,` and the odd blanks stands for itself: looked at byte by byte, the common case costs nothing)
+    let odd = |b: &u8| *b >= 0x80 || matches!(b, b'_' | b',' | b'\t' | 0x0b | 0x0c);
+    if !s.as_bytes().iter().any(odd) || !s.chars().any(|c| c != digit_char(c)) {
         return std::borrow::Cow::Borrowed(s);
     }
-    std::borrow::Cow::Owned(
-        s.chars()
-            .map(|c| match c {
-                '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
-                '‐'..='―' | '−' | '－' => '-',
-                '\u{a0}' | '\u{2007}' | '\u{2009}' | '\u{202f}' | '_' => ' ',
-                ',' | '．' => '.',
-                '／' => '/',
-                c => c,
-            })
-            .collect(),
-    )
+    std::borrow::Cow::Owned(s.chars().map(digit_char).collect())
+}
+
+/// Every dash of Unicode (Dash_Punctuation, `Pd`), the minus sign and the small and full-width hyphen-minus.
+const DASHES: &[char] = &[
+    '-',
+    '\u{58a}',
+    '\u{5be}',
+    '\u{1400}',
+    '\u{1806}',
+    '\u{2010}',
+    '\u{2011}',
+    '\u{2012}',
+    '\u{2013}',
+    '\u{2014}',
+    '\u{2015}',
+    '\u{2e17}',
+    '\u{2e1a}',
+    '\u{2e3a}',
+    '\u{2e3b}',
+    '\u{2e40}',
+    '\u{2e5d}',
+    '\u{301c}',
+    '\u{3030}',
+    '\u{30a0}',
+    '\u{fe31}',
+    '\u{fe32}',
+    '\u{fe58}',
+    '\u{fe63}',
+    '\u{ff0d}',
+    '\u{10ead}',
+    '\u{2212}',
+    '\u{2043}',
+];
+
+/// Dots of other scripts and keyboards: a middle dot, a bullet, the ideographic and full-width stops and commas.
+const DOTS: &[char] = &[
+    ',', '\u{b7}', '\u{2022}', '\u{2027}', '\u{2219}', '\u{22c5}', '\u{30fb}', '\u{ff65}',
+    '\u{3002}', '\u{ff61}', '\u{ff0e}', '\u{ff0c}', '\u{3001}', '\u{ff64}', '\u{2024}', '\u{fe52}',
+    '\u{fe50}', '\u{387}',
+];
+
+/// What one character of a number as typed stands for ([`digit_view`]): a digit of any width, NFKC (full-width, and
+/// the other compatibility digits); any blank but a line break (`char::is_whitespace`: no-break, thin, em, ideographic…)
+/// and `_` as a blank; every dash as `-`; dots as `.`; slashes as `/`. Anything else as it is.
+fn digit_char(c: char) -> char {
+    use unicode_normalization::UnicodeNormalization;
+    if c.is_ascii() && !matches!(c, '_' | ',' | '\t' | '\u{b}' | '\u{c}') {
+        return c;
+    }
+    if c == '\n' || c == '\r' {
+        return c;
+    }
+    if c.is_whitespace() || c == '_' {
+        return ' ';
+    }
+    if DASHES.contains(&c) {
+        return '-';
+    }
+    if DOTS.contains(&c) {
+        return '.';
+    }
+    if matches!(c, '\u{ff0f}' | '\u{2044}' | '\u{2215}' | '\u{29f8}') {
+        return '/';
+    }
+    if !c.is_numeric() {
+        return c;
+    }
+    let mut n = std::iter::once(c).nfkc();
+    match (n.next(), n.next()) {
+        (Some(d), None) if d.is_ascii_digit() => d,
+        _ => c,
+    }
 }
 
 /// The numbers a run of digits and separators holds by their own shapes, wherever they are in it: the run as a whole
@@ -5512,5 +5886,201 @@ mod tests {
         }
         let key = format!("{}{cpf}{}", "0".repeat(20), "0".repeat(20));
         assert!(!detect(&key).findings.contains(&"cpf"), "{key}");
+    }
+
+    /// Every separator of its class, not a list: every Unicode blank but a line break, every dash (`Pd`), the dots
+    /// and slashes of other scripts, between the groups of a CPF and of a CNPJ, alone or in a longer run. Found every
+    /// time; one wrong check digit, never.
+    #[test]
+    fn a_cpf_or_cnpj_with_any_unicode_blank_dash_or_dot_is_found() {
+        let mut seps: Vec<char> = (0..=0x10FFFFu32)
+            .filter_map(char::from_u32)
+            .filter(|c| {
+                c.is_whitespace()
+                    && !matches!(
+                        c,
+                        '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+                    )
+            })
+            .collect();
+        seps.extend(DASHES);
+        seps.extend(DOTS);
+        seps.extend(['\u{ff0f}', '\u{2044}', '\u{2215}']);
+        for must in [
+            '\u{3000}', '\u{fe63}', '\u{2e3a}', '\u{1680}', '\u{205f}', '\u{30fb}', '\u{b7}',
+        ] {
+            assert!(seps.contains(&must), "{must:?}");
+        }
+        let mut missed = Vec::new();
+        for &c in &seps {
+            let x = c.to_string();
+            for (good, bad, name) in [
+                (
+                    ["529", "982", "247", "25"].as_slice(),
+                    ["529", "982", "247", "26"].as_slice(),
+                    "cpf",
+                ),
+                (
+                    ["11", "444", "777", "0001", "61"].as_slice(),
+                    ["11", "444", "777", "0001", "62"].as_slice(),
+                    "cnpj",
+                ),
+            ] {
+                for (a, z) in [("", ""), ("CPF ", " em 2026-01-01"), ("1 ", " 12")] {
+                    let s = format!("{a}{}{z}", good.join(&x));
+                    if !detect(&s).findings.contains(&name) {
+                        missed.push(format!("{c:?} {s}"));
+                    }
+                    let s = format!("{a}{}{z}", bad.join(&x));
+                    if detect(&s).findings.contains(&name) {
+                        missed.push(format!("wrong {c:?} {s}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            missed.is_empty(),
+            "{} of {}: {missed:#?}",
+            missed.len(),
+            seps.len()
+        );
+    }
+
+    /// Every detector of a secret's name (name and value, `--flag`, "minha X é", "a X do banco é", UPPERCASE, `X: v`,
+    /// `X=v`, glued) reads the name as it is seen: under each disguise (full-width, a look-alike letter of another
+    /// script, an invisible character, a soft hyphen, an entity), the value goes.
+    #[test]
+    fn every_name_detector_reads_a_disguised_name() {
+        let v = "Zq8vR2mLx9TkP4wN";
+        type Disguise = (&'static str, fn(&str) -> String);
+        let disguises: [Disguise; 6] = [
+            ("full-width", |k| {
+                k.chars()
+                    .map(|c| {
+                        if c.is_ascii_alphabetic() {
+                            char::from_u32(c as u32 + 0xFEE0).unwrap_or(c)
+                        } else {
+                            c
+                        }
+                    })
+                    .collect()
+            }),
+            ("cyrillic", |k| {
+                k.replacen('e', "\u{0435}", 1)
+                    .replacen('a', "\u{0430}", 1)
+                    .replacen('o', "\u{043E}", 1)
+                    .replacen('p', "\u{0440}", 1)
+            }),
+            ("zwsp", |k| format!("{}\u{200B}{}", &k[..2], &k[2..])),
+            ("zwj", |k| format!("{}\u{200D}{}", &k[..1], &k[1..])),
+            ("shy", |k| format!("{}\u{00AD}{}", &k[..3], &k[3..])),
+            ("entity", |k| {
+                format!("{}&#{};{}", &k[..1], k.as_bytes()[1], &k[2..])
+            }),
+        ];
+        let forms: [fn(&str, &str) -> String; 10] = [
+            |n, v| format!("{n} {v}"),
+            |n, v| format!("{n}: {v}"),
+            |n, v| format!("{n}={v}"),
+            |n, v| format!("mysql -u root --{n} {v}"),
+            |n, v| format!("mysql -u root --{n}={v}"),
+            |n, v| format!("minha {n} é {v}"),
+            |n, v| format!("a {n} do banco é {v}"),
+            |n, v| format!("my {n} is {v}"),
+            |n, v| format!("{} = \"{v}\"", n.to_uppercase()),
+            |n, v| format!("{n}::{v}"),
+        ];
+        let mut missed = Vec::new();
+        for k in ["senha", "password"] {
+            for (dn, d) in disguises {
+                let name = d(k);
+                assert_ne!(name, k);
+                for f in forms {
+                    let s = f(&name, v);
+                    match redact_secrets(&s) {
+                        Some((t, _)) if !t.contains(v) => {}
+                        r => missed.push(format!("{dn}: {s} -> {r:?}")),
+                    }
+                }
+            }
+        }
+        // (the critic's own)
+        for s in [
+            "\u{FF53}\u{FF45}\u{FF4E}\u{FF48}\u{FF41} Zq8vR2mLx9TkP4wN",
+            "s\u{0435}nha Zq8vR2mLx9TkP4wN",
+            "pass\u{200B}word Zq8vR2mLx9TkP4wN",
+            "--pass\u{00AD}word Zq8vR2mLx9TkP4wN",
+            "minha s\u{0435}nha é Zq8vR2mLx9TkP4wN",
+            "a se\u{200B}nha do banco é Zq8vR2mLx9TkP4wN",
+            "PASS\u{200D}WORD Zq8vR2mLx9TkP4wN",
+        ] {
+            match redact_secrets(s) {
+                Some((t, _)) if !t.contains(v) => {}
+                r => missed.push(format!("critic: {s} -> {r:?}")),
+            }
+        }
+        assert!(
+            missed.is_empty(),
+            "{} let through: {missed:#?}",
+            missed.len()
+        );
+        // (the same words that are not names stay)
+        assert_eq!(redact_secrets("a s\u{0435}nha foi trocada ontem"), None);
+    }
+
+    /// A name written inside markup reads as it shows: a link (`[senha](x):`, `[senha][1]:`, `[[senha|s]]:`), a comment
+    /// between the name and its sign (`` `senha`<!-- c -->:: ``, `` `senha`%%c%%: ``), an entity as the sign
+    /// (`senha&#58;`), and as much blank or as many tags between them as there may be: the run after a name ends at
+    /// signs, never at a byte count.
+    #[test]
+    fn a_name_in_a_link_a_comment_an_entity_or_a_long_gap_is_the_name() {
+        let v = "Zq8vR2mLx9TkP4wN";
+        let mut missed = Vec::new();
+        for name in ["senha", "password", "token"] {
+            let forms = [
+                format!("[{name}](x): {v}"),
+                format!("[{name}][1]: {v}"),
+                format!("[[{name}|s]]: {v}"),
+                format!("[[{name}]]: {v}"),
+                format!("[{name}](https://example.com/a/b): `{v}`"),
+                format!("`{name}`<!-- c -->:: `{v}`"),
+                format!("`{name}`%%c%%: `{v}`"),
+                format!("**{name}**<!---->: {v}"),
+                format!("{name}<?x?>: {v}"),
+                format!("{name}&#58; {v}"),
+                format!("{name}&#x3a;{v}"),
+                format!("{name}&colon; {v}"),
+                format!("{name}&equals;{v}"),
+                format!("{name}&nbsp;&nbsp;{v}"),
+                format!("{name}:{}{v}", " ".repeat(46)),
+                format!("{name}{}:{}{v}", " ".repeat(80), "\t".repeat(30)),
+                format!("<b><i><u><s><em>{name}</em></s></u></i></b>: <code>{v}</code>"),
+                format!("`{name}`{}::{}`{v}`", " ".repeat(50), " ".repeat(50)),
+                format!("**{name}**{}=>{}**{v}**", " ".repeat(30), "\t".repeat(30)),
+                format!("=={name}=={}⇒{}`{v}`", " ".repeat(45), " ".repeat(5)),
+                format!("`{name}`<b><i><u><s><em><span class=\"x\">::</span></em></s></u></i></b>`{v}`"),
+                format!("~~{name}~~ <span class=\"a\"><span class=\"b\"><span class=\"c\"><span class=\"d\">→</span></span></span></span> `{v}`"),
+                format!("<span class=\"a\"><span class=\"b\"><span class=\"c\"><span class=\"d\"><span class=\"e\">{name}</span></span></span></span></span>: {v}"),
+            ];
+            for s in forms {
+                match redact_secrets(&s) {
+                    Some((t, _)) if !t.contains(v) && t.contains(name) => {}
+                    r => missed.push(format!("{s} -> {r:?}")),
+                }
+            }
+        }
+        assert!(
+            missed.is_empty(),
+            "{} let through: {missed:#?}",
+            missed.len()
+        );
+        // (a link or a comment that only mentions the word stays)
+        for s in [
+            "veja [senha](https://example.com/ajuda) para trocar",
+            "a senha <!-- nota --> foi trocada",
+            "[[senha]] e outras notas",
+        ] {
+            assert_eq!(redact_secrets(s), None, "{s}");
+        }
     }
 }
