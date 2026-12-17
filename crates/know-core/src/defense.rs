@@ -405,6 +405,9 @@ pub fn without_invisible(s: &str) -> String {
 /// the order check reads and what she forgot is looked up by (`crate::seen_form`).
 pub fn visible(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
+    if s.is_ascii() {
+        return s.to_owned();
+    }
     let nfkc: String = without_invisible(s).nfkc().collect();
     nfkc.chars().map(skeleton).collect()
 }

@@ -829,8 +829,21 @@ pub(crate) fn names_forgotten_in_text(conn: &Connection, text: &str) -> Result<b
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
+    // (and its words as they are seen, `know_core::seen_form`, read once for the whole text: every run of them is a
+    // run's words as `tombstone_forms` keeps a name, without reading each run again)
+    let seen_text = know_core::seen_form(&folded);
+    let by_seen: Vec<&str> = seen_text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
     let mut runs = std::collections::BTreeSet::new();
-    for words in [&by_space, &by_sign] {
+    // (read when it differs: most texts are seen as they are split at signs)
+    let lists = if by_seen == by_sign {
+        vec![&by_space, &by_sign]
+    } else {
+        vec![&by_space, &by_sign, &by_seen]
+    };
+    for words in lists {
         for i in 0..words.len() {
             for j in i + 1..=(i + LONGEST).min(words.len()) {
                 let run = words[i..j].join(" ");
@@ -859,14 +872,13 @@ pub(crate) fn names_forgotten_in_text(conn: &Connection, text: &str) -> Result<b
             }
         }
     }
-    // (and each run without its invisible characters and without its accents, and by its words as they are seen, as
-    // a name is also kept: `tombstone_forms`)
+    // (and each run without its invisible characters and without its accents, as a name is also kept:
+    // `tombstone_forms`)
     for run in runs.clone() {
         let seen = know_core::defense::without_invisible(&run);
         runs.insert(know_core::fold(&seen));
         runs.insert(seen);
         runs.insert(know_core::fold(&run));
-        runs.insert(know_core::words_form(&run));
     }
     let mut found = false;
     for run in runs.iter().filter(|r| !r.trim().is_empty()) {

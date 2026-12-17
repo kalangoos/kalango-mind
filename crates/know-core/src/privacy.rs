@@ -419,6 +419,16 @@ fn joiner(c: char) -> bool {
 /// value ends at a blank, a quote, a backtick or a `<`, and is a secret by its shape (`looks_secret_q`), never a
 /// placeholder.
 fn joined_secrets(s: &str) -> Option<(String, u32)> {
+    // (a text that holds none of what a secret's name is made of names none, `secret_key_name`: nothing to walk)
+    let low = s.to_ascii_lowercase();
+    if !SECRET_KEY_PARTS
+        .iter()
+        .chain(SECRET_KEY_SUFFIXES)
+        .chain(&["key", "chave"])
+        .any(|w| low.contains(w))
+    {
+        return None;
+    }
     let b = s.as_bytes();
     let mut cuts = Vec::new();
     let mut i = 0;
@@ -432,9 +442,7 @@ fn joined_secrets(s: &str) -> Option<(String, u32)> {
             c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
         });
         let key = s[ks..i].trim_end_matches(['-', '.']);
-        if !secret_key_name(key) {
-            continue;
-        }
+        // (the name is judged last, after the cheap checks: it is the costly one, and most words are joined to nothing)
         let mut j = ks + key.len();
         // (the closing quote of a quoted key: `"password": …`)
         if j < b.len() && matches!(b[j], b'"' | b'\'') && ks > 0 && b[ks - 1] == b[j] {
@@ -455,10 +463,7 @@ fn joined_secrets(s: &str) -> Option<(String, u32)> {
             n += 1;
             end = j + k + c.len_utf8();
         }
-        let sep: String = s[j..end].chars().filter(|c| !c.is_whitespace()).collect();
-        // (`key: value` and `key=value` are judged by the passes that know them, with their exceptions; `>` joins only
-        // after `-` or `=`, as an arrow: `<password>` is an element)
-        if marks == 0 || !line && (sep == ":" || sep == "=") || sep.starts_with(['>', '＞']) {
+        if marks == 0 {
             continue;
         }
         let quoted = end < b.len() && matches!(b[end], b'"' | b'\'' | b'`');
@@ -471,19 +476,32 @@ fn joined_secrets(s: &str) -> Option<(String, u32)> {
             })
             .last()
             .map_or(vs, |(k, c)| vs + k + c.len_utf8());
-        if ve - vs > VALUE_CAP {
-            i = ve;
-            continue;
-        }
+        let long = ve - vs > VALUE_CAP;
         let whole = &s[vs..ve];
         let v = whole.trim_end_matches([',', ';', ')', ']', '}', '.']);
+        // (fewer than four bytes is no secret, `looks_secret_q`: judged first, as it costs nothing)
+        if !long && v.len() < 4 {
+            continue;
+        }
+        let sep: String = s[j..end].chars().filter(|c| !c.is_whitespace()).collect();
+        // (`key: value` and `key=value` are judged by the passes that know them, with their exceptions; `>` joins only
+        // after `-` or `=`, as an arrow: `<password>` is an element)
+        if !line && (sep == ":" || sep == "=") || sep.starts_with(['>', '＞']) {
+            continue;
+        }
+        if long {
+            if secret_key_name(key) {
+                i = ve;
+            }
+            continue;
+        }
         // (`Credential::SasToken`: a path in code, a type and its member; a value of letters only after `::`)
         let path = sep == "::" && !quoted && v.chars().all(|c| c.is_ascii_alphabetic() || c == '_');
-        if v.is_empty()
-            || path
+        if path
             || placeholder(v)
             || !looks_secret_q(whole, quoted)
             || !looks_secret_q(v, quoted)
+            || !secret_key_name(key)
         {
             continue;
         }

@@ -72,6 +72,10 @@ pub fn norm(s: &str) -> String {
 /// Lowercase without accents (aliases table `norm`, §6.7).
 pub fn fold(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
+    // (ASCII has no marks to take off: lowercase is all of it, without decomposing)
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
     s.nfd()
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .collect::<String>()
@@ -82,6 +86,10 @@ pub fn fold(s: &str) -> String {
 /// its look-alike letters as the Latin ones ([`defense::visible`]: `Jos\u{E0100}é` and `Јosé`, a Cyrillic `Ј`, show
 /// `José`), folded ([`fold`]), and its look-alike letters mapped again once folded.
 pub fn seen_form(s: &str) -> String {
+    // (ASCII is seen as it is written: no invisible, wide or look-alike letter in it)
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
     defense::latin_skeleton(&fold(&defense::visible(s)))
 }
 
@@ -98,6 +106,28 @@ pub fn words_form(s: &str) -> String {
 
 #[cfg(test)]
 mod words_form_tests {
+    /// ASCII takes a short way through `fold`, `seen_form` and `defense::visible`; it reads as the long way reads it
+    /// (an `é` after it sends the text the long way, and its `e` is cut off again).
+    #[test]
+    fn ascii_reads_the_same_the_short_way() {
+        for c in (0u8..128).map(char::from) {
+            for s in [c.to_string(), format!("Ab{c}Z9 {c}")] {
+                let long = |f: fn(&str) -> String| {
+                    let mut out = f(&format!("{s}é"));
+                    out.pop();
+                    out
+                };
+                assert_eq!(super::fold(&s), long(super::fold), "{s:?}");
+                assert_eq!(super::seen_form(&s), long(super::seen_form), "{s:?}");
+                assert_eq!(
+                    super::defense::visible(&s),
+                    long(super::defense::visible),
+                    "{s:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_text_reads_as_its_words() {
         for s in [

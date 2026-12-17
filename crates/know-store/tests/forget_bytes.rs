@@ -186,10 +186,11 @@ fn forgetting_a_note_leaves_no_bytes_behind() {
         rep.recomputed >= 1,
         "the shared assertion lost evidence and is recomputed: {rep:?}"
     );
-    // (each text that went is also kept by its words, as search reads it, when they differ: three of the four do)
+    // (each text that went is also kept by its words, as they are seen, when they differ: all four do, the fact's
+    // `3º` read as `3o`, `know_core::seen_form`)
     assert_eq!(
-        rep.tombstones, 9,
-        "the document (content and place), its two units and the two assertions that went, three also by their words"
+        rep.tombstones, 10,
+        "the document (content and place), its two units and the two assertions that went, four also by their words"
     );
 
     // the other note and the shared assertion survive

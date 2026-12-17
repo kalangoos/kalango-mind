@@ -2962,11 +2962,11 @@ fn what_she_forgot_or_turned_down_said_with_the_name_moved_is_the_same() {
     let mut f = Fx::new();
     let p = f.agent(
         "a1",
-        &["propose", "Prefere chá de hortelã", "--about", "Bia"],
+        &["propose", "Prefere chá de hortelã", "--about", "Bia Souza"],
     );
     let rev = review_of(&f, p["id"].as_str().unwrap());
     f.person(&["reject", &rev]);
-    f.agent("a2", &["propose", "Bia prefere chá de hortelã"]);
+    f.agent("a2", &["propose", "Bia Souza prefere chá de hortelã"]);
     f.agent(
         "a3",
         &["propose", "Souza prefere chá de hortelã", "--about", "Bia"],
@@ -2978,7 +2978,7 @@ fn what_she_forgot_or_turned_down_said_with_the_name_moved_is_the_same() {
     assert_eq!(waiting(&f), 0);
     f.agent(
         "a4",
-        &["propose", "prefere chá de camomila", "--about", "Bia"],
+        &["propose", "prefere chá de camomila", "--about", "Bia Souza"],
     );
     assert_eq!(waiting(&f), 1, "control");
 }
