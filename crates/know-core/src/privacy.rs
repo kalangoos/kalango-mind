@@ -3253,7 +3253,8 @@ fn digit_view(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(s.chars().map(digit_char).collect())
 }
 
-/// Every dash of Unicode (Dash_Punctuation, `Pd`), the minus sign and the small and full-width hyphen-minus.
+/// Every dash of Unicode's Dash_Punctuation (`Pd`) through Unicode 16 (the Garay hyphen, U+10D6E, included), the minus
+/// sign and the small and full-width hyphen-minus.
 const DASHES: &[char] = &[
     '-',
     '\u{58a}',
@@ -3275,6 +3276,7 @@ const DASHES: &[char] = &[
     '\u{301c}',
     '\u{3030}',
     '\u{30a0}',
+    '\u{10d6e}',
     '\u{fe31}',
     '\u{fe32}',
     '\u{fe58}',
@@ -5907,7 +5909,14 @@ mod tests {
         seps.extend(DOTS);
         seps.extend(['\u{ff0f}', '\u{2044}', '\u{2215}']);
         for must in [
-            '\u{3000}', '\u{fe63}', '\u{2e3a}', '\u{1680}', '\u{205f}', '\u{30fb}', '\u{b7}',
+            '\u{3000}',
+            '\u{fe63}',
+            '\u{2e3a}',
+            '\u{10d6e}',
+            '\u{1680}',
+            '\u{205f}',
+            '\u{30fb}',
+            '\u{b7}',
         ] {
             assert!(seps.contains(&must), "{must:?}");
         }
