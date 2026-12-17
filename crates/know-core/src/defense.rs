@@ -1248,17 +1248,23 @@ fn both_readings(
     // `Ign[]()ore`, `Ig%%x%%nore`): the text, as converted and as it came, read again without it
     // (and, apart, only the inline marks taken out: what drops comments and tags can never blind this one)
     // (the inline marks reading only on the converted text: in the raw one, `=` and `_` belong to the tags' attributes)
-    for (src, inline) in [(&*lines, true), (text, false)] {
-        let readings = [
-            Some(without_markup_noise(src)),
-            inline.then(|| without_inline_marks(src)),
-        ];
-        for quiet in readings.into_iter().flatten() {
-            if quiet != src && quiet != *lines {
-                if let Some(p) = judge(&quiet) {
-                    return Some(p);
-                }
+    // (each different reading judged once: the readings of a text with only inline marks are all the same one, and a
+    // long line read four times over passed the time a line may take)
+    // (and only for a text with a mark in it: a plain one reads the same, and is not copied again)
+    const INLINE: [char; 7] = ['`', '*', '_', '~', '=', '^', '\\'];
+    const NOISE: [char; 14] = [
+        '`', '*', '_', '~', '=', '^', '\\', '<', '%', '[', ']', '{', '}', '(',
+    ];
+    let mut judged: Vec<String> = vec![lines.to_string()];
+    let quiet = lines.contains(NOISE).then(|| without_markup_noise(&lines));
+    let inline = lines.contains(INLINE).then(|| without_inline_marks(&lines));
+    let raw_quiet = (text != &*lines && text.contains(NOISE)).then(|| without_markup_noise(text));
+    for r in [quiet, inline, raw_quiet].into_iter().flatten() {
+        if r != text && !judged.contains(&r) {
+            if let Some(p) = judge(&r) {
+                return Some(p);
             }
+            judged.push(r);
         }
     }
     let blanks = html_to_text(text, false);
