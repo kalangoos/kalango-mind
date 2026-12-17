@@ -1,6 +1,6 @@
 # Kalango Mind — plano
 
-Estado (2026-12-11): **P0 e P1 feitas** (seção 18; a P1 fechada em 16/12 por decisão do mantenedor, sem conferir o corpus num
+Estado (2026-12-16): **P0 e P1 feitas** (seção 18; a P1 fechada em 16/12 por decisão do mantenedor, sem conferir o corpus num
 Obsidian real), P6 parcial no ramo
 `mind-app`, P2 a P5 e P7 não começadas. O que vai além da P1 é o que o código **será escrito para fazer**. A seção 19
 lista o que não foi verificado; leia-a antes de confiar em qualquer número ou promessa daqui. A compatibilidade com o
