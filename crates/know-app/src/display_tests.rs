@@ -3,8 +3,9 @@
 //!
 //! It needs a virtual X display (a Xvfb, never the person's `:0`) and the app built from this tree, so it is
 //! `#[ignore]` and runs on purpose:
-//! `cargo build -p know-app -p know-daemon -p know-cli && FONTCONFIG_FILE=~/.cache/mind-app/fontes/fonts.conf \
-//! KALANGO_MIND_DISPLAY=:98 cargo test -p know-app -- --ignored display_` (the fontconfig must find Inter).
+//! `cargo build -p know-app --features test-hooks -p know-daemon -p know-cli && \
+//! FONTCONFIG_FILE=~/.cache/mind-app/fontes/fonts.conf KALANGO_MIND_DISPLAY=:98 cargo test -p know-app -- --ignored display_`
+//! (the fontconfig must find Inter; the log and export screens click and act through hooks only a test build has).
 //! The captures, their geometry and each screen's pixel numbers and difference map go to `target/<profile>/mind-capturas/`
 //! (never the repository; `KALANGO_MIND_CAPTURAS` moves them). `KALANGO_MIND_TELAS=review,first-use` runs only those.
 //!
@@ -28,8 +29,21 @@ use std::time::{Duration, Instant};
 use crate::pixel::{self, Image};
 use crate::service_tests::{bin, built, imported_world, target_dir, World};
 
-const BUILD_APP: &str =
-    "build the app from this tree first: `cargo build -p know-app -p know-daemon -p know-cli`";
+const BUILD_APP: &str = "build the app from this tree first: \
+    `cargo build -p know-app --features test-hooks -p know-daemon -p know-cli`";
+
+/// The app at its path is a test build (`--features test-hooks`): the screens that click a button or run an action
+/// through a variable need one, and the released binary never has those hooks.
+fn test_build_app() {
+    let p = built("kalango-mind-app", "know-app", BUILD_APP);
+    let bytes = std::fs::read(&p).unwrap();
+    let mark = crate::TEST_BUILD_MARK.as_bytes();
+    assert!(
+        bytes.windows(mark.len()).any(|w| w == mark),
+        "{} has no test hooks: {BUILD_APP}",
+        p.display()
+    );
+}
 
 /// How long one capture may take: the app quits by itself once it has drawn.
 const CAPTURE_LIMIT: Duration = Duration::from_secs(20);
@@ -239,6 +253,18 @@ impl Rect {
 
 /// Runs the app once at `width` × `height` on the private service and reads back its capture and geometry.
 fn shoot(w: &World, name: &str, width: u32, height: u32, args: &[String]) -> Shot {
+    shoot_with(w, name, width, height, args, &[])
+}
+
+/// [`shoot`], with more variables for the app (`env`, set after the others: a `PATH` there replaces the test's).
+fn shoot_with(
+    w: &World,
+    name: &str,
+    width: u32,
+    height: u32,
+    args: &[String],
+    env: &[(&str, std::ffi::OsString)],
+) -> Shot {
     let out = out_dir();
     let png = out.join(format!("{name}.png"));
     let json = out.join(format!("{name}.json"));
@@ -279,6 +305,9 @@ fn shoot(w: &World, name: &str, width: u32, height: u32, args: &[String]) -> Sho
     // the first use opens only when asked (the Explorer offers it on an empty service): its captures ask for it
     if name.starts_with("first-use") {
         command.env("KALANGO_MIND_PRIMEIRO_USO", "1");
+    }
+    for (k, v) in env {
+        command.env(k, v);
     }
     let mut child = command.spawn().unwrap();
     let started = Instant::now();
@@ -960,6 +989,307 @@ fn display_the_first_use_fits_and_matches_its_frame() {
         out_dir().join("pixels-primeiro-uso.txt"),
         notes.join("\n") + "\n",
     );
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// "Ver o registro" on the engine-off banner (a click on the button, which is the app's action `show-log`;
+/// docs/TELAS.md §5.4): with the engine never run here, the toast says so and nothing opens; with a journal that cannot
+/// be read, the toast says that instead; with the engine started through its socket (its lines only in the person's
+/// journal, newer than the window's file), the journal's lines open, written to a private file beside the window's;
+/// with the window's own start the newest, its file opens. What opens is the person's app for logs (GIO's default, as
+/// on KalangoOS the Editor), here a script that writes down the path it was given. The engine is off for the app: its
+/// runtime folder has no socket and there is no `kalango-knowd` for it to start. The banner keeps its place.
+#[test]
+#[ignore = "needs a virtual display and the app built: see the module's note"]
+fn display_see_the_log_shows_the_journal_or_the_windows_file_and_says_when_there_is_none() {
+    if !wanted("log") {
+        return;
+    }
+    test_build_app();
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    let base = w.data.parent().unwrap().to_path_buf();
+    let home = base.join("h");
+    let logs = w.data.join("kalango/mind/logs");
+    let fake = base.join("bin");
+    let off = base.join("run-off");
+    let apps = w.data.join("applications");
+    let opened = base.join("opened.txt");
+    let calls = base.join("journalctl-calls.txt");
+    for d in [&fake, &off, &apps, &home.join("config")] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&logs);
+    // the person's app for logs: writes down what it was asked to open
+    let viewer = fake.join("viewer");
+    std::fs::write(
+        &viewer,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n",
+            opened.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        apps.join("mind-test-viewer.desktop"),
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Mind test viewer\nExec={} %f\nMimeType=text/x-log;text/plain;\nNoDisplay=true\n",
+            viewer.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("config/mimeapps.list"),
+        "[Default Applications]\ntext/x-log=mind-test-viewer.desktop\ntext/plain=mind-test-viewer.desktop\n",
+    )
+    .unwrap();
+    // the person's journal: `newest` (µs since 1970, empty for none) and two lines of the service and its background
+    // work; "-": no journalctl at all (a system without the systemd journal)
+    let journal = |newest: &str| {
+        if newest == "-" {
+            let _ = std::fs::remove_file(fake.join("journalctl"));
+            return;
+        }
+        let lines = "2026-12-11T09:00:00-0300 kalango-knowd[41]: kalango-knowd: listening\n\
+             2026-12-11T09:00:02-0300 kalango-knowd[52]: kalango-knowd: trabalho de fundo vault import terminou em 1 s\n";
+        let body = match newest {
+            "" => ":".to_owned(),
+            n => format!(
+                "case \"$*\" in *json*) printf '%s' '{{\"__REALTIME_TIMESTAMP\":\"{n}\"}}\n';; *) printf '%s' '{lines}';; esac"
+            ),
+        };
+        std::fs::write(
+            fake.join("journalctl"),
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", calls.display()),
+        )
+        .unwrap();
+    };
+    let run = |name: &str| {
+        for f in [&viewer, &fake.join("journalctl")] {
+            if f.exists() {
+                std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        let _ = std::fs::remove_file(&opened);
+        // (without the test's journalctl, nothing else on the PATH: not the machine's own either)
+        let path = if fake.join("journalctl").exists() {
+            std::ffi::OsString::from(format!("{}:/usr/bin:/bin", fake.display()))
+        } else {
+            fake.clone().into_os_string()
+        };
+        let shot = shoot_with(
+            &w,
+            name,
+            1024,
+            860,
+            &[],
+            &[
+                ("PATH", path),
+                ("XDG_RUNTIME_DIR", off.clone().into()),
+                ("KALANGO_MIND_KNOWD", base.join("sem-motor").into()),
+                ("KALANGO_MIND_TEST_CLICK", "btn-log".into()),
+                // (the click, the worker, up to two journalctl runs and the viewer, before the capture: room for a
+                // loaded machine, and still within the toast's 4 s, which starts after the window does)
+                ("KALANGO_MIND_CAPTURA_MS", "3500".into()),
+            ],
+        );
+        // the app the launcher started may write a moment after the window closed
+        let started = Instant::now();
+        while !opened.exists() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let toast = shot
+            .geometry
+            .get("toast-text")
+            .and_then(|t| t.get("text"))
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .to_string();
+        let what = std::fs::read_to_string(&opened).unwrap_or_default();
+        (shot, toast, what)
+    };
+    let mut problems = Vec::new();
+    let snapshot = logs.join("knowd-journal.log");
+    let file = logs.join("knowd.log");
+    // the banner and its button where the engine-off banner always is (the same in every case)
+    let mut banner: Option<Rect> = None;
+    let mut check_banner = |name: &str, shot: &Shot, problems: &mut Vec<String>| {
+        problems.extend(
+            fit_problems(shot, 1024, 860)
+                .into_iter()
+                .map(|p| format!("{name}: {p}")),
+        );
+        match shot.geometry.get("btn-log").and_then(Rect::of) {
+            None => problems.push(format!(
+                "{name}: no \"Ver o registro\" button on the screen"
+            )),
+            Some(r) => match banner {
+                None => banner = Some(r),
+                Some(b)
+                    if close(b.x, r.x) && close(b.y, r.y) && close(b.w, r.w) && close(b.h, r.h) => {
+                }
+                Some(b) => problems.push(format!("{name}: the button moved: {r:?}, before {b:?}")),
+            },
+        }
+    };
+
+    // 1. the engine never ran on this account: no file, nothing in the journal
+    journal("");
+    let (shot, toast, what) = run("log-none");
+    check_banner("log-none", &shot, &mut problems);
+    if toast != "Ainda não há registro do motor nesta conta." {
+        problems.push(format!("log-none: the toast says {toast:?}"));
+    }
+    if !what.is_empty() || snapshot.exists() {
+        problems.push(format!("log-none: something opened ({what:?})"));
+    }
+
+    // 2. no journal to read (no journalctl): said, not taken for "no log"
+    journal("-");
+    let (shot, toast, what) = run("log-no-journal");
+    check_banner("log-no-journal", &shot, &mut problems);
+    if !toast
+        .starts_with("Não consegui ler o registro do motor: não consegui ler o diário do sistema")
+        || !toast.contains("journalctl")
+    {
+        problems.push(format!("log-no-journal: the toast says {toast:?}"));
+    }
+    if !what.is_empty() {
+        problems.push(format!("log-no-journal: something opened ({what:?})"));
+    }
+
+    // 3. started through its socket: only the journal has lines (its newest is now)
+    let now_us = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros()
+        .to_string();
+    journal(&now_us);
+    let _ = std::fs::remove_file(&calls);
+    let (shot, toast, what) = run("log-journal");
+    check_banner("log-journal", &shot, &mut problems);
+    let text = std::fs::read_to_string(&snapshot).unwrap_or_default();
+    let mode = std::fs::metadata(&snapshot)
+        .map(|m| m.permissions().mode() & 0o777)
+        .unwrap_or(0);
+    let dir_mode = std::fs::metadata(&logs)
+        .map(|m| m.permissions().mode() & 0o777)
+        .unwrap_or(0);
+    if what.trim() != snapshot.display().to_string() {
+        problems.push(format!(
+            "log-journal: opened {what:?}, not {}",
+            snapshot.display()
+        ));
+    }
+    if !text.starts_with("# journalctl --user")
+        || !text.contains("trabalho de fundo vault import")
+        || mode != 0o600
+        || dir_mode != 0o700
+    {
+        problems.push(format!(
+            "log-journal: the journal's copy (mode {mode:o}, folder {dir_mode:o}) is {text:?}"
+        ));
+    }
+    if !toast.is_empty() {
+        problems.push(format!("log-journal: a toast came with it: {toast:?}"));
+    }
+    let asked = std::fs::read_to_string(&calls).unwrap_or_default();
+    if asked.is_empty()
+        || !asked.lines().all(|l| {
+            l.starts_with(
+            "--user --no-pager --quiet -u kalango-knowd.service -u kalango-conhecimento-*.scope",
+        )
+        })
+    {
+        problems.push(format!("log-journal: journalctl was asked {asked:?}"));
+    }
+
+    // 4. the window started it since: its file is newer than the journal's newest line
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(
+        &file,
+        "--- 2026-12-11T12:00:00Z kalango-knowd ligado pela janela do Kalango Mind\n",
+    )
+    .unwrap();
+    journal("1000000");
+    let (shot, toast, what) = run("log-file");
+    check_banner("log-file", &shot, &mut problems);
+    if what.trim() != file.display().to_string() {
+        problems.push(format!("log-file: opened {what:?}, not {}", file.display()));
+    }
+    if !toast.is_empty() {
+        problems.push(format!("log-file: a toast came with it: {toast:?}"));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// "Salvar a exportação" as the session's tests ask for it (the app's action `export-json`), sent while the engine is
+/// still off: the Forget page opens with "JSON" on, and the save dialog opens by itself once the engine is up (started
+/// here 3 s after the app, as the socket would start it; the app sees it at its next look, every 1 s here). Here the
+/// dialog is GTK's own (no session bus, no portal); on KalangoOS it is the system's (the ISO's tests).
+#[test]
+#[ignore = "needs a virtual display and the app built: see the module's note"]
+fn display_export_json_waits_for_the_engine_and_opens_the_save_dialog() {
+    if !wanted("export-json") {
+        return;
+    }
+    test_build_app();
+    let w = World::new();
+    let (run, data) = (w.run.clone(), w.data.clone());
+    let late = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        // only what this test gives it (no variable of the person's session reaches it)
+        let home = data.parent().unwrap().join("h");
+        Command::new(bin("kalango-knowd"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", home)
+            .env("XDG_RUNTIME_DIR", run)
+            .env("XDG_DATA_HOME", data)
+            .env("KALANGO_KNOWD_WATCH", "0")
+            .env("KALANGO_KNOWD_IDLE_SECS", "60")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    });
+    let shot = shoot_with(
+        &w,
+        "export-json",
+        1024,
+        860,
+        &[],
+        &[
+            ("KALANGO_MIND_TEST_ACTION", "export-json".into()),
+            ("KALANGO_MIND_SONDA_S", "1".into()),
+            ("KALANGO_MIND_CAPTURA_MS", "8000".into()),
+        ],
+    );
+    let mut engine = late.join().unwrap();
+    let _ = engine.kill();
+    let _ = engine.wait();
+    let mut problems: Vec<String> = fit_problems(&shot, 1024, 860);
+    let json_on = shot
+        .geometry
+        .get("format-json")
+        .and_then(|t| t.get("active"))
+        .and_then(serde_json::Value::as_bool);
+    if json_on != Some(true) {
+        problems.push(format!(
+            "the Forget page with \"JSON\" on is not what shows: {json_on:?}"
+        ));
+    }
+    let windows: Vec<&str> = shot
+        .geometry
+        .get("windows")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    if windows != ["Salvar a exportação JSON"] {
+        problems.push(format!(
+            "the save dialog did not open: the other windows are {windows:?}"
+        ));
+    }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

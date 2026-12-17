@@ -65,6 +65,79 @@ fn graph_request() -> (u32, usize) {
     )
 }
 
+/// The focus's first answer. `KALANGO_MIND_GRAFO_NOS=<n>` (the measurement of a graph larger than one walk brings,
+/// docs/DESEMPENHO.md; only with `KALANGO_MIND_GRAFO_MEDIR`, never in the real app) keeps asking the service, the
+/// walk's next pages and then the same walk around its farthest nodes, until the graph has n nodes (up to 5 000);
+/// `KALANGO_MIND_GRAFO_ESTADOS` marks states on it ([`crate::graph_model::mark_states`]).
+fn first_hood(
+    sock: &std::path::Path,
+    target: &str,
+    (hops, limit): (u32, usize),
+    states: &[String],
+) -> Result<crate::graph_model::Hood, ApiError> {
+    let mut hood = more_hood(
+        sock,
+        target,
+        (hops, limit),
+        states,
+        crate::api::neighbors_in(sock, target, hops, limit, 0, states)?,
+    )?;
+    // `KALANGO_MIND_GRAFO_ESTADOS=<h>,<r>`: h % of it hypotheses and r % records (measurement, as above: only with
+    // `KALANGO_MIND_GRAFO_MEDIR`, so a fact never shows as a hypothesis or a record in the real app)
+    if let Some((h, r)) = std::env::var("KALANGO_MIND_GRAFO_ESTADOS")
+        .ok()
+        .filter(|_| super::graph::measuring())
+        .and_then(|v| {
+            let (h, r) = v.split_once(',')?;
+            Some((h.trim().parse::<u32>().ok()?, r.trim().parse::<u32>().ok()?))
+        })
+    {
+        crate::graph_model::mark_states(&mut hood, h.min(100), r.min(100));
+    }
+    Ok(hood)
+}
+
+/// `KALANGO_MIND_GRAFO_NOS`: the graph grown from the focus's answer `hood` to that many nodes (else `hood` as it is).
+fn more_hood(
+    sock: &std::path::Path,
+    target: &str,
+    (hops, limit): (u32, usize),
+    states: &[String],
+    mut hood: crate::graph_model::Hood,
+) -> Result<crate::graph_model::Hood, ApiError> {
+    let Some(want) = std::env::var("KALANGO_MIND_GRAFO_NOS")
+        .ok()
+        .filter(|_| super::graph::measuring())
+        .and_then(|v| v.parse::<usize>().ok())
+        .map(|n| n.min(5000))
+    else {
+        return Ok(hood);
+    };
+    let mut walked: std::collections::HashSet<String> = hood.start.iter().cloned().collect();
+    let (mut around, mut base, mut next) = (target.to_owned(), 0, hood.next);
+    for _ in 0..200 {
+        if hood.nodes.len() >= want {
+            break;
+        }
+        let page = match next {
+            Some(offset) => crate::api::neighbors_in(sock, &around, hops, limit, offset, states)?,
+            None => {
+                let Some(far) = hood.nodes.iter().rev().find(|n| !walked.contains(&n.id)) else {
+                    break;
+                };
+                (around, base) = (far.id.clone(), far.hop);
+                walked.insert(around.clone());
+                crate::api::neighbors_in(sock, &around, hops, limit, 0, states)?
+            }
+        };
+        next = page.next;
+        crate::graph_model::absorb(&mut hood, page, base, want);
+    }
+    // no "Mostrar mais": the graph is the n nodes asked for (what the cap left out of the walks stays out)
+    hood.next = None;
+    Ok(hood)
+}
+
 /// Below this window width the list column gives way (the cards of the "Lista" tab carry the same rows): beside it
 /// the graph would be narrower than the wide design's controls need (560 px; the column takes 282 and the
 /// inspector 370, so the graph keeps them from 1 340 px up).
@@ -1664,14 +1737,14 @@ impl Browse {
         if self.layout.get() == Layout::Narrow {
             self.arrange_filters(true);
         }
-        let (hops, limit) = graph_request();
+        let asked = graph_request();
         let target = target.to_owned();
         let states = graph_states(&self.filters.borrow());
         *self.graph_asked.borrow_mut() = states.clone();
         super::extra::submit(&self.ctx, "explorer-graph", g, move |sock| {
             Ok(Answer {
                 around: None,
-                hood: crate::api::neighbors_in(sock, &target, hops, limit, 0, &states),
+                hood: first_hood(sock, &target, asked, &states),
             })
         });
     }

@@ -74,7 +74,7 @@ uso único lido pela sessão da pessoa: nada que o chamador diz prova que foi el
 | **Texto**: SQLite **FTS5** (BM25), não Tantivy | Mesma transação do grafo, apagamento seguro (`secure-delete`), zero processo extra, o mesmo que o Train usa; perde lematização em português (5.3) |
 | **Vetores**: **sqlite-vec** dentro do mesmo arquivo; Qdrant só como backend externo opcional | Sem servidor; apagar um nó apaga o vetor na mesma transação; KNN exato com vetores `int8` particionados por escopo; um HNSW em memória (hnsw_rs) entra só se a medição mandar (5.3) |
 | **GPU primeiro** (vale o que foi decidido no Train: Rust só é preferência quando compatível) | Vetores pelo `LFM2.5-Embedding-350M` (GGUF) no `llama-server --embeddings`; reordenação opcional pelo `LFM2.5-ColBERT-350M`; extração pelo LFM3 com saída restrita por esquema JSON; decisões fechadas (mesma entidade? contradiz?) pelo d1 (`/v1/systemone`) |
-| **Interface nativa GTK 4**, não React | O Explorador é um app GTK como os irmãos, desenhado antes no FigCraft; o grafo é um widget próprio desenhado com GSK (`gsk::Path`, GTK 4.14), com molas do `kalango-movimento`; wgpu só se o GSK não aguentar (medido na P6) |
+| **Interface nativa GTK 4**, não React | O Explorador é um app GTK como os irmãos, desenhado antes no FigCraft; o grafo é um widget próprio desenhado com GSK (GTK 4.14) só com o que a GPU desenha sozinha (retângulos arredondados, gradientes, texturas, glifos; nenhum `gsk::Path`, com que no GTK 4.14 todo quadro de 2 mil nós passava de 16,7 ms (p50 de 47 ms ou mais na tela)), com molas do `kalango-movimento`; wgpu só se o GSK não aguentar (medido na P6) |
 | **Reusar o que existe** | A memória episódica bruta **é** o armazém de rastros do Kalango Train (consumido por um contrato de leitura, nunca copiado); procedência e taint seguem os mesmos valores do `train-core`; a defesa contra instruções escondidas é a do `kalango-agente` (`defesa.rs`); a "Memória" atual (`memoria.json`) é importada e passa a ser servida pelo motor |
 | **Privacidade e segurança primeiro** | Procedência + taint em cada nó, aresta e evidência; conteúdo externo nunca cria fato confirmado nem instrução; escopos por agente e por espaço no SQL; esquecer apaga de verdade; segredos nunca gravados (seção 14) |
 | **Testes com modelos reais** | Extração, vetores, d1 e a avaliação rodam com os modelos de verdade na RTX 3090; o resto é função pura com teste de unidade |
@@ -967,13 +967,34 @@ também no tema claro:
   arquivo salvo pelo índice de código é trabalho leve e roda com a pessoa ativa (um arquivo por evento, até 20 por
   minuto contando as reanálises pedidas por uma consulta, no ajudante isolado com tempo limite); o que passa do teto
   espera a ociosidade (`CODIGO.md` §3).
-- **Limites do sistema**: o trabalho de fundo roda num escopo próprio (`kalango-conhecimento.scope`) com
+- **Limites do sistema**: o trabalho de fundo roda num escopo próprio (`kalango-conhecimento-<pid>-<n>.scope`) com
   `MemoryHigh=512M`, `MemoryMax=768M`, `CPUWeight=20`, `IOWeight=20`, `Nice=10`, `OOMScoreAdjust=500` e
   `ManagedOOMMemoryPressure=kill` (o `IOWeight` só vale onde o controlador `io` está ligado no cgroup, e o
   `ManagedOOM…` só onde o `systemd-oomd` roda; na imagem, nenhum dos dois vale, P1): sob pressão, o oomd mata a
   indexação **antes** do terminal ou do GNOME (a lição
   das mortes de sessão por memória). O agendador também lê a PSI de memória e pausa com `some avg10 > 10 %`.
-  Valores iniciais, a medir.
+  Valores iniciais, a medir. **Feito** para o trabalho pesado que existe hoje (importar e sincronizar um cofre,
+  importar a Memória, exportar, e a sincronização que o vigia de cada cofre faz quando arquivos mudam): o serviço o
+  roda num processo próprio (`kalango-knowd --background-job`, `know-daemon/src/background.rs`), um trabalho por vez,
+  cada um num escopo com nome próprio pedido ao systemd da pessoa (`systemd-run --user --scope`, ligado por
+  `KALANGO_KNOWD_SCOPE=1` na unidade), preso ao serviço (`BindsTo=`), com `Nice=10` e `OOMScoreAdjust=500` que o
+  próprio processo põe. O processo roda o binário do serviço (`/proc/<pid>/exe`: uma atualização no disco não mistura
+  versões) e recebe como entrada padrão a trava do banco que o serviço segura: confere que é ela e a mantém até
+  terminar (um escritor por banco, mesmo se o serviço cair antes; quem roda `--background-job` à mão só consegue a
+  trava com o serviço parado, como o `kalango-mind` direto, e só é a pessoa fora da fatia dos agentes); termina junto
+  com o serviço, e não herda o soquete de escuta que o systemd passa ao serviço. Sem o systemd da pessoa, o processo
+  roda sem o escopo, dentro dos limites do serviço (o motor que a janela liga, "Ligar o motor", quando o soquete não o
+  sobe — no laboratório ou com a unidade quebrada —, não é uma unidade: nem ele nem os trabalhos dele têm escopo ou
+  limites, e rodam no cgroup do app); sem processo, o trabalho roda no serviço, como antes
+  (`KALANGO_KNOWD_JOBS=0` força isso: uma saída num sistema em que os processos falham, e o jeito de medir o custo
+  deles; é uma opção de quem administra a unidade, como o tempo ocioso, e cada queda dessas fica no registro). Um
+  processo que o sistema encerra vira um erro na resposta e não é refeito; o que ele ainda não tinha gravado se perde
+  (a importação de um cofre é uma transação só), e com o mesmo limite ele pode parar no mesmo ponto. Um serviço que o
+  soquete sobe com a trava ainda presa (o trabalho de um serviço que acabou de cair termina logo depois) espera até 5 s
+  por ela. Uma sincronização de cofre vigiado que falha fica no registro e o vigia
+  continua; três seguidas encerram o vigia daquele cofre até o serviço subir de novo (algo que segue quebrado não abre
+  um processo a cada mudança). Custo medido em `DESEMPENHO.md`. A PSI no agendador segue para quando houver tarefas de
+  fundo agendadas (P2).
 - **Disco**: cota padrão 2 GB com aviso; vetores `int8`; `VACUUM` incremental ocioso; nunca em `/mnt/servidores`.
 - **Compilar e avaliar**: por `kalango-limitado`, alvo persistente, `sccache`.
 
@@ -1093,18 +1114,20 @@ Mind (a execução 48712044406 da esteira da release, no c26fbef, citada na desc
 portal e o app abrem (`PATCH-KALANGOOS.md`). **Pendência da P1**: conferir o corpus num Obsidian real
 (`OBSIDIAN.md`; `conferido_no_obsidian` segue `false`). **Aberto do lado do KalangoOS** (seção 6.3 do
 `ISO-CONTEUDO.md` de lá): a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp do `kalangod`); o
-peso de disco e o oomd da unidade não valem na imagem; o Remote e o Audio não foram testados no novo ambiente da
-sessão; o `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. **Quatro pendências do
-próprio Mind na imagem**: "Ver o registro" não acha o log (o serviço escreve no diário do systemd); "Salvar a exportação" pelo
-portal não foi testado; ao subir, fica um aviso no diário do portal; e o serviço ainda não cria o escopo próprio do
-trabalho de fundo (entra na P2, com o agendador).
+`AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. Das quatro pendências do
+próprio Mind na imagem, este repositório fez a sua parte: "Ver o registro" lê o diário quando o serviço subiu pelo
+soquete, o trabalho pesado roda no escopo próprio e a ação `export-json` deixa os testes da ISO pedirem a exportação.
+A parte do KalangoOS (o portal à espera do shell, o controlador `io` e o `systemd-oomd` na imagem, o Remote e o Audio
+no novo ambiente da sessão) ainda não está na imagem publicada: as duas partes entram nela, e são provadas numa VM,
+pelo pull request do KalangoOS que levar este repositório (`PATCH-KALANGOOS.md` diz o que segue aberto até lá).
 
 ### P2 — Vetores, busca híbrida e ferramentas MCP
 `know-embed` (LFM2.5-Embedding no `llama-server --embeddings`, prefixos `query: `/`document: `, fila na GPU),
 `vec_chunks` com partição por escopo, fusão RRF, concessões (o comando `grants` do serviço, que só o app usa, 6.6);
 `conhecimento.*` no `kalangod` (PR no KalangoOS) e os nomes antigos `memoria.*`. Como vetorizar o cofre é o primeiro
-trabalho pesado de fundo, a P2 entrega também o **agendador que cede à pessoa** e o **escopo do trabalho de fundo**
-(`kalango-conhecimento.scope`, com os limites da seção 15), que a P3, a P4 e a C2 do índice de código usam.
+trabalho pesado de fundo, a P2 entrega também o **agendador que cede à pessoa**, que a P3, a P4 e a C2 do índice de
+código usam. O **escopo do trabalho de fundo** (`kalango-conhecimento-<pid>-<n>.scope`, com os limites da seção 15) já
+existe desde o #5; a P2 passa a vetorização por ele.
 **Saída**: avaliação de recuperação (16.2) com números para texto, vetor, híbrido; testes de vazamento 100 %; KNN medido
 na escala esperada; decisão registrada sobre HNSW (fica ou não fica de fora); a vetorização de 10 mil notas roda no
 escopo, com os limites lidos nos arquivos do cgroup dele (`memory.high`, `memory.max`, `cpu.weight`; o `io.weight` só
@@ -1207,17 +1230,24 @@ FigCraft (Ajustes › Código, o nó "código" e os repositórios por identidade
 
 ### P6 — Explorador e grafo
 `know-app` em GTK como no FigCraft; widget de grafo nativo (GSK, layout de forças Barnes-Hut numa thread, nível de
-detalhe por zoom, molas do `kalango-movimento`); integrações com o shell (seção 13, item 14).
-**Saída**: telas comparadas lado a lado com o FigCraft, ampliadas; grafo a 60 qps com 2 mil nós visíveis na máquina de
-referência (**medido**); larga, estreita e clara.
-**Estado (2026-12-11)**: o widget do grafo está feito (`know-app/src/ui/graph.rs`: GSK pelo `snapshot`, layout de
-forças numa thread com teto de 300 passos e Barnes-Hut a partir de 300 nós, nível de detalhe por zoom, teclado e lista
-dos vizinhos) e serve o Explorador e o "Por quê"; o serviço dá a vizinhança (`neighbors`, até 500 nós por página, com
-filtros de tipo de aresta, estado e confiança na própria caminhada). Medido
-no Xvfb, sem GPU: 500 nós com o `snapshot` abaixo de 3 ms por quadro e o layout na thread em 0,26 a 0,28 s sozinho,
-ou em 0,8 s quando anima na tela, quadro a quadro; mas, no Xvfb, 80 a 87 % dos intervalos entre quadros passam de
-25 ms (p95 de 100 a 117 ms), porque o GTK rasteriza por software (`DESEMPENHO.md`).
-Falta medir os 60 qps com 2 mil nós na máquina de referência, com GPU.
+detalhe por zoom, molas do `kalango-movimento`); integrações com o shell (seção 13, item 14). **Saída**: telas
+comparadas lado a lado com o FigCraft, ampliadas; grafo a 60 qps com 2 mil nós visíveis na máquina de referência
+(**medido**); larga, estreita e clara. **Estado (2026-12-11)**: o widget do grafo está feito
+(`know-app/src/ui/graph.rs`: GSK pelo `snapshot`, layout de forças numa thread com teto de 300 passos e Barnes-Hut a
+partir de 300 nós, nível de detalhe por zoom, teclado e lista dos vizinhos) e serve o Explorador e o "Por quê"; o
+serviço dá a vizinhança (`neighbors`, até 500 nós por página, com filtros de tipo de aresta, estado e confiança na
+própria caminhada). **Medido numa tela com GPU** (NVIDIA, X11, GTK 4.14, 11/12) com 2 mil nós, 2 825 arestas e 45 % de
+hipóteses e registros (tracejados), sem vsync (`GDK_DEBUG=no-vsync`), para ver o que cada quadro custa. Antes, todo
+quadro passava de 16,7 ms (intervalo p50 de 47 a 157 ms no renderizador padrão, o ngl). Agora o grafo desenha só com o
+que a GPU desenha sozinha (`DESEMPENHO.md`): p50 de 4,4 a 6,8 ms no layout e no arrasto e de 8,7 a 10,7 ms no zoom e no
+arrasto perto, com 0 a 8,9 % dos quadros acima de 16,7 ms. A vista densa (zoom 0,5, 23,6 mil nós de render por quadro)
+não cabe em 60 Hz: p50 de 12,9 a 15,9 ms, e de 6,7 a 37 % dos quadros acima de 16,7 ms. Nas medidas, o quadro dela
+cresce com os nós de render (cerca de 0,3 ms a cada mil, no banco), e a maior parte são traços das arestas tracejadas;
+desenhá-los como linha contínua nesse zoom mudaria o desenho das hipóteses, e isso não foi feito. Com 500 nós, de 0 a
+0,5 % dos quadros passam de 16,7 ms. O vulkan, que não é o padrão do GTK 4.14, passa de 16,7 ms em 38 a 83 % dos quadros
+do zoom com 2 mil nós. Com vsync, num monitor de 50 Hz, o app ficou em cerca de 33 ms por quadro nesta área de trabalho
+até com um grafo de 12 nós: nem 50 qps foram alcançados, por um limite fora do grafo que não foi investigado. Não
+verificados: o monitor de 60 Hz, a escala fracionária, o Wayland e máquinas sem GPU dedicada.
 
 ### P7 — Comunidades e perguntas globais
 Leiden (implementação própria, a partir do artigo de Traag et al., 2019) por conjunto de escopos, resumos de
@@ -1253,7 +1283,12 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
   provado (6.8, P5b).
 - **Ociosidade e PSI**: como saber "sem entrada da pessoa há 60 s" no niri (dica de ociosidade do logind? protocolo
   `ext-idle-notify`?) e se os limiares da PSI servem.
-- **GSK** para um grafo de 2 mil nós a 60 qps em GTK 4.14: não medido.
+- **GSK** para um grafo de 2 mil nós a 60 qps em GTK 4.14: medido sem vsync em 11/12, com o desenho sem caminhos. No ngl
+  (o padrão), o layout, o arrasto, o zoom e o arrasto perto ficam abaixo de 16,7 ms em 91 % dos quadros ou mais. A vista
+  densa (zoom 0,5) ainda não: o quadro dela cresce com os nós de render, e a maior parte são traços das arestas
+  tracejadas. O vulkan não chega lá no zoom. Com vsync, num monitor de 50 Hz, o app ficou em cerca de 33 ms por quadro
+  até com 12 nós. Faltam a vista densa, 60 qps com vsync, o monitor de 60 Hz, a escala fracionária, o Wayland e máquinas
+  sem GPU dedicada (`DESEMPENHO.md`).
 - **SQLCipher** ou cifra própria do banco: custo não medido (6.7).
 - **Procedimentos** (6.8): se o LFM3 1.7B segue os passos de um procedimento no bloco da tarefa melhor do que sem ele,
   se para antes de um passo cuja ferramenta não foi oferecida e se a escolha pelo "quando usar" acerta: não medido. O
@@ -1276,6 +1311,9 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
   agrupa eventos por 1,5 s (`know-vault/src/watch.rs`), e não há `notify` no `Cargo.lock`; no ramo `agentes-no-mind`,
   a linha do tempo do `kalangod` esconde só os argumentos de `conhecimento.*` (`timeline_args`), e o
   `linha_do_tempo.listar`, de nível `observar`, devolve os registros de todo o uid.
+- **O escopo do trabalho de fundo sob pressão de verdade**: um trabalho do Mind encerrado pelo `systemd-oomd` ou pelo
+  `MemoryMax` não foi provocado com o systemd de verdade (aqui, só o sinal, com um `systemd-run` de teste). O peso de
+  disco (`IOWeight`) só vale com o escalonador BFQ ou com o iocost.
 - Todos os números de latência, RAM, VRAM e disco deste documento são **alvos**.
 
 ## 20. Perguntas ao mantenedor

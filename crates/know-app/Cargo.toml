@@ -19,6 +19,12 @@ serde_json.workspace = true
 know-daemon.workspace = true
 rustix.workspace = true
 
+[features]
+# only for the display tests (`cargo build -p know-app --features test-hooks`), never the released binary: the window
+# clicks a named button or runs an action when a variable says so, and its geometry dump records the words on screen
+# (the code is compiled in the unit tests' build too, cfg(test), so `cargo clippy --all-targets` checks it)
+test-hooks = []
+
 [dev-dependencies]
 tempfile.workspace = true
 

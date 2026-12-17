@@ -9,6 +9,12 @@ Type=simple
 ExecStart=/usr/bin/kalango-knowd
 # outside kalango-agentes.slice: the service refuses callers from there, and must not live there itself
 Slice=app.slice
+# heavy work (import, sync, export, the watchers' syncs) in a scope of its own per job,
+# kalango-conhecimento-<pid>-<n>.scope, with the limits of
+# docs/PLANO.md §15 (MemoryHigh=512M, MemoryMax=768M, CPUWeight=20, IOWeight=20, ManagedOOMMemoryPressure=kill)
+# (KALANGO_KNOWD_JOBS=0 in a drop-in keeps that work in the service itself, as before jobs existed: a way out on a
+# system where they fail, and how DESEMPENHO.md measures what they cost)
+Environment=KALANGO_KNOWD_SCOPE=1
 Nice=10
 IOSchedulingClass=idle
 MemoryHigh=256M

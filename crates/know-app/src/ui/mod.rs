@@ -257,6 +257,8 @@ struct Shell {
     banner: EngineBannerUi,
     /// Where the last "Ligar o motor" stands (the banner says it until the engine answers).
     start: RefCell<StartAttempt>,
+    /// A "Ver o registro" is being read (up to two `journalctl` runs): another click meanwhile is not queued.
+    log_pending: Cell<bool>,
     toast_box: gtk::Box,
     toast_label: gtk::Label,
     toast_serial: Cell<u64>,
@@ -659,6 +661,7 @@ pub fn build(
     toast_box.set_visible(false);
     let toast_label = widgets::wrapping("", &["t12"]);
     toast_label.set_max_width_chars(60);
+    toast_label.set_widget_name("toast-text");
     toast_box.append(&toast_label);
     let content = vbox(10);
     content.add_css_class("content");
@@ -713,6 +716,7 @@ pub fn build(
         extra,
         banner,
         start: RefCell::new(StartAttempt::Idle),
+        log_pending: Cell::new(false),
         toast_box,
         toast_label,
         over: over.clone(),
@@ -728,12 +732,31 @@ pub fn build(
                 s.ctx.worker.send(Req::StartEngine);
             }
         });
+        // "Ver o registro" is the app's action `show-log` (the button, and anything else that asks for the log)
         let s = Rc::downgrade(&shell);
-        shell.banner.log.connect_clicked(move |_| {
+        let show_log = gtk::gio::SimpleAction::new("show-log", None);
+        show_log.connect_activate(move |_, _| {
             if let Some(s) = s.upgrade() {
-                s.open_log();
+                if !s.log_pending.replace(true) {
+                    s.ctx.worker.send(Req::Log);
+                }
             }
         });
+        app.add_action(&show_log);
+        shell.banner.log.set_action_name(Some("app.show-log"));
+        // `export-json`: the export panel's "JSON" and "Export…", which opens the system's save dialog (the session's tests
+        // reach the save dialog by it, through the app's actions on the session bus)
+        let s = Rc::downgrade(&shell);
+        let export_json = gtk::gio::SimpleAction::new("export-json", None);
+        export_json.connect_activate(move |_, _| {
+            if let Some(s) = s.upgrade() {
+                // (the save dialog is the window's: it comes to the front with it)
+                s.ctx.window.present();
+                s.navigate(Section::Forget);
+                s.forget.export_json();
+            }
+        });
+        app.add_action(&export_json);
     }
 
     // wiring
@@ -913,6 +936,37 @@ pub fn build(
     // only for the captures and tests: open on the first-use page
     if std::env::var_os("KALANGO_MIND_PRIMEIRO_USO").is_some() {
         shell.show_first_use();
+    }
+    // only in a test build (`--features test-hooks`, or the unit tests' build, which compiles it for the lint; never the
+    // released binary: a click here acts for the person, and
+    // "Aprovar na memória" is a click only the person may make), once the window is up: one of the app's actions
+    // (`KALANGO_MIND_TEST_ACTION=export-json`, as the session's tests ask on the bus), or a click on a named button
+    // (`KALANGO_MIND_TEST_CLICK=btn-log`: "Ver o registro" on the banner), as soon as it shows
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(name) = std::env::var("KALANGO_MIND_TEST_ACTION")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+    {
+        let app = app.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            app.activate_action(name.trim(), None);
+        });
+    }
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(name) = std::env::var("KALANGO_MIND_TEST_CLICK")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+    {
+        let window = shell.ctx.window.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            match crate::capture::named_button(&window, name.trim()) {
+                Some(b) => {
+                    b.emit_clicked();
+                    glib::ControlFlow::Break
+                }
+                None => glib::ControlFlow::Continue,
+            }
+        });
     }
     // only for the captures: a toast on open, to see where toasts sit over a page
     if let Some(t) = std::env::var("KALANGO_MIND_AVISO_DE_TESTE")
@@ -1235,6 +1289,7 @@ impl Shell {
                     f(generation, payload);
                 }
             }
+            Resp::Log(r) => self.open_log(r),
             Resp::EngineStarted(r) => {
                 // a failure stays written in the banner (a toast would be gone in 4 s)
                 *self.start.borrow_mut() = match r {
@@ -1255,20 +1310,39 @@ impl Shell {
             .show(&self.ctx.state.borrow(), &self.start.borrow());
     }
 
-    /// The engine's log (where `kalango-knowd` writes when this window starts it); said plainly when there is none.
-    fn open_log(&self) {
-        match crate::daemon::log_path().filter(|p| p.exists()) {
-            Some(path) => {
+    /// The engine's log, opened in the person's editor (`crate::daemon::log_to_show`: the file this window's engine
+    /// writes, or the journal when the socket started it); said plainly when there is none or it cannot be read, and
+    /// beside the file when the journal, which may be newer, could not be read.
+    fn open_log(&self, found: Result<crate::daemon::LogFound, String>) {
+        self.log_pending.set(false);
+        match found {
+            Ok(crate::daemon::LogFound {
+                path: Some(path),
+                journal_error,
+            }) => {
                 let file = gtk::gio::File::for_path(path);
                 gtk::FileLauncher::new(Some(&file)).launch(
                     Some(&self.ctx.window),
                     gtk::gio::Cancellable::NONE,
                     |_| {},
                 );
+                if let Some(e) = journal_error {
+                    self.ctx.toast(
+                        &crate::i18n::trf(
+                            "Opened the window's own log, which may not be the newest: {error}",
+                            &[("error", e)],
+                        ),
+                        Tone::Error,
+                    );
+                }
             }
-            None => self.ctx.toast(
-                tr("There is no log yet: the engine was not started from this window."),
+            Ok(crate::daemon::LogFound { path: None, .. }) => self.ctx.toast(
+                tr("There is no log of the engine on this account yet."),
                 Tone::Info,
+            ),
+            Err(e) => self.ctx.toast(
+                &crate::i18n::trf("Could not read the engine's log: {error}", &[("error", e)]),
+                Tone::Error,
             ),
         }
     }

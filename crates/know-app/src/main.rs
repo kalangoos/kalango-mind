@@ -45,7 +45,13 @@ mod service_tests;
 
 use gtk::prelude::*;
 
+/// What a test build (`--features test-hooks`) says when it starts, and what the display tests look for in the binary.
+#[cfg(any(test, feature = "test-hooks"))]
+const TEST_BUILD_MARK: &str = "kalango-mind-app: a test build, with the display tests' hooks";
+
 fn main() -> gtk::glib::ExitCode {
+    #[cfg(feature = "test-hooks")]
+    eprintln!("{TEST_BUILD_MARK}");
     let mut args = std::env::args().skip(1);
     let mut section: Option<ui::Section> = None;
     let mut fact: Option<String> = None;

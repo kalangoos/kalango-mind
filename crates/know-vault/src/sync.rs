@@ -252,6 +252,21 @@ pub fn watch_and_sync(
     gate: &Gate,
     mut on_sync: impl FnMut(&SyncPlan, &SyncReport),
 ) -> Result<(), SyncError> {
+    watch_and_run(root, stop, gate, |plan| {
+        let r = sync(store, root, scan_opts, opts)?;
+        on_sync(plan, &r);
+        Ok(())
+    })
+}
+
+/// [`watch_and_sync`] with the sync left to `run`, once for each batch of changes (the service runs it in a process
+/// of its own). An error of `run` ends the watching.
+pub fn watch_and_run(
+    root: &Path,
+    stop: &std::sync::atomic::AtomicBool,
+    gate: &Gate,
+    mut run: impl FnMut(&SyncPlan) -> Result<(), SyncError>,
+) -> Result<(), SyncError> {
     let mut w = crate::watch::Watcher::new(root).map_err(WriteError::Io)?;
     while let Some(plan) = w.next_plan(stop).map_err(WriteError::Io)? {
         let empty = matches!(&plan, SyncPlan::Paths { changed, renamed } if changed.is_empty() && renamed.is_empty());
@@ -262,9 +277,9 @@ pub fn watch_and_sync(
         if !gate.enter(stop) {
             break;
         }
-        let r = sync(store, root, scan_opts, opts);
+        let r = run(&plan);
         gate.leave();
-        on_sync(&plan, &r?);
+        r?;
     }
     Ok(())
 }
