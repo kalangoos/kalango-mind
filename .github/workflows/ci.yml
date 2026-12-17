@@ -1,6 +1,7 @@
 name: CI
 
 # The quality gate of every push to main and of every pull request: no secrets in the whole history (gitleaks),
+# every dependency within the licence list, from a known source and without a known advisory (cargo-deny, deny.toml),
 # rustfmt, clippy without warnings and the workspace tests. The "CI" job at the end is the one check branch protection
 # waits for. Same actions, pins and toolchain as the KalangoOS CI (kalangoos/kalangoos, .github/workflows).
 #
@@ -32,6 +33,9 @@ env:
   RUST_TOOLCHAIN: "1.98.0"
   GITLEAKS_VERSION: "8.30.1"
   GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  # same release and checksum as the KalangoOS (kalangoos/kalangoos, .github/workflows/dependencias.yml)
+  CARGO_DENY_VERSION: "0.22.0"
+  CARGO_DENY_SHA256: "98c56e6a408bfa5c3c60744b6015aaa6aa08f743fdeb88386d06fca035bb1786"
 
 jobs:
   segredos:
@@ -59,6 +63,33 @@ jobs:
           tar xzf gitleaks.tar.gz gitleaks
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/gitleaks" git --no-banner --redact --exit-code 1 .
+
+  dependencias:
+    name: Dependências (cargo-deny)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cargo.lock em dia
+        # fails when a manifest changed without the lockfile (no build, no system libraries needed)
+        run: cargo metadata --locked --format-version 1 > /dev/null
+      - name: cargo-deny (licenças, fontes e alertas)
+        run: |
+          set -euo pipefail
+          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 -o deny.tar.gz \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${name}.tar.gz"
+          echo "${CARGO_DENY_SHA256}  deny.tar.gz" | sha256sum -c -
+          tar xzf deny.tar.gz
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/${name}/cargo-deny" --locked check licenses bans sources advisories
 
   lint:
     name: Lint (rustfmt, clippy)
@@ -130,7 +161,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [segredos, lint, testes]
+    needs: [segredos, dependencias, lint, testes]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

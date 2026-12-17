@@ -3,6 +3,7 @@ name = "know-vault"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 description = "Kalango Mind: cofre do Obsidian (análise, índice, ida e volta byte a byte, escrita atômica com comparação, fusão em três vias)"
 

@@ -4,6 +4,7 @@ description = "Kalango Mind: a janela GTK4 (cliente fino do serviço kalango-kno
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [[bin]]
