@@ -1,4 +1,4 @@
-#!/usr/bin/env python3 -I
+#!/usr/bin/env -S python3 -I
 """Exporta os ouros (goldens) das telas do Kalango Mind do KalangoOS-DesignSystem.figcraft.
 
 So le o arquivo de design (nunca o edita): `figcraft-cli convert` gera o JSON, `figcraft-cli export --node` o PNG 1x

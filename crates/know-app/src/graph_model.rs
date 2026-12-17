@@ -812,11 +812,17 @@ pub fn curve_at(c: &(P, P, P), t: f64) -> P {
     )
 }
 
+/// The longest trace that ties a step's word set beside its edge to it (local units; TELAS §11: on its edge or up
+/// to 40 px from it).
+pub const MAX_TRACE: f64 = 40.0;
+
 /// Where a label that must show (a step of the "Why" path) sits: on its edge, halfway when that is clear, else
 /// farther along it, else right beside it (across the edge, either side, its box just clear of the line). `covers`
 /// says how much a label's rectangle would cover (0: nothing); with no clear place, the one that covers least,
-/// on the edge first. `far` also tries one more label's depth away. Also the point of the edge the label belongs
-/// to (itself when on the edge) and what it covers there.
+/// on the edge first. `far` (a step's word, tied to its edge by a trace when beside it) also tries one more label's
+/// depth away, never more than [`MAX_TRACE`] from the line, and two more points along it, and would rather its
+/// trace's dot on the line were clear too. Also the point of the edge the label belongs to (itself when on the
+/// edge) and what it covers there.
 pub fn label_place(
     c: &(P, P, P),
     size: P,
@@ -835,25 +841,45 @@ pub fn label_place(
     } else {
         &[1.0, -1.0]
     };
+    let ts: &[f64] = if far {
+        &[0.5, 0.38, 0.62, 0.26, 0.74]
+    } else {
+        &[0.5, 0.38, 0.62]
+    };
     let across = depths.iter().flat_map(|&k: &f64| {
-        [0.5, 0.38, 0.62].map(|t| {
+        ts.iter().map(move |&t| {
             let p = curve_at(c, t);
             let d = reach * k + (k.abs() - 1.0) * 4.0 * k.signum();
             (p, (p.0 + nx * d, p.1 + ny * d))
         })
     });
-    let mut best: Option<(u32, P, P)> = None;
+    // the best so far: what its label covers, then what its trace's dot covers
+    let mut best: Option<((u32, u32), P, P)> = None;
     for (on, at) in along.into_iter().map(|p| (p, p)).chain(across) {
-        let cost = covers(&Rect::around(at, size));
-        if cost == 0 {
+        let r = Rect::around(at, size);
+        let beside = far && on != at;
+        if beside {
+            let end = (on.0.clamp(r.x, r.x + r.w), on.1.clamp(r.y, r.y + r.h));
+            if (end.0 - on.0).hypot(end.1 - on.1) > MAX_TRACE {
+                continue;
+            }
+        }
+        let cost = covers(&r);
+        // the design's dot is 7 px: under a node or a word it does not show where the word belongs
+        let dot = if beside {
+            covers(&Rect::around(on, (7.0, 7.0)))
+        } else {
+            0
+        };
+        if cost == 0 && dot == 0 {
             return (at, on, 0);
         }
-        if best.is_none_or(|(c, _, _)| cost < c) {
-            best = Some((cost, at, on));
+        if best.is_none_or(|(c, _, _)| (cost, dot) < c) {
+            best = Some(((cost, dot), at, on));
         }
     }
     let mid = curve_mid(c);
-    best.map_or((mid, mid, 0), |(cost, at, on)| (at, on, cost))
+    best.map_or((mid, mid, 0), |((cost, _), at, on)| (at, on, cost))
 }
 
 /// The share of `r` (0 to 1) under `covers` (each counted alone: the covers do not overlap each other).
@@ -1844,6 +1870,24 @@ mod tests {
         let near = label_place(&c, size, false, |r| u32::from(r.intersects(&band)));
         let far = label_place(&c, size, true, |r| u32::from(r.intersects(&band)));
         assert!(near.2 > 0 && far.2 == 0, "{near:?} {far:?}");
+        // a step's word beside its edge: never farther than its trace's longest, and where its dot shows
+        let tall = (40.0, 90.0);
+        let wide_band = Rect::around(mid, (400.0, 120.0));
+        let (p, on, _) = label_place(&c, tall, true, |r| u32::from(r.intersects(&wide_band)));
+        let r = Rect::around(p, tall);
+        let end = (on.0.clamp(r.x, r.x + r.w), on.1.clamp(r.y, r.y + r.h));
+        assert!(
+            (end.0 - on.0).hypot(end.1 - on.1) <= MAX_TRACE,
+            "{p:?} {on:?}"
+        );
+        // a node lying on the middle of the line: the word beside it, its dot where the line shows
+        let over_mid = Rect::around(mid, (80.0, 6.0));
+        let (p, on, cost) = label_place(&c, size, true, |r| u32::from(r.intersects(&over_mid)));
+        assert_eq!(cost, 0, "{p:?}");
+        assert!(
+            p != on && !Rect::around(on, (7.0, 7.0)).intersects(&over_mid),
+            "{p:?} {on:?}"
+        );
     }
 
     #[test]

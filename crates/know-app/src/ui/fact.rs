@@ -19,9 +19,7 @@ use super::forget::banner;
 use super::graph::{Answer, GraphEvent, GraphView, Mode};
 use super::kit;
 use super::parts;
-use super::widgets::{
-    self, button, chip, detach, hbox, icon, label, vbox, Kind as Btn,
-};
+use super::widgets::{self, button, chip, detach, hbox, icon, label, vbox, Kind as Btn};
 use super::{Ctx, Layout, Section};
 use crate::api::ApiError;
 use crate::explore::{self, AccountSource, AssertionView};
@@ -63,7 +61,7 @@ pub const CSS: &str = r#"
 .why-step { background: @k_accent; color: @k_accent_fg; border-radius: 99px; min-width: 20px; min-height: 20px; font-size: 10px; font-weight: 600; }
 .why-step-title { font-size: 12px; font-weight: 600; }
 .why-step-sub, .why-step-from { font-size: 11px; color: @k_muted; }
-.why-arrow { min-width: 16px; min-height: 22px; color: @k_muted; font-size: 13px; }
+.why-arrow { min-width: 16px; min-height: 22px; color: @k_muted; }
 .ev-quote { background: @k_sunken; border: none; border-left: 2px solid @k_border; border-radius: 4px; padding: 8px 10px; }
 .why-step-card .ev-quote { padding: 6px 8px; }
 .why-step-card .ev-quote label { font-size: 11px; color: @k_text2; }
@@ -1063,7 +1061,7 @@ impl FactPage {
         main.append(&holder);
 
         // the steps: each piece of evidence leads to the belief (the source first), then what it derives from. The
-        // design's cards come straight under the graph: side by side with a "›" between them when they fit, one under
+        // design's cards come straight under the graph: side by side with an arrow between them when they fit, one under
         // the other when they do not (the 1 024 px screen), one at a time with "Passo k de N" on a narrow window
         let steps = vbox(0);
         steps.set_widget_name("why-steps");
@@ -1075,7 +1073,11 @@ impl FactPage {
         self.names.borrow_mut().clear();
         self.step_cards.borrow_mut().clear();
         if total == 0 {
-            let (sc, sb) = kit::section_card("why-no-steps-card", tr("The path, one step at a time"), None);
+            let (sc, sb) = kit::section_card(
+                "why-no-steps-card",
+                tr("The path, one step at a time"),
+                None,
+            );
             sb.append(&kit::empty_block(
                 "why-no-steps",
                 "info",
@@ -1164,7 +1166,7 @@ impl FactPage {
             self.footer.set_visible(true);
         } else if total > 0 {
             // side by side: the cards share the width equally (at least 300 px each, one size for all, as the
-            // design's), a "›" 6 px from each
+            // design's), an arrow 6 px from each
             let row = hbox(0);
             row.set_valign(gtk::Align::Start);
             let same = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
@@ -1172,11 +1174,17 @@ impl FactPage {
             let mut pairs = Vec::new();
             for k in 0..total {
                 if k > 0 {
-                    let arrow = label("›", &["why-arrow"]);
-                    arrow.set_xalign(0.5);
+                    // the design's "seta": 16 × 22 with its arrow (3,5 × 7) in the middle
+                    let arrow = hbox(0);
+                    arrow.add_css_class("why-arrow");
                     arrow.set_valign(gtk::Align::Start);
                     arrow.set_margin_start(6);
                     arrow.set_margin_end(6);
+                    let mark = icon("step-arrow", 7, &[]);
+                    mark.set_hexpand(true);
+                    arrow.append(&mark);
+                    // the arrow keeps its 16 px: the cards share the rest
+                    arrow.set_hexpand(false);
                     row.append(&arrow);
                 }
                 let in_row = self.why_step_card(a, k);
@@ -1189,10 +1197,7 @@ impl FactPage {
                 pairs.push([in_row, in_column]);
             }
             *self.step_cards.borrow_mut() = pairs;
-            steps.append(&parts::first_that_fits(&[
-                row.upcast(),
-                column.upcast(),
-            ]));
+            steps.append(&parts::first_that_fits(&[row.upcast(), column.upcast()]));
         }
         self.ask_names();
         self.ask_graph(a);

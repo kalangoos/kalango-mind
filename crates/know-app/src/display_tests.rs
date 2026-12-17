@@ -541,33 +541,222 @@ const GRAPH_CONTROLS: &[(&str, &str, &str, Side, Side, bool)] = &[
     ),
     // the graph's states (GRAPH_STATES): the list of neighbours and its button, the empty canvas's words, the narrow
     // focus bar, the "Why" page's picked node; each `-claro` twin the same
-    ("explorador-lista-de-vizinhos-largo", "graph-list", "lista de vizinhos · painel", Side::Start, Side::Both, true),
-    ("explorador-lista-de-vizinhos-largo", "graph-tools", "lista de vizinhos · botão (aberta)", Side::End, Side::Start, true),
-    ("explorador-lista-de-vizinhos-largo", "zoom", "zoom", Side::End, Side::Start, true),
-    ("explorador-lista-de-vizinhos-media-1024", "graph-list", "lista de vizinhos · painel", Side::Both, Side::Both, true),
-    ("explorador-lista-de-vizinhos-media-1024", "graph-tools", "lista de vizinhos · botão (aberta)", Side::End, Side::Start, true),
-    ("explorador-lista-de-vizinhos-media-1024", "zoom", "zoom", Side::End, Side::Start, true),
-    ("explorador-lista-de-vizinhos-estreito-480", "graph-list", "lista de vizinhos · painel", Side::Both, Side::Both, true),
-    ("explorador-lista-de-vizinhos-estreito-480", "graph-tools", "lista de vizinhos · botão (aberta)", Side::End, Side::End, true),
-    ("explorador-lista-de-vizinhos-estreito-480", "zoom", "zoom", Side::End, Side::End, true),
-    ("explorador-nada-em-foco-largo", "graph-status", "sem foco · Nada em foco", Side::Start, Side::Start, true),
-    ("explorador-nada-em-foco-media-1024", "graph-status", "sem foco · Nada em foco", Side::Start, Side::Start, true),
-    ("explorador-barra-de-foco-estreito-480", "graph-focus-bar", "barra de foco", Side::Start, Side::Start, false),
-    ("explorador-barra-de-foco-estreito-480", "zoom", "zoom", Side::End, Side::End, true),
-    ("explorador-barra-de-foco-estreito-480", "graph-tools", "lista de vizinhos · botão", Side::End, Side::End, true),
-    ("explorador-barra-de-foco-estreito-480", "graph-legend-button", "legenda", Side::Start, Side::End, true),
-    ("por-que-no-escolhido-e-traco-do-passo-largo", "zoom", "zoom", Side::End, Side::Start, true),
-    ("por-que-no-escolhido-e-traco-do-passo-largo", "graph-tools", "lista de vizinhos · botão", Side::End, Side::Start, true),
-    ("por-que-no-escolhido-e-traco-do-passo-largo", "graph-pick", "nó escolhido · cartão", Side::Start, Side::End, false),
-    ("por-que-no-escolhido-e-traco-do-passo-media-1024", "zoom", "zoom", Side::End, Side::Start, true),
-    ("por-que-no-escolhido-e-traco-do-passo-media-1024", "graph-tools", "lista de vizinhos · botão", Side::End, Side::Start, true),
-    ("por-que-no-escolhido-e-traco-do-passo-media-1024", "graph-pick", "nó escolhido · cartão", Side::Start, Side::End, false),
-    ("por-que-no-escolhido-e-traco-do-passo-estreito-480", "graph-tools", "lista de vizinhos · botão", Side::End, Side::End, true),
-    ("por-que-no-escolhido-e-traco-do-passo-estreito-480", "graph-pick", "nó escolhido · cartão", Side::Start, Side::End, false),
-    ("por-que-passo-clicado-largo", "zoom", "zoom", Side::End, Side::Start, true),
-    ("por-que-passo-clicado-largo", "graph-tools", "lista de vizinhos · botão", Side::End, Side::Start, true),
-    ("por-que-passo-clicado-media-1024", "zoom", "zoom", Side::End, Side::Start, true),
-    ("por-que-passo-clicado-media-1024", "graph-tools", "lista de vizinhos · botão", Side::End, Side::Start, true),
+    (
+        "explorador-lista-de-vizinhos-largo",
+        "graph-list",
+        "lista de vizinhos · painel",
+        Side::Start,
+        Side::Both,
+        true,
+    ),
+    (
+        "explorador-lista-de-vizinhos-largo",
+        "graph-tools",
+        "lista de vizinhos · botão (aberta)",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "explorador-lista-de-vizinhos-largo",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "explorador-lista-de-vizinhos-media-1024",
+        "graph-list",
+        "lista de vizinhos · painel",
+        Side::Both,
+        Side::Both,
+        true,
+    ),
+    (
+        "explorador-lista-de-vizinhos-media-1024",
+        "graph-tools",
+        "lista de vizinhos · botão (aberta)",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "explorador-lista-de-vizinhos-media-1024",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "explorador-lista-de-vizinhos-estreito-480",
+        "graph-list",
+        "lista de vizinhos · painel",
+        Side::Both,
+        Side::Both,
+        true,
+    ),
+    (
+        "explorador-lista-de-vizinhos-estreito-480",
+        "graph-tools",
+        "lista de vizinhos · botão (aberta)",
+        Side::End,
+        Side::End,
+        true,
+    ),
+    (
+        "explorador-lista-de-vizinhos-estreito-480",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::End,
+        true,
+    ),
+    (
+        "explorador-nada-em-foco-largo",
+        "graph-status",
+        "sem foco · Nada em foco",
+        Side::Start,
+        Side::Start,
+        true,
+    ),
+    (
+        "explorador-nada-em-foco-media-1024",
+        "graph-status",
+        "sem foco · Nada em foco",
+        Side::Start,
+        Side::Start,
+        true,
+    ),
+    (
+        "explorador-barra-de-foco-estreito-480",
+        "graph-focus-bar",
+        "barra de foco",
+        Side::Start,
+        Side::Start,
+        false,
+    ),
+    (
+        "explorador-barra-de-foco-estreito-480",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::End,
+        true,
+    ),
+    (
+        "explorador-barra-de-foco-estreito-480",
+        "graph-tools",
+        "lista de vizinhos · botão",
+        Side::End,
+        Side::End,
+        true,
+    ),
+    (
+        "explorador-barra-de-foco-estreito-480",
+        "graph-legend-button",
+        "legenda",
+        Side::Start,
+        Side::End,
+        true,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-largo",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-largo",
+        "graph-tools",
+        "lista de vizinhos · botão",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-largo",
+        "graph-pick",
+        "nó escolhido · cartão",
+        Side::Start,
+        Side::End,
+        false,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-media-1024",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-media-1024",
+        "graph-tools",
+        "lista de vizinhos · botão",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-media-1024",
+        "graph-pick",
+        "nó escolhido · cartão",
+        Side::Start,
+        Side::End,
+        false,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-estreito-480",
+        "graph-tools",
+        "lista de vizinhos · botão",
+        Side::End,
+        Side::End,
+        true,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-estreito-480",
+        "graph-pick",
+        "nó escolhido · cartão",
+        Side::Start,
+        Side::End,
+        false,
+    ),
+    (
+        "por-que-passo-clicado-largo",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "por-que-passo-clicado-largo",
+        "graph-tools",
+        "lista de vizinhos · botão",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "por-que-passo-clicado-media-1024",
+        "zoom",
+        "zoom",
+        Side::End,
+        Side::Start,
+        true,
+    ),
+    (
+        "por-que-passo-clicado-media-1024",
+        "graph-tools",
+        "lista de vizinhos · botão",
+        Side::End,
+        Side::Start,
+        true,
+    ),
 ];
 
 /// The graph's canvas in each golden that has one, and whether what sits above it is fixed chrome (the Explorer's
@@ -589,17 +778,61 @@ const GRAPH_CANVASES: &[(&str, &str, bool)] = &[
         "Grafo · caminho do porquê",
         false,
     ),
-    ("explorador-lista-de-vizinhos-largo", "Grafo (canvas nativo, GSK)", true),
-    ("explorador-lista-de-vizinhos-media-1024", "Grafo (canvas nativo, GSK)", true),
-    ("explorador-lista-de-vizinhos-estreito-480", "Grafo (canvas nativo, GSK)", true),
-    ("explorador-nada-em-foco-largo", "Grafo (canvas nativo, GSK)", true),
-    ("explorador-nada-em-foco-media-1024", "Grafo (canvas nativo, GSK)", true),
-    ("explorador-barra-de-foco-estreito-480", "Grafo (canvas nativo, GSK)", true),
-    ("por-que-no-escolhido-e-traco-do-passo-largo", "Grafo · caminho do porquê", false),
-    ("por-que-no-escolhido-e-traco-do-passo-media-1024", "Grafo · caminho do porquê", false),
-    ("por-que-no-escolhido-e-traco-do-passo-estreito-480", "Grafo · caminho do porquê", false),
-    ("por-que-passo-clicado-largo", "Grafo · caminho do porquê", false),
-    ("por-que-passo-clicado-media-1024", "Grafo · caminho do porquê", false),
+    (
+        "explorador-lista-de-vizinhos-largo",
+        "Grafo (canvas nativo, GSK)",
+        true,
+    ),
+    (
+        "explorador-lista-de-vizinhos-media-1024",
+        "Grafo (canvas nativo, GSK)",
+        true,
+    ),
+    (
+        "explorador-lista-de-vizinhos-estreito-480",
+        "Grafo (canvas nativo, GSK)",
+        true,
+    ),
+    (
+        "explorador-nada-em-foco-largo",
+        "Grafo (canvas nativo, GSK)",
+        true,
+    ),
+    (
+        "explorador-nada-em-foco-media-1024",
+        "Grafo (canvas nativo, GSK)",
+        true,
+    ),
+    (
+        "explorador-barra-de-foco-estreito-480",
+        "Grafo (canvas nativo, GSK)",
+        true,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-largo",
+        "Grafo · caminho do porquê",
+        false,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-media-1024",
+        "Grafo · caminho do porquê",
+        false,
+    ),
+    (
+        "por-que-no-escolhido-e-traco-do-passo-estreito-480",
+        "Grafo · caminho do porquê",
+        false,
+    ),
+    (
+        "por-que-passo-clicado-largo",
+        "Grafo · caminho do porquê",
+        false,
+    ),
+    (
+        "por-que-passo-clicado-media-1024",
+        "Grafo · caminho do porquê",
+        false,
+    ),
 ];
 
 /// The golden a `-claro` golden is the light twin of (the controls' places are the same in both themes).
@@ -661,8 +894,8 @@ fn graph_frame_problems(shot: &Shot, golden: &str) -> Vec<String> {
             gaps(*v, (g.y, g.y + g.h), (gc.y, gc.y + gc.h)),
         );
         let held = |a: &[f64], g: &[f64]| a.iter().zip(g).all(|(a, g)| close(*a, *g));
-        let sized = (*v == Side::Both || close(a.h, g.h))
-            && (!size || *h == Side::Both || close(a.w, g.w));
+        let sized =
+            (*v == Side::Both || close(a.h, g.h)) && (!size || *h == Side::Both || close(a.w, g.w));
         if !(held(&ax, &gx) && held(&ay, &gy) && sized) {
             out.push(format!(
                 "{widget} is {a:?}, {ax:?} and {ay:?} px from the canvas's sides; the design's “{design}” is {g:?}, {gx:?} and {gy:?} px"
@@ -1013,27 +1246,30 @@ struct GraphState {
     hook: Option<(&'static str, &'static str)>,
 }
 
-/// The node of the corpus's "Why" graph the captures pick (on the belief's path, as the design's "Marina Duarte").
-const PICKED: &str = "no:Bruno Siqueira";
+/// The node of the corpus's "Why" graph the captures pick (on the belief's path, as the design's "Marina Duarte"),
+/// and "Farol" dragged up to it, as a person can: the first step's word no longer fits on their short edge and sits
+/// beside it, tied to it by its trace (the design's "traço do passo").
+const PICKED: &str = "no:Bruno Siqueira;perto:Farol";
 
 fn graph_states() -> Vec<GraphState> {
     let mut out = Vec::new();
     for light in [false, true] {
         let theme = if light { "-claro" } else { "" };
-        let mut add = |frame: &str, size: &str, why: bool, hook: Option<(&'static str, &'static str)>| {
-            let (width, height) = match size {
-                "largo" => (1640, 930),
-                "media-1024" => (1024, 930),
-                _ => (480, 860),
+        let mut add =
+            |frame: &str, size: &str, why: bool, hook: Option<(&'static str, &'static str)>| {
+                let (width, height) = match size {
+                    "largo" => (1640, 930),
+                    "media-1024" => (1024, 930),
+                    _ => (480, 860),
+                };
+                out.push(GraphState {
+                    golden: format!("{frame}{theme}-{size}"),
+                    width,
+                    height,
+                    why,
+                    hook,
+                });
             };
-            out.push(GraphState {
-                golden: format!("{frame}{theme}-{size}"),
-                width,
-                height,
-                why,
-                hook,
-            });
-        };
         let list = Some(("KALANGO_MIND_TEST_CLICK", "graph-list-toggle"));
         let leave = Some(("KALANGO_MIND_TEST_CLICK", "btn-leave-focus"));
         let pick = Some(("KALANGO_MIND_TEST_GRAFO", PICKED));
@@ -1071,7 +1307,9 @@ fn graph_state_problems(shot: &Shot, s: &GraphState) -> Vec<String> {
     if frame.starts_with("explorador-lista-de-vizinhos") {
         match text("graph-list-title") {
             Some(t) if t == "Vizinhos de Farol" => {}
-            t => out.push(format!("the list's title is {t:?}, not “Vizinhos de Farol”")),
+            t => out.push(format!(
+                "the list's title is {t:?}, not “Vizinhos de Farol”"
+            )),
         }
         if text("graph-list-count").is_none_or(|t| t.parse::<u32>().is_err()) {
             out.push("the list's count is missing".into());
@@ -1097,8 +1335,34 @@ fn graph_state_problems(shot: &Shot, s: &GraphState) -> Vec<String> {
             ));
         }
     }
-    if frame.starts_with("por-que-no-escolhido") && text("graph-pick-name").as_deref() != Some("Bruno Siqueira") {
-        out.push(format!("the picked node's card names {:?}", text("graph-pick-name")));
+    if frame.starts_with("por-que-no-escolhido") {
+        if text("graph-pick-name").as_deref() != Some("Bruno Siqueira") {
+            out.push(format!(
+                "the picked node's card names {:?}",
+                text("graph-pick-name")
+            ));
+        }
+        // a step's word beside its edge, and the trace that ties it there: its dot on the edge, the word at most
+        // 40 px from it (and not on it)
+        let dots: Vec<&String> = shot
+            .geometry
+            .keys()
+            .filter(|n| n.starts_with("traço do passo "))
+            .collect();
+        if dots.is_empty() {
+            out.push("no step's word is tied to its edge by a trace".into());
+        }
+        for dot in dots {
+            let word = dot.replacen("traço do ", "", 1);
+            let far = shot
+                .geometry
+                .get(&word)
+                .and_then(|v| v.get("longe"))
+                .and_then(serde_json::Value::as_f64);
+            if !far.is_some_and(|f| f > 0.0 && f <= 40.0) {
+                out.push(format!("{dot}: its word is {far:?} px from the edge"));
+            }
+        }
     }
     if frame.starts_with("por-que-passo-clicado") {
         match shot.geometry.get("why-step-2").and_then(Rect::of) {
@@ -1119,7 +1383,9 @@ fn graph_state_problems(shot: &Shot, s: &GraphState) -> Vec<String> {
                     .collect();
                 let lit = |px: &&[u8]| px.iter().zip(accent).all(|(a, b)| a.abs_diff(b) <= 24);
                 if !edge.iter().any(lit) {
-                    out.push(format!("the clicked step's card is not lit at its edge ({edge:?})"));
+                    out.push(format!(
+                        "the clicked step's card is not lit at its edge ({edge:?})"
+                    ));
                 }
             }
             r => out.push(format!("the clicked step's card is not in view ({r:?})")),
@@ -1141,9 +1407,13 @@ fn display_the_graph_states_match_their_frames() {
     let mut notes = Vec::new();
     for s in graph_states() {
         let args: Vec<String> = if s.why {
-            ["--section", "why", "--fact", fact.as_str()].map(str::to_owned).to_vec()
+            ["--section", "why", "--fact", fact.as_str()]
+                .map(str::to_owned)
+                .to_vec()
         } else {
-            ["--section", "explorer", "--search", "Farol"].map(str::to_owned).to_vec()
+            ["--section", "explorer", "--search", "Farol"]
+                .map(str::to_owned)
+                .to_vec()
         };
         let mut env: Vec<(&str, std::ffi::OsString)> = Vec::new();
         if s.golden.contains("-claro") {
@@ -1161,13 +1431,22 @@ fn display_the_graph_states_match_their_frames() {
                 .into_iter()
                 .chain(graph_frame_problems(&shot, &s.golden))
                 .chain(graph_state_problems(&shot, &s))
+                // the "Why" graph as everywhere: nodes apart, off the controls, each step's word near its edge
+                .chain(if s.why {
+                    graph_problems(&shot, None)
+                } else {
+                    Vec::new()
+                })
                 .map(|p| format!("{name}: {p}")),
         );
         let (note, problem) = note_pixels(&name, &shot, &s.golden, &limits);
         notes.push(note);
         problems.extend(problem.map(|p| format!("{name}: {p}")));
     }
-    let _ = std::fs::write(out_dir().join("pixels-estados.txt"), notes.join("\n") + "\n");
+    let _ = std::fs::write(
+        out_dir().join("pixels-estados.txt"),
+        notes.join("\n") + "\n",
+    );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -1703,18 +1982,20 @@ fn every_graph_state_has_its_golden_and_the_nodes_its_checks_read() {
     assert_eq!(states.len(), 22);
     for st in states {
         let (frame, nodes) = golden_nodes(&st.golden);
-        assert_eq!((frame.w as u32, frame.h as u32), (st.width, st.height), "{}", st.golden);
+        assert_eq!(
+            (frame.w as u32, frame.h as u32),
+            (st.width, st.height),
+            "{}",
+            st.golden
+        );
         let twin = dark_twin(&st.golden);
         let (_, design, _) = GRAPH_CANVASES
             .iter()
             .find(|(g, _, _)| *g == twin)
             .unwrap_or_else(|| panic!("{}: no canvas", st.golden));
-        for name in std::iter::once(*design).chain(
-            GRAPH_CONTROLS
-                .iter()
-                .filter(|c| c.0 == twin)
-                .map(|c| c.2),
-        ) {
+        for name in std::iter::once(*design)
+            .chain(GRAPH_CONTROLS.iter().filter(|c| c.0 == twin).map(|c| c.2))
+        {
             assert!(
                 nodes.iter().any(|(n, _)| n == name),
                 "{}: “{name}”",
@@ -1739,10 +2020,7 @@ fn the_pixel_limits_file_parses_and_names_only_known_goldens() {
         .chain(graph_states().into_iter().map(|g| g.golden))
         .collect();
     for g in l.frozen.keys() {
-        assert!(
-            known.contains(g),
-            "{g} is not a golden of the test"
-        );
+        assert!(known.contains(g), "{g} is not a golden of the test");
     }
     assert_eq!(l.of("not-frozen-largo", 1640), (0.015, 0.08));
     assert_eq!(l.of("not-frozen-estreito-480", 480), (0.03, 0.08));

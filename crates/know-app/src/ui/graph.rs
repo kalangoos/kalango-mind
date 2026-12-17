@@ -590,11 +590,16 @@ struct Scene {
     /// The step whose word was just clicked (from 0): its word is lit (the accent at 22 %) while its card's outline
     /// lasts.
     lit: Option<usize>,
+    /// The list of neighbours covers the canvas (the design's 1 024 and 480 px screens): no minimap under it.
+    covered: bool,
     narrow: bool,
     palette: Palette,
     /// The steps' words as last drawn (world units, for a click on one), their step, and how far each sits from its
     /// edge.
     step_hits: Vec<(Rect, usize, f64)>,
+    /// Where each step's trace meets its edge (the step from 0, the point in world coordinates): the dot of a word
+    /// set beside its edge.
+    step_dots: Vec<(usize, P)>,
     layout_running: bool,
     /// What the last frame drew (for the measurement).
     drawn: Drawn,
@@ -637,9 +642,11 @@ impl Scene {
             path: WhyPath::default(),
             step: None,
             lit: None,
+            covered: false,
             narrow: false,
             palette: Palette::load(),
             step_hits: Vec::new(),
+            step_dots: Vec::new(),
             layout_running: false,
             drawn: Drawn::default(),
             device_scale: 1.0,
@@ -1011,6 +1018,7 @@ impl Scene {
             k += run;
         }
         self.step_hits.clear();
+        self.step_dots.clear();
         // the path's and the accent edges' words first; a label that would cover another label or a node is left
         // out (zooming in brings it back)
         label_list.sort_by_key(|(e, _)| {
@@ -1079,7 +1087,7 @@ impl Scene {
 
     /// A step's word set beside its edge is tied to it by a short line, so it reads as that edge's; how long that
     /// line is (0 on the edge).
-    fn draw_leader(&self, s: &gtk::Snapshot, from: P, to: P, e: usize) -> f64 {
+    fn draw_leader(&mut self, s: &gtk::Snapshot, from: P, to: P, e: usize) -> f64 {
         let Some(size) = self.tags.get(e).and_then(|t| t.as_ref()).map(|t| t.size) else {
             return 0.0;
         };
@@ -1100,8 +1108,19 @@ impl Scene {
         );
         // the design's point on the edge: 7 px of the accent, ringed 1,5 px with the canvas's fill
         let (x, y) = from;
-        rounded_fill(s, &rrect(x - 5.0, y - 5.0, 10.0, 10.0, 5.0), &self.palette.sunken);
-        rounded_fill(s, &rrect(x - 3.5, y - 3.5, 7.0, 7.0, 3.5), &self.palette.accent);
+        rounded_fill(
+            s,
+            &rrect(x - 5.0, y - 5.0, 10.0, 10.0, 5.0),
+            &self.palette.sunken,
+        );
+        rounded_fill(
+            s,
+            &rrect(x - 3.5, y - 3.5, 7.0, 7.0, 3.5),
+            &self.palette.accent,
+        );
+        if let Some(&k) = self.path.edges.get(&e).and_then(|st| st.first()) {
+            self.step_dots.push((k.saturating_sub(1), from));
+        }
         gap
     }
 
@@ -1404,13 +1423,17 @@ impl Scene {
 
     /// The minimap's place (the wide Explorer's bottom right, 12 px in), when it is drawn.
     fn minimap_area(&self, w: f64, h: f64) -> Option<Rect> {
-        (self.mode == Mode::Explorer && !self.narrow && w >= 520.0 && !self.pos.is_empty())
-            .then_some(Rect {
-                x: w - 11.0 - 150.0,
-                y: h - 11.0 - 96.0,
-                w: 150.0,
-                h: 96.0,
-            })
+        (self.mode == Mode::Explorer
+            && !self.narrow
+            && !self.covered
+            && w >= 520.0
+            && !self.pos.is_empty())
+        .then_some(Rect {
+            x: w - 11.0 - 150.0,
+            y: h - 11.0 - 96.0,
+            w: 150.0,
+            h: 96.0,
+        })
     }
 
     fn draw_minimap(&self, s: &gtk::Snapshot, area: Rect, (w, h): (f64, f64)) {
@@ -2903,6 +2926,15 @@ impl Canvas {
         v
     }
 
+    /// Where the traces of the steps' words meet their edges, on screen (`traço do passo 2`), for the captures.
+    pub fn step_dots(&self) -> Vec<(String, P)> {
+        let sc = self.imp().scene.borrow();
+        sc.step_dots
+            .iter()
+            .map(|(k, p)| (format!("traço do passo {}", k + 1), sc.camera.to_screen(*p)))
+            .collect()
+    }
+
     /// The "Why" path's step words as drawn, for the screen tests: "passo k", where (canvas coordinates) and how far
     /// from its edge (px).
     pub fn step_rects(&self) -> Vec<(String, Rect, f64)> {
@@ -3936,7 +3968,8 @@ impl GraphView {
         focus_bar.set_margin_start(12);
         focus_bar.set_margin_top(12);
         focus_bar.set_margin_end(60);
-        focus_bar.append(&icon("graph", 14, &["accent-fg"]));
+        // the design's small graph (9,34 × 8,75), 11 px in from the bar's edge
+        focus_bar.append(&icon("graph-small", 10, &["accent-fg"]));
         focus_bar.append(&label(tr("Focus on"), &["muted"]));
         let focus_name = widgets::ellipsized("", &["semibold"]);
         focus_name.set_max_width_chars(24);
@@ -3988,7 +4021,8 @@ impl GraphView {
         let list_toggle = gtk::ToggleButton::new();
         list_toggle.add_css_class("graph-tool");
         list_toggle.set_widget_name("graph-list-toggle");
-        list_toggle.set_child(Some(&icon("list", 14, &[])));
+        // the design's wide list (12 × 8), centred in the 36 px button
+        list_toggle.set_child(Some(&icon("list-wide", 14, &[])));
         list_toggle.set_tooltip_text(Some(tr("The neighbours as a list")));
         list_toggle.update_property(&[gtk::accessible::Property::Label(tr(
             "The neighbours as a list",
@@ -4010,9 +4044,10 @@ impl GraphView {
         let pick_type = hbox(0);
         pick_type.set_valign(gtk::Align::Center);
         pick.append(&pick_type);
+        // the design's column hugs its words (170 px for "Pessoa · confirmado · 3 ligações"); on a narrow canvas
+        // they shorten with "…" and the card stays clear of the controls on the right
         let pick_col = vbox(1);
         pick_col.set_valign(gtk::Align::Center);
-        pick_col.set_size_request(170, -1);
         pick_col.set_hexpand(true);
         let pick_name = widgets::ellipsized("", &["graph-pick-name"]);
         pick_name.set_widget_name("graph-pick-name");
@@ -4404,10 +4439,15 @@ impl GraphView {
             (true, false) => 10 + 36 + 8,
         });
         self.list_keys.set_visible(!narrow);
-        // a list over the whole canvas covers the legend (and its button) too
+        // a list over the whole canvas covers the legend (and its button) and the minimap too
         if open && fills {
             self.legend.set_visible(false);
             self.legend_button.set_visible(false);
+        }
+        let covered = open && fills;
+        let was = std::mem::replace(&mut self.canvas.imp().scene.borrow_mut().covered, covered);
+        if was != covered {
+            self.canvas.queue_draw();
         }
     }
 
@@ -4898,52 +4938,133 @@ impl GraphView {
     }
 }
 
+/// How far apart `perto:` leaves the two ends of the first step's edge (local units): less than a step's word is
+/// wide, so the word no longer fits between them.
+#[cfg(any(test, feature = "test-hooks"))]
+const NEAR_GAP: f64 = 40.0;
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl Scene {
+    /// Node `i`, an end of the first step's edge, moved level with the other end, [`NEAR_GAP`] from it on the side
+    /// it was on (the other side when that one has a node in the way or is out of the canvas, `w` × `h`), and
+    /// pinned there, as a drag leaves it. False when `i` is no such end.
+    fn bring_near(&mut self, i: usize, (w, h): (f64, f64)) -> bool {
+        let first = self
+            .path
+            .edges
+            .iter()
+            .filter_map(|(e, st)| st.iter().min().map(|k| (*k, *e)))
+            .min();
+        let Some(j) = first.and_then(|(_, e)| {
+            let edge = self.graph.edges.get(e)?;
+            if edge.from == i {
+                Some(edge.to)
+            } else if edge.to == i {
+                Some(edge.from)
+            } else {
+                None
+            }
+        }) else {
+            return false;
+        };
+        let (a, b) = (self.node_rect(i), self.node_rect(j));
+        let pj = self.pos[j];
+        let side = if self.pos[i].0 < pj.0 { -1.0 } else { 1.0 };
+        let dx = (a.w + b.w) / 2.0 + NEAR_GAP;
+        let clear = |at: P| {
+            let r = Rect::around(at, (a.w, a.h));
+            let s = self.camera.rect_to_screen(&r);
+            s.x >= 0.0
+                && s.y >= 0.0
+                && s.x + s.w <= w
+                && s.y + s.h <= h
+                && (0..self.pos.len()).all(|k| k == i || !self.node_rect(k).intersects(&r))
+        };
+        let near = (pj.0 + side * dx, pj.1);
+        let at = if clear(near) {
+            near
+        } else {
+            (pj.0 - side * dx, pj.1)
+        };
+        self.pos[i] = at;
+        if i < self.pinned.len() {
+            self.pinned[i] = true;
+        }
+        self.moved = true;
+        true
+    }
+}
+
 /// Only in a test build (`--features test-hooks`, never the released binary: a pick here acts for the person; the
-/// display tests reach the graph's states with it): `KALANGO_MIND_TEST_GRAFO=no:<name>` picks that node of the graph
-/// on screen once its layout ended, as a click does; `passo:<k>` clicks the word of step `k` (from 1) 500 ms before
-/// the capture (`KALANGO_MIND_CAPTURA_MS`), so the capture shows its card lit.
+/// display tests reach the graph's states with it): `KALANGO_MIND_TEST_GRAFO` holds commands split by `;`, run in
+/// order on the graph on screen once its layout ended. `no:<name>` picks that node, as a click does; `perto:<name>`
+/// drags that node, an end of the first step's edge, level with the other end and [`NEAR_GAP`] from it, as a
+/// person can: the step's word no longer fits on the short edge, moves beside it and is tied to it by its trace; `passo:<k>` clicks the word of step `k` (from 1) 500 ms before the capture (`KALANGO_MIND_CAPTURA_MS`), so
+/// the capture shows its card lit.
 #[cfg(any(test, feature = "test-hooks"))]
 pub fn test_hook(window: &gtk::ApplicationWindow) {
-    let Some(what) = std::env::var("KALANGO_MIND_TEST_GRAFO")
-        .ok()
-        .map(|t| t.trim().to_owned())
-        .filter(|t| !t.is_empty())
-    else {
+    let Ok(all) = std::env::var("KALANGO_MIND_TEST_GRAFO") else {
         return;
     };
+    let mut todo: std::collections::VecDeque<String> = all
+        .split(';')
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if todo.is_empty() {
+        return;
+    }
     let capture = std::env::var("KALANGO_MIND_CAPTURA_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(1500);
-    let wait = if what.starts_with("passo:") {
-        capture.saturating_sub(500)
-    } else {
-        0
-    };
     let started = Instant::now();
     let win: gtk::Widget = window.clone().upcast();
     glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-        if started.elapsed().as_millis() < u128::from(wait) {
-            return glib::ControlFlow::Continue;
-        }
         let Some(c) = laid_out_canvas(&win) else {
             return glib::ControlFlow::Continue;
         };
-        if let Some(name) = what.strip_prefix("no:") {
-            let i = c
-                .imp()
-                .scene
-                .borrow()
-                .graph
-                .nodes
-                .iter()
-                .position(|n| n.name == name);
-            match i {
-                Some(i) => c.select(Some(i), true),
-                None => eprintln!("kalango-mind-app: KALANGO_MIND_TEST_GRAFO: nenhum nó {name}"),
+        while let Some(what) = todo.front() {
+            if what.starts_with("passo:")
+                && started.elapsed().as_millis() < u128::from(capture.saturating_sub(500))
+            {
+                return glib::ControlFlow::Continue;
             }
-        } else if let Some(k) = what.strip_prefix("passo:").and_then(|k| k.parse::<usize>().ok()) {
-            c.emit(GraphEvent::Step(k.saturating_sub(1)));
+            let what = todo.pop_front().unwrap_or_default();
+            let node = |name: &str| {
+                let i = c
+                    .imp()
+                    .scene
+                    .borrow()
+                    .graph
+                    .nodes
+                    .iter()
+                    .position(|n| n.name == name);
+                if i.is_none() {
+                    eprintln!("kalango-mind-app: KALANGO_MIND_TEST_GRAFO: nenhum nó {name}");
+                }
+                i
+            };
+            if let Some(name) = what.strip_prefix("no:") {
+                if let Some(i) = node(name) {
+                    c.select(Some(i), true);
+                }
+            } else if let Some(name) = what.strip_prefix("perto:") {
+                if let Some(i) = node(name) {
+                    let size = c.size();
+                    if !c.imp().scene.borrow_mut().bring_near(i, size) {
+                        eprintln!(
+                            "kalango-mind-app: KALANGO_MIND_TEST_GRAFO: {name} não é ponta da aresta do primeiro passo"
+                        );
+                    }
+                    c.queue_draw();
+                }
+            } else if let Some(k) = what
+                .strip_prefix("passo:")
+                .and_then(|k| k.parse::<usize>().ok())
+            {
+                c.emit(GraphEvent::Step(k.saturating_sub(1)));
+            }
         }
         glib::ControlFlow::Break
     });
@@ -5333,7 +5454,10 @@ mod tests {
             for zoom in [1.0, 0.75, DASHES_FROM] {
                 assert_eq!(edge_dash(dash, zoom), dash, "zoom {zoom}");
                 assert!(
-                    matches!(pen(edge_dash(dash, zoom), 1.25, true, zoom), Pen::Dashed { .. }),
+                    matches!(
+                        pen(edge_dash(dash, zoom), 1.25, true, zoom),
+                        Pen::Dashed { .. }
+                    ),
                     "zoom {zoom}"
                 );
             }
@@ -5341,7 +5465,10 @@ mod tests {
             // width are the edge's own)
             for zoom in [0.59, 0.5, 0.2] {
                 assert!(edge_dash(dash, zoom).is_empty(), "zoom {zoom}");
-                assert_eq!(pen(edge_dash(dash, zoom), 1.25, true, zoom), Pen::Solid(1.0));
+                assert_eq!(
+                    pen(edge_dash(dash, zoom), 1.25, true, zoom),
+                    Pen::Solid(1.0)
+                );
             }
         }
         // a fact's edge is solid at every zoom
