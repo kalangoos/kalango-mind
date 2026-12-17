@@ -3,6 +3,7 @@ name = "know-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 description = "Kalango Mind: kalango-mind, a linha de comando (iniciar, cofre, buscar, mostrar, esquecer, estatísticas)"
 

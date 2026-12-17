@@ -13,6 +13,8 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
+# not published to crates.io: cargo-deny leaves our own crates out of the licence check (deny.toml)
+publish = false
 rust-version = "1.90"
 
 [workspace.dependencies]
