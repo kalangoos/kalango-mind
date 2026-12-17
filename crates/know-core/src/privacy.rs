@@ -624,10 +624,35 @@ fn judge_joined(s: &str, ks: usize, j: usize, disguised: &impl Fn(usize, usize) 
         return Joined::No;
     }
     let vs = g.end;
-    // (a value taken out already, or a variable's name, `${PW:-x}`, `$TOKEN`, is no value here)
-    let lead = s[j..vs].trim_end();
-    if s[vs..].starts_with(MARK) || lead.ends_with('$') || lead.ends_with("${") {
+    // (a value taken out already is no value here)
+    if s[vs..].starts_with(MARK) {
         return Joined::No;
+    }
+    // (a `$` right before it: only a real variable reference is no value, `$TOKEN`, `${DB_PASSWORD}`; a default,
+    // `${PW:-x}`, is judged as any value; anything else, `$hunter2xyz`, `${unclosed`, is a value that starts with `$`)
+    let lead = &s[j..vs];
+    if lead.ends_with('$') || lead.ends_with("${") {
+        let at = j + lead.len() - if lead.ends_with("${") { 2 } else { 1 };
+        let te = s[vs..]
+            .char_indices()
+            .take_while(|&(k, c)| {
+                k <= VALUE_CAP && !(c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<'))
+            })
+            .last()
+            .map_or(vs, |(k, c)| vs + k + c.len_utf8());
+        let t = s[at..te].trim_end_matches([',', ';', ')', ']', '.']);
+        if shell_var(t) {
+            return Joined::No;
+        }
+        if t.starts_with("${") && t.ends_with('}') {
+            if let Some((a, e)) = shell_default_in(t) {
+                return if default_is_secret(&t[a..e]) && secret_key_name(key) {
+                    Joined::Cut(at + a, at + e)
+                } else {
+                    Joined::No
+                };
+            }
+        }
     }
     // (read up to `VALUE_CAP` bytes: a longer run is no value, and an unbounded look made a line of keys quadratic)
     let ve = s[vs..]
@@ -1727,7 +1752,9 @@ fn code_or_path_q(v: &str, quoted: bool) -> bool {
         ".sh", ".log", ".conf", ".cfg",
     ];
     // calls, subscripts, shell/template references: `getToken()`, `os.environ["X"]`, `${X}`, `$(cmd)`, `{{ x }}`
-    if v.contains("${") || v.contains("{{") {
+    // (only a reference that is one: `${` with a name and its `}` or a default, `{{` with its `}}`; an unclosed
+    // `${`/`{{` inside a value proves nothing, `Zq8${vR2mLx9`)
+    if has_reference(v) {
         return true;
     }
     // a Rust or C++ path (`Token::Eof`, `std::env::var`) or a Windows path (`src\vs\platform`)
@@ -1782,6 +1809,25 @@ fn code_or_path_q(v: &str, quoted: bool) -> bool {
         || EXTENSIONS
             .iter()
             .any(|e| v.len() > e.len() && v.to_ascii_lowercase().ends_with(e))
+}
+
+/// A shell or template reference inside `v`, well formed: `${NAME}`, `${NAME:-x}`, `{{ x }}`.
+fn has_reference(v: &str) -> bool {
+    let shell = v.match_indices("${").any(|(i, _)| {
+        let rest = &v[i + 2..];
+        let n = rest
+            .bytes()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+            .count();
+        // (closed, or cut at its `}` by the caller's trim: then the name must read as a variable's, all capitals)
+        n > 0
+            && (rest[n..].starts_with(['}', ':', '-', '=', '?', '+']) && rest[n..].contains('}')
+                || rest.len() == n
+                    && rest
+                        .bytes()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_'))
+    });
+    shell || v.find("{{").is_some_and(|i| v[i + 2..].contains("}}"))
 }
 
 /// A placeholder or example value, not a secret: `<your-key>`, `<API_KEY>`, `your-api-key-here`, `changeme`,
@@ -5071,6 +5117,33 @@ mod tests {
             }
         }
         assert!(tried > 20_000, "{tried}");
+        // (a `$` before the value: only a real variable reference stays, never a secret that starts with `$`)
+        for (t, v) in [
+            ("senha=$hunter2xyz", "hunter2xyz"),
+            ("senha::$hunter2xyz", "hunter2xyz"),
+            ("`senha`: $hunter2xyz", "hunter2xyz"),
+            ("senha=$Zq8vR2mLx9TkP4wN", "Zq8vR2mLx9TkP4wN"),
+            ("password: ${Zq8vR2mLx9TkP4wN", "Zq8vR2mLx9TkP4wN"),
+            ("senha=${Zq8vR2mLx9TkP4wN", "Zq8vR2mLx9TkP4wN"),
+            ("senha::${PW:-Zq8vR2mLx9TkP4wN}", "Zq8vR2mLx9TkP4wN"),
+            ("password=Zq8${vR2mLx9TkP4wN", "vR2mLx9TkP4wN"),
+        ] {
+            assert!(
+                redact_secrets(t).is_some_and(|(r, _)| !r.contains(v)),
+                "{t}: {:?}",
+                redact_secrets(t)
+            );
+        }
+        for t in [
+            "senha=$SENHA_DO_BANCO",
+            "senha::$SENHA_DO_BANCO",
+            "`senha`: ${DB_PASSWORD}",
+            "senha=${SENHA}",
+            "senha::${PW:-changeme}",
+            "senha::${PW:-}",
+        ] {
+            assert_eq!(redact_secrets(t), None, "{t}");
+        }
         // (the critic's own, word for word)
         for (s, v) in [
             ("senha;tucanoroxo99", "tucanoroxo99"),
@@ -5168,6 +5241,61 @@ mod tests {
         assert!(missed.is_empty(), "{missed:#?}");
         // (a word of another script that is not a name stays)
         assert_eq!(redact_secrets("пароль сменён вчера"), None);
+    }
+
+    /// An opener with no closer (a fence, a code span, a comment, a tag, a reference, a quote) before a secret never
+    /// makes the cleaner skip it: what an unclosed exemption would cover is judged as any text.
+    #[test]
+    fn an_unclosed_opener_never_hides_a_secret() {
+        let openers = [
+            "```",
+            "```rust",
+            "~~~",
+            "`",
+            "``",
+            "<!--",
+            "%%",
+            "<code>",
+            "<pre>",
+            "<",
+            "${",
+            "{{",
+            "$(",
+            "\"",
+            "'",
+            "(",
+            "[",
+            "<script>",
+            "-----BEGIN NOTE",
+            "$$",
+            "    ",
+        ];
+        let secrets = [
+            ("password=Zq8vR2mLx9TkP4wN", "Zq8vR2mLx9TkP4wN"),
+            ("senha: Zq8vR2mLx9TkP4wN", "Zq8vR2mLx9TkP4wN"),
+            (
+                "token ghp_Zq8vR2mLx9TkP4wNZq8vR2mLx9TkP4wNab",
+                "ghp_Zq8vR2mLx9TkP4wN",
+            ),
+            ("CPF 529.982.247-25", "529.982.247-25"),
+        ];
+        let mut missed = Vec::new();
+        for o in openers {
+            for (t, v) in secrets {
+                for text in [
+                    format!("note {o}\n{t}"),
+                    format!("note {o} x\n\n{t}\nmore"),
+                    format!("{o}{o} y\n{t}"),
+                ] {
+                    let (clean, _) = clean_for_storage(&text);
+                    let found = v.starts_with("529") && detect(&text).findings.contains(&"cpf");
+                    if clean.contains(v) && !found {
+                        missed.push(text);
+                    }
+                }
+            }
+        }
+        assert!(missed.is_empty(), "{} kept: {missed:#?}", missed.len());
     }
 
     /// A CPF or a CNPJ as typed, as a generated product: at each place between its groups any separator a number is
