@@ -24,8 +24,10 @@ O que vale a mais neste repositório:
 - **Esquecer é apagar de verdade.** Esquecer um nó apaga, na mesma transação, as evidências, o texto indexado, os
   vetores e tudo o que derivou só dele; o teste procura a frase esquecida nos bytes do banco depois do checkpoint.
   Nunca guarde segredos: o detector roda antes de gravar qualquer texto.
-- **Escopos por agente e por espaço são filtros do banco, não da interface.** Toda consulta recebe o escopo do
-  chamador (vindo do `kalangod`), e um teste prova que o agente A não acha o que é só do agente B.
+- **Escopos por identidade e por espaço são filtros do banco, não da interface.** Toda consulta recebe o escopo do
+  chamador (vindo do `kalangod`), e um teste prova que, de duas identidades (o motor instalado e a plataforma), uma
+  não acha o que é só da outra. Os agentes e Fluxos da plataforma dividem uma identidade até haver identidade por
+  agente conferida pelo kernel (`docs/PLANO.md` 6.6).
 - **O cofre do Obsidian é da pessoa.** Notas dela são só leitura por padrão; escrita só por troca atômica com
   comparação do conteúdo lido (sem marcadores de conflito dentro das notas dela) e ida e volta byte a byte para o que
   não mudou. O corpus `testes/corpus-cofre/` é a referência.

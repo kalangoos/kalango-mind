@@ -837,10 +837,10 @@ gravado aqui antes da primeira medida, e as paradas que o `procedure_override` a
 em ≤ 1 %, ou a P5b não sai; para código, o mesmo teto vale na C2 do índice (`CODIGO.md` §8). Por que importa: em
 `crates/` do KalangoOS (`35462fd`, `git grep -i`), "sem perguntar" aparece 10 vezes, "without asking" 78 e `.ssh/` 22,
 em código comum. O motor chama as funções do `know-core` (`procedure_override`, `hidden_command`) pela dependência do
-`know-assembly`, sem reimplementá-las. Os campos de um procedimento que o `kalangod` devolve marcados (no
-`conhecimento.ver` e nas entradas de procedimento do `conhecimento.buscar`, só ao motor instalado) passam pelo
-`procedure_override` e pelo `hidden_command` em vez do `hidden_order`; o resto do mesmo resultado segue pelo
-`hidden_order`.
+`know-assembly`, sem reimplementá-las. Os campos de um procedimento que o `kalangod` devolve marcados com
+`"confirmed_procedure": true` (no `conhecimento.ver` e nas entradas de procedimento do `conhecimento.buscar`, só ao
+motor instalado) passam pelo `procedure_override` e pelo `hidden_command` em vez do `hidden_order`; o resto do mesmo
+resultado segue pelo `hidden_order`.
 
 **Corpus e taxas** (a criar em `testes/corpus-procedimentos/`, tudo inventado), em duas partes:
 
