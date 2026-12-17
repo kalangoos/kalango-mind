@@ -265,12 +265,16 @@ quarentena.
   sem mudanças devolve os mesmos bytes; (c) uma edição de `kalango-*` muda só as linhas dela; (d) nenhuma escrita em
   nota da pessoa com o modo padrão; (e) troca com comparação aborta quando o arquivo muda no meio (teste com uma
   escrita concorrente injetada); (f) `esperado.json` bate 100 %.
-- **Pendência da P1** (a fase foi fechada sem isto; `PLANO.md`, seção 18): o cofre do corpus é aberto num Obsidian
-  real e as expectativas marcadas `nao_conferido` são confirmadas ou corrigidas (o campo `conferido_no_obsidian` passa
-  a `true` com a versão do app).
+- **Sem conferência no Obsidian real**: a P1 foi fechada sem abrir o cofre do corpus num Obsidian real, por decisão
+  do mantenedor (16/12; `PLANO.md`, seção 18). As expectativas marcadas `nao_conferido` continuam sem conferir e o
+  campo `conferido_no_obsidian` segue `false`; ele só passa a `true`, com a versão do app, se alguém abrir o cofre
+  num Obsidian real e confirmar ou corrigir essas expectativas. O risco que sobra está na seção 11.
 
 ## 11. Não verificado
 
+- O corpus inteiro contra o app: a P1 foi fechada sem abrir `testes/corpus-cofre/` num Obsidian real (decisão do
+  mantenedor, 16/12; `conferido_no_obsidian` segue `false`). Um caso raro em que o Obsidian real lê diferente do que
+  este documento supõe só aparece com um cofre real.
 - Regras de etiqueta (caracteres aceitos, `#` depois de letra), de id de bloco (ids repetidos, posição depois de
   tabela) e de cabeçalhos Setext no Obsidian atual.
 - Qual nota o Obsidian escolhe para um nome ambíguo; se links dentro de comentários `%%` aparecem no grafo dele.

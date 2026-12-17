@@ -11,4 +11,5 @@ páginas. A especificação é [`docs/OBSIDIAN.md`](../../docs/OBSIDIAN.md), se�
 
 Os bytes importam (o `.gitattributes` desliga a conversão de fim de linha aqui). Não edite estes arquivos num editor
 que normalize Unicode ou fins de linha. O campo `conferido_no_obsidian` só passa a `true` depois de abrir o cofre num
-Obsidian real e conferir as expectativas marcadas `nao_conferido`.
+Obsidian real e conferir as expectativas marcadas `nao_conferido`. Essa conferência não foi feita: a P1 foi fechada
+sem ela por decisão do mantenedor (16/12, `docs/PLANO.md`, seção 18), e o campo segue `false`.

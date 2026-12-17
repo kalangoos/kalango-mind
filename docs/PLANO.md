@@ -1,6 +1,7 @@
 # Kalango Mind — plano
 
-Estado (2026-12-11): **P0 e P1 feitas** (seção 18; a P1 com uma pendência, o Obsidian real), P6 parcial no ramo
+Estado (2026-12-11): **P0 e P1 feitas** (seção 18; a P1 fechada em 16/12 por decisão do mantenedor, sem conferir o corpus num
+Obsidian real), P6 parcial no ramo
 `mind-app`, P2 a P5 e P7 não começadas. O que vai além da P1 é o que o código **será escrito para fazer**. A seção 19
 lista o que não foi verificado; leia-a antes de confiar em qualquer número ou promessa daqui. A compatibilidade com o
 Obsidian tem documento próprio: [`OBSIDIAN.md`](OBSIDIAN.md).
@@ -1123,8 +1124,10 @@ PRs #70 e #71 (27/11). As unidades no pacote e a prova do portão numa VM estão
 (https://github.com/kalangoos/kalangoos/pull/77, mescla `b8b1de1`, 11/12): o Mind entra na ISO com o serviço ligado
 só pelo soquete, e na VM, com eBPF e Landlock reais e o `/run/user/UID` de verdade, passaram 70 conferências, 35 do
 Mind (a execução 48712044406 da esteira da release, no c26fbef, citada na descrição do #77). O serviço só sobe pelo soquete; o agente não lê o código de confirmação nem o banco e não grava nas pastas; o
-portal e o app abrem (`PATCH-KALANGOOS.md`). **Pendência da P1**: conferir o corpus num Obsidian real
-(`OBSIDIAN.md`; `conferido_no_obsidian` segue `false`). **Aberto do lado do KalangoOS** (seção 6.3 do
+portal e o app abrem (`PATCH-KALANGOOS.md`). **Fechada sem o Obsidian real**: por decisão do mantenedor
+(16/12), a P1 não espera mais a conferência do corpus `testes/corpus-cofre/` num Obsidian real. A conferência não foi
+feita, por isso `conferido_no_obsidian` segue `false`, e o risco que sobra fica na seção 19 e no `OBSIDIAN.md`
+(seção 11). **Aberto do lado do KalangoOS** (seção 6.3 do
 `ISO-CONTEUDO.md` de lá): a guarda eBPF não é uma fronteira (quem fecha é o Landlock e o seccomp do `kalangod`); o
 `AppChooser` do portal e o botão nas Configurações precisam de desenho antes do código. Das quatro pendências do
 próprio Mind na imagem, este repositório fez a sua parte: "Ver o registro" lê o diário quando o serviço subiu pelo
@@ -1301,7 +1304,9 @@ comunidade como hipóteses que citam membros, mapas de conteúdo no cofre (`Kala
   instant-distance só monta em lote: lido de memória.
 - **Comportamentos do Obsidian** (regras de etiquetas, ids de bloco, resolução de links, propriedades): escritos a
   partir da documentação pública conhecida e de cofres comuns, **não conferidos contra a ajuda oficial atual nem contra
-  o app**; abrir o corpus num Obsidian real é a pendência que resta da P1 (ver `OBSIDIAN.md`). Também não conferido:
+  o app**. O corpus não foi aberto num Obsidian real: a P1 foi fechada sem isso por decisão do mantenedor (16/12,
+  seção 18), e um caso raro em que o Obsidian real lê diferente do que o plano supõe só aparece com um cofre real
+  (ver `OBSIDIAN.md`, seção 11). Também não conferido:
   para onde o Obsidian manda um arquivo apagado por padrão (a lixeira do sistema, `~/.local/share/Trash/`, a `.trash/`
   do cofre, ou apagar de vez), por isso a 6.8 cobre as duas lixeiras; e onde a "Recuperação de arquivos" dele guarda os
   instantâneos das notas (fora do cofre: resíduo, 14.16). O mesmo vale para onde o Syncthing guarda versões quando a

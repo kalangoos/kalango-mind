@@ -1,7 +1,8 @@
 # Kalango Mind
 
-> **Estado real: P0 e P1 feitas** (núcleo, armazém, cofre, busca de texto e serviço; sem GPU nem modelo; as três
-> pendências da P1 estão em [`docs/PLANO.md`](docs/PLANO.md), seção 18). Há
+> **Estado real: P0 e P1 feitas** (núcleo, armazém, cofre, busca de texto e serviço; sem GPU nem modelo; a P1 foi
+> fechada sem conferir o corpus num Obsidian real, por decisão do mantenedor, e o que segue aberto está em
+> [`docs/PLANO.md`](docs/PLANO.md), seção 18). Há
 > cinco crates em Rust: `know-core` (estados epistêmicos com `confirmed` só por ação da pessoa, procedência e taint
 > do Train, validade bitemporal, evidência e confiança), `know-store` (um arquivo SQLite em
 > `$XDG_DATA_HOME/kalango/mind/`, WAL, `secure_delete`, FTS5, migrações, esquecimento atômico, retenção, importação
