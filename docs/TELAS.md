@@ -558,8 +558,9 @@ código, saiu daqui):
 - **Os estados do grafo têm desenho** (página 39 do FigCraft, 22 quadros, escuros e claros, a 1 640, 1 024 e 480 px):
   a lista de vizinhos (o painel de 300 px ao lado do grafo no largo; no médio e no estreito, por cima do canvas, até
   8 px do zoom), "Nada em foco" depois de "Sair do foco", a barra de foco no estreito, o cartão do nó escolhido no
-  "Por quê" (com o traço do passo: a linha de 1,25 px e o ponto na aresta), o rótulo e o cartão do passo clicado
-  (contorno de 2 px no acento), e o cabeçalho do "Por quê" em duas linhas (a pergunta; o estado e "Voltar ao grafo").
+  "Por quê" (com o traço do passo: a linha de 1,25 px e o ponto na aresta), o cartão do passo clicado
+  (contorno de 2 px no acento; o rótulo de um passo sozinho aceso, como o "2 prefere" do desenho, não aparece em
+  nenhum dos 22 estados, porque os passos 1 e 2 do corpus dividem a mesma aresta: não verificado), e o cabeçalho do "Por quê" em duas linhas (a pergunta; o estado e "Voltar ao grafo").
   O teste `display_the_graph_states_match_their_frames` captura os 22 com o serviço do corpus e compara cada um com
   o seu ouro: o canvas com a largura a ±2 px e a altura a ±3 px do desenho (a borda de 1 px da janela, que o desenho
   tem e o app deixa ao compositor, explica 2 px), e o topo a ±2 px onde o que está acima dele não depende dos dados (o
