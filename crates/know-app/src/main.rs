@@ -34,6 +34,8 @@ mod vm;
 mod worker;
 
 #[cfg(test)]
+mod call_tests;
+#[cfg(test)]
 mod display_tests;
 #[cfg(test)]
 mod i18n_tests;
@@ -49,26 +51,35 @@ use gtk::prelude::*;
 #[cfg(any(test, feature = "test-hooks"))]
 const TEST_BUILD_MARK: &str = "kalango-mind-app: a test build, with the display tests' hooks";
 
-fn main() -> gtk::glib::ExitCode {
-    #[cfg(feature = "test-hooks")]
-    eprintln!("{TEST_BUILD_MARK}");
-    let mut args = std::env::args().skip(1);
-    let mut section: Option<ui::Section> = None;
-    let mut fact: Option<String> = None;
-    let mut search: Option<String> = None;
+/// What one call of the app asks for (its arguments).
+#[derive(Debug, PartialEq)]
+enum Call {
+    /// Open the window (or, open already, bring it forward) on a section, a fact, a search.
+    Open {
+        section: Option<ui::Section>,
+        fact: Option<String>,
+        search: Option<String>,
+    },
+    Help,
+    /// `--comparar <capture> <golden> <map> [x,y,w,h ...]` (a tool of the screenshots; no window)
+    Compare(String, String, String, Vec<(usize, usize, usize, usize)>),
+}
+
+/// The arguments of a call (without the program's name), or what is wrong with them.
+fn parse_call(args: &[String]) -> Result<Call, String> {
+    let mut args = args.iter().cloned();
+    let (mut section, mut fact, mut search) = (None, None, None);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--section" => {
                 let Some(s) = args.next().and_then(|k| ui::Section::from_key(&k)) else {
-                    eprintln!("kalango-mind-app: --section pede um de: explorer review timeline why vault context permissions quarantine forget settings");
-                    return gtk::glib::ExitCode::FAILURE;
+                    return Err("--section pede um de: explorer review timeline why vault context permissions quarantine forget settings".into());
                 };
                 section = Some(s);
             }
             "--fact" => {
                 let Some(f) = args.next().filter(|f| !f.is_empty() && f.len() <= 200) else {
-                    eprintln!("kalango-mind-app: --fact pede o id de um fato (asr-…)");
-                    return gtk::glib::ExitCode::FAILURE;
+                    return Err("--fact pede o id de um fato (asr-…)".into());
                 };
                 fact = Some(f);
             }
@@ -77,67 +88,120 @@ fn main() -> gtk::glib::ExitCode {
                     .next()
                     .filter(|q| !q.trim().is_empty() && q.len() <= 2_000)
                 else {
-                    eprintln!("kalango-mind-app: --search pede o texto a buscar");
-                    return gtk::glib::ExitCode::FAILURE;
+                    return Err("--search pede o texto a buscar".into());
                 };
                 search = Some(q);
             }
             "--comparar" => {
                 let (Some(c), Some(g), Some(m)) = (args.next(), args.next(), args.next()) else {
-                    eprintln!("kalango-mind-app: --comparar <captura.png> <ouro.png> <mapa.png> [x,y,w,h ...]");
-                    return gtk::glib::ExitCode::FAILURE;
+                    return Err(
+                        "--comparar <captura.png> <ouro.png> <mapa.png> [x,y,w,h ...]".into(),
+                    );
                 };
                 // the rest are rectangles of the golden to ignore (no data in the app for them)
-                let masks: Vec<(usize, usize, usize, usize)> = args
+                let masks = args
                     .by_ref()
                     .filter_map(|r| {
                         let v: Vec<usize> = r.split(',').filter_map(|n| n.parse().ok()).collect();
                         (v.len() == 4).then(|| (v[0], v[1], v[2], v[3]))
                     })
                     .collect();
-                return match pixel::cli(c.as_ref(), g.as_ref(), m.as_ref(), &masks) {
-                    Ok(()) => gtk::glib::ExitCode::SUCCESS,
-                    Err(e) => {
-                        eprintln!("kalango-mind-app: {e}");
-                        gtk::glib::ExitCode::FAILURE
-                    }
-                };
+                return Ok(Call::Compare(c, g, m, masks));
             }
-            "--help" | "-h" => {
-                println!(
-                    "kalango-mind-app [--section <seção>] [--fact <asr-…>] [--search <texto>]"
-                );
-                return gtk::glib::ExitCode::SUCCESS;
-            }
-            other => {
-                eprintln!("kalango-mind-app: argumento desconhecido: {other}");
-                return gtk::glib::ExitCode::FAILURE;
-            }
+            "--help" | "-h" => return Ok(Call::Help),
+            other => return Err(format!("argumento desconhecido: {other}")),
         }
     }
-    // one window per person: a second call only brings it forward (docs/TELAS.md §5.4)
+    Ok(Call::Open {
+        section,
+        fact,
+        search,
+    })
+}
+
+fn main() -> gtk::glib::ExitCode {
+    #[cfg(feature = "test-hooks")]
+    eprintln!("{TEST_BUILD_MARK}");
+    let argv: Vec<String> = std::env::args().collect();
+    // (checked here, in the call itself: a wrong argument is said where it was typed, and only a good call goes on to
+    // the window — the open one, when there is one)
+    match parse_call(&argv[1..]) {
+        Err(e) => {
+            eprintln!("kalango-mind-app: {e}");
+            return gtk::glib::ExitCode::FAILURE;
+        }
+        Ok(Call::Help) => {
+            println!("kalango-mind-app [--section <seção>] [--fact <asr-…>] [--search <texto>]");
+            return gtk::glib::ExitCode::SUCCESS;
+        }
+        Ok(Call::Compare(c, g, m, masks)) => {
+            return match pixel::cli(c.as_ref(), g.as_ref(), m.as_ref(), &masks) {
+                Ok(()) => gtk::glib::ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("kalango-mind-app: {e}");
+                    gtk::glib::ExitCode::FAILURE
+                }
+            };
+        }
+        Ok(Call::Open { .. }) => {}
+    }
+    // one window per person: a second call brings it forward, on the section, fact or search it asks for — the app
+    // handles the command line, which the second call hands to the first (docs/TELAS.md §5.4)
     // `KALANGO_MIND_NON_UNIQUE=1` only for the captures and tests, which open several windows side by side
-    let flags = if std::env::var_os("KALANGO_MIND_NON_UNIQUE").is_some() {
-        gtk::gio::ApplicationFlags::NON_UNIQUE
-    } else {
-        gtk::gio::ApplicationFlags::default()
-    };
+    let mut flags = gtk::gio::ApplicationFlags::HANDLES_COMMAND_LINE;
+    if std::env::var_os("KALANGO_MIND_NON_UNIQUE").is_some() {
+        flags |= gtk::gio::ApplicationFlags::NON_UNIQUE;
+    }
     let app = gtk::Application::builder()
         .application_id("os.kalango.Mind")
         .flags(flags)
         .build();
-    app.connect_activate(move |app| {
-        if let Some(w) = app.active_window() {
-            w.present();
-            return;
+    app.connect_command_line(|app, line| {
+        let args: Vec<String> = line
+            .arguments()
+            .iter()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        match parse_call(&args) {
+            Ok(Call::Open {
+                section,
+                fact,
+                search,
+            }) => {
+                open(app, section, fact, search);
+                0
+            }
+            // (the call checked its arguments before handing them over: only another program's call gets here)
+            _ => 1,
         }
-        let win = ui::build(app, section, fact.clone());
-        if let Some(q) = &search {
-            type_search(&win, q);
-        }
-        capture::schedule(&win);
     });
-    app.run_with_args::<&str>(&[])
+    // (started by the system without a command line: D-Bus activation, a launcher's "Activate")
+    app.connect_activate(|app| open(app, None, None, None));
+    // (GApplication reads only its own options from these; ours go to the command-line handler)
+    app.run_with_args(&argv)
+}
+
+/// The window on `section`, `fact` and `search`: built the first time, brought forward (and moved there) after.
+fn open(
+    app: &gtk::Application,
+    section: Option<ui::Section>,
+    fact: Option<String>,
+    search: Option<String>,
+) {
+    if let Some(w) = app.active_window() {
+        ui::open_at(section, fact);
+        if let (Some(q), Ok(w)) = (&search, w.clone().downcast::<gtk::ApplicationWindow>()) {
+            type_search(&w, q);
+        }
+        w.present();
+        return;
+    }
+    let win = ui::build(app, section, fact);
+    if let Some(q) = &search {
+        type_search(&win, q);
+    }
+    capture::schedule(&win);
 }
 
 /// Types `text` in the header's search field, as a person would: the field's own handler searches and opens the
