@@ -191,11 +191,12 @@ leem esse estado e mostram a faixa do design; nenhuma tela inventa o seu.
 
 ### 5.4 Como o app abre
 
-- **Aplicativo único** (`GApplication` sem `NON_UNIQUE`, ao contrário do Train, que abre uma janela por execução): uma
-  segunda chamada só traz a janela à frente. Argumentos que existem hoje, lidos na primeira abertura:
+- **Aplicativo único** (`GApplication` sem `NON_UNIQUE`, ao contrário do Train, que abre uma janela por execução), com
+  `HANDLES_COMMAND_LINE`: uma segunda chamada confere os argumentos dela, passa a linha de comando à primeira e sai; a
+  janela aberta vem à frente e vai para a seção, o fato e a busca pedidos (sem argumentos, só vem à frente). Argumentos:
   `--section explorer|review|timeline|why|vault|context|permissions|quarantine|forget|settings`, `--fact <id da
   afirmação>` (abre o detalhe, ou a linha do tempo / o "por quê" com `--section`) e `--search <texto>`.
-  **Ainda não**: a segunda chamada mudar de seção (precisa de `HANDLES_COMMAND_LINE`), `--node`, `--why`, `--review` e o
+  **Ainda não**: `--node`, `--why`, `--review` e o
   esquema `kalango-mind://node/<id>`; eles só servem aos abridores do KalangoOS abaixo, que também são futuros.
 - **Abridores**: Configurações › Agentes › Memória (botão); lançador/dock (ícone `kalango-mind` já em `icones/`);
   atalho **Ctrl K** dentro do app (campo de busca); "Abrir no Kalango Mind" no Train (um rastro → `--node` ou, a partir

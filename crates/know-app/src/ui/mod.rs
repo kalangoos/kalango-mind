@@ -398,6 +398,26 @@ fn probe_interval() -> u32 {
         .unwrap_or(5)
 }
 
+/// The open window's way to a section and a fact ([`open_at`]).
+type OpenAt = Rc<dyn Fn(Option<Section>, Option<String>)>;
+
+thread_local! {
+    static OPEN_AT: RefCell<Option<OpenAt>> = const { RefCell::new(None) };
+}
+
+/// Shows `section` (and `fact`) in the window [`build`] made, as `--section` / `--fact` do when it opens: for a call of
+/// the app while its window is already open. False without a window.
+pub fn open_at(section: Option<Section>, fact: Option<String>) -> bool {
+    let f = OPEN_AT.with(|o| o.borrow().clone());
+    match f {
+        Some(f) => {
+            f(section, fact);
+            true
+        }
+        None => false,
+    }
+}
+
 pub fn build(
     app: &gtk::Application,
     start: Option<Section>,
@@ -928,10 +948,18 @@ pub fn build(
         });
     }
     shell.apply_layout(ctx.layout.get());
-    *ctx.fact.borrow_mut() = fact.clone();
-    shell.navigate(start.unwrap_or(Section::Explorer));
-    if let (Some(f), None | Some(Section::Explorer)) = (&fact, start) {
-        ctx.open_detail(f);
+    shell.open_at(Some(start.unwrap_or(Section::Explorer)), fact);
+    {
+        // a second `kalango-mind-app --section …` while this window is open lands here (main.rs: the app handles the
+        // command line of the call that only forwards it)
+        let s = Rc::downgrade(&shell);
+        OPEN_AT.with(|o| {
+            *o.borrow_mut() = Some(Rc::new(move |section, fact| {
+                if let Some(s) = s.upgrade() {
+                    s.open_at(section, fact);
+                }
+            }))
+        });
     }
     // only for the captures and tests: open on the first-use page
     if std::env::var_os("KALANGO_MIND_PRIMEIRO_USO").is_some() {
@@ -1106,6 +1134,25 @@ impl Shell {
         };
         mk(&self.page_button);
         mk(&self.menu_button);
+    }
+
+    /// Opens a section and, maybe, a fact (`--section`, `--fact`): the fact's detail in the Explorer, or the timeline /
+    /// "why" pages on it. With neither, nothing moves.
+    fn open_at(self: &Rc<Self>, start: Option<Section>, fact: Option<String>) {
+        let Some(section) = start.or(fact.as_ref().map(|_| Section::Explorer)) else {
+            return;
+        };
+        *self.ctx.fact.borrow_mut() = fact.clone();
+        self.navigate(section);
+        if let (Some(f), Section::Explorer) = (&fact, section) {
+            self.ctx.open_detail(f);
+        }
+        // (what the call tests read: the page the window shows now)
+        #[cfg(any(test, feature = "test-hooks"))]
+        eprintln!(
+            "kalango-mind-app: página {}",
+            self.stack.visible_child_name().unwrap_or_default()
+        );
     }
 
     fn navigate(self: &Rc<Self>, s: Section) {
